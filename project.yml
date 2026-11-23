@@ -1,0 +1,41 @@
+name: River
+options:
+  deploymentTarget:
+    iOS: "18.0"
+    macOS: "15.0"
+packages:
+  RiverKit:
+    path: RiverKit
+settings:
+  base:
+    DEVELOPMENT_TEAM: AUT3ZKH2J6
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "6.0"
+    GENERATE_INFOPLIST_FILE: YES
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  River:
+    type: application
+    platform: iOS
+    sources: [iOS/Sources]
+    dependencies:
+      - package: RiverKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.river
+        TARGETED_DEVICE_FAMILY: "1"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+  RiverMac:
+    type: application
+    platform: macOS
+    sources: [macOS/Sources]
+    dependencies:
+      - package: RiverKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.river.mac
+        PRODUCT_NAME: River
+        ENABLE_APP_SANDBOX: YES
+        ENABLE_HARDENED_RUNTIME: YES
