@@ -1,6 +1,15 @@
 {
-  "originHash" : "ecf12b257a963e9dd2090479972ac54858cc6d60a384b86fbd1f0a3e45a41492",
+  "originHash" : "d7b407f0a001863e3342e96a3e8a3157da5b9923fdbe8be3c61036de99228fa3",
   "pins" : [
+    {
+      "identity" : "automerge-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/automerge/automerge-swift",
+      "state" : {
+        "revision" : "aa45d17ac92cef2b8ded63b47e65a28dc85e3418",
+        "version" : "0.7.2"
+      }
+    },
     {
       "identity" : "grdb.swift",
       "kind" : "remoteSourceControl",
