@@ -1,5 +1,5 @@
 @_exported import Gemmbeddings
-@_exported import VecStore
+import VecStore
 
 public enum RiverKit {
     public static let name = "River"

@@ -8,18 +8,26 @@ let package = Package(
         .library(name: "RiverKit", targets: ["RiverKit"]),
     ],
     dependencies: [
-        .package(path: "../../VecStore"),
+        .package(url: "https://github.com/groue/GRDB.swift", from: "7.6.0"),
         .package(path: "../../Gemmbeddings"),
     ],
     targets: [
         .target(
             name: "RiverKit",
             dependencies: [
-                .product(name: "VecStore", package: "VecStore"),
+                "VecStore",
                 .product(name: "Gemmbeddings", package: "Gemmbeddings"),
             ]
         ),
+        .target(
+            name: "VecStore",
+            dependencies: [.product(name: "GRDB", package: "GRDB.swift")]
+        ),
         .testTarget(name: "RiverKitTests", dependencies: ["RiverKit"]),
+        .testTarget(
+            name: "VecStoreTests",
+            dependencies: ["VecStore", .product(name: "GRDB", package: "GRDB.swift")]
+        ),
     ],
     swiftLanguageModes: [.v6]
 )

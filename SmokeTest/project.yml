@@ -1,0 +1,28 @@
+name: SmokeTest
+options:
+  deploymentTarget:
+    macOS: "15.0"
+packages:
+  RiverKit:
+    path: ../RiverKit
+targets:
+  SmokeTest:
+    type: application
+    platform: macOS
+    sources: [Sources]
+    dependencies:
+      - package: RiverKit
+    entitlements:
+      path: SmokeTest.entitlements
+      properties:
+        com.apple.developer.icloud-container-identifiers: [iCloud.app.syncedvector.smoketest]
+        com.apple.developer.icloud-services: [CloudKit]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.syncedvector.smoketest
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: AUT3ZKH2J6
+        CODE_SIGN_IDENTITY: Apple Development
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: YES
+        ENABLE_HARDENED_RUNTIME: NO
