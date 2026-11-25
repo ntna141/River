@@ -17,25 +17,20 @@ let package = Package(
             name: "RiverKit",
             dependencies: [
                 "VecStore",
-                .product(name: "Gemmbeddings", package: "Gemmbeddings"),
-            ]
-        ),
-        .target(
-            name: "DocStore",
-            dependencies: [
                 .product(name: "GRDB", package: "GRDB.swift"),
                 .product(name: "Automerge", package: "automerge-swift"),
-            ]
+                .product(name: "Gemmbeddings", package: "Gemmbeddings"),
+            ],
+            swiftSettings: [.enableUpcomingFeature("InternalImportsByDefault")]
         ),
         .target(
             name: "VecStore",
             dependencies: [.product(name: "GRDB", package: "GRDB.swift")]
         ),
-        .testTarget(name: "RiverKitTests", dependencies: ["RiverKit"]),
         .testTarget(
-            name: "DocStoreTests",
+            name: "RiverKitTests",
             dependencies: [
-                "DocStore",
+                "RiverKit",
                 .product(name: "GRDB", package: "GRDB.swift"),
                 .product(name: "Automerge", package: "automerge-swift"),
             ]

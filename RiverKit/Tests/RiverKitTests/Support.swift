@@ -1,0 +1,88 @@
+import Automerge
+import Foundation
+import GRDB
+import Testing
+@testable import RiverKit
+
+struct Oops: Error {}
+
+func withLibrary(_ body: (Library, URL) async throws -> Void) async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("river-tests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try await body(try Library(directory: directory), directory)
+}
+
+func bulk(_ count: Int = 100) -> String {
+    (0..<count).map { _ in UUID().uuidString }.joined()
+}
+
+func copy(_ library: Library, _ id: Item.ID) async throws -> ItemDoc {
+    try ItemDoc(id, saved: try await library.document(id), author: ActorId())
+}
+
+func saved(_ library: Library, _ id: Item.ID) async throws -> Item {
+    try await copy(library, id).item
+}
+
+func authors(_ library: Library, _ id: Item.ID) async throws -> Int {
+    let document = try await copy(library, id).document
+    return Set(document.getHistory().compactMap { document.change(hash: $0)?.actorId }).count
+}
+
+func source(in directory: URL, _ contents: String) throws -> URL {
+    let url = directory.appendingPathComponent("source-\(UUID().uuidString)")
+    try Data(contents.utf8).write(to: url)
+    return url
+}
+
+func storedFiles(_ directory: URL) throws -> [String] {
+    try FileManager.default.contentsOfDirectory(atPath: directory.appendingPathComponent("files").path)
+}
+
+func database(_ directory: URL) throws -> DatabaseQueue {
+    try DatabaseQueue(path: directory.appendingPathComponent("store.sqlite").path)
+}
+
+func pendingEdits(_ directory: URL, of id: Item.ID? = nil) throws -> Int {
+    try database(directory).read { db in
+        try Int.fetchOne(
+            db, sql: "SELECT count(*) FROM edits WHERE :id IS NULL OR item_id = :id", arguments: ["id": id?.rawValue]
+        )!
+    }
+}
+
+func rows(_ directory: URL, in table: String) throws -> Int {
+    try database(directory).read { db in
+        try Int.fetchOne(db, sql: "SELECT count(*) FROM \(table)")!
+    }
+}
+
+func execute(_ directory: URL, _ sql: String, _ arguments: StatementArguments = []) throws {
+    try database(directory).write { db in
+        try db.execute(sql: sql, arguments: arguments)
+    }
+}
+
+func expect(
+    _ library: Library, signals expected: Bool, sourceLocation: SourceLocation = #_sourceLocation,
+    after action: () async throws -> Void
+) async throws {
+    let updates = await library.updates()
+    var subscribed = updates.makeAsyncIterator()
+    _ = await subscribed.next()
+    try await action()
+    let signalled = await withTaskGroup(of: Bool.self) { group in
+        group.addTask {
+            for await _ in updates { return true }
+            return false
+        }
+        group.addTask {
+            try? await Task.sleep(for: .milliseconds(50))
+            return false
+        }
+        let first = await group.next()!
+        group.cancelAll()
+        return first
+    }
+    #expect(signalled == expected, sourceLocation: sourceLocation)
+}

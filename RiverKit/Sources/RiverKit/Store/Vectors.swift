@@ -1,0 +1,109 @@
+import Accelerate
+import Foundation
+import GRDB
+
+#if !arch(arm64)
+#error("River stores half-precision vectors, which needs Apple Silicon")
+#endif
+
+struct VectorMatch: Equatable, Sendable {
+    let item: Item.ID
+    let position: Int
+    let score: Float
+}
+
+enum Vectors {
+    static func normalised(_ vector: [Float]) -> [Float]? {
+        let sum = vector.reduce(0.0) { $0 + Double($1) * Double($1) }
+        guard sum.isFinite, sum > 0 else { return nil }
+        let length = sum.squareRoot()
+        return vector.map { Float(Double($0) / length) }
+    }
+
+    static func pack(_ vector: [Float]) -> Data? {
+        normalised(vector).map { unit in unit.map(Float16.init).withUnsafeBytes { Data($0) } }
+    }
+
+    static func unpack(_ data: Data) -> [Float] {
+        data.withUnsafeBytes { bytes in
+            (0..<bytes.count / 2).map { Float(bytes.loadUnaligned(fromByteOffset: $0 * 2, as: Float16.self)) }
+        }
+    }
+
+    static func set(_ db: Database, item: Item.ID, model: String, vectors: [Data]) throws {
+        let clear = try db.cachedStatement(sql: "DELETE FROM vectors WHERE item_id = ?")
+        try clear.execute(arguments: [item.rawValue])
+        let insert = try db.cachedStatement(
+            sql: "INSERT INTO vectors (item_id, position, model, vector) VALUES (?, ?, ?, ?)"
+        )
+        for (position, vector) in vectors.enumerated() {
+            try insert.execute(arguments: [item.rawValue, position, model, vector])
+        }
+    }
+
+    static func of(_ db: Database, item: Item.ID, model: String) throws -> [Data] {
+        let statement = try db.cachedStatement(
+            sql: "SELECT vector FROM vectors WHERE item_id = ? AND model = ? ORDER BY position"
+        )
+        return try Data.fetchAll(statement, arguments: [item.rawValue, model])
+    }
+
+    static func nearest(
+        _ db: Database, to query: [Float], model: String, tagged tag: String?, limit: Int
+    ) throws -> [VectorMatch] {
+        guard limit > 0, let query = normalised(query) else { return [] }
+        var filter = "model = :model"
+        var arguments: [String: (any DatabaseValueConvertible)?] = ["model": model]
+        if let tag {
+            filter += " AND item_id IN (SELECT item_id FROM item_tags WHERE tag = :tag)"
+            arguments["tag"] = tag
+        }
+        let scan = try db.cachedStatement(sql: "SELECT id, vector FROM vectors WHERE \(filter)")
+
+        let size = query.count * 2
+        let trimAt = max(limit * 2, 256)
+        var top: [(id: Int64, score: Float)] = []
+        var floor = -Float.infinity
+        var floats = [Float](repeating: 0, count: query.count)
+        let rows = try Row.fetchCursor(scan, arguments: StatementArguments(arguments))
+        while let row = try rows.next() {
+            var score: Float = 0
+            let compared = try row.withUnsafeData(atIndex: 1) { stored -> Bool in
+                guard let stored, stored.count == size else { return false }
+                stored.withUnsafeBytes { source in
+                    floats.withUnsafeMutableBytes { destination in
+                        widen(source.baseAddress!, into: destination.baseAddress!, count: query.count)
+                    }
+                }
+                vDSP_dotpr(floats, 1, query, 1, &score, vDSP_Length(query.count))
+                return true
+            }
+            guard compared, score > floor else { continue }
+            top.append((row[0], score))
+            if top.count >= trimAt {
+                top.sort(by: closer)
+                top.removeLast(top.count - limit)
+                floor = top[limit - 1].score
+            }
+        }
+        top.sort(by: closer)
+
+        let place = try db.cachedStatement(sql: "SELECT item_id, position FROM vectors WHERE id = ?")
+        return try top.prefix(limit).map { hit in
+            let row = try Row.fetchOne(place, arguments: [hit.id])!
+            return VectorMatch(item: Item.ID(rawValue: row["item_id"]), position: row["position"], score: hit.score)
+        }
+    }
+
+    private static func closer(_ a: (id: Int64, score: Float), _ b: (id: Int64, score: Float)) -> Bool {
+        a.score != b.score ? a.score > b.score : a.id < b.id
+    }
+
+    private static func widen(_ source: UnsafeRawPointer, into destination: UnsafeMutableRawPointer, count: Int) {
+        var from = vImage_Buffer(
+            data: UnsafeMutableRawPointer(mutating: source), height: 1, width: vImagePixelCount(count), rowBytes: count * 2
+        )
+        var to = vImage_Buffer(data: destination, height: 1, width: vImagePixelCount(count), rowBytes: count * 4)
+        vImageConvert_Planar16FtoPlanarF(&from, &to, 0)
+    }
+}

@@ -1,0 +1,104 @@
+import Foundation
+import GRDB
+
+enum Items {
+    private static let columns = """
+        id, created, link, text,
+        (SELECT json_group_array(tag) FROM item_tags WHERE item_id = items.id) AS tags
+        """
+
+    static func insert(_ db: Database, _ id: Item.ID, snapshot: Data) throws {
+        let statement = try db.cachedStatement(sql: "INSERT INTO items (id, snapshot) VALUES (?, ?)")
+        try statement.execute(arguments: [id.rawValue, snapshot])
+    }
+
+    static func update(_ db: Database, _ item: Item) throws {
+        let statement = try db.cachedStatement(
+            sql: """
+                UPDATE items SET created = :created, link = :link, text = :text
+                WHERE id = :id AND (created IS NOT :created OR link IS NOT :link OR text IS NOT :text)
+                """
+        )
+        try statement.execute(arguments: [
+            "id": item.id.rawValue, "created": milliseconds(item.createdAt), "link": item.source?.link,
+            "text": item.text,
+        ])
+        try Tags.set(db, item.id, item.tags)
+    }
+
+    static func exists(_ db: Database, _ id: Item.ID) throws -> Bool {
+        let statement = try db.cachedStatement(sql: "SELECT 1 FROM items WHERE id = ?")
+        return try Int.fetchOne(statement, arguments: [id.rawValue]) != nil
+    }
+
+    static func get(_ db: Database, _ id: Item.ID) throws -> Item? {
+        let statement = try db.cachedStatement(sql: "SELECT \(columns) FROM items WHERE id = ?")
+        return try Row.fetchOne(statement, arguments: [id.rawValue]).map(item)
+    }
+
+    static func list(_ db: Database, before: Item?, limit: Int, tagged tag: String?) throws -> [Item] {
+        var conditions: [String] = []
+        var arguments: [String: (any DatabaseValueConvertible)?] = ["limit": limit]
+        if let tag {
+            conditions.append("EXISTS (SELECT 1 FROM item_tags WHERE item_id = items.id AND tag = :tag)")
+            arguments["tag"] = tag
+        }
+        if let before {
+            conditions.append("(created, id) < (:created, :id)")
+            arguments["created"] = milliseconds(before.createdAt)
+            arguments["id"] = before.id.rawValue
+        }
+        let filter = conditions.isEmpty ? "" : "WHERE " + conditions.joined(separator: " AND ")
+        let statement = try db.cachedStatement(
+            sql: "SELECT \(columns) FROM items \(filter) ORDER BY created DESC, id DESC LIMIT :limit"
+        )
+        return try Row.fetchAll(statement, arguments: StatementArguments(arguments)).map(item)
+    }
+
+    static func data(_ db: Database, _ id: Item.ID) throws -> (bytes: Data, snapshot: Int)? {
+        let stored = try db.cachedStatement(sql: "SELECT snapshot FROM items WHERE id = ?")
+        guard var bytes = try Data.fetchOne(stored, arguments: [id.rawValue]) else { return nil }
+        let snapshot = bytes.count
+        let edits = try db.cachedStatement(sql: "SELECT bytes FROM edits WHERE item_id = ? ORDER BY seq")
+        for edit in try Data.fetchAll(edits, arguments: [id.rawValue]) {
+            bytes.append(edit)
+        }
+        return (bytes, snapshot)
+    }
+
+    static func append(_ db: Database, _ id: Item.ID, _ edit: Data) throws {
+        let statement = try db.cachedStatement(
+            sql: """
+                INSERT INTO edits (item_id, seq, bytes)
+                VALUES (?, (SELECT coalesce(max(seq), 0) + 1 FROM edits WHERE item_id = ?), ?)
+                """
+        )
+        try statement.execute(arguments: [id.rawValue, id.rawValue, edit])
+    }
+
+    static func compact(_ db: Database, _ id: Item.ID, snapshot: Data) throws {
+        let update = try db.cachedStatement(sql: "UPDATE items SET snapshot = ? WHERE id = ?")
+        try update.execute(arguments: [snapshot, id.rawValue])
+        let clear = try db.cachedStatement(sql: "DELETE FROM edits WHERE item_id = ?")
+        try clear.execute(arguments: [id.rawValue])
+    }
+
+    static func delete(_ db: Database, _ id: Item.ID) throws {
+        let statement = try db.cachedStatement(sql: "DELETE FROM items WHERE id = ?")
+        try statement.execute(arguments: [id.rawValue])
+    }
+
+    private static func item(_ row: Row) throws -> Item {
+        let created: Int64 = row["created"]
+        let tags: String = row["tags"]
+        return Item(
+            id: Item.ID(rawValue: row["id"]), createdAt: Date(timeIntervalSince1970: Double(created) / 1000),
+            text: row["text"], tags: Set(try JSONDecoder().decode([String].self, from: Data(tags.utf8))),
+            source: Item.Source(link: row["link"])
+        )
+    }
+
+    private static func milliseconds(_ date: Date) -> Int64 {
+        Int64((date.timeIntervalSince1970 * 1000).rounded())
+    }
+}
