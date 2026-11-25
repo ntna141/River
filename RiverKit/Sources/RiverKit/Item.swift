@@ -75,5 +75,4 @@ public enum LibraryError: Error, Equatable {
     case unknownItem(Item.ID)
     case corrupt(Item.ID)
     case notAFile(URL)
-    case invalidVector
 }

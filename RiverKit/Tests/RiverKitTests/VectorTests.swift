@@ -107,7 +107,7 @@ func cosine(_ a: [Float], _ b: [Float]) -> Float {
             let id = try await library.add()
             try await library.setVectors([[1, 0]], model: "m", for: id)
             for bad: [Float] in [[0, 0], [], [.nan, 1], [.infinity, 1]] {
-                await #expect(throws: LibraryError.invalidVector) {
+                await #expect(throws: Oops.self) {
                     try await library.setVectors([[0, 1], bad], model: "m", for: id)
                 }
             }

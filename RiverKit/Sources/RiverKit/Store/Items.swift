@@ -12,18 +12,53 @@ enum Items {
         try statement.execute(arguments: [id.rawValue, snapshot])
     }
 
-    static func update(_ db: Database, _ item: Item) throws {
+    static func update(_ db: Database, _ item: Item, at now: Date) throws {
         let statement = try db.cachedStatement(
             sql: """
-                UPDATE items SET created = :created, link = :link, text = :text
-                WHERE id = :id AND (created IS NOT :created OR link IS NOT :link OR text IS NOT :text)
+                UPDATE items SET created = :created, link = :link, text = :text,
+                    modified = CASE WHEN text IS NOT :text OR modified = 0 THEN :now ELSE modified END,
+                    embedded_model = CASE WHEN text IS NOT :text THEN NULL ELSE embedded_model END
+                WHERE id = :id AND (created IS NOT :created OR link IS NOT :link OR text IS NOT :text OR modified = 0)
                 """
         )
         try statement.execute(arguments: [
             "id": item.id.rawValue, "created": milliseconds(item.createdAt), "link": item.source?.link,
-            "text": item.text,
+            "text": item.text, "now": milliseconds(now),
         ])
         try Tags.set(db, item.id, item.tags)
+    }
+
+    static func hasText(_ db: Database, _ id: Item.ID, _ text: String) throws -> Bool {
+        let statement = try db.cachedStatement(sql: "SELECT 1 FROM items WHERE id = ? AND text = ?")
+        return try Int.fetchOne(statement, arguments: [id.rawValue, text]) != nil
+    }
+
+    static func setEmbedded(_ db: Database, _ id: Item.ID, model: String) throws {
+        let statement = try db.cachedStatement(sql: "UPDATE items SET embedded_model = ? WHERE id = ?")
+        try statement.execute(arguments: [model, id.rawValue])
+    }
+
+    static func needingVectors(
+        _ db: Database, model: String, unchangedSince cutoff: Date, limit: Int
+    ) throws -> [(id: Item.ID, text: String)] {
+        let statement = try db.cachedStatement(
+            sql: """
+                SELECT id, text FROM items WHERE embedded_model IS NOT ? AND modified <= ?
+                ORDER BY modified DESC LIMIT ?
+                """
+        )
+        return try Row.fetchAll(statement, arguments: [model, milliseconds(cutoff), limit]).map {
+            (Item.ID(rawValue: $0["id"]), $0["text"])
+        }
+    }
+
+    static func earliestChangeNeedingVectors(_ db: Database, model: String, after cutoff: Date) throws -> Date? {
+        let statement = try db.cachedStatement(
+            sql: "SELECT min(modified) FROM items WHERE embedded_model IS NOT ? AND modified > ?"
+        )
+        return try Int64.fetchOne(statement, arguments: [model, milliseconds(cutoff)]).map {
+            Date(timeIntervalSince1970: Double($0) / 1000)
+        }
     }
 
     static func exists(_ db: Database, _ id: Item.ID) throws -> Bool {

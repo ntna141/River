@@ -18,6 +18,7 @@ public actor Library {
     private let filesDirectory: URL
     private let author = ActorId()
     private var listeners: [AsyncStream<Void>.Continuation] = []
+    private var indexer: Indexer?
 
     public init(directory: URL) throws {
         filesDirectory = directory.appendingPathComponent("files")
@@ -91,6 +92,49 @@ public actor Library {
         try await database.read { try Tags.counts($0) }
     }
 
+    public func search(_ query: String, limit: Int = 30, tagged tag: String? = nil) async throws -> [SearchHit] {
+        let tag = tag.map(Tags.normalised).flatMap { $0.isEmpty ? nil : $0 }
+        let limit = max(limit, 0)
+        let embedder = indexer?.embedder
+        var meaning: [Float]?
+        if let embedder, !query.allSatisfy(\.isWhitespace) {
+            do {
+                meaning = try await embedder.embedQuery(query)
+            } catch {
+                log.error("could not embed the search: \(String(describing: error), privacy: .public)")
+            }
+        }
+        return try await database.read { [meaning] db in
+            let words = try TextIndex.matches(db, query, tagged: tag, limit: limit * 2)
+            var passages: [Item.ID: VectorMatch] = [:]
+            var similar: [Item.ID] = []
+            if let embedder, let meaning {
+                for match in try Vectors.nearest(db, to: meaning, model: embedder.model, tagged: tag, limit: limit * 2)
+                where match.score >= embedder.minimumScore && passages[match.item] == nil {
+                    passages[match.item] = match
+                    similar.append(match.item)
+                }
+            }
+            let snippets = Dictionary(words.map { ($0.item, $0.snippet) }, uniquingKeysWith: { first, _ in first })
+            return try Ranking.merge([words.map(\.item), similar], limit: limit).compactMap { id in
+                guard let item = try Items.get(db, id) else { return nil }
+                let passage = passages[id].map { Ranking.passage(item.text, start: $0.start, end: $0.end) }
+                return SearchHit(item: item, snippet: snippets[id] ?? passage ?? "")
+            }
+        }
+    }
+
+    public func startEmbedding(with embedder: TextEmbedder, quiet: Duration = .seconds(10)) async {
+        await indexer?.stop()
+        let indexer = Indexer(library: self, embedder: embedder, quiet: quiet)
+        self.indexer = indexer
+        await indexer.start(listeningTo: updates())
+    }
+
+    public func flushEmbedding() async {
+        await indexer?.flush()
+    }
+
     public func updates() -> AsyncStream<Void> {
         let (stream, listener) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         listener.yield()
@@ -128,23 +172,27 @@ public actor Library {
         }
     }
 
-    func setVectors(_ vectors: [[Float]], model: String, for item: Item.ID) throws {
-        let packed = try vectors.map { vector in
-            guard let data = Vectors.pack(vector) else {
-                throw LibraryError.invalidVector
-            }
-            return data
-        }
+    func setChunks(_ chunks: [Chunk], model: String, for item: Item.ID, ifTextIs text: String) throws -> Bool {
         try write(signalling: false) { db in
-            guard try Items.exists(db, item) else {
-                throw LibraryError.unknownItem(item)
-            }
-            try Vectors.set(db, item: item, model: model, vectors: packed)
+            guard try Items.hasText(db, item, text) else { return false }
+            try Vectors.set(db, item: item, model: model, chunks: chunks)
+            try Items.setEmbedded(db, item, model: model)
+            return true
         }
     }
 
-    nonisolated func vectors(for item: Item.ID, model: String) async throws -> [[Float]] {
-        try await database.read { try Vectors.of($0, item: item, model: model) }.map(Vectors.unpack)
+    nonisolated func chunks(of item: Item.ID, model: String) async throws -> [Chunk] {
+        try await database.read { try Vectors.of($0, item: item, model: model) }
+    }
+
+    nonisolated func itemsNeedingVectors(
+        model: String, unchangedSince cutoff: Date, limit: Int
+    ) async throws -> [(id: Item.ID, text: String)] {
+        try await database.read { try Items.needingVectors($0, model: model, unchangedSince: cutoff, limit: limit) }
+    }
+
+    nonisolated func earliestChangeNeedingVectors(model: String, after cutoff: Date) async throws -> Date? {
+        try await database.read { try Items.earliestChangeNeedingVectors($0, model: model, after: cutoff) }
     }
 
     nonisolated func nearest(
@@ -196,7 +244,7 @@ public actor Library {
         } else {
             try Items.insert(db, doc.id, snapshot: doc.document.save())
         }
-        try Items.update(db, try doc.item)
+        try Items.update(db, try doc.item, at: Date())
     }
 
     private func write<T>(signalling: Bool = true, _ body: (Database) throws -> T) throws -> T {

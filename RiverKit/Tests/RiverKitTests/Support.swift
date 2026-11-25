@@ -1,6 +1,7 @@
 import Automerge
 import Foundation
 import GRDB
+import Synchronization
 import Testing
 @testable import RiverKit
 
@@ -85,4 +86,83 @@ func expect(
         return first
     }
     #expect(signalled == expected, sourceLocation: sourceLocation)
+}
+
+extension Library {
+    func setVectors(_ vectors: [[Float]], model: String, for id: Item.ID) async throws {
+        let text = try await item(id).text
+        let chunks = try vectors.enumerated().map { index, vector in
+            guard let packed = Vectors.pack(vector) else { throw Oops() }
+            return Chunk(start: index, end: index, fingerprint: Data([UInt8(index)]), vector: packed)
+        }
+        _ = try setChunks(chunks, model: model, for: id, ifTextIs: text)
+    }
+
+    func vectors(for id: Item.ID, model: String) async throws -> [[Float]] {
+        try await chunks(of: id, model: model).map { Vectors.unpack($0.vector) }
+    }
+
+    func waiting(model: String = "fake") async throws -> Int {
+        try await itemsNeedingVectors(model: model, unchangedSince: .distantFuture, limit: 10_000).count
+    }
+}
+
+func settle(_ directory: URL) throws {
+    try execute(directory, "UPDATE items SET modified = modified - 3600000")
+}
+
+let concepts: [[String]] = [
+    ["airport", "flight", "plane", "travel"], ["receipt", "invoice", "bill", "payment"],
+    ["garden", "plant", "flower", "soil"], ["recipe", "cook", "dinner", "food"],
+]
+
+func meaning(_ text: String) -> [Float] {
+    var vector = [Float](repeating: 0, count: 8)
+    for word in text.lowercased().split(whereSeparator: { !$0.isLetter }) {
+        if let concept = concepts.firstIndex(where: { $0.contains(String(word)) }) {
+            vector[concept] += 1
+        } else {
+            vector[4 + word.unicodeScalars.reduce(0) { $0 + Int($1.value) } % 4] += 0.01
+        }
+    }
+    return vector
+}
+
+final class Embedded: Sendable {
+    private let texts = Mutex<[String]>([])
+
+    var all: [String] { texts.withLock { $0 } }
+
+    func add(_ new: [String]) {
+        texts.withLock { $0 += new }
+    }
+
+    func clear() {
+        texts.withLock { $0 = [] }
+    }
+}
+
+func fakeEmbedder(
+    model: String = "fake", budget: Int = 500, recording: Embedded = Embedded(),
+    before: @escaping @Sendable () async throws -> Void = {},
+    failing: @escaping @Sendable (String) -> Bool = { _ in false }
+) -> TextEmbedder {
+    TextEmbedder(
+        model: model, maxTokens: budget,
+        countTokens: { $0.split(whereSeparator: \.isWhitespace).count },
+        embedDocuments: { texts in
+            try await before()
+            recording.add(texts)
+            return texts.map { failing($0) ? .failure(Oops()) : .success(meaning($0)) }
+        },
+        embedQuery: { meaning($0) }
+    )
+}
+
+func eventually(_ condition: () async throws -> Bool) async throws -> Bool {
+    for _ in 0..<200 {
+        if try await condition() { return true }
+        try await Task.sleep(for: .milliseconds(25))
+    }
+    return false
 }
