@@ -5,15 +5,21 @@ import Observation
 
 @MainActor @Observable
 public final class Permissions {
-    public enum Kind: CaseIterable, Sendable {
+    public enum Kind: String, CaseIterable, Sendable {
         case accessibility
         case screenRecording
     }
 
     public private(set) var accessibility = AXIsProcessTrusted()
     public private(set) var screenRecording = CGPreflightScreenCaptureAccess()
+    public private(set) var requested: Set<Kind>
 
-    public init() {}
+    @ObservationIgnored private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        requested = Set(Kind.allCases.filter { defaults.bool(forKey: PreferenceKey.permissionRequested($0)) })
+    }
 
     public func isGranted(_ kind: Kind) -> Bool {
         switch kind {
@@ -28,12 +34,17 @@ public final class Permissions {
     }
 
     public func request(_ kind: Kind) {
-        let granted = switch kind {
-        case .accessibility: AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-        case .screenRecording: CGRequestScreenCaptureAccess()
-        }
-        if !granted {
+        guard !requested.contains(kind) else {
             openSettings(for: kind)
+            return
+        }
+        requested.insert(kind)
+        defaults.set(true, forKey: PreferenceKey.permissionRequested(kind))
+        switch kind {
+        case .accessibility:
+            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+        case .screenRecording:
+            _ = CGRequestScreenCaptureAccess()
         }
         refresh()
     }

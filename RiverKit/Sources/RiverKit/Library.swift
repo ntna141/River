@@ -1,3 +1,4 @@
+public import CoreGraphics
 public import Foundation
 import GRDB
 import os
@@ -9,14 +10,17 @@ public actor Library {
     let outbox: URL
     private let database: DatabasePool
     private let filesDirectory: URL
+    private let thumbnailsDirectory: URL
     private var listeners: [AsyncStream<Void>.Continuation] = []
     private var indexer: Indexer?
     private var sync: Sync?
 
     public init(directory: URL) throws {
         filesDirectory = directory.appendingPathComponent("files")
+        thumbnailsDirectory = directory.appendingPathComponent("thumbnails")
         outbox = directory.appendingPathComponent("outbox")
         try FileManager.default.createDirectory(at: filesDirectory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: thumbnailsDirectory, withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: outbox)
         try FileManager.default.createDirectory(at: outbox, withIntermediateDirectories: true)
         database = try Schema.open(path: directory.appendingPathComponent("store.sqlite").path)
@@ -47,6 +51,30 @@ public actor Library {
             try Docs.save(db, doc, over: nil)
         }
         return doc.id
+    }
+
+    @discardableResult
+    public func add(
+        _ text: String = "", source: Item.Source? = nil, tags: Set<String> = [], at date: Date = Date(),
+        attaching attachment: Attachment
+    ) throws -> (item: Item.ID, file: FileID) {
+        let doc = try ItemDoc(Item.ID(), author: author)
+        try doc.fill(text: text, source: source, tags: tags, at: date)
+        let file = FileID()
+        do {
+            try write { db in
+                try Docs.save(db, doc, over: nil)
+                let size = try attachment.contents.map { try copy($0, to: location(file)) }
+                try Files.insert(
+                    db, file, item: doc.id, name: attachment.name, type: attachment.type, size: size,
+                    preview: attachment.preview
+                )
+            }
+        } catch {
+            remove(location(file))
+            throw error
+        }
+        return (doc.id, file)
     }
 
     public func setText(_ text: String, of id: Item.ID) throws {
@@ -131,7 +159,13 @@ public actor Library {
             }
         }
         return try await database.read { [meaning] db in
-            let words = try TextIndex.matches(db, query, tagged: tag, limit: limit * 2)
+            func words(every: Bool) throws -> [[(item: Item.ID, snippet: String)]] {
+                try [false, true].map {
+                    try TextIndex.matches(db, query, everyWord: every, inFiles: $0, tagged: tag, limit: limit * 2)
+                }
+            }
+            let everyWord = try words(every: true)
+            let someWords = try words(every: false)
             var passages: [Item.ID: VectorMatch] = [:]
             var similar: [Item.ID] = []
             if let embedder, let meaning {
@@ -141,10 +175,17 @@ public actor Library {
                     similar.append(match.item)
                 }
             }
-            let snippets = Dictionary(words.map { ($0.item, $0.snippet) }, uniquingKeysWith: { first, _ in first })
-            return try Ranking.merge([words.map(\.item), similar], limit: limit).compactMap { id in
+            let snippets = Dictionary(
+                (everyWord + someWords).joined().map { ($0.item, $0.snippet) }, uniquingKeysWith: { first, _ in first }
+            )
+            let best = Ranking.merge(everyWord.map { $0.map(\.item) } + [similar], limit: limit)
+            let rest = Ranking.merge(someWords.map { $0.map(\.item) }, limit: limit).filter { !best.contains($0) }
+            return try (best + rest).prefix(limit).compactMap { id in
                 guard let item = try Items.get(db, id) else { return nil }
-                let passage = passages[id].map { Ranking.passage(item.text, start: $0.start, end: $0.end) }
+                let passage = try passages[id].map { match in
+                    let text = try match.filePage.map { try Files.text(db, of: $0) ?? "" } ?? item.text
+                    return Ranking.passage(text, start: match.start, end: match.end)
+                }
                 return SearchHit(item: item, snippet: snippets[id] ?? passage ?? "")
             }
         }
@@ -177,7 +218,7 @@ public actor Library {
     }
 
     @discardableResult
-    func addFile(
+    public func addFile(
         to item: Item.ID, name: String, type: String, contents: URL? = nil, preview: Data? = nil
     ) throws -> FileID {
         let id = FileID()
@@ -200,15 +241,68 @@ public actor Library {
         try await database.read { try Files.of($0, item: item, location: self.location) }
     }
 
-    func removeFile(_ file: FileID) throws {
-        if try write({ try Files.delete($0, file) }) {
-            remove(location(file))
+    public func setText(_ text: String, of file: FileID, page: Int = 0) throws {
+        try write { db in
+            guard try Files.exists(db, file) else {
+                throw LibraryError.unknownFile(file)
+            }
+            if try Files.setText(db, text, of: file, page: page) {
+                try Items.fileTextChanged(db, file, at: Date())
+            }
         }
     }
 
-    func setChunks(_ chunks: [Chunk], model: String, for item: Item.ID, ifTextIs text: String) throws -> Bool {
+    nonisolated func text(of file: FileID) async throws -> [Int: String] {
+        try await database.read { try Files.text($0, of: file) }
+    }
+
+    func removeFile(_ file: FileID) throws {
+        let removed = try write { db in
+            let uploaded = try FileState.cloud(db, file) != nil
+            guard try Files.delete(db, file) else { return false }
+            if uploaded {
+                try FileDeletes.add(db, file)
+            }
+            return true
+        }
+        if removed {
+            removeFiles([file])
+        }
+    }
+
+    public func setCrop(_ crop: Crop?, of file: FileID) throws {
+        try write { db in
+            guard try Files.exists(db, file) else {
+                throw LibraryError.unknownFile(file)
+            }
+            try Files.setCrop(db, crop, of: file)
+        }
+    }
+
+    @concurrent
+    public nonisolated func thumbnail(of file: FileID, maxSide: Int) async throws -> CGImage? {
+        guard maxSide > 0 else { return nil }
+        let (exists, crop) = try await database.read { db in (try Files.exists(db, file), try Files.crop(db, of: file)) }
+        guard exists else {
+            throw LibraryError.unknownFile(file)
+        }
+        let region = crop.map { "\($0.x)-\($0.y)-\($0.width)-\($0.height)" } ?? "whole"
+        let prefix = "\(file.rawValue)-\(maxSide)-"
+        let cached = thumbnailsDirectory.appendingPathComponent(prefix + region + ".png")
+        if let data = try? Data(contentsOf: cached), let image = Thumbnails.image(data) {
+            return image
+        }
+        guard let image = Thumbnails.render(location(file), crop: crop, maxSide: maxSide) else { return nil }
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: thumbnailsDirectory.path)) ?? [] where name.hasPrefix(prefix) {
+            try? FileManager.default.removeItem(at: thumbnailsDirectory.appendingPathComponent(name))
+        }
+        try? Thumbnails.png(image)?.write(to: cached, options: .atomic)
+        return image
+    }
+
+    func setChunks(_ chunks: [Chunk], model: String, for item: Item.ID, ifPartsAre parts: [Part]) throws -> Bool {
         try write(announcing: false) { db in
-            guard try Items.hasText(db, item, text) else { return false }
+            guard try Items.parts(db, item) == parts else { return false }
             try Vectors.set(db, item: item, model: model, chunks: chunks)
             try Items.setEmbedded(db, item, model: model)
             return true
@@ -221,7 +315,7 @@ public actor Library {
 
     nonisolated func itemsNeedingVectors(
         model: String, unchangedSince cutoff: Date, limit: Int
-    ) async throws -> [(id: Item.ID, text: String)] {
+    ) async throws -> [(id: Item.ID, parts: [Part])] {
         try await database.read { try Items.needingVectors($0, model: model, unchangedSince: cutoff, limit: limit) }
     }
 
@@ -287,12 +381,16 @@ public actor Library {
     }
 
     private func removeFiles(_ files: [FileID]) {
+        let thumbnails = (try? FileManager.default.contentsOfDirectory(atPath: thumbnailsDirectory.path)) ?? []
         for file in files {
             remove(location(file))
+            for name in thumbnails where name.hasPrefix(file.rawValue + "-") {
+                remove(thumbnailsDirectory.appendingPathComponent(name))
+            }
         }
     }
 
-    private nonisolated func location(_ file: FileID) -> URL {
+    nonisolated func location(_ file: FileID) -> URL {
         filesDirectory.appendingPathComponent(file.rawValue)
     }
 }

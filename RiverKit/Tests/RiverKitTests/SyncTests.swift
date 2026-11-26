@@ -32,6 +32,17 @@ import Testing
         #expect(try await b.isIdle())
     }
 
+    @Test func whereAnItemWasCaughtAppearsOnAnotherDevice() async throws {
+        let (_, a, b) = try await pair()
+        let source = Item.Source.app(
+            name: "Safari", bundleID: "com.apple.Safari", window: "Flights to Lisbon",
+            url: URL(string: "https://www.flytap.com/en-pt/flights")
+        )
+        let id = try await a.library.add(source: source)
+        try await settle([a, b])
+        #expect(try await b.library.item(id).source == source)
+    }
+
     @Test func laterEditsTravelInBothDirections() async throws {
         let (_, a, b) = try await pair()
         let id = try await a.library.add("first", tags: ["one"])

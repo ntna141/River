@@ -6,7 +6,18 @@ import GRDB
 #error("River stores half-precision vectors, which needs Apple Silicon")
 #endif
 
+struct FilePage: Equatable, Sendable {
+    let file: FileID
+    let page: Int
+}
+
+struct Part: Equatable, Sendable {
+    let filePage: FilePage?
+    let text: String
+}
+
 struct Chunk: Equatable, Sendable {
+    var filePage: FilePage?
     let start: Int
     let end: Int
     let fingerprint: Data
@@ -16,6 +27,7 @@ struct Chunk: Equatable, Sendable {
 struct VectorMatch: Equatable, Sendable {
     let item: Item.ID
     let position: Int
+    let filePage: FilePage?
     let start: Int
     let end: Int
     let score: Float
@@ -44,13 +56,14 @@ enum Vectors {
         try clear.execute(arguments: [item.rawValue])
         let insert = try db.cachedStatement(
             sql: """
-                INSERT INTO vectors (item_id, position, model, start, end, fingerprint, vector)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO vectors (item_id, position, model, file_id, page, start, end, fingerprint, vector)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """
         )
         for (position, chunk) in chunks.enumerated() {
             try insert.execute(arguments: [
-                item.rawValue, position, model, chunk.start, chunk.end, chunk.fingerprint, chunk.vector,
+                item.rawValue, position, model, chunk.filePage?.file.rawValue, chunk.filePage?.page, chunk.start, chunk.end,
+                chunk.fingerprint, chunk.vector,
             ])
         }
     }
@@ -58,13 +71,17 @@ enum Vectors {
     static func of(_ db: Database, item: Item.ID, model: String) throws -> [Chunk] {
         let statement = try db.cachedStatement(
             sql: """
-                SELECT start, end, fingerprint, vector FROM vectors WHERE item_id = ? AND model = ?
+                SELECT file_id, page, start, end, fingerprint, vector FROM vectors WHERE item_id = ? AND model = ?
                 ORDER BY position
                 """
         )
         return try Row.fetchAll(statement, arguments: [item.rawValue, model]).map {
-            Chunk(start: $0["start"], end: $0["end"], fingerprint: $0["fingerprint"], vector: $0["vector"])
+            Chunk(filePage: filePage($0), start: $0["start"], end: $0["end"], fingerprint: $0["fingerprint"], vector: $0["vector"])
         }
+    }
+
+    private static func filePage(_ row: Row) -> FilePage? {
+        (row["file_id"] as String?).map { FilePage(file: FileID(rawValue: $0), page: row["page"]) }
     }
 
     static func nearest(
@@ -107,11 +124,12 @@ enum Vectors {
         }
         top.sort(by: closer)
 
-        let place = try db.cachedStatement(sql: "SELECT item_id, position, start, end FROM vectors WHERE id = ?")
+        let place = try db.cachedStatement(sql: "SELECT item_id, position, file_id, page, start, end FROM vectors WHERE id = ?")
         return try top.prefix(limit).map { hit in
             let row = try Row.fetchOne(place, arguments: [hit.id])!
             return VectorMatch(
-                item: Item.ID(rawValue: row["item_id"]), position: row["position"], start: row["start"], end: row["end"],
+                item: Item.ID(rawValue: row["item_id"]), position: row["position"], filePage: filePage(row),
+                start: row["start"], end: row["end"],
                 score: hit.score
             )
         }

@@ -6,11 +6,12 @@ actor Indexer {
     static let chunkTokens = 500
 
     private struct Piece {
+        let filePage: FilePage?
         let start: Int
         let end: Int
         let text: String
         let fingerprint: Data
-        var vector: Data?
+        let vector: Data?
     }
 
     nonisolated let embedder: TextEmbedder
@@ -101,24 +102,29 @@ actor Indexer {
             let items = try await library.itemsNeedingVectors(
                 model: model, unchangedSince: Date().addingTimeInterval(-quiet), limit: Self.batch
             )
-            var plans: [(id: Item.ID, text: String, pieces: [Piece])] = []
+            let budget = min(Self.chunkTokens, embedder.maxTokens)
+            var plans: [(id: Item.ID, parts: [Part], pieces: [Piece])] = []
             for item in items {
                 let known = Dictionary(
                     try await library.chunks(of: item.id, model: model).map { ($0.fingerprint, $0.vector) },
                     uniquingKeysWith: { first, _ in first }
                 )
-                let budget = min(Self.chunkTokens, embedder.maxTokens)
-                let ranges = try await Splitter.split(
-                    item.text, budget: budget, overlap: budget * 15 / 100, count: embedder.countTokens
-                )
-                plans.append((item.id, item.text, ranges.map { range in
-                    let text = String(item.text[range])
-                    let fingerprint = Data(SHA256.hash(data: Data(text.utf8)))
-                    return Piece(
-                        start: range.lowerBound.utf16Offset(in: item.text), end: range.upperBound.utf16Offset(in: item.text),
-                        text: text, fingerprint: fingerprint, vector: known[fingerprint]
+                var pieces: [Piece] = []
+                for part in item.parts {
+                    let ranges = try await Splitter.split(
+                        part.text, budget: budget, overlap: budget * 15 / 100, count: embedder.countTokens
                     )
-                }))
+                    for range in ranges {
+                        let text = String(part.text[range])
+                        let fingerprint = Data(SHA256.hash(data: Data(text.utf8)))
+                        pieces.append(Piece(
+                            filePage: part.filePage, start: range.lowerBound.utf16Offset(in: part.text),
+                            end: range.upperBound.utf16Offset(in: part.text), text: text, fingerprint: fingerprint,
+                            vector: known[fingerprint]
+                        ))
+                    }
+                }
+                plans.append((item.id, item.parts, pieces))
             }
 
             let missing = plans.flatMap(\.pieces).filter { $0.vector == nil }.map(\.text)
@@ -143,10 +149,13 @@ actor Indexer {
                         }
                     }
                     if let vector {
-                        chunks.append(Chunk(start: piece.start, end: piece.end, fingerprint: piece.fingerprint, vector: vector))
+                        chunks.append(Chunk(
+                            filePage: piece.filePage, start: piece.start, end: piece.end, fingerprint: piece.fingerprint,
+                            vector: vector
+                        ))
                     }
                 }
-                if try await library.setChunks(chunks, model: model, for: plan.id, ifTextIs: plan.text) {
+                if try await library.setChunks(chunks, model: model, for: plan.id, ifPartsAre: plan.parts) {
                     finished += 1
                 }
             }

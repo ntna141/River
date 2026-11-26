@@ -6,9 +6,19 @@ struct PermissionsSettings: View {
 
     var body: some View {
         Form {
-            Section("Permissions") {
+            Section {
                 row(.accessibility, title: "Accessibility", detail: "Reads the text of the window you capture.")
                 row(.screenRecording, title: "Screen Recording", detail: "Takes a picture of the window you capture.")
+            } footer: {
+                if Permissions.Kind.allCases.contains(where: { permissions.requested.contains($0) && !permissions.isGranted($0) }) {
+                    HStack {
+                        Text("Already allowed? macOS applies it after River reopens.")
+                        Spacer()
+                        Button("Reopen River", action: relaunch)
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                }
             }
         }
         .formStyle(.grouped)

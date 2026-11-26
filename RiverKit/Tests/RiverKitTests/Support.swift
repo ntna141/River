@@ -88,12 +88,14 @@ func expect(
 
 extension Library {
     func setVectors(_ vectors: [[Float]], model: String, for id: Item.ID) async throws {
-        let text = try await item(id).text
+        guard let parts = try await read({ try Items.parts($0, id) }) else {
+            throw LibraryError.unknownItem(id)
+        }
         let chunks = try vectors.enumerated().map { index, vector in
             guard let packed = Vectors.pack(vector) else { throw Oops() }
             return Chunk(start: index, end: index, fingerprint: Data([UInt8(index)]), vector: packed)
         }
-        _ = try setChunks(chunks, model: model, for: id, ifTextIs: text)
+        _ = try setChunks(chunks, model: model, for: id, ifPartsAre: parts)
     }
 
     func vectors(for id: Item.ID, model: String) async throws -> [[Float]] {

@@ -86,6 +86,61 @@ struct RealModelTests {
         #expect(model.loadedFunctions == ["embed_512", "embed_64"])
     }
 
+    @Test func aCaughtWindowIsFoundByTheMeaningOfTheTextReadFromIt() async throws {
+        try await withRiver { river, _ in
+            let library = river.library
+            func caught(_ app: String, _ window: String, _ text: String) async throws -> Item.ID {
+                try await library.add(
+                    text, source: .app(name: app, bundleID: nil, window: window, url: nil), tags: [app],
+                    attaching: Attachment(name: "\(app).png", type: "public.png")
+                ).item
+            }
+            let flight = try await caught("Safari", "TAP Air Portugal", """
+                File Edit View History Bookmarks Window Help
+                flytap.com
+                Your trip
+                Lisbon (LIS) \u{2192} Porto (OPO)
+                Depart Sat 14 Mar 09:05 Arrive 10:00 TP 1952
+                1 adult \u{00B7} Economy \u{00B7} Basic
+                Total \u{20AC}64.18
+                Continue to payment
+                """)
+            let chat = try await caught("Messages", "Mum", """
+                Mum
+                Today 18:42
+                Can you pick up the lamb from the butcher on your way
+                and we need rosemary and two lemons
+                Delivered
+                iMessage
+                """)
+            let code = try await caught("Xcode", "Indexer.swift", """
+                River \u{203A} RiverKit \u{203A} Embedding \u{203A} Indexer.swift
+                actor Indexer {
+                static let batch = 64
+                private var pass: Task<Void, Never>?
+                func flush() async {
+                await run(quiet: 0)
+                Build Succeeded | Today at 21:14
+                """)
+            await river.enteredBackground()
+            #expect(try await library.waiting(model: Self.model) == 0)
+
+            let embedder = try await ModelSource.gemma(from: modelAddress, in: try #require(modelDirectory)).load()
+            let names = [flight: "flight", chat: "chat", code: "code"]
+            for query in ["booking a plane ticket", "groceries to buy for dinner", "swift concurrency source code", "quarterly tax filing deadline"] {
+                let scores = try await library.nearest(to: try await embedder.embedQuery(query), model: Self.model, limit: 3)
+                print("scores for '\(query)':", scores.map { "\(String(format: "%.3f", $0.score)) \(names[$0.item] ?? "?")" })
+            }
+
+            let hit = try #require(try await library.search("booking a plane ticket").first)
+            #expect(hit.id == flight)
+            #expect(hit.snippet.contains("Lisbon"))
+            #expect(try await library.search("groceries to buy for dinner").first?.id == chat)
+            #expect(try await library.search("swift concurrency source code").first?.id == code)
+            #expect(try await library.search("quarterly tax filing deadline").isEmpty)
+        }
+    }
+
     @Test func aSearchAboutSomethingElseFindsNothing() async throws {
         try await withRiver { river, _ in
             let library = river.library

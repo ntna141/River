@@ -66,8 +66,14 @@ struct ItemDoc {
     func fill(text: String, source: Item.Source?, tags: Set<String>, at date: Date) throws {
         let fields = document.getMap(id: "item")
         try fields.insert(key: "created", v: date.milliseconds)
-        if let link = source?.link {
-            try fields.insert(key: "link", v: link)
+        let stored = source?.fields
+        let values: [(key: String, value: String?)] = [
+            ("link", stored?.link), ("app", stored?.app), ("bundleID", stored?.bundleID), ("window", stored?.window),
+        ]
+        for (key, value) in values {
+            if let value {
+                try fields.insert(key: key, v: value)
+            }
         }
         try setText(text)
         for tag in tags {
@@ -129,14 +135,13 @@ struct ItemDoc {
                 log.error("item \(id.rawValue, privacy: .public) has no created date")
                 throw LibraryError.corrupt(id)
             }
-            var link: String?
-            if case let .string(stored)? = fields.get(key: "link")?.asValue() {
-                link = stored
+            func string(_ key: String) -> String? {
+                if case let .string(stored)? = fields.get(key: key)?.asValue() { stored } else { nil }
             }
             let tags = Set(document.getMap(id: "tags").keys().map(Tags.normalised)).subtracting([""])
             return Item(
                 id: id, createdAt: Date(milliseconds: created), text: document.getText(id: "note").description, tags: tags,
-                source: Item.Source(link: link)
+                source: Item.Source(.init(link: string("link"), app: string("app"), bundleID: string("bundleID"), window: string("window")))
             )
         }
     }

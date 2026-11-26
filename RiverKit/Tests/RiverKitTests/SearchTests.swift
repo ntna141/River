@@ -411,6 +411,19 @@ import Testing
         }
     }
 
+    @Test func sharingOnlySomeOfTheWordsNeverBeatsAMatchByMeaning() async throws {
+        try await withLibrary { library, _ in
+            await library.startEmbedding(with: fakeEmbedder(), quiet: .seconds(3600))
+            let filler = try await library.add("continue to the garden")
+            let meant = try await library.add("recipe ideas")
+            let weaker = try await library.add("food and a flower")
+            await library.flushEmbedding()
+
+            #expect(try await library.search("dinner to cook").map(\.id) == [meant, weaker, filler])
+            #expect(try await library.search("to the garden").first?.id == filler)
+        }
+    }
+
     @Test func theMatchingPartOfALongNoteIsShown() async throws {
         try await withLibrary { library, _ in
             await library.startEmbedding(with: fakeEmbedder(budget: 6), quiet: .seconds(3600))

@@ -36,6 +36,27 @@ import Testing
         }
     }
 
+    @Test func theAppAndWindowAnItemCameFromAreKept() async throws {
+        try await withLibrary { library, directory in
+            let safari = Item.Source.app(
+                name: "Safari", bundleID: "com.apple.Safari", window: "Lease \u{2013} Google Docs",
+                url: URL(string: "https://docs.google.com/document/d/lease")
+            )
+            let unnamed = Item.Source.app(name: "Preview", bundleID: nil, window: nil, url: nil)
+            let id = try await library.add(source: safari, at: Date(timeIntervalSince1970: 1))
+            let other = try await library.add(source: unnamed, at: Date(timeIntervalSince1970: 2))
+            #expect(try await library.item(id).source == safari)
+            #expect(try await library.item(other).source == unnamed)
+            #expect(try await saved(library, id).source == safari)
+            #expect(try await saved(library, other).source == unnamed)
+
+            try await library.setText("the signed copy", of: id)
+            let reopened = try Library(directory: directory)
+            #expect(try await reopened.item(id).source == safari)
+            #expect(try await reopened.items().map(\.source) == [unnamed, safari])
+        }
+    }
+
     @Test func textCanBeReplaced() async throws {
         try await withLibrary { library, _ in
             let id = try await library.add("first draft")

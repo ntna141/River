@@ -25,7 +25,7 @@ let package = Package(
             swiftSettings: [.enableUpcomingFeature("InternalImportsByDefault")]
         ),
         .target(name: "RiverCore", dependencies: ["RiverKit"]),
-        .target(name: "RiverMacKit", dependencies: ["RiverCore"]),
+        .target(name: "RiverMacKit", dependencies: ["RiverKit", "RiverCore"]),
         .testTarget(
             name: "RiverKitTests",
             dependencies: [
@@ -35,6 +35,7 @@ let package = Package(
                 .product(name: "Loro", package: "loro-swift"),
             ]
         ),
+        .testTarget(name: "RiverMacKitTests", dependencies: ["RiverMacKit", "RiverKit"]),
     ],
     swiftLanguageModes: [.v6]
 )

@@ -15,6 +15,7 @@ public struct Item: Identifiable, Equatable, Sendable {
 
     public enum Source: Equatable, Sendable {
         case link(URL)
+        case app(name: String, bundleID: String?, window: String?, url: URL?)
     }
 
     public let id: ID
@@ -25,14 +26,30 @@ public struct Item: Identifiable, Equatable, Sendable {
 }
 
 extension Item.Source {
-    init?(link: String?) {
-        guard let url = link.flatMap(URL.init(string:)) else { return nil }
-        self = .link(url)
+    struct Fields: Equatable {
+        var link: String?
+        var app: String?
+        var bundleID: String?
+        var window: String?
     }
 
-    var link: String? {
+    init?(_ fields: Fields) {
+        let url = fields.link.flatMap(URL.init(string:))
+        if let app = fields.app {
+            self = .app(name: app, bundleID: fields.bundleID, window: fields.window, url: url)
+        } else if let url {
+            self = .link(url)
+        } else {
+            return nil
+        }
+    }
+
+    var fields: Fields {
         switch self {
-        case let .link(url): url.absoluteString
+        case let .link(url):
+            Fields(link: url.absoluteString)
+        case let .app(name, bundleID, window, url):
+            Fields(link: url?.absoluteString, app: name, bundleID: bundleID, window: window)
         }
     }
 }
@@ -66,6 +83,35 @@ public struct FileID: RawRepresentable, Hashable, Sendable {
     }
 }
 
+public struct Attachment: Equatable, Sendable {
+    public let name: String
+    public let type: String
+    public let contents: URL?
+    public let preview: Data?
+
+    public init(name: String, type: String, contents: URL? = nil, preview: Data? = nil) {
+        self.name = name
+        self.type = type
+        self.contents = contents
+        self.preview = preview
+    }
+}
+
+public struct Crop: Equatable, Sendable {
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+
+    public init?(x: Double, y: Double, width: Double, height: Double) {
+        guard x >= 0, y >= 0, width > 0, height > 0, x + width <= 1, y + height <= 1 else { return nil }
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
 public struct FileInfo: Equatable, Sendable {
     public enum Contents: Equatable, Sendable {
         case previewOnly
@@ -77,6 +123,7 @@ public struct FileInfo: Equatable, Sendable {
     public let name: String
     public let type: String
     public let preview: Data?
+    public let crop: Crop?
     public let contents: Contents
 }
 
@@ -85,4 +132,5 @@ public enum LibraryError: Error, Equatable {
     case unknownItem(Item.ID)
     case corrupt(Item.ID)
     case notAFile(URL)
+    case unknownFile(FileID)
 }

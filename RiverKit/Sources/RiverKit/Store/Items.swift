@@ -3,7 +3,7 @@ import GRDB
 
 enum Items {
     private static let columns = """
-        id, created, link, text,
+        id, created, link, app, bundle_id, window_title, text,
         (SELECT json_group_array(tag) FROM item_tags WHERE item_id = items.id) AS tags
         """
 
@@ -15,15 +15,20 @@ enum Items {
     static func update(_ db: Database, _ item: Item, at now: Date) throws {
         let statement = try db.cachedStatement(
             sql: """
-                UPDATE items SET created = :created, link = :link, text = :text,
+                UPDATE items SET created = :created, link = :link, app = :app, bundle_id = :bundleID, window_title = :window,
+                    text = :text,
                     modified = CASE WHEN text IS NOT :text OR modified = 0 THEN :now ELSE modified END,
                     embedded_model = CASE WHEN text IS NOT :text THEN NULL ELSE embedded_model END
-                WHERE id = :id AND (created IS NOT :created OR link IS NOT :link OR text IS NOT :text OR modified = 0)
+                WHERE id = :id AND (
+                    created IS NOT :created OR link IS NOT :link OR app IS NOT :app OR bundle_id IS NOT :bundleID
+                    OR window_title IS NOT :window OR text IS NOT :text OR modified = 0
+                )
                 """
         )
+        let source = item.source?.fields
         try statement.execute(arguments: [
-            "id": item.id.rawValue, "created": item.createdAt.milliseconds, "link": item.source?.link,
-            "text": item.text, "now": now.milliseconds,
+            "id": item.id.rawValue, "created": item.createdAt.milliseconds, "link": source?.link, "app": source?.app,
+            "bundleID": source?.bundleID, "window": source?.window, "text": item.text, "now": now.milliseconds,
         ])
         try Tags.set(db, item.id, item.tags)
     }
@@ -35,9 +40,17 @@ enum Items {
         return try Row.fetchOne(statement, arguments: [id.rawValue]).map { ($0["text"], $0["version"]) }
     }
 
-    static func hasText(_ db: Database, _ id: Item.ID, _ text: String) throws -> Bool {
-        let statement = try db.cachedStatement(sql: "SELECT 1 FROM items WHERE id = ? AND text = ?")
-        return try Int.fetchOne(statement, arguments: [id.rawValue, text]) != nil
+    static func parts(_ db: Database, _ id: Item.ID) throws -> [Part]? {
+        let statement = try db.cachedStatement(sql: "SELECT text FROM items WHERE id = ?")
+        guard let note = try String.fetchOne(statement, arguments: [id.rawValue]) else { return nil }
+        return [Part(filePage: nil, text: note)] + (try Files.parts(db, of: id))
+    }
+
+    static func fileTextChanged(_ db: Database, _ file: FileID, at now: Date) throws {
+        let statement = try db.cachedStatement(
+            sql: "UPDATE items SET embedded_model = NULL, modified = ? WHERE id = (SELECT item_id FROM files WHERE id = ?)"
+        )
+        try statement.execute(arguments: [now.milliseconds, file.rawValue])
     }
 
     static func setEmbedded(_ db: Database, _ id: Item.ID, model: String) throws {
@@ -47,15 +60,13 @@ enum Items {
 
     static func needingVectors(
         _ db: Database, model: String, unchangedSince cutoff: Date, limit: Int
-    ) throws -> [(id: Item.ID, text: String)] {
+    ) throws -> [(id: Item.ID, parts: [Part])] {
         let statement = try db.cachedStatement(
-            sql: """
-                SELECT id, text FROM items WHERE embedded_model IS NOT ? AND modified <= ?
-                ORDER BY modified DESC LIMIT ?
-                """
+            sql: "SELECT id FROM items WHERE embedded_model IS NOT ? AND modified <= ? ORDER BY modified DESC LIMIT ?"
         )
-        return try Row.fetchAll(statement, arguments: [model, cutoff.milliseconds, limit]).map {
-            (Item.ID(rawValue: $0["id"]), $0["text"])
+        return try String.fetchAll(statement, arguments: [model, cutoff.milliseconds, limit]).map {
+            let id = Item.ID(rawValue: $0)
+            return (id, try parts(db, id) ?? [])
         }
     }
 
@@ -129,7 +140,7 @@ enum Items {
         return Item(
             id: Item.ID(rawValue: row["id"]), createdAt: Date(milliseconds: row["created"]),
             text: row["text"], tags: Set(try JSONDecoder().decode([String].self, from: Data(tags.utf8))),
-            source: Item.Source(link: row["link"])
+            source: Item.Source(.init(link: row["link"], app: row["app"], bundleID: row["bundle_id"], window: row["window_title"]))
         )
     }
 }

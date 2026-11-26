@@ -11,12 +11,22 @@ enum Cloud {
 
     static func pending(_ db: Database) throws -> CloudChanges {
         CloudChanges(
-            saveRecords: try ItemState.needingUpload(db).map(Records.id),
-            deleteRecords: try CloudDeletes.all(db).map(Records.id)
+            saveRecords: try ItemState.needingUpload(db).map(Records.id) + FileState.needingUpload(db).map(Records.id),
+            deleteRecords: try CloudDeletes.all(db).map(Records.id) + FileDeletes.all(db).map(Records.id)
         )
     }
 
-    static func record(_ db: Database, _ recordID: CKRecord.ID, author: UInt64, outbox: URL) throws -> CKRecord? {
+    static func record(
+        _ db: Database, _ recordID: CKRecord.ID, author: UInt64, outbox: URL, location: (FileID) -> URL
+    ) throws -> CKRecord? {
+        if let file = Records.file(recordID) {
+            guard try FileState.needsUpload(db, file), try !FileDeletes.contains(db, file),
+                  let stored = try FileState.file(db, file), try ItemState.cloud(db, stored.item) != nil
+            else { return nil }
+            let record = Records.record(stored, cloud: try FileState.cloud(db, file), contents: location(file))
+            record.encryptedValues["version"] = stored.version
+            return record
+        }
         let id = Records.item(recordID)
         guard try ItemState.needsUpload(db, id), try !CloudDeletes.contains(db, id) else { return nil }
         let doc = try Docs.load(db, id, author: author).doc
@@ -26,14 +36,21 @@ enum Cloud {
     }
 
     static func received(
-        _ db: Database, modified: [CKRecord], deleted: [CKRecord.ID], author: UInt64
+        _ db: Database, modified: [CKRecord], deleted: [CKRecord.ID], author: UInt64, location: (FileID) -> URL
     ) throws -> Outcome {
         var outcome = Outcome()
         for record in modified where record.recordType == Records.type && record.recordID.zoneID == Records.zone {
             try merge(db, record, author: author, &outcome)
         }
+        for record in modified where record.recordType == Records.fileType && record.recordID.zoneID == Records.zone {
+            try receiveFile(db, record, location: location, &outcome)
+        }
         for recordID in deleted where recordID.zoneID == Records.zone {
-            try remove(db, Records.item(recordID), &outcome)
+            if let file = Records.file(recordID) {
+                try removeFile(db, file, &outcome)
+            } else {
+                try remove(db, Records.item(recordID), &outcome)
+            }
         }
         return outcome
     }
@@ -44,6 +61,10 @@ enum Cloud {
     ) throws -> Outcome {
         var outcome = Outcome()
         for record in saved {
+            if let file = Records.file(record.recordID) {
+                try sentFile(db, file, record, &outcome)
+                continue
+            }
             let id = Records.item(record.recordID)
             guard try Items.exists(db, id) else {
                 try CloudDeletes.add(db, id)
@@ -54,8 +75,13 @@ enum Cloud {
             if try ItemState.needsUpload(db, id) {
                 outcome.changes.saveRecords.append(record.recordID)
             }
+            outcome.changes.saveRecords += try FileState.needingUpload(db, item: id).map(Records.id)
         }
         for (recordID, error) in failedSaves {
+            if let file = Records.file(recordID) {
+                try failedFile(db, file, recordID, error, &outcome)
+                continue
+            }
             let id = Records.item(recordID)
             switch error.code {
             case .serverRecordChanged:
@@ -80,10 +106,16 @@ enum Cloud {
             }
         }
         for recordID in deleted {
-            try CloudDeletes.remove(db, Records.item(recordID))
+            if let file = Records.file(recordID) {
+                try FileDeletes.remove(db, file)
+            } else {
+                try CloudDeletes.remove(db, Records.item(recordID))
+            }
         }
-        for (recordID, error) in failedDeletes {
-            if error.code == .unknownItem || error.code == .zoneNotFound {
+        for (recordID, error) in failedDeletes where error.code == .unknownItem || error.code == .zoneNotFound {
+            if let file = Records.file(recordID) {
+                try FileDeletes.remove(db, file)
+            } else {
                 try CloudDeletes.remove(db, Records.item(recordID))
             }
         }
@@ -100,7 +132,9 @@ enum Cloud {
 
     static func switched(_ db: Database, to user: String) throws -> Outcome {
         try ItemState.forgetCloud(db, uploadAgain: false)
+        try FileState.forgetCloud(db, uploadAgain: false)
         try CloudDeletes.removeAll(db)
+        try FileDeletes.removeAll(db)
         try SyncState.saveUser(db, user)
         return Outcome()
     }
@@ -113,7 +147,9 @@ enum Cloud {
 
     static func dataReset(_ db: Database) throws -> Outcome {
         try ItemState.forgetCloud(db, uploadAgain: true)
+        try FileState.forgetCloud(db, uploadAgain: true)
         try CloudDeletes.removeAll(db)
+        try FileDeletes.removeAll(db)
         var changes = try pending(db)
         changes.saveZones = [Records.zone]
         return Outcome(changes: changes)
@@ -123,7 +159,9 @@ enum Cloud {
         for id in try ItemState.uploaded(db) {
             try remove(db, id, &outcome)
         }
+        try FileState.forgetCloud(db, uploadAgain: true)
         try CloudDeletes.removeAll(db)
+        try FileDeletes.removeAll(db)
         outcome.changes = try pending(db)
     }
 
@@ -164,11 +202,93 @@ enum Cloud {
             }
         } else {
             try Docs.save(db, remote, over: nil)
+            try WaitingFiles.attach(db, to: id)
             outcome.touched = true
         }
         try ItemState.confirm(db, id, uploaded: remote.version, cloud: Records.systemFields(record))
         if try ItemState.needsUpload(db, id) {
             outcome.changes.saveRecords.append(record.recordID)
+        }
+    }
+
+    private static func receiveFile(
+        _ db: Database, _ record: CKRecord, location: (FileID) -> URL, _ outcome: inout Outcome
+    ) throws {
+        guard let remote = Records.remoteFile(record) else {
+            log.error("ignored an unreadable file record \(record.recordID.recordName, privacy: .public)")
+            return
+        }
+        guard try !FileDeletes.contains(db, remote.id), try !CloudDeletes.contains(db, remote.item) else { return }
+        let cloud = Records.systemFields(record)
+        if try Files.exists(db, remote.id) {
+            if try FileState.needsUpload(db, remote.id) {
+                try FileState.setCloud(db, remote.id, cloud)
+            } else {
+                try FileState.applyRemote(db, remote.id, name: remote.name, type: remote.type, crop: remote.crop, cloud: cloud)
+                outcome.touched = true
+            }
+            return
+        }
+        guard let contents = remote.contents else {
+            log.error("file record \(record.recordID.recordName, privacy: .public) arrived without its contents")
+            return
+        }
+        let destination = location(remote.id)
+        try? FileManager.default.removeItem(at: destination)
+        try FileManager.default.copyItem(at: contents, to: destination)
+        let size = (try destination.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+        if try Items.exists(db, remote.item) {
+            try Files.insertReceived(db, remote, size: size, cloud: cloud)
+            outcome.touched = true
+        } else {
+            try WaitingFiles.add(db, remote, size: size, cloud: cloud)
+        }
+    }
+
+    private static func removeFile(_ db: Database, _ id: FileID, _ outcome: inout Outcome) throws {
+        if try Files.delete(db, id) {
+            outcome.removedFiles.append(id)
+            outcome.touched = true
+        }
+        if try WaitingFiles.remove(db, id) {
+            outcome.removedFiles.append(id)
+        }
+        try FileDeletes.remove(db, id)
+    }
+
+    private static func sentFile(_ db: Database, _ id: FileID, _ record: CKRecord, _ outcome: inout Outcome) throws {
+        guard try Files.exists(db, id) else {
+            try FileDeletes.add(db, id)
+            outcome.changes.deleteRecords.append(record.recordID)
+            return
+        }
+        let version: Int64 = record.encryptedValues["version"] ?? 0
+        try FileState.confirm(db, id, uploaded: version, cloud: Records.systemFields(record))
+        if try FileState.needsUpload(db, id) {
+            outcome.changes.saveRecords.append(record.recordID)
+        }
+    }
+
+    private static func failedFile(
+        _ db: Database, _ id: FileID, _ recordID: CKRecord.ID, _ error: CKError, _ outcome: inout Outcome
+    ) throws {
+        switch error.code {
+        case .serverRecordChanged:
+            guard let server = error.serverRecord else { return }
+            try FileState.setCloud(db, id, Records.systemFields(server))
+            outcome.changes.saveRecords.append(recordID)
+        case .zoneNotFound:
+            outcome.changes.saveZones = [Records.zone]
+            outcome.changes.saveRecords.append(recordID)
+        case .unknownItem:
+            if try FileState.cloud(db, id) != nil {
+                try removeFile(db, id, &outcome)
+            }
+        case .networkFailure, .networkUnavailable, .zoneBusy, .serviceUnavailable, .requestRateLimited,
+             .notAuthenticated, .accountTemporarilyUnavailable, .operationCancelled, .referenceViolation:
+            return
+        default:
+            log.fault("could not upload \(recordID.recordName, privacy: .public): \(String(describing: error), privacy: .public)")
         }
     }
 }

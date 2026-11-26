@@ -1,0 +1,177 @@
+import CloudKit
+import CoreGraphics
+import Foundation
+import ImageIO
+import Testing
+import UniformTypeIdentifiers
+@testable import RiverKit
+
+@Suite(.timeLimit(.minutes(2))) struct FileSyncTests {
+    func pair() async throws -> (FakeCloud, Device, Device) {
+        let cloud = FakeCloud()
+        return (cloud, try await Device(cloud), try await Device(cloud))
+    }
+
+    func catchOn(_ device: Device, bytes: String = "pixels") async throws -> (item: Item.ID, file: FileID) {
+        let picture = try source(in: device.directory, bytes)
+        let source = Item.Source.app(name: "Safari", bundleID: "com.apple.Safari", window: "Flights", url: nil)
+        return try await device.library.add(
+            "page text", source: source, tags: ["safari"],
+            attaching: Attachment(name: "Safari.png", type: "public.png", contents: picture)
+        )
+    }
+
+    func contents(_ device: Device, _ item: Item.ID) async throws -> [String] {
+        try await device.library.files(of: item).compactMap {
+            guard case let .local(url, _) = $0.contents else { return nil }
+            return try String(contentsOf: url, encoding: .utf8)
+        }
+    }
+
+    @Test func aCaughtScreenshotArrivesOnAnotherDevice() async throws {
+        let (cloud, a, b) = try await pair()
+        let (item, file) = try await catchOn(a)
+        try await settle([a, b])
+
+        #expect(try await b.library.item(item).text == "page text")
+        let files = try await b.library.files(of: item)
+        #expect(files.map(\.id) == [file])
+        #expect(files.map(\.name) == ["Safari.png"])
+        #expect(try await contents(b, item) == ["pixels"])
+        #expect(cloud.uploads == 1)
+        #expect(try await a.isIdle())
+        #expect(try await b.isIdle())
+    }
+
+    @Test func theScreenshotSurvivesARelaunchOnTheReceivingDevice() async throws {
+        let (_, a, b) = try await pair()
+        let (item, _) = try await catchOn(a)
+        try await settle([a, b])
+        try b.relaunch()
+        #expect(try await contents(b, item) == ["pixels"])
+    }
+
+    @Test func aCropChangeSyncsWithoutUploadingTheScreenshotAgain() async throws {
+        let (cloud, a, b) = try await pair()
+        let (item, file) = try await catchOn(a)
+        try await settle([a, b])
+        let crop = try #require(Crop(x: 0.1, y: 0.2, width: 0.5, height: 0.4))
+
+        try await a.library.setCrop(crop, of: file)
+        try await settle([a, b])
+
+        #expect(try await b.library.files(of: item).map(\.crop) == [crop])
+        #expect(try await contents(b, item) == ["pixels"])
+        #expect(cloud.uploads == 1)
+
+        try await b.library.setCrop(nil, of: file)
+        try await settle([a, b])
+        #expect(try await a.library.files(of: item).map(\.crop) == [nil])
+        #expect(cloud.uploads == 1)
+    }
+
+    @Test func aFileThatArrivesBeforeItsItemIsAttachedWhenTheItemComes() async throws {
+        let (cloud, a, b) = try await pair()
+        let (item, file) = try await catchOn(a)
+        try await settle([a])
+        let records = cloud.records
+        let fileRecord = try #require(records.first { $0.recordType == Records.fileType })
+        let itemRecord = try #require(records.first { $0.recordType == Records.type })
+
+        try await b.library.cloudReceived(modified: [fileRecord], deleted: [])
+        try b.relaunch()
+        #expect(try await b.library.items().isEmpty)
+
+        try await b.library.cloudReceived(modified: [itemRecord], deleted: [])
+        #expect(try await b.library.files(of: item).map(\.id) == [file])
+        #expect(try await contents(b, item) == ["pixels"])
+    }
+
+    @Test func deletingAnItemRemovesItsScreenshotEverywhere() async throws {
+        let (cloud, a, b) = try await pair()
+        let (item, file) = try await catchOn(a)
+        try await settle([a, b])
+        let received = try await b.library.files(of: item)
+
+        try await b.library.delete(item)
+        try await settle([a, b])
+
+        #expect(try await a.library.items().isEmpty)
+        #expect(cloud.records.isEmpty)
+        #expect(try await a.library.files(of: item).isEmpty)
+        for case let .local(url, _) in received.map(\.contents) {
+            #expect(!FileManager.default.fileExists(atPath: url.path))
+        }
+        _ = file
+    }
+
+    @Test func removingAFileRemovesItsRecord() async throws {
+        let (cloud, a, b) = try await pair()
+        let (item, file) = try await catchOn(a)
+        try await settle([a, b])
+
+        try await a.library.removeFile(file)
+        try await settle([a, b])
+
+        #expect(!cloud.records.contains { $0.recordType == Records.fileType })
+        #expect(try await b.library.files(of: item).isEmpty)
+        #expect(try await b.library.item(item).text == "page text")
+    }
+
+    @Test func filesOfUnsyncedItemsWaitForTheirItem() async throws {
+        let (cloud, a, _) = try await pair()
+        _ = try await catchOn(a)
+        #expect(try await a.library.cloudPending().saveRecords.allSatisfy { Records.file($0) == nil })
+        try await settle([a])
+        #expect(cloud.records.filter { $0.recordType == Records.fileType }.count == 1)
+    }
+}
+
+@Suite struct ThumbnailTests {
+    func png(width: Int, height: Int, in directory: URL) throws -> URL {
+        let context = try #require(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let image = try #require(context.makeImage())
+        let url = directory.appendingPathComponent("\(UUID().uuidString).png")
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        #expect(CGImageDestinationFinalize(destination))
+        return url
+    }
+
+    @Test func thumbnailsFollowTheCrop() async throws {
+        try await withLibrary { library, directory in
+            let picture = try png(width: 2000, height: 1000, in: directory)
+            let (_, file) = try await library.add(attaching: Attachment(name: "a.png", type: "public.png", contents: picture))
+
+            let whole = try #require(try await library.thumbnail(of: file, maxSide: 400))
+            #expect((whole.width, whole.height) == (400, 200))
+
+            try await library.setCrop(Crop(x: 0.5, y: 0, width: 0.25, height: 1), of: file)
+            let cropped = try #require(try await library.thumbnail(of: file, maxSide: 400))
+            #expect((cropped.width, cropped.height) == (200, 400))
+
+            let again = try #require(try await library.thumbnail(of: file, maxSide: 400))
+            #expect((again.width, again.height) == (200, 400))
+        }
+    }
+
+    @Test func aMissingFileHasNoThumbnail() async throws {
+        try await withLibrary { library, _ in
+            await #expect(throws: LibraryError.unknownFile(FileID(rawValue: "none"))) {
+                try await library.thumbnail(of: FileID(rawValue: "none"), maxSide: 100)
+            }
+        }
+    }
+
+    @Test func cropsMustFitInsideTheImage() {
+        #expect(Crop(x: 0.5, y: 0, width: 0.6, height: 1) == nil)
+        #expect(Crop(x: -0.1, y: 0, width: 0.5, height: 1) == nil)
+        #expect(Crop(x: 0, y: 0, width: 0, height: 1) == nil)
+        #expect(Crop(x: 0, y: 0, width: 1, height: 1) != nil)
+    }
+}

@@ -14,6 +14,8 @@ import Testing
             try await expect(library, signals: true) {
                 try await library.addFile(to: item, name: "b", type: "public.data", contents: try source(in: directory, "x"))
             }
+            try await expect(library, signals: true) { try await library.setText("words", of: file) }
+            try await expect(library, signals: false) { try await library.setText("words", of: file) }
             try await expect(library, signals: true) { try await library.removeFile(file) }
             try await expect(library, signals: true) { try await library.delete(item) }
         }

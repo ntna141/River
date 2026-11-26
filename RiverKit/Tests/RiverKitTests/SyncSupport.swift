@@ -13,6 +13,7 @@ final class FakeCloud {
     let user: String
     private let storage = FileManager.default.temporaryDirectory.appendingPathComponent("river-tests-cloud-\(UUID().uuidString)")
     private(set) var saves = 0
+    private(set) var uploads = 0
     private var zones: [String: [String: CKRecord]] = [:]
     private var log: [Entry] = []
     private var nextTag = 0
@@ -78,12 +79,26 @@ final class FakeCloud {
             }
             nextTag += 1
             saves += 1
-            let stored = record.copy() as! CKRecord
+            let stored: CKRecord
+            if let existing = zone[id.recordName] {
+                stored = existing.copy() as! CKRecord
+                let encrypted = Set(record.encryptedValues.changedKeys())
+                for key in encrypted {
+                    stored.encryptedValues[key] = record.encryptedValues[key]
+                }
+                for key in record.changedKeys() where !encrypted.contains(key) {
+                    stored[key] = record[key]
+                }
+            } else {
+                stored = record.copy() as! CKRecord
+            }
             stored.parent = CKRecord.Reference(recordID: CKRecord.ID(recordName: "tag-\(nextTag)", zoneID: id.zoneID), action: .none)
-            if let uploaded = (stored["file"] as? CKAsset)?.fileURL {
-                let kept = storage.appendingPathComponent("\(id.recordName)-\(nextTag)")
+            for key in record.changedKeys() {
+                guard let uploaded = (record[key] as? CKAsset)?.fileURL else { continue }
+                let kept = storage.appendingPathComponent("\(id.recordName)-\(key)-\(nextTag)")
                 try? FileManager.default.copyItem(at: uploaded, to: kept)
-                stored["file"] = CKAsset(fileURL: kept)
+                stored[key] = CKAsset(fileURL: kept)
+                uploads += 1
             }
             zones[id.zoneID.zoneName]![id.recordName] = stored
             log.append(.saved(id))
@@ -106,6 +121,11 @@ final class FakeCloud {
             }
             log.append(.deleted(id))
             deleted.append(id)
+            let children = zones[id.zoneID.zoneName]!.values.filter { ($0["item"] as? CKRecord.Reference)?.recordID == id }
+            for child in children {
+                zones[id.zoneID.zoneName]!.removeValue(forKey: child.recordID.recordName)
+                log.append(.deleted(child.recordID))
+            }
         }
         return (deleted, failures)
     }

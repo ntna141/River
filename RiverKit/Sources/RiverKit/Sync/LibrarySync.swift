@@ -8,7 +8,7 @@ extension Library {
 
     nonisolated func cloudRecord(_ recordID: CKRecord.ID) async -> CKRecord? {
         do {
-            return try await read { try Cloud.record($0, recordID, author: self.author, outbox: self.outbox) }
+            return try await read { try Cloud.record($0, recordID, author: self.author, outbox: self.outbox, location: self.location) }
         } catch {
             log.error(
                 "could not prepare \(recordID.recordName, privacy: .public) for upload: \(String(describing: error), privacy: .public)"
@@ -19,7 +19,7 @@ extension Library {
 
     @discardableResult
     func cloudReceived(modified: [CKRecord], deleted: [CKRecord.ID]) throws -> CloudChanges {
-        try applyFromCloud { try Cloud.received($0, modified: modified, deleted: deleted, author: author) }
+        try applyFromCloud { try Cloud.received($0, modified: modified, deleted: deleted, author: author, location: location) }
     }
 
     @discardableResult
