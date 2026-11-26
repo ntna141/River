@@ -1,25 +1,73 @@
-import Automerge
 import Foundation
+import Loro
 
 struct ItemDoc {
-    static let seed = Data(base64Encoded: """
-        hW9Kg5PjtjoAdAEQP7kAHNHR2FO1FSPIVye/uQEh8wlszk7tDyQbMfpk0TZ1gn5XPjdAiAtNMIndmb4NmwYBAgMCEwIjAkACVgIHFQshAiMCNAFCA1YC\
-        gAECfwB/AX8CfwB/AH8HfgRub3RlBHRhZ3MCAAIBAn4EAAIAAgAA
-        """)!
+    static let compareLimitMilliseconds = 50.0
+    static let smallestRewrite = 1000
 
-    let document: Document
+    let document: LoroDoc
     let id: Item.ID
+    private let loaded: VersionVector
 
-    init(_ id: Item.ID, saved: Data = seed, author: ActorId) throws {
-        document = try Document(saved)
-        document.actor = author
+    init(_ id: Item.ID, saved: [Data] = [], author: UInt64) throws {
+        document = LoroDoc()
+        for bytes in saved {
+            _ = try document.import(bytes: bytes)
+        }
+        try document.setPeerId(peer: author)
+        loaded = document.oplogVv()
         self.id = id
     }
 
+    private init(_ id: Item.ID, document: LoroDoc) {
+        self.document = document
+        loaded = document.oplogVv()
+        self.id = id
+    }
+
+    var version: Data {
+        document.oplogFrontiers().encode()
+    }
+
+    func snapshot() throws -> Data {
+        let older = olderVersions
+        if older.count == 2, let cut = try? Frontiers.decode(bytes: older[0]),
+           let trimmed = try? document.export(mode: .shallowSnapshot(frontiers: cut)) {
+            return trimmed
+        }
+        return try document.export(mode: .snapshot)
+    }
+
+    func changesSinceLoaded() throws -> Data {
+        try document.export(mode: .updates(from: loaded))
+    }
+
+    @discardableResult
+    func merge(_ other: ItemDoc) throws -> Bool {
+        do {
+            let changes = try other.document.export(mode: .updates(from: document.oplogVv()))
+            return try document.import(bytes: changes).pending == nil
+        } catch LoroError.ImportUpdatesThatDependsOnOutdatedVersion {
+            return false
+        }
+    }
+
+    func fork(at version: Data) -> ItemDoc? {
+        let fork = LoroDoc()
+        guard let seen = try? Frontiers.decode(bytes: version),
+              let state = try? document.export(mode: .stateOnly(frontiers: seen)),
+              (try? fork.import(bytes: state)) != nil
+        else {
+            return nil
+        }
+        return ItemDoc(id, document: fork)
+    }
+
     func fill(text: String, source: Item.Source?, tags: Set<String>, at date: Date) throws {
-        try document.put(obj: .ROOT, key: "created", value: .Timestamp(date))
+        let fields = document.getMap(id: "item")
+        try fields.insert(key: "created", v: date.milliseconds)
         if let link = source?.link {
-            try document.put(obj: .ROOT, key: "link", value: .String(link))
+            try fields.insert(key: "link", v: link)
         }
         try setText(text)
         for tag in tags {
@@ -28,48 +76,68 @@ struct ItemDoc {
     }
 
     func setText(_ text: String) throws {
-        try document.updateText(obj: object("note"), value: text)
+        let text = String(String.UnicodeScalarView(text.unicodeScalars.filter { $0 != "\u{FEFF}" }))
+        let note = document.getText(id: "note")
+        let before = (version: version, length: Int(note.lenUnicode()), operations: document.lenOps())
+        do {
+            try note.update(s: text, options: UpdateOptions(timeoutMs: Self.compareLimitMilliseconds, useRefinedDiff: true))
+        } catch is UpdateTimeoutError {
+            let old = Array(note.description.unicodeScalars)
+            let new = Array(text.unicodeScalars)
+            var prefix = 0
+            while prefix < old.count, prefix < new.count, old[prefix] == new[prefix] {
+                prefix += 1
+            }
+            var suffix = 0
+            while suffix < old.count - prefix, suffix < new.count - prefix, old[old.count - 1 - suffix] == new[new.count - 1 - suffix] {
+                suffix += 1
+            }
+            _ = try note.splice(
+                pos: UInt32(prefix), len: UInt32(old.count - prefix - suffix),
+                s: String(String.UnicodeScalarView(new[prefix..<new.count - suffix]))
+            )
+        }
+        let removed = (Int(document.lenOps() - before.operations) - (Int(note.lenUnicode()) - before.length)) / 2
+        if removed >= Self.smallestRewrite, removed * 3 >= before.length {
+            let kept = (olderVersions + [before.version]).suffix(2).map { LoroValue.binary(value: $0) }
+            try document.getMap(id: "item").insert(key: "olderVersions", v: LoroValue.list(value: kept))
+        }
+    }
+
+    var olderVersions: [Data] {
+        guard case let .list(values)? = document.getMap(id: "item").get(key: "olderVersions")?.asValue() else { return [] }
+        return values.compactMap { if case let .binary(version) = $0 { version } else { nil } }
     }
 
     func setTag(_ tag: String, _ present: Bool) throws {
         let name = Tags.normalised(tag)
         guard !name.isEmpty else { return }
-        let tags = try object("tags")
+        let tags = document.getMap(id: "tags")
         if present {
-            try document.put(obj: tags, key: name, value: .Boolean(true))
+            try tags.insert(key: name, v: true)
         } else {
-            for key in document.keys(obj: tags) where Tags.normalised(key) == name {
-                try document.delete(obj: tags, key: key)
+            for key in tags.keys() where Tags.normalised(key) == name {
+                try tags.delete(key: key)
             }
         }
     }
 
     var item: Item {
         get throws {
-            guard case let .Scalar(.Timestamp(created)) = try document.get(obj: .ROOT, key: "created") else {
-                throw corrupt("created")
+            let fields = document.getMap(id: "item")
+            guard case let .i64(created)? = fields.get(key: "created")?.asValue() else {
+                log.error("item \(id.rawValue, privacy: .public) has no created date")
+                throw LibraryError.corrupt(id)
             }
             var link: String?
-            if case let .Scalar(.String(stored)) = try document.get(obj: .ROOT, key: "link") {
+            if case let .string(stored)? = fields.get(key: "link")?.asValue() {
                 link = stored
             }
-            let tags = Set(document.keys(obj: try object("tags")).map(Tags.normalised)).subtracting([""])
+            let tags = Set(document.getMap(id: "tags").keys().map(Tags.normalised)).subtracting([""])
             return Item(
-                id: id, createdAt: created, text: try document.text(obj: object("note")), tags: tags,
+                id: id, createdAt: Date(milliseconds: created), text: document.getText(id: "note").description, tags: tags,
                 source: Item.Source(link: link)
             )
         }
-    }
-
-    private func object(_ key: String) throws -> ObjId {
-        guard case let .Object(object, _) = try document.get(obj: .ROOT, key: key) else {
-            throw corrupt(key)
-        }
-        return object
-    }
-
-    private func corrupt(_ missing: String) -> LibraryError {
-        log.error("item \(id.rawValue, privacy: .public) has no \(missing, privacy: .public)")
-        return .corrupt(id)
     }
 }

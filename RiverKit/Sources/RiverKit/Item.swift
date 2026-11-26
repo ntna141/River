@@ -37,6 +37,16 @@ extension Item.Source {
     }
 }
 
+extension Date {
+    init(milliseconds: Int64) {
+        self.init(timeIntervalSince1970: Double(milliseconds) / 1000)
+    }
+
+    var milliseconds: Int64 {
+        Int64((timeIntervalSince1970 * 1000).rounded())
+    }
+}
+
 public struct TagCount: Hashable, Identifiable, Sendable {
     public let tag: String
     public let count: Int

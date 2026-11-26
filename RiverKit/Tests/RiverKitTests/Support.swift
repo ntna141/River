@@ -1,7 +1,6 @@
-import Automerge
 import Foundation
 import GRDB
-import Synchronization
+import Loro
 import Testing
 @testable import RiverKit
 
@@ -18,7 +17,7 @@ func bulk(_ count: Int = 100) -> String {
 }
 
 func copy(_ library: Library, _ id: Item.ID) async throws -> ItemDoc {
-    try ItemDoc(id, saved: try await library.document(id), author: ActorId())
+    try ItemDoc(id, saved: [try await library.document(id)], author: .random(in: 0 ..< .max))
 }
 
 func saved(_ library: Library, _ id: Item.ID) async throws -> Item {
@@ -26,8 +25,7 @@ func saved(_ library: Library, _ id: Item.ID) async throws -> Item {
 }
 
 func authors(_ library: Library, _ id: Item.ID) async throws -> Int {
-    let document = try await copy(library, id).document
-    return Set(document.getHistory().compactMap { document.change(hash: $0)?.actorId }).count
+    try await copy(library, id).document.oplogVv().toHashmap().count
 }
 
 func source(in directory: URL, _ contents: String) throws -> URL {
@@ -128,17 +126,15 @@ func meaning(_ text: String) -> [Float] {
     return vector
 }
 
-final class Embedded: Sendable {
-    private let texts = Mutex<[String]>([])
-
-    var all: [String] { texts.withLock { $0 } }
+actor Embedded {
+    private(set) var all: [String] = []
 
     func add(_ new: [String]) {
-        texts.withLock { $0 += new }
+        all += new
     }
 
     func clear() {
-        texts.withLock { $0 = [] }
+        all = []
     }
 }
 
@@ -152,7 +148,7 @@ func fakeEmbedder(
         countTokens: { $0.split(whereSeparator: \.isWhitespace).count },
         embedDocuments: { texts in
             try await before()
-            recording.add(texts)
+            await recording.add(texts)
             return texts.map { failing($0) ? .failure(Oops()) : .success(meaning($0)) }
         },
         embedQuery: { meaning($0) }

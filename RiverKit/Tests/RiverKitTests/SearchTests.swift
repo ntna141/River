@@ -1,4 +1,3 @@
-import Automerge
 import Foundation
 import Testing
 @testable import RiverKit
@@ -53,7 +52,7 @@ import Testing
 
             let remote = try await copy(library, id)
             try remote.setText("ticket for the train to Lisbon")
-            try await library.edit(id) { try $0.document.merge(other: remote.document) }
+            try await library.change(id) { try $0.merge(remote) }
             #expect(try await library.search("lisbon").map(\.id) == [id])
 
             try await library.delete(other)
@@ -193,7 +192,7 @@ import Testing
             #expect(await worker.embedPending(quiet: 0) == 2)
             #expect(await worker.embedPending(quiet: 0) == 0)
             #expect(try await library.waiting() == 0)
-            #expect(Set(texts.all) == ["receipt from the airport", "ideas for the garden"])
+            #expect(Set(await texts.all) == ["receipt from the airport", "ideas for the garden"])
 
             let chunks = try await library.chunks(of: id, model: "fake")
             #expect(chunks.map(\.start) == [0])
@@ -229,7 +228,7 @@ import Testing
             try await library.setText("ideas for the garden", of: id)
             #expect(try await library.waiting() == 1)
             #expect(await worker.embedPending(quiet: 0) == 1)
-            #expect(texts.all == ["receipt from the airport", "ideas for the garden"])
+            #expect(await texts.all == ["receipt from the airport", "ideas for the garden"])
             #expect(try await library.vectors(for: id, model: "fake").map { close($0, Vectors.normalised(meaning("ideas for the garden"))!) } == [true])
         }
     }
@@ -257,16 +256,16 @@ import Testing
             let second = "the garden needs more soil\n\n"
             let id = try await library.add(first + second + "dinner recipe for friday night")
             #expect(await worker.embedPending(quiet: 0) == 1)
-            #expect(texts.all == [first, second, "dinner recipe for friday night"])
+            #expect(await texts.all == [first, second, "dinner recipe for friday night"])
 
             let chunks = try await library.chunks(of: id, model: "fake")
             #expect(chunks.map(\.start) == [0, first.utf16.count, (first + second).utf16.count])
             #expect(chunks.map(\.end) == chunks.dropFirst().map(\.start) + [(first + second).utf16.count + 30])
 
-            texts.clear()
+            await texts.clear()
             try await library.setText(first + second + "invoice for the new laptop", of: id)
             #expect(await worker.embedPending(quiet: 0) == 1)
-            #expect(texts.all == ["invoice for the new laptop"])
+            #expect(await texts.all == ["invoice for the new laptop"])
             let after = try await library.chunks(of: id, model: "fake")
             #expect(after.count == 3)
             #expect(Array(after.prefix(2)) == Array(chunks.prefix(2)))
@@ -282,7 +281,7 @@ import Testing
 
             let chunks = try await library.chunks(of: id, model: "fake")
             #expect(chunks.count == 3)
-            #expect(texts.all.dropFirst().first == "p1w10 p1w11 p1w12\n\n" + paragraphs[1] + "\n\n")
+            #expect(await texts.all.dropFirst().first == "p1w10 p1w11 p1w12\n\n" + paragraphs[1] + "\n\n")
             for (previous, next) in zip(chunks, chunks.dropFirst()) {
                 #expect(next.start < previous.end)
             }
@@ -317,7 +316,7 @@ import Testing
             #expect(try await library.chunks(of: good, model: "fake").count == 1)
             #expect(try await library.waiting() == 0)
             #expect(await worker.embedPending(quiet: 0) == 0)
-            #expect(texts.all.count == 2)
+            #expect(await texts.all.count == 2)
         }
     }
 
@@ -338,7 +337,7 @@ import Testing
             let texts = Embedded()
             let id = try await library.add()
             #expect(await indexer(library, fakeEmbedder(recording: texts)).embedPending(quiet: 0) == 1)
-            #expect(texts.all.isEmpty)
+            #expect(await texts.all.isEmpty)
             #expect(try await library.waiting() == 0)
             #expect(try await library.chunks(of: id, model: "fake").isEmpty)
         }

@@ -22,10 +22,17 @@ enum Items {
                 """
         )
         try statement.execute(arguments: [
-            "id": item.id.rawValue, "created": milliseconds(item.createdAt), "link": item.source?.link,
-            "text": item.text, "now": milliseconds(now),
+            "id": item.id.rawValue, "created": item.createdAt.milliseconds, "link": item.source?.link,
+            "text": item.text, "now": now.milliseconds,
         ])
         try Tags.set(db, item.id, item.tags)
+    }
+
+    static func state(_ db: Database, _ id: Item.ID) throws -> (text: String, version: Data)? {
+        let statement = try db.cachedStatement(
+            sql: "SELECT text, version FROM items JOIN item_state ON item_id = id WHERE id = ?"
+        )
+        return try Row.fetchOne(statement, arguments: [id.rawValue]).map { ($0["text"], $0["version"]) }
     }
 
     static func hasText(_ db: Database, _ id: Item.ID, _ text: String) throws -> Bool {
@@ -47,7 +54,7 @@ enum Items {
                 ORDER BY modified DESC LIMIT ?
                 """
         )
-        return try Row.fetchAll(statement, arguments: [model, milliseconds(cutoff), limit]).map {
+        return try Row.fetchAll(statement, arguments: [model, cutoff.milliseconds, limit]).map {
             (Item.ID(rawValue: $0["id"]), $0["text"])
         }
     }
@@ -56,9 +63,7 @@ enum Items {
         let statement = try db.cachedStatement(
             sql: "SELECT min(modified) FROM items WHERE embedded_model IS NOT ? AND modified > ?"
         )
-        return try Int64.fetchOne(statement, arguments: [model, milliseconds(cutoff)]).map {
-            Date(timeIntervalSince1970: Double($0) / 1000)
-        }
+        return try Int64.fetchOne(statement, arguments: [model, cutoff.milliseconds]).map(Date.init(milliseconds:))
     }
 
     static func exists(_ db: Database, _ id: Item.ID) throws -> Bool {
@@ -80,7 +85,7 @@ enum Items {
         }
         if let before {
             conditions.append("(created, id) < (:created, :id)")
-            arguments["created"] = milliseconds(before.createdAt)
+            arguments["created"] = before.createdAt.milliseconds
             arguments["id"] = before.id.rawValue
         }
         let filter = conditions.isEmpty ? "" : "WHERE " + conditions.joined(separator: " AND ")
@@ -90,15 +95,11 @@ enum Items {
         return try Row.fetchAll(statement, arguments: StatementArguments(arguments)).map(item)
     }
 
-    static func data(_ db: Database, _ id: Item.ID) throws -> (bytes: Data, snapshot: Int)? {
+    static func data(_ db: Database, _ id: Item.ID) throws -> (snapshot: Data, edits: [Data])? {
         let stored = try db.cachedStatement(sql: "SELECT snapshot FROM items WHERE id = ?")
-        guard var bytes = try Data.fetchOne(stored, arguments: [id.rawValue]) else { return nil }
-        let snapshot = bytes.count
+        guard let snapshot = try Data.fetchOne(stored, arguments: [id.rawValue]) else { return nil }
         let edits = try db.cachedStatement(sql: "SELECT bytes FROM edits WHERE item_id = ? ORDER BY seq")
-        for edit in try Data.fetchAll(edits, arguments: [id.rawValue]) {
-            bytes.append(edit)
-        }
-        return (bytes, snapshot)
+        return (snapshot, try Data.fetchAll(edits, arguments: [id.rawValue]))
     }
 
     static func append(_ db: Database, _ id: Item.ID, _ edit: Data) throws {
@@ -124,16 +125,11 @@ enum Items {
     }
 
     private static func item(_ row: Row) throws -> Item {
-        let created: Int64 = row["created"]
         let tags: String = row["tags"]
         return Item(
-            id: Item.ID(rawValue: row["id"]), createdAt: Date(timeIntervalSince1970: Double(created) / 1000),
+            id: Item.ID(rawValue: row["id"]), createdAt: Date(milliseconds: row["created"]),
             text: row["text"], tags: Set(try JSONDecoder().decode([String].self, from: Data(tags.utf8))),
             source: Item.Source(link: row["link"])
         )
-    }
-
-    private static func milliseconds(_ date: Date) -> Int64 {
-        Int64((date.timeIntervalSince1970 * 1000).rounded())
     }
 }

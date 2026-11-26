@@ -30,6 +30,23 @@ enum Schema {
 
                 CREATE INDEX items_by_embedding ON items(embedded_model, modified);
 
+                CREATE TABLE item_state (
+                    item_id  TEXT NOT NULL PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+                    version  BLOB NOT NULL,
+                    uploaded BLOB,
+                    cloud    BLOB
+                ) WITHOUT ROWID;
+
+                CREATE TABLE cloud_deletes (
+                    item_id TEXT NOT NULL PRIMARY KEY
+                ) WITHOUT ROWID;
+
+                CREATE TABLE sync_state (
+                    id   INTEGER PRIMARY KEY CHECK (id = 1),
+                    data BLOB,
+                    user TEXT
+                );
+
                 CREATE TABLE edits (
                     item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
                     seq     INTEGER NOT NULL,

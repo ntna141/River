@@ -1,4 +1,4 @@
-import Automerge
+import Loro
 import Foundation
 import Testing
 @testable import RiverKit
@@ -99,9 +99,8 @@ import Testing
     @Test func tagsWrittenByAnotherVersionAreReadAndRemovedByTheSameRule() async throws {
         try await withLibrary { library, _ in
             let id = try await library.add("n")
-            try await library.edit(id) { doc in
-                guard case let .Object(tags, _) = try doc.document.get(obj: .ROOT, key: "tags") else { throw Oops() }
-                try doc.document.put(obj: tags, key: "Travel ", value: .Boolean(true))
+            try await library.change(id) { doc in
+                try doc.document.getMap(id: "tags").insert(key: "Travel ", v: true)
             }
             #expect(try await library.item(id).tags == ["travel"])
             #expect(try await library.items(tagged: "travel").map(\.id) == [id])
@@ -144,32 +143,194 @@ import Testing
         }
     }
 
-    @Test func everyItemStartsFromTheSameEmptyDocument() throws {
-        let document = try ItemDoc(Item.ID(), author: ActorId()).document
-        #expect(document.keys(obj: .ROOT).sorted() == ["note", "tags"])
-        guard case let .Object(note, .Text) = try document.get(obj: .ROOT, key: "note"),
-              case let .Object(tags, .Map) = try document.get(obj: .ROOT, key: "tags")
-        else {
-            Issue.record("the seed has no note text or tag map")
-            return
+    @Test func documentsMadeSeparatelyForTheSameItemMerge() throws {
+        let id = Item.ID()
+        let phone = try ItemDoc(id, author: 1)
+        try phone.fill(text: "phone", source: nil, tags: ["travel"], at: Date())
+        let mac = try ItemDoc(id, author: 2)
+        try mac.fill(text: "mac", source: nil, tags: ["receipts"], at: Date())
+        try phone.merge(mac)
+        try mac.merge(phone)
+
+        let merged = try phone.item
+        #expect(merged == (try mac.item))
+        #expect(merged.tags == ["travel", "receipts"])
+        #expect(merged.text.contains("phone"))
+        #expect(merged.text.contains("mac"))
+    }
+
+    @Test func separateEditsInOneSaveLeaveTheTextBetweenThemAlone() throws {
+        let id = Item.ID()
+        let phone = try ItemDoc(id, author: 1)
+        try phone.fill(text: "alpha beta gamma delta", source: nil, tags: [], at: Date())
+        let mac = try ItemDoc(id, saved: [try phone.snapshot()], author: 2)
+
+        try phone.setText("ALPHA beta gamma DELTA")
+        try mac.setText("alpha beta NEW gamma delta")
+        try phone.merge(mac)
+        try mac.merge(phone)
+
+        #expect(try phone.item.text == "ALPHA beta NEW gamma DELTA")
+        #expect(try mac.item.text == "ALPHA beta NEW gamma DELTA")
+    }
+
+    @Test func separateEditsToAVeryLongNoteAlsoLeaveTheMiddleAlone() throws {
+        let id = Item.ID()
+        let middle = bulk(2000)
+        let half = middle.index(middle.startIndex, offsetBy: middle.count / 2)
+        let phone = try ItemDoc(id, author: 1)
+        try phone.fill(text: "alpha " + middle + " delta", source: nil, tags: [], at: Date())
+        let mac = try ItemDoc(id, saved: [try phone.snapshot()], author: 2)
+
+        try phone.setText("ALPHA " + middle + " DELTA")
+        try mac.setText("alpha " + middle[..<half] + " NEW " + middle[half...] + " delta")
+        try phone.merge(mac)
+
+        #expect(try phone.item.text == "ALPHA " + middle[..<half] + " NEW " + middle[half...] + " DELTA")
+    }
+
+    @Test func aLongNoteCanBeReplacedOutrightOrCutDown() throws {
+        let doc = try ItemDoc(Item.ID(), author: 1)
+        try doc.fill(text: bulk(1000), source: nil, tags: [], at: Date())
+        for text in [bulk(1000), "short now", bulk(1000), bulk(300) + "kept"] {
+            try doc.setText(text)
+            #expect(try doc.item.text == text)
         }
-        #expect(try document.text(obj: note) == "")
-        #expect(document.keys(obj: tags).isEmpty)
-        #expect(ItemDoc.seed.count == 126)
+    }
+
+    @Test func replacingMostOfALongNoteLeavesTheRestAlone() throws {
+        let id = Item.ID()
+        let family = "\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467} "
+        let replacement = bulk(1000)
+        let phone = try ItemDoc(id, author: 1)
+        try phone.fill(text: family + "cafe\u{301}\r\n" + bulk(1000) + " the end", source: nil, tags: [], at: Date())
+        let mac = try ItemDoc(id, saved: [try phone.snapshot()], author: 2)
+
+        try phone.setText(family + "cafe\u{301}\r\n" + replacement + " the end")
+        try mac.setText(String(try mac.item.text.replacing("cafe\u{301}", with: "tea").replacing("the end", with: "THE END")))
+        try phone.merge(mac)
+
+        #expect(Array(try phone.item.text.unicodeScalars) == Array((family + "tea\r\n" + replacement + " THE END").unicodeScalars))
+    }
+
+    @Test func byteOrderMarksNeverReachTheNote() async throws {
+        try await withLibrary { library, _ in
+            let id = try await library.add("\u{FEFF}one\u{FEFF} two")
+            #expect(try await library.item(id).text == "one two")
+            #expect(try await saved(library, id).text == "one two")
+
+            let long = bulk(1000)
+            try await library.setText("\u{FEFF}" + long, of: id)
+            let other = bulk(1000)
+            try await library.setText("\u{FEFF}" + other + "\u{FEFF}", of: id)
+            #expect(try await library.item(id).text == other)
+            #expect(try await saved(library, id).text == other)
+            #expect(try await copy(library, id).document.getText(id: "note").lenUnicode() == 36_000)
+        }
+    }
+
+    @Test func aNoteRewrittenManyTimesKeepsOnlyTwoOlderVersions() throws {
+        let doc = try ItemDoc(Item.ID(), author: 1)
+        var texts = [bulk()]
+        try doc.fill(text: texts[0], source: nil, tags: ["kept"], at: Date())
+        for _ in 0..<30 {
+            texts.append(bulk())
+            try doc.setText(texts[texts.count - 1])
+        }
+
+        let stored = try doc.snapshot()
+        #expect(stored.count < texts[30].utf8.count * 6)
+        let reloaded = try ItemDoc(doc.id, saved: [stored], author: 2)
+        #expect(try reloaded.item.text == texts[30])
+        #expect(try reloaded.item.tags == ["kept"])
+        #expect(reloaded.olderVersions.count == 2)
+        #expect(try reloaded.fork(at: reloaded.olderVersions[1])?.item.text == texts[29])
+        #expect(try reloaded.fork(at: reloaded.olderVersions[0])?.item.text == texts[28])
+        #expect(try reloaded.snapshot().count == stored.count)
+    }
+
+    @Test func shortNotesAndSmallEditsNeverCountAsRewrites() throws {
+        let id = Item.ID()
+        let phone = try ItemDoc(id, author: 1)
+        try phone.fill(text: bulk(10), source: nil, tags: [], at: Date())
+        let mac = try ItemDoc(id, saved: [try phone.snapshot()], author: 2)
+        for _ in 0..<5 {
+            try mac.setText(bulk(10))
+        }
+        let long = bulk()
+        for round in 0..<5 {
+            try mac.setText(long)
+            try mac.setText(String(long.dropLast(1100)) + " shortened \(round)")
+        }
+        try phone.setText("typed offline " + (try phone.item.text))
+
+        let reloaded = try ItemDoc(id, saved: [try mac.snapshot()], author: 2)
+        #expect(reloaded.olderVersions.isEmpty)
+        #expect(try reloaded.merge(phone))
+        #expect(try reloaded.item.text.contains("typed offline "))
+    }
+
+    @Test func aDeviceThatMissedMoreThanTwoRewritesCanNoLongerMerge() throws {
+        let id = Item.ID()
+        let start = try ItemDoc(id, author: 1)
+        try start.fill(text: bulk(), source: nil, tags: [], at: Date())
+        let shared = try start.snapshot()
+        func offline(_ author: UInt64) throws -> ItemDoc {
+            let device = try ItemDoc(id, saved: [shared], author: author)
+            try device.setText("typed offline " + (try device.item.text))
+            return device
+        }
+        let mac = try ItemDoc(id, saved: [shared], author: 2)
+        try mac.setText(bulk())
+        try mac.setText(bulk())
+
+        let afterTwo = try ItemDoc(id, saved: [try mac.snapshot()], author: 2)
+        #expect(try afterTwo.merge(try offline(3)))
+        #expect(try afterTwo.item.text.contains("typed offline "))
+        let phone = try offline(4)
+        #expect(try phone.merge(try ItemDoc(id, saved: [try mac.snapshot()], author: 2)))
+        #expect(try phone.item.text == (try afterTwo.item.text))
+
+        try mac.setText(bulk())
+        let afterThree = try ItemDoc(id, saved: [try mac.snapshot()], author: 2)
+        #expect(try !afterThree.merge(try offline(5)))
+        #expect(try afterThree.item.text == (try mac.item.text))
+        #expect(try !(try offline(6)).merge(afterThree))
+
+        let tablet = try ItemDoc(id, saved: [shared], author: 7)
+        try tablet.merge(mac)
+        try tablet.setText((try tablet.item.text) + " from the tablet")
+        #expect(try afterThree.merge(tablet))
+        #expect(try tablet.merge(afterThree))
+        #expect(try afterThree.item.text == (try mac.item.text) + " from the tablet")
+        #expect(try tablet.item == (try afterThree.item))
+    }
+
+    @Test func textIsStoredExactlyHoweverItChanged() throws {
+        let doc = try ItemDoc(Item.ID(), author: 1)
+        try doc.fill(text: "start", source: nil, tags: [], at: Date())
+        let texts = [
+            "", "a", "abc", "xabcx", "abc", "a\u{301}bc", "abc", "one two three", "one 2 three", "1 two 3", "",
+            "\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467} family", "\u{1F469} family", bulk(80), bulk(80) + "!", "end",
+        ]
+        for text in texts {
+            try doc.setText(text)
+            #expect(Array(try doc.item.text.unicodeScalars) == Array(text.unicodeScalars))
+        }
     }
 
     @Test func tagsAndTextFromTwoDevicesMerge() throws {
         let id = Item.ID()
-        let phone = try ItemDoc(id, author: ActorId())
+        let phone = try ItemDoc(id, author: 1)
         try phone.fill(text: "", source: nil, tags: [], at: Date())
-        let mac = try ItemDoc(id, saved: phone.document.save(), author: ActorId())
+        let mac = try ItemDoc(id, saved: [try phone.snapshot()], author: 2)
 
         try phone.setTag("travel", true)
         try phone.setText("from the phone. ")
         try mac.setTag("receipts", true)
         try mac.setText("from the mac. ")
-        try phone.document.merge(other: mac.document)
-        try mac.document.merge(other: phone.document)
+        try phone.merge(mac)
+        try mac.merge(phone)
 
         let merged = try phone.item
         #expect(merged == (try mac.item))
@@ -250,7 +411,7 @@ import Testing
             #expect(listed.count == 40)
             #expect(Set(listed.map(\.id)) == ids)
             #expect(listed.map(\.createdAt) == listed.map(\.createdAt).sorted(by: >))
-            #expect(listed.allSatisfy { $0.createdAt >= before.addingTimeInterval(-0.001) && $0.createdAt <= after })
+            #expect(listed.allSatisfy { $0.createdAt >= before.addingTimeInterval(-0.001) && $0.createdAt <= after.addingTimeInterval(0.001) })
         }
     }
 

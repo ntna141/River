@@ -1,4 +1,3 @@
-import Automerge
 public import Foundation
 import GRDB
 import os
@@ -6,23 +5,20 @@ import os
 let log = Logger(subsystem: "River", category: "Library")
 
 public actor Library {
-    private static let alwaysCompactBelow = 1024
-
-    private struct Stored {
-        let heads: Set<ChangeHash>
-        let snapshot: Int
-        let pending: Int
-    }
-
+    let author = UInt64.random(in: 0 ..< .max)
+    let outbox: URL
     private let database: DatabasePool
     private let filesDirectory: URL
-    private let author = ActorId()
     private var listeners: [AsyncStream<Void>.Continuation] = []
     private var indexer: Indexer?
+    private var sync: Sync?
 
     public init(directory: URL) throws {
         filesDirectory = directory.appendingPathComponent("files")
+        outbox = directory.appendingPathComponent("outbox")
         try FileManager.default.createDirectory(at: filesDirectory, withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: outbox)
+        try FileManager.default.createDirectory(at: outbox, withIntermediateDirectories: true)
         database = try Schema.open(path: directory.appendingPathComponent("store.sqlite").path)
 
         let stored = Set(try database.read { try Files.stored($0) }.map(\.rawValue))
@@ -48,32 +44,62 @@ public actor Library {
         let doc = try ItemDoc(Item.ID(), author: author)
         try doc.fill(text: text, source: source, tags: tags, at: date)
         try write { db in
-            try save(db, doc, over: nil)
+            try Docs.save(db, doc, over: nil)
         }
         return doc.id
     }
 
     public func setText(_ text: String, of id: Item.ID) throws {
-        try edit(id) { try $0.setText(text) }
+        try change(id) { try $0.setText(text) }
     }
 
     public func tag(_ id: Item.ID, _ tag: String) throws {
-        try edit(id) { try $0.setTag(tag, true) }
+        try change(id) { try $0.setTag(tag, true) }
     }
 
     public func untag(_ id: Item.ID, _ tag: String) throws {
-        try edit(id) { try $0.setTag(tag, false) }
+        try change(id) { try $0.setTag(tag, false) }
     }
 
     public func delete(_ id: Item.ID) throws {
         let files = try write { db in
             let files = try Files.stored(db, item: id)
+            if try ItemState.cloud(db, id) != nil {
+                try CloudDeletes.add(db, id)
+            }
             try Items.delete(db, id)
             return files
         }
-        for file in files {
-            remove(location(file))
+        removeFiles(files)
+    }
+
+    public func edit(_ id: Item.ID) async throws -> Editing {
+        guard let state = try await read({ try Items.state($0, id) }) else {
+            throw LibraryError.unknownItem(id)
         }
+        let editing = Editing(library: self, id: id, text: state.text, version: state.version)
+        await editing.listen(to: updates())
+        return editing
+    }
+
+    func save(_ text: String, of id: Item.ID, basedOn version: Data) throws -> (text: String, version: Data) {
+        try write { db in
+            let (doc, stored) = try Docs.load(db, id, author: author)
+            if version != stored.version, let fork = doc.fork(at: version) {
+                try fork.setText(text)
+                try doc.merge(fork)
+            } else {
+                try doc.setText(text)
+            }
+            if doc.version != stored.version {
+                try Docs.save(db, doc, over: stored)
+            }
+            return (try doc.item.text, doc.version)
+        }
+    }
+
+    nonisolated func version(of id: Item.ID) async throws -> Data? {
+        try await read { try ItemState.version($0, id) }
     }
 
     public nonisolated func item(_ id: Item.ID) async throws -> Item {
@@ -135,6 +161,14 @@ public actor Library {
         await indexer?.flush()
     }
 
+    public func startSync(cloudKitContainer: String) throws {
+        sync = try Sync(database: database, containerID: cloudKitContainer, library: self)
+    }
+
+    public func syncNow() async throws {
+        try await sync?.syncNow()
+    }
+
     public func updates() -> AsyncStream<Void> {
         let (stream, listener) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         listener.yield()
@@ -173,7 +207,7 @@ public actor Library {
     }
 
     func setChunks(_ chunks: [Chunk], model: String, for item: Item.ID, ifTextIs text: String) throws -> Bool {
-        try write(signalling: false) { db in
+        try write(announcing: false) { db in
             guard try Items.hasText(db, item, text) else { return false }
             try Vectors.set(db, item: item, model: model, chunks: chunks)
             try Items.setEmbedded(db, item, model: model)
@@ -203,61 +237,59 @@ public actor Library {
     }
 
     nonisolated func document(_ id: Item.ID) async throws -> Data {
-        try await database.read { try self.load($0, id).doc.document.save() }
+        try await read { try Docs.load($0, id, author: self.author).doc.snapshot() }
     }
 
-    func edit(_ id: Item.ID, _ body: (ItemDoc) throws -> Void) throws {
+    func change(_ id: Item.ID, _ body: (ItemDoc) throws -> Void) throws {
         try write { db in
-            let (doc, stored) = try load(db, id)
+            let (doc, stored) = try Docs.load(db, id, author: author)
             try body(doc)
-            if doc.document.heads() != stored.heads {
-                try save(db, doc, over: stored)
+            if doc.version != stored.version {
+                try Docs.save(db, doc, over: stored)
             }
         }
     }
 
-    private nonisolated func load(_ db: Database, _ id: Item.ID) throws -> (doc: ItemDoc, stored: Stored) {
-        guard let data = try Items.data(db, id) else {
-            throw LibraryError.unknownItem(id)
+    func applyFromCloud(_ body: (Database) throws -> Cloud.Outcome) throws -> CloudChanges {
+        let outcome = try write(announcing: false, body)
+        removeFiles(outcome.removedFiles)
+        sync?.add(outcome.changes)
+        if outcome.touched {
+            announce()
         }
-        do {
-            let doc = try ItemDoc(id, saved: data.bytes, author: author)
-            return (doc, Stored(
-                heads: doc.document.heads(), snapshot: data.snapshot, pending: data.bytes.count - data.snapshot
-            ))
-        } catch {
-            log.error(
-                "item \(id.rawValue, privacy: .public) is unreadable (\(data.bytes.count) bytes): \(String(describing: error), privacy: .public)"
-            )
-            throw LibraryError.corrupt(id)
-        }
+        return outcome.changes
     }
 
-    private nonisolated func save(_ db: Database, _ doc: ItemDoc, over stored: Stored?) throws {
-        if let stored {
-            let edit = try doc.document.encodeChangesSince(heads: stored.heads)
-            if stored.snapshot < Self.alwaysCompactBelow || stored.pending + edit.count >= stored.snapshot {
-                try Items.compact(db, doc.id, snapshot: doc.document.save())
-            } else {
-                try Items.append(db, doc.id, edit)
-            }
-        } else {
-            try Items.insert(db, doc.id, snapshot: doc.document.save())
-        }
-        try Items.update(db, try doc.item, at: Date())
+    nonisolated func read<T: Sendable>(_ body: @Sendable @escaping (Database) throws -> T) async throws -> T {
+        try await database.read(body)
     }
 
-    private func write<T>(signalling: Bool = true, _ body: (Database) throws -> T) throws -> T {
-        let (result, changed) = try database.write { db in
+    func write<T>(announcing: Bool = true, _ body: (Database) throws -> T) throws -> T {
+        let (result, changed, pending) = try database.write { db in
             let before = db.totalChangesCount
-            return (try body(db), db.totalChangesCount != before)
+            let result = try body(db)
+            let changed = db.totalChangesCount != before
+            return (result, changed, changed && announcing && sync != nil ? try Cloud.pending(db) : nil)
         }
-        if changed && signalling {
-            listeners.removeAll { listener in
-                if case .terminated = listener.yield() { true } else { false }
-            }
+        if let pending {
+            sync?.add(pending)
+        }
+        if changed && announcing {
+            announce()
         }
         return result
+    }
+
+    private func announce() {
+        listeners.removeAll { listener in
+            if case .terminated = listener.yield() { true } else { false }
+        }
+    }
+
+    private func removeFiles(_ files: [FileID]) {
+        for file in files {
+            remove(location(file))
+        }
     }
 
     private nonisolated func location(_ file: FileID) -> URL {

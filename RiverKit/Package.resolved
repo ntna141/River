@@ -1,15 +1,6 @@
 {
-  "originHash" : "d7b407f0a001863e3342e96a3e8a3157da5b9923fdbe8be3c61036de99228fa3",
+  "originHash" : "e58f748ae595fd6221ab42768d3a517c3bf360a69f672e7852f19d33b49902ba",
   "pins" : [
-    {
-      "identity" : "automerge-swift",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/automerge/automerge-swift",
-      "state" : {
-        "revision" : "aa45d17ac92cef2b8ded63b47e65a28dc85e3418",
-        "version" : "0.7.2"
-      }
-    },
     {
       "identity" : "grdb.swift",
       "kind" : "remoteSourceControl",
@@ -17,6 +8,15 @@
       "state" : {
         "revision" : "92a554cd0d5e8d67cb18993c6054e73fe42c066c",
         "version" : "7.12.0"
+      }
+    },
+    {
+      "identity" : "loro-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/loro-dev/loro-swift",
+      "state" : {
+        "revision" : "aad027ed856231c153fe2e6d428336c6d0a97405",
+        "version" : "1.19.1"
       }
     }
   ],

@@ -1,4 +1,4 @@
-import Automerge
+import Loro
 import Foundation
 import Testing
 @testable import RiverKit
@@ -51,7 +51,7 @@ import Testing
                 if now < pending { break }
                 pending = now
             }
-            #expect(pending > 1)
+            #expect(pending > 20)
             #expect(try pendingEdits(directory) == 0)
 
             text += "b"
@@ -109,7 +109,7 @@ import Testing
                 """)
 
             await #expect(throws: (any Error).self) {
-                try await library.edit(id) { doc in
+                try await library.change(id) { doc in
                     try doc.setText("changed")
                     try doc.setTag("boom", true)
                 }
@@ -130,7 +130,7 @@ import Testing
         try await withLibrary { library, _ in
             let id = try await library.add("kept", tags: ["a"])
             await #expect(throws: Oops.self) {
-                try await library.edit(id) { doc in
+                try await library.change(id) { doc in
                     try doc.setText("lost")
                     try doc.setTag("b", true)
                     throw Oops()
@@ -148,9 +148,29 @@ import Testing
     @Test func editThatChangesNothingWritesNothing() async throws {
         try await withLibrary { library, directory in
             let id = try await library.add(bulk())
-            try await library.edit(id) { _ in }
+            try await library.change(id) { _ in }
             try await library.untag(id, "absent")
             #expect(try pendingEdits(directory) == 0)
+        }
+    }
+
+    @Test func aNoteRewrittenManyTimesStaysSmallOnDisk() async throws {
+        try await withLibrary { library, directory in
+            let id = try await library.add(bulk(), tags: ["kept"])
+            var text = ""
+            for _ in 0..<30 {
+                text = bulk()
+                try await library.setText(text, of: id)
+            }
+            let stored = try await database(directory).read { db in
+                try Int.fetchOne(db, sql: "SELECT length(snapshot) + coalesce((SELECT sum(length(bytes)) FROM edits), 0) FROM items")!
+            }
+            #expect(stored < text.utf8.count * 10)
+            #expect(try await library.document(id).count < text.utf8.count * 6)
+            let reopened = try Library(directory: directory)
+            #expect(try await reopened.item(id).text == text)
+            #expect(try await reopened.item(id).tags == ["kept"])
+            #expect(try await saved(reopened, id).text == text)
         }
     }
 
@@ -160,11 +180,12 @@ import Testing
             let remote = try await copy(library, id)
             try remote.setText("local and remote")
             try remote.setTag("there", true)
-            try remote.document.put(obj: .ROOT, key: "link", value: .String("https://example.com/merged"))
-            try remote.document.put(obj: .ROOT, key: "created", value: .Timestamp(Date(timeIntervalSince1970: 1_900_000_000)))
+            let fields = remote.document.getMap(id: "item")
+            try fields.insert(key: "link", v: "https://example.com/merged")
+            try fields.insert(key: "created", v: Date(timeIntervalSince1970: 1_900_000_000).milliseconds)
 
-            try await library.edit(id) { doc in
-                try doc.document.merge(other: remote.document)
+            try await library.change(id) { doc in
+                try doc.merge(remote)
             }
 
             let item = try await library.item(id)
@@ -183,7 +204,7 @@ import Testing
             for index in 0..<20 {
                 try await library.setText("a \(index)", of: id)
             }
-            #expect(try await authors(library, id) == 2)
+            #expect(try await authors(library, id) == 1)
         }
     }
 
@@ -235,7 +256,7 @@ import Testing
     @Test func itemWithoutTheExpectedShapeIsReportedByID() async throws {
         try await withLibrary { library, directory in
             let id = try await library.add("fine")
-            try execute(directory, "UPDATE items SET snapshot = ? WHERE id = ?", [Document().save(), id.rawValue])
+            try execute(directory, "UPDATE items SET snapshot = ? WHERE id = ?", [try LoroDoc().export(mode: .snapshot), id.rawValue])
             await #expect(throws: LibraryError.corrupt(id)) {
                 try await library.setText("x", of: id)
             }
