@@ -6,6 +6,8 @@ let package = Package(
     platforms: [.iOS(.v18), .macOS(.v15)],
     products: [
         .library(name: "RiverKit", targets: ["RiverKit"]),
+        .library(name: "RiverCore", targets: ["RiverCore"]),
+        .library(name: "RiverMacKit", targets: ["RiverMacKit"]),
     ],
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift", from: "7.6.0"),
@@ -22,10 +24,13 @@ let package = Package(
             ],
             swiftSettings: [.enableUpcomingFeature("InternalImportsByDefault")]
         ),
+        .target(name: "RiverCore", dependencies: ["RiverKit"]),
+        .target(name: "RiverMacKit", dependencies: ["RiverCore"]),
         .testTarget(
             name: "RiverKitTests",
             dependencies: [
                 "RiverKit",
+                "RiverCore",
                 .product(name: "GRDB", package: "GRDB.swift"),
                 .product(name: "Loro", package: "loro-swift"),
             ]

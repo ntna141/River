@@ -1,11 +1,15 @@
-import RiverKit
+import RiverCore
 import SwiftUI
 
 @main
 struct RiverApp: App {
+    private let river = Result { try River() }
+
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            RiverRoot(river) { river in
+                ContentView(river: river)
+            }
         }
     }
 }

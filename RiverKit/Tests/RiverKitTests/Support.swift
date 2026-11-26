@@ -144,7 +144,7 @@ func fakeEmbedder(
     failing: @escaping @Sendable (String) -> Bool = { _ in false }
 ) -> TextEmbedder {
     TextEmbedder(
-        model: model, maxTokens: budget,
+        model: model, maxTokens: budget, minimumScore: 0.25,
         countTokens: { $0.split(whereSeparator: \.isWhitespace).count },
         embedDocuments: { texts in
             try await before()

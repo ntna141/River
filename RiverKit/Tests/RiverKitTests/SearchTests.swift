@@ -437,7 +437,7 @@ import Testing
         try await withLibrary { library, _ in
             let id = try await library.add("receipt from the airport")
             let broken = TextEmbedder(
-                model: "fake", maxTokens: 500, countTokens: { _ in 1 }, embedDocuments: { _ in throw Oops() },
+                model: "fake", maxTokens: 500, minimumScore: 0.25, countTokens: { _ in 1 }, embedDocuments: { _ in throw Oops() },
                 embedQuery: { _ in throw Oops() }
             )
             await library.startEmbedding(with: broken, quiet: .seconds(3600))

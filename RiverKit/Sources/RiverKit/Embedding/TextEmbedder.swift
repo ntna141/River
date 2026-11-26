@@ -10,7 +10,7 @@ public struct TextEmbedder: Sendable {
     let embedQuery: @Sendable (String) async throws -> [Float]
 
     public init(
-        model: String, maxTokens: Int, minimumScore: Float = 0.25,
+        model: String, maxTokens: Int, minimumScore: Float,
         countTokens: @escaping @Sendable (String) async throws -> Int,
         embedDocuments: @escaping @Sendable ([String]) async throws -> [Result<[Float], any Error>],
         embedQuery: @escaping @Sendable (String) async throws -> [Float]
@@ -23,13 +23,23 @@ public struct TextEmbedder: Sendable {
         self.embedQuery = embedQuery
     }
 
+    public static let gemmaUses: [Capability] = [.queries, .documentsUpTo(Indexer.chunkTokens)]
+
     public static func gemma(_ embedder: Embedder) -> TextEmbedder {
         TextEmbedder(
-            model: "embeddinggemma-300m/\(embedder.dimensions.rawValue)",
+            model: "embeddinggemma-2/\(embedder.dimensions.rawValue)",
             maxTokens: embedder.maxTokens,
+            minimumScore: 0.62,
             countTokens: { try await embedder.tokenCount(of: .document($0)) },
-            embedDocuments: { try await embedder.embeddings($0.map { .document($0) }).collect() },
-            embedQuery: { try await embedder.embed(.query($0)) }
+            embedDocuments: {
+                try await embedder.load(.documentsUpTo(Indexer.chunkTokens))
+                let inputs = $0.map { Input([.text($0)], prompt: .document(title: nil), truncation: .toLoadedSize) }
+                return try await embedder.embeddings(inputs).collect()
+            },
+            embedQuery: {
+                try await embedder.load(.queries)
+                return try await embedder.embed(.query($0))
+            }
         )
     }
 }

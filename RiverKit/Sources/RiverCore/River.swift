@@ -1,0 +1,85 @@
+import Foundation
+import Observation
+import RiverKit
+
+@MainActor @Observable
+public final class River {
+    public enum ModelState: Equatable, Sendable {
+        case idle
+        case downloading(Double)
+        case loading
+        case ready
+        case failed(String)
+    }
+
+    public let library: Library
+    public private(set) var model = ModelState.idle
+
+    private let source: ModelSource
+    private var preparing: Task<Void, Never>?
+
+    public init(directory: URL, model source: ModelSource) throws {
+        library = try Library(directory: directory)
+        self.source = source
+    }
+
+    public convenience init() throws {
+        let directory = URL.applicationSupportDirectory.appendingPathComponent("River")
+        try self.init(
+            directory: directory.appendingPathComponent("library"),
+            model: .gemma(in: directory.appendingPathComponent("model"))
+        )
+    }
+
+    public func prepareModel() async {
+        if model == .ready { return }
+        if preparing == nil {
+            preparing = Task {
+                await prepare()
+                preparing = nil
+            }
+        }
+        await preparing?.value
+    }
+
+    public func enteredBackground() async {
+        await library.flushEmbedding()
+    }
+
+    private func prepare() async {
+        do {
+            if !source.isSetUp() {
+                try await setUp()
+            }
+            model = .loading
+            await library.startEmbedding(with: try await source.load())
+            model = .ready
+        } catch {
+            model = .failed(error.localizedDescription)
+        }
+    }
+
+    private func setUp() async throws {
+        model = .downloading(0)
+        let (steps, step) = AsyncStream.makeStream(of: ModelStore.SetupStep.self)
+        let showing = Task {
+            for await step in steps {
+                switch step {
+                case .downloading(let fraction): model = .downloading(fraction)
+                case .preparing: model = .loading
+                }
+            }
+        }
+        var failure: (any Error)?
+        do {
+            try await source.setUp { step.yield($0) }
+        } catch {
+            failure = error
+        }
+        step.finish()
+        await showing.value
+        if let failure {
+            throw failure
+        }
+    }
+}

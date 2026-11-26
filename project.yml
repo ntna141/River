@@ -21,6 +21,7 @@ targets:
     sources: [iOS/Sources]
     dependencies:
       - package: RiverKit
+        product: RiverCore
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.river
@@ -33,9 +34,11 @@ targets:
     sources: [macOS/Sources]
     dependencies:
       - package: RiverKit
+        product: RiverCore
+      - package: RiverKit
+        product: RiverMacKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.river.mac
         PRODUCT_NAME: River
-        ENABLE_APP_SANDBOX: YES
         ENABLE_HARDENED_RUNTIME: YES

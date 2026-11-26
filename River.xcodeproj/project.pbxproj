@@ -8,9 +8,11 @@
 
 /* Begin PBXBuildFile section */
 		1C15C77902F09F3095D100F5 /* RiverApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E286016950AFA3808ABAAC /* RiverApp.swift */; };
-		28770CD208D093493D30B565 /* RiverKit in Frameworks */ = {isa = PBXBuildFile; productRef = E040E1600E833D6AC1AD8BD7 /* RiverKit */; };
+		28770CD208D093493D30B565 /* RiverCore in Frameworks */ = {isa = PBXBuildFile; productRef = 36A43E2C7D2ABCE32B878C25 /* RiverCore */; };
+		37D4946D790EE848CD8C7F08 /* RiverMacKit in Frameworks */ = {isa = PBXBuildFile; productRef = 8E5230C482D1190E6A05949C /* RiverMacKit */; };
+		60A8B24170E5FE0E3822039C /* PermissionsSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEE2FAFCF9CCFACC691F18F0 /* PermissionsSettings.swift */; };
 		BFD1F11A5160E6D16B07028A /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D90391C6F112B1C690B32C /* ContentView.swift */; };
-		C3C35F44CBB81814977B374E /* RiverKit in Frameworks */ = {isa = PBXBuildFile; productRef = 025213E79EBE19F572A9B87F /* RiverKit */; };
+		C3C35F44CBB81814977B374E /* RiverCore in Frameworks */ = {isa = PBXBuildFile; productRef = 0E2259E015FDC61A27219850 /* RiverCore */; };
 		C7EB54D738A0401A75D19989 /* RiverMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BBF4D960FB0515ABCE2FEB9 /* RiverMacApp.swift */; };
 		D87D0855D6C46BE1C60C3847 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81141717CCF83DD46EE4C928 /* ContentView.swift */; };
 /* End PBXBuildFile section */
@@ -23,6 +25,7 @@
 		81141717CCF83DD46EE4C928 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		B7E286016950AFA3808ABAAC /* RiverApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RiverApp.swift; sourceTree = "<group>"; };
 		E1D90391C6F112B1C690B32C /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		FEE2FAFCF9CCFACC691F18F0 /* PermissionsSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionsSettings.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -30,7 +33,8 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				28770CD208D093493D30B565 /* RiverKit in Frameworks */,
+				28770CD208D093493D30B565 /* RiverCore in Frameworks */,
+				37D4946D790EE848CD8C7F08 /* RiverMacKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -38,7 +42,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				C3C35F44CBB81814977B374E /* RiverKit in Frameworks */,
+				C3C35F44CBB81814977B374E /* RiverCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -86,6 +90,7 @@
 			isa = PBXGroup;
 			children = (
 				E1D90391C6F112B1C690B32C /* ContentView.swift */,
+				FEE2FAFCF9CCFACC691F18F0 /* PermissionsSettings.swift */,
 				0BBF4D960FB0515ABCE2FEB9 /* RiverMacApp.swift */,
 			);
 			name = Sources;
@@ -108,7 +113,7 @@
 			);
 			name = River;
 			packageProductDependencies = (
-				025213E79EBE19F572A9B87F /* RiverKit */,
+				0E2259E015FDC61A27219850 /* RiverCore */,
 			);
 			productName = River;
 			productReference = 30861353134FF039E6227447 /* River.app */;
@@ -127,7 +132,8 @@
 			);
 			name = RiverMac;
 			packageProductDependencies = (
-				E040E1600E833D6AC1AD8BD7 /* RiverKit */,
+				36A43E2C7D2ABCE32B878C25 /* RiverCore */,
+				8E5230C482D1190E6A05949C /* RiverMacKit */,
 			);
 			productName = RiverMac;
 			productReference = 4556C4B327FE39C7111D38D1 /* RiverMac.app */;
@@ -190,6 +196,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BFD1F11A5160E6D16B07028A /* ContentView.swift in Sources */,
+				60A8B24170E5FE0E3822039C /* PermissionsSettings.swift in Sources */,
 				C7EB54D738A0401A75D19989 /* RiverMacApp.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -202,7 +209,6 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				COMBINE_HIDPI_IMAGES = YES;
-				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -382,7 +388,6 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				COMBINE_HIDPI_IMAGES = YES;
-				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -434,13 +439,17 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		025213E79EBE19F572A9B87F /* RiverKit */ = {
+		0E2259E015FDC61A27219850 /* RiverCore */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = RiverKit;
+			productName = RiverCore;
 		};
-		E040E1600E833D6AC1AD8BD7 /* RiverKit */ = {
+		36A43E2C7D2ABCE32B878C25 /* RiverCore */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = RiverKit;
+			productName = RiverCore;
+		};
+		8E5230C482D1190E6A05949C /* RiverMacKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RiverMacKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
