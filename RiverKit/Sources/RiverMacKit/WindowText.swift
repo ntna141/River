@@ -4,7 +4,7 @@ import Foundation
 
 public struct CaughtText: Sendable {
     public enum Method: String, Sendable {
-        case walk, bulk, recognition, none
+        case walk, recognition, none
     }
 
     public enum Outcome: String, Sendable {
@@ -16,17 +16,30 @@ public struct CaughtText: Sendable {
     public let method: Method
     public let outcome: Outcome
     public let matchedWindow: Bool
+    public let cutShort: Bool
+    public let search: String
+    public let page: CaughtPage?
 
-    public init(text: String, url: URL?, method: Method, outcome: Outcome = .read, matchedWindow: Bool = true) {
+    public init(
+        text: String, url: URL?, method: Method, outcome: Outcome = .read, matchedWindow: Bool = true,
+        cutShort: Bool = false, search: String = "", page: CaughtPage? = nil
+    ) {
         self.text = text
         self.url = url
         self.method = method
         self.outcome = outcome
         self.matchedWindow = matchedWindow
+        self.cutShort = cutShort
+        self.search = search
+        self.page = page
     }
 
-    static func missing(_ outcome: Outcome, matchedWindow: Bool = false) -> CaughtText {
-        CaughtText(text: "", url: nil, method: .none, outcome: outcome, matchedWindow: matchedWindow)
+    public func missedPage(of target: CatchTarget) -> Bool {
+        outcome == .noPage && WindowText.kind(of: target) == .chromium
+    }
+
+    static func missing(_ outcome: Outcome, matchedWindow: Bool = false, search: String = "") -> CaughtText {
+        CaughtText(text: "", url: nil, method: .none, outcome: outcome, matchedWindow: matchedWindow, search: search)
     }
 }
 
@@ -61,11 +74,15 @@ public actor WindowText {
 
         let content: AXUIElement
         if kind == .other {
-            content = webArea(in: window) ?? window
+            content = webArea(in: window).found ?? window
         } else {
             let wait: Duration = firstTime ? .milliseconds(400) : .milliseconds(60)
-            guard let page = webArea(in: window, until: .now + wait) else {
-                return .missing(.noPage, matchedWindow: matched)
+            let search = webArea(in: window, until: .now + wait)
+            guard let page = search.found else {
+                return .missing(
+                    .noPage, matchedWindow: matched,
+                    search: "looked at \(search.elements) elements in \(search.tries) tries, \(firstTime ? "first read of this app" : "app read before")"
+                )
             }
             prepared[target.pid] = target.launchDate
             content = page
@@ -74,10 +91,12 @@ public actor WindowText {
 
         var budget = Budget(nodes: 10_000, deadline: .now + .milliseconds(350))
         let tree = walk(content, budget: &budget)
-        if budget.exhausted, let bulk = content.bulkText {
-            return CaughtText(text: PageText.clean(bulk), url: url, method: .bulk, matchedWindow: matched)
-        }
-        return CaughtText(text: PageText.text(from: tree), url: url, method: .walk, matchedWindow: matched)
+        let page = kind == .chromium
+            ? CaughtPage(root: tree, view: tree.frame ?? target.frame, title: content.string(kAXTitleAttribute) ?? target.title, url: url)
+            : nil
+        return CaughtText(
+            text: PageText.text(from: tree), url: url, method: .walk, matchedWindow: matched, cutShort: budget.exhausted, page: page
+        )
     }
 
     private func switchOn(_ app: AXUIElement, kind: Kind) {
@@ -105,45 +124,62 @@ public actor WindowText {
         return abs(a.minX - b.minX) + abs(a.minY - b.minY) + abs(a.width - b.width) + abs(a.height - b.height)
     }
 
-    private func webArea(in window: AXUIElement, until deadline: ContinuousClock.Instant? = nil) -> AXUIElement? {
+    private func webArea(
+        in window: AXUIElement, until deadline: ContinuousClock.Instant? = nil
+    ) -> (found: AXUIElement?, tries: Int, elements: Int) {
+        var tries = 0
         repeat {
-            if let found = findWebArea(in: window) { return found }
-            guard let deadline, .now < deadline else { return nil }
+            tries += 1
+            let search = findWebArea(in: window)
+            if search.found != nil { return (search.found, tries, search.elements) }
+            guard let deadline, .now < deadline else { return (nil, tries, search.elements) }
             Thread.sleep(forTimeInterval: 0.02)
         } while true
     }
 
-    private func findWebArea(in window: AXUIElement) -> AXUIElement? {
+    private func findWebArea(in window: AXUIElement) -> (found: AXUIElement?, elements: Int) {
         var queue = [window]
         var visited = 0
         while !queue.isEmpty, visited < 400 {
             let element = queue.removeFirst()
             visited += 1
             if element.string(kAXRoleAttribute) == "AXWebArea" {
-                return element
+                return (element, visited)
             }
             queue.append(contentsOf: element.elements(kAXChildrenAttribute))
         }
-        return nil
+        return (nil, visited)
     }
 
     private func walk(_ element: AXUIElement, budget: inout Budget) -> PageNode {
         budget.spend()
         let values = element.values([
             kAXRoleAttribute, kAXSubroleAttribute, kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
-            kAXChildrenAttribute,
+            kAXChildrenAttribute, kAXPositionAttribute, kAXSizeAttribute,
         ])
         let role = values[0] as? String ?? ""
         let text = [values[2], values[3], values[4]].lazy.compactMap { $0 as? String }.first { !$0.isEmpty }
         let subrole = values[1] as? String
         var children: [PageNode] = []
-        if !PageText.skippedRoles.contains(role), !(subrole.map(PageText.skippedLandmarks.contains) ?? false) {
+        if !PageText.isSkipped(role: role, subrole: subrole) {
             for child in values[5] as? [AXUIElement] ?? [] {
                 guard !budget.exhausted else { break }
                 children.append(walk(child, budget: &budget))
             }
         }
-        return PageNode(role: role, subrole: subrole, text: text, children: children)
+        return PageNode(role: role, subrole: subrole, text: text, frame: Self.frame(position: values[6], size: values[7]), children: children)
+    }
+
+    static func frame(position: Any?, size: Any?) -> CGRect? {
+        guard let position, let size else { return nil }
+        let (place, measure) = (position as CFTypeRef, size as CFTypeRef)
+        guard CFGetTypeID(place) == AXValueGetTypeID(), CFGetTypeID(measure) == AXValueGetTypeID() else { return nil }
+        var origin = CGPoint.zero
+        var extent = CGSize.zero
+        guard AXValueGetValue(place as! AXValue, .cgPoint, &origin), AXValueGetValue(measure as! AXValue, .cgSize, &extent) else {
+            return nil
+        }
+        return CGRect(origin: origin, size: extent)
     }
 
     static func kind(of target: CatchTarget) -> Kind {
@@ -198,14 +234,7 @@ extension AXUIElement {
     }
 
     var frame: CGRect? {
-        guard let position = value(kAXPositionAttribute), let size = value(kAXSizeAttribute),
-              CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
-        else { return nil }
-        var origin = CGPoint.zero
-        var extent = CGSize.zero
-        AXValueGetValue(position as! AXValue, .cgPoint, &origin)
-        AXValueGetValue(size as! AXValue, .cgSize, &extent)
-        return CGRect(origin: origin, size: extent)
+        WindowText.frame(position: value(kAXPositionAttribute), size: value(kAXSizeAttribute))
     }
 
     var url: URL? {
@@ -214,17 +243,6 @@ extension AXUIElement {
         case let string as String: URL(string: string)
         default: nil
         }
-    }
-
-    var bulkText: String? {
-        var range: CFTypeRef?
-        guard AXUIElementCopyParameterizedAttributeValue(self, "AXTextMarkerRangeForUIElement" as CFString, self, &range) == .success,
-              let range
-        else { return nil }
-        var text: CFTypeRef?
-        guard AXUIElementCopyParameterizedAttributeValue(self, "AXStringForTextMarkerRange" as CFString, range, &text) == .success
-        else { return nil }
-        return text as? String
     }
 }
 #endif

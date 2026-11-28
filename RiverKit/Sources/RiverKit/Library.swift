@@ -58,9 +58,38 @@ public actor Library {
         _ text: String = "", source: Item.Source? = nil, tags: Set<String> = [], at date: Date = Date(),
         attaching attachment: Attachment
     ) throws -> (item: Item.ID, file: FileID) {
+        try add(note: text, fileText: attachment.text, source: source, tags: tags, at: date, attaching: attachment) { _, _, _ in }
+    }
+
+    @discardableResult
+    public func add(
+        _ text: EmbeddedText, asNote: Bool, source: Item.Source? = nil, tags: Set<String> = [], at date: Date = Date(),
+        attaching attachment: Attachment
+    ) throws -> (item: Item.ID, file: FileID) {
+        try add(
+            note: asNote ? text.text : "", fileText: asNote ? attachment.text : text.text, source: source, tags: tags, at: date,
+            attaching: attachment
+        ) { db, item, file in
+            let page = asNote ? nil : FilePage(file: file, page: 0)
+            let chunks = text.chunks.map { chunk in
+                var chunk = chunk
+                chunk.filePage = page
+                return chunk
+            }
+            try Vectors.set(db, item: item, model: text.model, chunks: chunks)
+        }
+    }
+
+    private func add(
+        note: String, fileText: String, source: Item.Source?, tags: Set<String>, at date: Date, attaching attachment: Attachment,
+        then finish: (Database, Item.ID, FileID) throws -> Void
+    ) throws -> (item: Item.ID, file: FileID) {
         let doc = try ItemDoc(Item.ID(), author: author)
-        try doc.fill(text: text, source: source, tags: tags, at: date)
+        try doc.fill(text: note, source: source, tags: tags, at: date)
         let file = FileID()
+        if !fileText.isEmpty {
+            try doc.setFileText(fileText, of: file, page: 0)
+        }
         do {
             try write { db in
                 try Docs.save(db, doc, over: nil)
@@ -69,6 +98,8 @@ public actor Library {
                     db, file, item: doc.id, name: attachment.name, type: attachment.type, size: size,
                     preview: attachment.preview
                 )
+                try Docs.copyFileText(db, from: doc)
+                try finish(db, doc.id, file)
             }
         } catch {
             remove(location(file))
@@ -191,6 +222,10 @@ public actor Library {
         }
     }
 
+    public var embedder: TextEmbedder? {
+        indexer?.embedder
+    }
+
     public func startEmbedding(with embedder: TextEmbedder, quiet: Duration = .seconds(10)) async {
         await indexer?.stop()
         let indexer = Indexer(library: self, embedder: embedder, quiet: quiet)
@@ -237,32 +272,31 @@ public actor Library {
         return id
     }
 
-    nonisolated func files(of item: Item.ID) async throws -> [FileInfo] {
+    public nonisolated func files(of item: Item.ID) async throws -> [FileInfo] {
         try await database.read { try Files.of($0, item: item, location: self.location) }
     }
 
     public func setText(_ text: String, of file: FileID, page: Int = 0) throws {
         try write { db in
-            guard try Files.exists(db, file) else {
+            guard let stored = try FileState.file(db, file) else {
                 throw LibraryError.unknownFile(file)
             }
-            if try Files.setText(db, text, of: file, page: page) {
-                try Items.fileTextChanged(db, file, at: Date())
-            }
+            try change(db, stored.item) { try $0.setFileText(text, of: file, page: page) }
         }
     }
 
-    nonisolated func text(of file: FileID) async throws -> [Int: String] {
+    public nonisolated func text(of file: FileID) async throws -> [Int: String] {
         try await database.read { try Files.text($0, of: file) }
     }
 
     func removeFile(_ file: FileID) throws {
         let removed = try write { db in
             let uploaded = try FileState.cloud(db, file) != nil
-            guard try Files.delete(db, file) else { return false }
+            guard let stored = try FileState.file(db, file), try Files.delete(db, file) else { return false }
             if uploaded {
                 try FileDeletes.add(db, file)
             }
+            try change(db, stored.item) { try $0.removeFileText(of: file) }
             return true
         }
         if removed {
@@ -335,12 +369,14 @@ public actor Library {
     }
 
     func change(_ id: Item.ID, _ body: (ItemDoc) throws -> Void) throws {
-        try write { db in
-            let (doc, stored) = try Docs.load(db, id, author: author)
-            try body(doc)
-            if doc.version != stored.version {
-                try Docs.save(db, doc, over: stored)
-            }
+        try write { try change($0, id, body) }
+    }
+
+    private func change(_ db: Database, _ id: Item.ID, _ body: (ItemDoc) throws -> Void) throws {
+        let (doc, stored) = try Docs.load(db, id, author: author)
+        try body(doc)
+        if doc.version != stored.version {
+            try Docs.save(db, doc, over: stored)
         }
     }
 

@@ -5,6 +5,9 @@ options:
 packages:
   RiverKit:
     path: ../RiverKit
+configFiles:
+  Debug: ../Config.xcconfig
+  Release: ../Config.xcconfig
 targets:
   SmokeTest:
     type: application
@@ -21,7 +24,6 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.syncedvector.smoketest
         CODE_SIGN_STYLE: Automatic
-        DEVELOPMENT_TEAM: AUT3ZKH2J6
         CODE_SIGN_IDENTITY: Apple Development
         SWIFT_VERSION: "6.0"
         GENERATE_INFOPLIST_FILE: YES

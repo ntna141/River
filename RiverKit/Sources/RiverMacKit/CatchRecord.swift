@@ -19,8 +19,8 @@ public struct CatchRecord: Equatable, Sendable {
         tags = Self.tag(appName: target.appName, url: page.url).map { [$0] } ?? []
     }
 
-    public func attachment(_ encoded: EncodedCatch) -> Attachment {
-        Attachment(name: fileName, type: UTType.png.identifier, contents: encoded.file)
+    public func attachment(_ encoded: EncodedCatch, text: String = "") -> Attachment {
+        Attachment(name: fileName, type: UTType.png.identifier, contents: encoded.file, text: text)
     }
 
     static func tag(appName: String, url: URL?) -> String? {

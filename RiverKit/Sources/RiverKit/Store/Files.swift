@@ -85,6 +85,11 @@ enum Files {
         return try String.fetchAll(statement, arguments: [item.rawValue]).map(FileID.init(rawValue:))
     }
 
+    static func ids(_ db: Database, item: Item.ID) throws -> [FileID] {
+        let statement = try db.cachedStatement(sql: "SELECT id FROM files WHERE item_id = ?")
+        return try String.fetchAll(statement, arguments: [item.rawValue]).map(FileID.init(rawValue:))
+    }
+
     static func exists(_ db: Database, _ id: FileID) throws -> Bool {
         let statement = try db.cachedStatement(sql: "SELECT 1 FROM files WHERE id = ?")
         return try Int.fetchOne(statement, arguments: [id.rawValue]) != nil
@@ -100,6 +105,16 @@ enum Files {
         )
         try statement.execute(arguments: [id.rawValue, page, text])
         return db.changesCount > 0
+    }
+
+    static func replaceText(_ db: Database, _ pages: [Int: String], of id: FileID) throws -> Bool {
+        guard try text(db, of: id) != pages else { return false }
+        let clear = try db.cachedStatement(sql: "DELETE FROM file_text WHERE file_id = ?")
+        try clear.execute(arguments: [id.rawValue])
+        for (page, text) in pages {
+            try setText(db, text, of: id, page: page)
+        }
+        return true
     }
 
     static func text(_ db: Database, of page: FilePage) throws -> String? {

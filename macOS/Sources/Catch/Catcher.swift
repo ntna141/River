@@ -7,15 +7,15 @@ import RiverMacKit
 final class Catcher {
     var needsSetup: @MainActor () -> Void = {}
 
-    private let library: Library
-    private let reader = WindowText()
+    private let catcher: WindowCatcher
     private let popup = CatchPopup()
+    private let frame = CatchFrame()
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "River", category: "Catch")
     private var statusItem: StatusItem?
     private var catching: Task<Void, Never>?
 
-    init(library: Library) {
-        self.library = library
+    init(library: Library, pages: CaughtPages) {
+        catcher = WindowCatcher(library: library, pages: pages)
         statusItem = StatusItem { [weak self] in
             self?.catchNow()
         }
@@ -30,41 +30,18 @@ final class Catcher {
     }
 
     private func catchFrontWindow() async {
-        let clock = ContinuousClock()
-        let start = clock.now
+        defer { frame.finish() }
         do {
             let target = try WindowCapture.frontTarget()
-            async let picture = WindowCapture.capture(target)
-            async let read = timed { await self.reader.read(target) }
-
-            let image = try await picture
-            let pictureTime = clock.now - start
-            async let encoded = CatchEncoder.encode(image)
-
-            let (accessibility, textTime) = await read
-            var page = accessibility
-            if page.text.isEmpty {
-                page = CaughtText(
-                    text: PageText.clean(await CatchEncoder.recognizeText(in: image)), url: page.url,
-                    method: .recognition, outcome: page.outcome, matchedWindow: page.matchedWindow
-                )
+            frame.show(around: target.frame)
+            switch try await catcher.catchWindow(target) {
+            case .caught:
+                popup.show(over: target.frame)
+            case .pageNotRead:
+                popup.show(over: target.frame, .pageNotRead)
+            case .modelNotReady:
+                popup.show(over: target.frame, .modelNotReady)
             }
-
-            try await save(CatchRecord(target: target, page: page), encoded: try await encoded)
-            if let anchor = statusItem?.anchor {
-                popup.show(below: anchor)
-            }
-            logger.notice(
-                """
-                Caught \(target.bundleID ?? "unknown", privacy: .public) \
-                window \(Int(target.frame.width))x\(Int(target.frame.height)) \
-                accessibility \(accessibility.outcome.rawValue, privacy: .public) \
-                \(accessibility.matchedWindow ? "matched" : "fallback window", privacy: .public) \
-                \(accessibility.text.count) chars in \(textTime.milliseconds) ms, \
-                saved \(page.method.rawValue, privacy: .public) \(page.text.count) chars, \
-                picture \(pictureTime.milliseconds) ms, total \((clock.now - start).milliseconds) ms
-                """
-            )
         } catch WindowCapture.Failure.notAllowed {
             logger.notice("Catch needs Screen Recording")
             needsSetup()
@@ -72,23 +49,5 @@ final class Catcher {
             logger.error("Catch failed: \(String(describing: error), privacy: .public)")
             NSSound.beep()
         }
-    }
-
-    private func save(_ record: CatchRecord, encoded: EncodedCatch) async throws {
-        defer { try? FileManager.default.removeItem(at: encoded.file) }
-        try await library.add(record.text, source: record.source, tags: record.tags, attaching: record.attachment(encoded))
-    }
-}
-
-private func timed<T: Sendable>(_ work: @Sendable () async -> T) async -> (T, Duration) {
-    let clock = ContinuousClock()
-    let start = clock.now
-    let result = await work()
-    return (result, clock.now - start)
-}
-
-extension Duration {
-    fileprivate var milliseconds: Int {
-        Int(components.seconds * 1000 + components.attoseconds / 1_000_000_000_000_000)
     }
 }

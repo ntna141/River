@@ -39,6 +39,7 @@ enum Docs {
             try Items.insert(db, doc.id, snapshot: doc.snapshot())
         }
         try Items.update(db, item, at: Date())
+        try copyFileText(db, from: doc)
         try ItemState.setVersion(db, doc.id, doc.version)
     }
 
@@ -46,6 +47,16 @@ enum Docs {
         let item = try doc.item
         try Items.compact(db, doc.id, snapshot: doc.snapshot())
         try Items.update(db, item, at: Date())
+        try copyFileText(db, from: doc)
         try ItemState.setVersion(db, doc.id, doc.version)
+    }
+
+    static func copyFileText(_ db: Database, from doc: ItemDoc) throws {
+        let files = try Files.ids(db, item: doc.id)
+        guard !files.isEmpty else { return }
+        let text = doc.fileText
+        for file in files where try Files.replaceText(db, text[file] ?? [:], of: file) {
+            try Items.fileTextChanged(db, file, at: Date())
+        }
     }
 }

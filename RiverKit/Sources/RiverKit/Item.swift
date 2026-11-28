@@ -1,7 +1,7 @@
 public import Foundation
 
 public struct Item: Identifiable, Equatable, Sendable {
-    public struct ID: RawRepresentable, Hashable, Sendable {
+    public struct ID: RawRepresentable, Hashable, Sendable, Codable {
         public let rawValue: String
 
         public init() {
@@ -88,12 +88,14 @@ public struct Attachment: Equatable, Sendable {
     public let type: String
     public let contents: URL?
     public let preview: Data?
+    public let text: String
 
-    public init(name: String, type: String, contents: URL? = nil, preview: Data? = nil) {
+    public init(name: String, type: String, contents: URL? = nil, preview: Data? = nil, text: String = "") {
         self.name = name
         self.type = type
         self.contents = contents
         self.preview = preview
+        self.text = text
     }
 }
 
@@ -133,4 +135,10 @@ public enum LibraryError: Error, Equatable {
     case corrupt(Item.ID)
     case notAFile(URL)
     case unknownFile(FileID)
+}
+
+extension Item {
+    static func noteText(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.filter { $0 != "\u{FEFF}" }))
+    }
 }

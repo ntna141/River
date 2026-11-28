@@ -24,18 +24,25 @@ public enum WindowCapture {
         guard CGPreflightScreenCaptureAccess() else { throw Failure.notAllowed }
         guard let app = NSWorkspace.shared.frontmostApplication,
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-              let window = frontWindow(of: app.processIdentifier)
+              let target = target(of: app)
         else { throw Failure.noWindow }
-        return CatchTarget(
-            pid: app.processIdentifier,
-            windowID: window.id,
-            frame: window.frame,
-            title: window.title,
-            appName: app.localizedName ?? "",
-            bundleID: app.bundleIdentifier,
-            bundleURL: app.bundleURL,
-            launchDate: app.launchDate
-        )
+        return target
+    }
+
+    @MainActor
+    public static func target(of app: NSRunningApplication) -> CatchTarget? {
+        frontWindow(of: app.processIdentifier).map { window in
+            CatchTarget(
+                pid: app.processIdentifier,
+                windowID: window.id,
+                frame: window.frame,
+                title: window.title,
+                appName: app.localizedName ?? "",
+                bundleID: app.bundleIdentifier,
+                bundleURL: app.bundleURL,
+                launchDate: app.launchDate
+            )
+        }
     }
 
     @concurrent

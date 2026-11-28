@@ -87,6 +87,101 @@ import UniformTypeIdentifiers
         #expect(try await contents(b, item) == ["pixels"])
     }
 
+    func catchPage(on device: Device, saying text: String) async throws -> (item: Item.ID, file: FileID) {
+        let picture = Attachment(name: "Chrome.png", type: "public.png", contents: try source(in: device.directory, "pixels"), text: text)
+        return try await device.library.add(attaching: picture)
+    }
+
+    @Test func theTextCaughtWithAScreenshotArrivesAndIsFoundOnAnotherDevice() async throws {
+        let (cloud, a, b) = try await pair()
+        let embedded = Embedded()
+        await b.library.startEmbedding(with: fakeEmbedder(recording: embedded), quiet: .seconds(3600))
+        let (item, file) = try await catchPage(on: a, saying: "ticket for the train")
+        try await settle([a, b])
+
+        #expect(try await b.library.text(of: file) == [0: "ticket for the train"])
+        #expect(try await b.library.item(item).text.isEmpty)
+        #expect(try await b.library.search("train").map(\.id) == [item])
+        await b.library.flushEmbedding()
+        #expect(await embedded.all == ["ticket for the train"])
+        #expect(cloud.uploads == 1)
+        #expect(try await a.isIdle())
+        #expect(try await b.isIdle())
+    }
+
+    @Test func textReadFromAFileLaterArrivesTooPageByPage() async throws {
+        let (cloud, a, b) = try await pair()
+        let (item, file) = try await catchPage(on: a, saying: "This agreement is made")
+        try await settle([a, b])
+
+        try await a.library.setText("Signed on the last day", of: file, page: 2)
+        try await settle([a, b])
+        #expect(try await b.library.text(of: file) == [0: "This agreement is made", 2: "Signed on the last day"])
+        #expect(try await b.library.search("signed").map(\.id) == [item])
+        #expect(cloud.uploads == 1)
+    }
+
+    @Test func textTooLongForARecordStillArrives() async throws {
+        let (_, a, b) = try await pair()
+        let long = String(repeating: "ticket for the train ", count: Records.inlineLimit / 20)
+        let (_, file) = try await catchPage(on: a, saying: long)
+        try await settle([a, b])
+        #expect(try await b.library.text(of: file) == [0: long])
+    }
+
+    @Test func aFileThatArrivesBeforeItsItemGetsItsTextWhenTheItemComes() async throws {
+        let (cloud, a, b) = try await pair()
+        let (item, file) = try await catchPage(on: a, saying: "ticket for the train")
+        try await settle([a])
+        let fileRecord = try #require(cloud.records.first { $0.recordType == Records.fileType })
+        let itemRecord = try #require(cloud.records.first { $0.recordType == Records.type })
+
+        try await b.library.cloudReceived(modified: [fileRecord], deleted: [])
+        try b.relaunch()
+        try await b.library.cloudReceived(modified: [itemRecord], deleted: [])
+        #expect(try await b.library.text(of: file) == [0: "ticket for the train"])
+        #expect(try await b.library.search("train").map(\.id) == [item])
+    }
+
+    @Test func anItemThatArrivesBeforeItsFileGetsItsTextWhenTheFileComes() async throws {
+        let (cloud, a, b) = try await pair()
+        let (item, file) = try await catchPage(on: a, saying: "ticket for the train")
+        try await settle([a])
+        let fileRecord = try #require(cloud.records.first { $0.recordType == Records.fileType })
+        let itemRecord = try #require(cloud.records.first { $0.recordType == Records.type })
+
+        try await b.library.cloudReceived(modified: [itemRecord], deleted: [])
+        try b.relaunch()
+        #expect(try await b.library.search("train").isEmpty)
+        try await b.library.cloudReceived(modified: [fileRecord], deleted: [])
+        #expect(try await b.library.text(of: file) == [0: "ticket for the train"])
+        #expect(try await b.library.search("train").map(\.id) == [item])
+    }
+
+    @Test func removingAFileRemovesItsTextEverywhere() async throws {
+        let (_, a, b) = try await pair()
+        let (item, file) = try await catchPage(on: a, saying: "ticket for the train")
+        try await settle([a, b])
+
+        try await a.library.removeFile(file)
+        try await settle([a, b])
+        for device in [a, b] {
+            #expect(try await device.library.search("train").isEmpty)
+            #expect(try await copy(device.library, item).fileText.isEmpty)
+        }
+    }
+
+    @Test func aCropChangeLeavesTheTextAlone() async throws {
+        let (_, a, b) = try await pair()
+        let (_, file) = try await catchPage(on: a, saying: "ticket for the train")
+        try await settle([a, b])
+
+        try await b.library.setCrop(try #require(Crop(x: 0.1, y: 0.2, width: 0.5, height: 0.4)), of: file)
+        try await settle([a, b])
+        #expect(try await a.library.text(of: file) == [0: "ticket for the train"])
+        #expect(try await b.library.text(of: file) == [0: "ticket for the train"])
+    }
+
     @Test func deletingAnItemRemovesItsScreenshotEverywhere() async throws {
         let (cloud, a, b) = try await pair()
         let (item, file) = try await catchOn(a)

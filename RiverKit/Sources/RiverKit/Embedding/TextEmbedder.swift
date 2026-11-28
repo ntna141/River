@@ -6,7 +6,7 @@ public struct TextEmbedder: Sendable {
     public let maxTokens: Int
     public let minimumScore: Float
     let countTokens: @Sendable (String) async throws -> Int
-    let embedDocuments: @Sendable ([String]) async throws -> [Result<[Float], any Error>]
+    public let embedDocuments: @Sendable ([String]) async throws -> [Result<[Float], any Error>]
     let embedQuery: @Sendable (String) async throws -> [Float]
 
     public init(
@@ -21,6 +21,14 @@ public struct TextEmbedder: Sendable {
         self.countTokens = countTokens
         self.embedDocuments = embedDocuments
         self.embedQuery = embedQuery
+    }
+
+    var documentTokens: Int {
+        min(Indexer.chunkTokens, maxTokens)
+    }
+
+    public func fitsOneVector(_ text: String) async throws -> Bool {
+        try await countTokens(text) <= documentTokens
     }
 
     public static let gemmaUses: [Capability] = [.queries, .documentsUpTo(Indexer.chunkTokens)]

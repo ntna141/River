@@ -7,13 +7,18 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0C78BA6628B488FE46FEF40A /* NoteLabels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6ADDCFF7A52F38064B61D2A /* NoteLabels.swift */; };
 		1C15C77902F09F3095D100F5 /* RiverApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E286016950AFA3808ABAAC /* RiverApp.swift */; };
 		20B0F53183E84D668E6AAEDB /* CatchPopup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61A86D6CFA4A33B576731FEA /* CatchPopup.swift */; };
+		23F4EA83CF275DEC42AF11F6 /* CatchOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = B331AA245542F2782758FC78 /* CatchOverlay.swift */; };
 		28770CD208D093493D30B565 /* RiverCore in Frameworks */ = {isa = PBXBuildFile; productRef = 36A43E2C7D2ABCE32B878C25 /* RiverCore */; };
 		37D4946D790EE848CD8C7F08 /* RiverMacKit in Frameworks */ = {isa = PBXBuildFile; productRef = 8E5230C482D1190E6A05949C /* RiverMacKit */; };
+		59248EE73065F0756E9431EC /* CatchFrame.swift in Sources */ = {isa = PBXBuildFile; fileRef = D37BC3CF4C60284DF5C0541D /* CatchFrame.swift */; };
 		60A8B24170E5FE0E3822039C /* PermissionsSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEE2FAFCF9CCFACC691F18F0 /* PermissionsSettings.swift */; };
+		92DE1746915EF9B6F723AB81 /* NoteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3812C4F9FB109D23A3C18D2 /* NoteView.swift */; };
 		959792A3A47D10B7F541DD86 /* StatusItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80B1D43DE9BBBE514B5EBAB3 /* StatusItem.swift */; };
 		B78CFDEFCFABC31AD14A88F2 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51C9C0D0D6AA8719F1A7C2DD /* AppDelegate.swift */; };
+		BA69A5DE87CDC70D1FAC1C77 /* NotesList.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA9B42E268217ADE84A8A602 /* NotesList.swift */; };
 		BFD1F11A5160E6D16B07028A /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D90391C6F112B1C690B32C /* ContentView.swift */; };
 		C3C35F44CBB81814977B374E /* RiverCore in Frameworks */ = {isa = PBXBuildFile; productRef = 0E2259E015FDC61A27219850 /* RiverCore */; };
 		C7EB54D738A0401A75D19989 /* RiverMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BBF4D960FB0515ABCE2FEB9 /* RiverMacApp.swift */; };
@@ -30,12 +35,18 @@
 		4556C4B327FE39C7111D38D1 /* RiverMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RiverMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		51C9C0D0D6AA8719F1A7C2DD /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		61A86D6CFA4A33B576731FEA /* CatchPopup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatchPopup.swift; sourceTree = "<group>"; };
+		6D2F9C3223F746CB3F49CCF4 /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 		6FC728ECF975F56EC210AA01 /* Relaunch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Relaunch.swift; sourceTree = "<group>"; };
 		80B1D43DE9BBBE514B5EBAB3 /* StatusItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusItem.swift; sourceTree = "<group>"; };
 		81141717CCF83DD46EE4C928 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		A6ADDCFF7A52F38064B61D2A /* NoteLabels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteLabels.swift; sourceTree = "<group>"; };
 		B30016D1BF26DC096A117D24 /* CatchOnboarding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatchOnboarding.swift; sourceTree = "<group>"; };
+		B331AA245542F2782758FC78 /* CatchOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatchOverlay.swift; sourceTree = "<group>"; };
 		B7E286016950AFA3808ABAAC /* RiverApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RiverApp.swift; sourceTree = "<group>"; };
 		BF983B5A329A24059A61ADCB /* Catcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Catcher.swift; sourceTree = "<group>"; };
+		C3812C4F9FB109D23A3C18D2 /* NoteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteView.swift; sourceTree = "<group>"; };
+		D37BC3CF4C60284DF5C0541D /* CatchFrame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatchFrame.swift; sourceTree = "<group>"; };
+		DA9B42E268217ADE84A8A602 /* NotesList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesList.swift; sourceTree = "<group>"; };
 		E1D90391C6F112B1C690B32C /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		FEE2FAFCF9CCFACC691F18F0 /* PermissionsSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionsSettings.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -61,6 +72,25 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		0BCC732B9E914940A81B6032 /* Notes */ = {
+			isa = PBXGroup;
+			children = (
+				A6ADDCFF7A52F38064B61D2A /* NoteLabels.swift */,
+				DA9B42E268217ADE84A8A602 /* NotesList.swift */,
+				C3812C4F9FB109D23A3C18D2 /* NoteView.swift */,
+			);
+			path = Notes;
+			sourceTree = "<group>";
+		};
+		12FE704C57F230F115B91FBF /* River */ = {
+			isa = PBXGroup;
+			children = (
+				6D2F9C3223F746CB3F49CCF4 /* Config.xcconfig */,
+			);
+			name = River;
+			path = .;
+			sourceTree = "<group>";
+		};
 		AA4DEB1C52E6A6BEC981390B /* Sources */ = {
 			isa = PBXGroup;
 			children = (
@@ -75,6 +105,7 @@
 			isa = PBXGroup;
 			children = (
 				E19228AC31A764FDECF620EB /* Packages */,
+				12FE704C57F230F115B91FBF /* River */,
 				AA4DEB1C52E6A6BEC981390B /* Sources */,
 				E99050427A74AAB01FACA743 /* Sources */,
 				D8A528121E22538390D4F030 /* Products */,
@@ -85,7 +116,9 @@
 			isa = PBXGroup;
 			children = (
 				BF983B5A329A24059A61ADCB /* Catcher.swift */,
+				D37BC3CF4C60284DF5C0541D /* CatchFrame.swift */,
 				B30016D1BF26DC096A117D24 /* CatchOnboarding.swift */,
+				B331AA245542F2782758FC78 /* CatchOverlay.swift */,
 				61A86D6CFA4A33B576731FEA /* CatchPopup.swift */,
 				80B1D43DE9BBBE514B5EBAB3 /* StatusItem.swift */,
 			);
@@ -118,6 +151,7 @@
 				6FC728ECF975F56EC210AA01 /* Relaunch.swift */,
 				0BBF4D960FB0515ABCE2FEB9 /* RiverMacApp.swift */,
 				CFAE95B80B9FDF0DE6E7FEF4 /* Catch */,
+				0BCC732B9E914940A81B6032 /* Notes */,
 			);
 			name = Sources;
 			path = macOS/Sources;
@@ -175,11 +209,9 @@
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
 					2E5547EBF3C62BD425B1B3E0 = {
-						DevelopmentTeam = AUT3ZKH2J6;
 						ProvisioningStyle = Automatic;
 					};
 					E6E590F1A7E603F52894A683 = {
-						DevelopmentTeam = AUT3ZKH2J6;
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -222,10 +254,15 @@
 			buildActionMask = 2147483647;
 			files = (
 				B78CFDEFCFABC31AD14A88F2 /* AppDelegate.swift in Sources */,
+				59248EE73065F0756E9431EC /* CatchFrame.swift in Sources */,
 				F4FA575EA5EA6915114F5D9E /* CatchOnboarding.swift in Sources */,
+				23F4EA83CF275DEC42AF11F6 /* CatchOverlay.swift in Sources */,
 				20B0F53183E84D668E6AAEDB /* CatchPopup.swift in Sources */,
 				F0E6A19DCD74191AC2E0E779 /* Catcher.swift in Sources */,
 				BFD1F11A5160E6D16B07028A /* ContentView.swift in Sources */,
+				0C78BA6628B488FE46FEF40A /* NoteLabels.swift in Sources */,
+				92DE1746915EF9B6F723AB81 /* NoteView.swift in Sources */,
+				BA69A5DE87CDC70D1FAC1C77 /* NotesList.swift in Sources */,
 				60A8B24170E5FE0E3822039C /* PermissionsSettings.swift in Sources */,
 				CF859B373A48CC3ED0C77132 /* Relaunch.swift in Sources */,
 				C7EB54D738A0401A75D19989 /* RiverMacApp.swift in Sources */,
@@ -271,6 +308,7 @@
 		};
 		778B5E3D08343B579F01BE34 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 6D2F9C3223F746CB3F49CCF4 /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -306,7 +344,6 @@
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				DEVELOPMENT_TEAM = AUT3ZKH2J6;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
@@ -356,6 +393,7 @@
 		};
 		C16AD038AF5F092C2BC2C412 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 6D2F9C3223F746CB3F49CCF4 /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -391,7 +429,6 @@
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = AUT3ZKH2J6;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;

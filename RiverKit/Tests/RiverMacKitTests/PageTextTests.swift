@@ -47,4 +47,16 @@ struct PageTextTests {
         let raw = "Home\u{FFFC}Explore\u{FFFC}\u{FFFC}\n\n  What’s   happening?  \n"
         #expect(PageText.clean(raw) == "Home\nExplore\nWhat’s happening?")
     }
+
+    @Test func aTablesCellsAreReadOnce() {
+        func cell(_ value: String) -> PageNode {
+            PageNode(role: "AXCell", children: [text("AXStaticText", value)])
+        }
+        let table = PageNode(role: "AXTable", children: [
+            PageNode(role: "AXRow", children: [cell("first"), cell("second")]),
+            PageNode(role: "AXColumn", children: [cell("first")]), PageNode(role: "AXColumn", children: [cell("second")]),
+            group(cell("first"), cell("second")),
+        ])
+        #expect(PageText.text(from: group(table)) == "first\nsecond")
+    }
 }

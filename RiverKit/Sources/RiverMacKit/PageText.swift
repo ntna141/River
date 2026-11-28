@@ -1,16 +1,31 @@
 import Foundation
 
-public struct PageNode: Sendable, Equatable {
+public struct PageNode: Sendable, Equatable, Codable {
     public var role: String
     public var subrole: String?
     public var text: String?
+    public var frame: CGRect?
     public var children: [PageNode]
 
-    public init(role: String, subrole: String? = nil, text: String? = nil, children: [PageNode] = []) {
+    public init(role: String, subrole: String? = nil, text: String? = nil, frame: CGRect? = nil, children: [PageNode] = []) {
         self.role = role
         self.subrole = subrole
         self.text = text
+        self.frame = frame
         self.children = children
+    }
+}
+
+public struct CaughtPage: Sendable, Equatable, Codable {
+    public let root: PageNode
+    public let view: CGRect
+    public let title: String
+    public let url: URL?
+}
+
+extension PageNode {
+    var read: [PageNode] {
+        role == "AXTable" ? children.filter { $0.role != "AXColumn" && $0.role != "AXGroup" } : children
     }
 }
 
@@ -25,6 +40,10 @@ public enum PageText {
         "AXLandmarkSearch",
     ]
     static let inlineRoles: Set<String> = ["AXStaticText"]
+
+    static func isSkipped(role: String, subrole: String?) -> Bool {
+        skippedRoles.contains(role) || subrole.map(skippedLandmarks.contains) ?? false
+    }
     static let lineRoles: Set<String> = ["AXHeading", "AXTextArea", "AXTextField", "AXComboBox"]
 
     public static func text(from root: PageNode) -> String {
@@ -46,8 +65,7 @@ public enum PageText {
         private var current = ""
 
         mutating func add(_ node: PageNode) {
-            if skippedRoles.contains(node.role) { return }
-            if let subrole = node.subrole, skippedLandmarks.contains(subrole) { return }
+            if isSkipped(role: node.role, subrole: node.subrole) { return }
             let text = node.text.map(normalize) ?? ""
             if inlineRoles.contains(node.role), !text.isEmpty {
                 current = current.isEmpty ? text : current + " " + text
@@ -58,7 +76,7 @@ public enum PageText {
                 return
             }
             flush()
-            for child in node.children {
+            for child in node.read {
                 add(child)
             }
             flush()

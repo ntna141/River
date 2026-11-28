@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 actor Indexer {
@@ -102,21 +101,26 @@ actor Indexer {
             let items = try await library.itemsNeedingVectors(
                 model: model, unchangedSince: Date().addingTimeInterval(-quiet), limit: Self.batch
             )
-            let budget = min(Self.chunkTokens, embedder.maxTokens)
+            let budget = embedder.documentTokens
             var plans: [(id: Item.ID, parts: [Part], pieces: [Piece])] = []
             for item in items {
-                let known = Dictionary(
-                    try await library.chunks(of: item.id, model: model).map { ($0.fingerprint, $0.vector) },
-                    uniquingKeysWith: { first, _ in first }
-                )
+                let stored = try await library.chunks(of: item.id, model: model)
+                let known = Dictionary(stored.map { ($0.fingerprint, $0.vector) }, uniquingKeysWith: { first, _ in first })
                 var pieces: [Piece] = []
                 for part in item.parts {
+                    let made = stored.filter { $0.filePage == part.filePage }
+                    if Chunk.cover(made, part.text) {
+                        pieces += made.map {
+                            Piece(filePage: $0.filePage, start: $0.start, end: $0.end, text: "", fingerprint: $0.fingerprint, vector: $0.vector)
+                        }
+                        continue
+                    }
                     let ranges = try await Splitter.split(
                         part.text, budget: budget, overlap: budget * 15 / 100, count: embedder.countTokens
                     )
                     for range in ranges {
                         let text = String(part.text[range])
-                        let fingerprint = Data(SHA256.hash(data: Data(text.utf8)))
+                        let fingerprint = Chunk.fingerprint(of: text)
                         pieces.append(Piece(
                             filePage: part.filePage, start: range.lowerBound.utf16Offset(in: part.text),
                             end: range.upperBound.utf16Offset(in: part.text), text: text, fingerprint: fingerprint,

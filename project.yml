@@ -6,9 +6,11 @@ options:
 packages:
   RiverKit:
     path: RiverKit
+configFiles:
+  Debug: Config.xcconfig
+  Release: Config.xcconfig
 settings:
   base:
-    DEVELOPMENT_TEAM: AUT3ZKH2J6
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "6.0"
     GENERATE_INFOPLIST_FILE: YES

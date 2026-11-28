@@ -43,7 +43,7 @@ enum Cloud {
             try merge(db, record, author: author, &outcome)
         }
         for record in modified where record.recordType == Records.fileType && record.recordID.zoneID == Records.zone {
-            try receiveFile(db, record, location: location, &outcome)
+            try receiveFile(db, record, author: author, location: location, &outcome)
         }
         for recordID in deleted where recordID.zoneID == Records.zone {
             if let file = Records.file(recordID) {
@@ -203,6 +203,7 @@ enum Cloud {
         } else {
             try Docs.save(db, remote, over: nil)
             try WaitingFiles.attach(db, to: id)
+            try Docs.copyFileText(db, from: remote)
             outcome.touched = true
         }
         try ItemState.confirm(db, id, uploaded: remote.version, cloud: Records.systemFields(record))
@@ -212,7 +213,7 @@ enum Cloud {
     }
 
     private static func receiveFile(
-        _ db: Database, _ record: CKRecord, location: (FileID) -> URL, _ outcome: inout Outcome
+        _ db: Database, _ record: CKRecord, author: UInt64, location: (FileID) -> URL, _ outcome: inout Outcome
     ) throws {
         guard let remote = Records.remoteFile(record) else {
             log.error("ignored an unreadable file record \(record.recordID.recordName, privacy: .public)")
@@ -239,6 +240,9 @@ enum Cloud {
         let size = (try destination.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
         if try Items.exists(db, remote.item) {
             try Files.insertReceived(db, remote, size: size, cloud: cloud)
+            if let doc = try? Docs.load(db, remote.item, author: author).doc {
+                try Docs.copyFileText(db, from: doc)
+            }
             outcome.touched = true
         } else {
             try WaitingFiles.add(db, remote, size: size, cloud: cloud)

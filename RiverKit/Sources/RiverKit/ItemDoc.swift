@@ -82,7 +82,7 @@ struct ItemDoc {
     }
 
     func setText(_ text: String) throws {
-        let text = String(String.UnicodeScalarView(text.unicodeScalars.filter { $0 != "\u{FEFF}" }))
+        let text = Item.noteText(text)
         let note = document.getText(id: "note")
         let before = (version: version, length: Int(note.lenUnicode()), operations: document.lenOps())
         do {
@@ -113,6 +113,31 @@ struct ItemDoc {
     var olderVersions: [Data] {
         guard case let .list(values)? = document.getMap(id: "item").get(key: "olderVersions")?.asValue() else { return [] }
         return values.compactMap { if case let .binary(version) = $0 { version } else { nil } }
+    }
+
+    func setFileText(_ text: String, of file: FileID, page: Int) throws {
+        let key = "\(file.rawValue)/\(page)"
+        let stored = document.getMap(id: "fileText")
+        if case .string(text)? = stored.get(key: key)?.asValue() { return }
+        try stored.insert(key: key, v: text)
+    }
+
+    func removeFileText(of file: FileID) throws {
+        let stored = document.getMap(id: "fileText")
+        for key in stored.keys() where key.hasPrefix(file.rawValue + "/") {
+            try stored.delete(key: key)
+        }
+    }
+
+    var fileText: [FileID: [Int: String]] {
+        let stored = document.getMap(id: "fileText")
+        var pages: [FileID: [Int: String]] = [:]
+        for key in stored.keys() {
+            let parts = key.split(separator: "/")
+            guard parts.count == 2, let page = Int(parts[1]), case let .string(text)? = stored.get(key: key)?.asValue() else { continue }
+            pages[FileID(rawValue: String(parts[0])), default: [:]][page] = text
+        }
+        return pages
     }
 
     func setTag(_ tag: String, _ present: Bool) throws {

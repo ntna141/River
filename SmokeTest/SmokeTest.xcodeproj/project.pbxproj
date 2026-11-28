@@ -12,6 +12,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		315CCC5A68655457002C952D /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 		68FC83179FCF9B0595451D46 /* RiverKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RiverKit; path = ../RiverKit; sourceTree = SOURCE_ROOT; };
 		817B4FA17620F4E3AD81AA2C /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		9999EC92FF0784B24E0E065C /* SmokeTest.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SmokeTest.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -29,6 +30,15 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		685AE590DD00F968BBD89DFA /* River */ = {
+			isa = PBXGroup;
+			children = (
+				315CCC5A68655457002C952D /* Config.xcconfig */,
+			);
+			name = River;
+			path = ..;
+			sourceTree = "<group>";
+		};
 		6E59C60A4C63DD9E88504B07 /* Packages */ = {
 			isa = PBXGroup;
 			children = (
@@ -57,6 +67,7 @@
 			isa = PBXGroup;
 			children = (
 				6E59C60A4C63DD9E88504B07 /* Packages */,
+				685AE590DD00F968BBD89DFA /* River */,
 				C3FED359FD97EEB1B3084E3D /* Sources */,
 				FEE73F817F793282FCFF0D5B /* Products */,
 			);
@@ -94,7 +105,6 @@
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
 					1B5B080E7C88D404D2D8F21F = {
-						DevelopmentTeam = AUT3ZKH2J6;
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -141,7 +151,6 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				DEVELOPMENT_TEAM = AUT3ZKH2J6;
 				ENABLE_HARDENED_RUNTIME = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -162,7 +171,6 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				DEVELOPMENT_TEAM = AUT3ZKH2J6;
 				ENABLE_HARDENED_RUNTIME = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -177,6 +185,7 @@
 		};
 		B9AA364AB4790DD66970C7C6 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 315CCC5A68655457002C952D /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -240,6 +249,7 @@
 		};
 		BDDF3543E8D413CDD4AFA455 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 315CCC5A68655457002C952D /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;

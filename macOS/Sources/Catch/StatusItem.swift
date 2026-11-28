@@ -18,11 +18,6 @@ final class StatusItem: NSObject {
         item.menu = menu
     }
 
-    var anchor: NSRect? {
-        guard let button = item.button, let window = button.window else { return nil }
-        return window.convertToScreen(button.convert(button.bounds, to: nil))
-    }
-
     @objc private func catchWindow() {
         onCatch()
     }
