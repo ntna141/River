@@ -18,11 +18,16 @@ public struct Item: Identifiable, Equatable, Sendable {
         case app(name: String, bundleID: String?, window: String?, url: URL?)
     }
 
+    public enum Kind: String, Equatable, Sendable {
+        case note, picture
+    }
+
     public let id: ID
     public let createdAt: Date
     public let text: String
     public let tags: Set<String>
     public let source: Source?
+    public let kind: Kind?
 }
 
 extension Item.Source {

@@ -23,6 +23,7 @@ import Testing
             let added = try await caught(cleaned("receipt from the airport", "ideas for the garden"), asNote: true, by: library, in: directory)
             #expect(try await library.item(added.item).text == "receipt from the airport\nideas for the garden")
             #expect(try await library.text(of: added.file).isEmpty)
+            #expect(try await library.item(added.item).kind == .note)
         }
     }
 
@@ -31,7 +32,22 @@ import Testing
             let added = try await caught(cleaned("receipt from the airport", "ideas for the garden"), asNote: false, by: library, in: directory)
             #expect(try await library.item(added.item).text.isEmpty)
             #expect(try await library.text(of: added.file) == [0: "receipt from the airport\nideas for the garden"])
+            #expect(try await library.item(added.item).kind == .picture)
             #expect(try await library.search("airport").map(\.id) == [added.item])
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func aTitleIsWrittenAsTheFirstLineOfTheNote(asNote: Bool) async throws {
+        try await withLibrary { library, directory in
+            let picture = Attachment(name: "Window.png", type: "public.png", contents: try source(in: directory, "pixels"))
+            let added = try await library.add(cleaned("ideas for the garden"), asNote: asNote, title: "Spring", attaching: picture)
+            #expect(try await library.item(added.item).text == (asNote ? "# Spring\n\nideas for the garden" : "# Spring"))
+            #expect(try await library.search("spring").map(\.id) == [added.item])
+            await library.startEmbedding(with: fakeEmbedder(recording: Embedded()), quiet: .seconds(3600))
+            let hits = try await library.search("flower soil")
+            #expect(hits.map(\.id) == [added.item])
+            #expect(hits.first?.snippet == "ideas for the garden")
         }
     }
 

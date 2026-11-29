@@ -2,6 +2,7 @@
 import AppKit
 import OSLog
 import RiverKit
+import UniformTypeIdentifiers
 
 public struct WindowCatcher: Sendable {
     public enum Outcome: Sendable, Equatable {
@@ -13,13 +14,15 @@ public struct WindowCatcher: Sendable {
     private let library: Library
     private let pages: CaughtPages
     private let chrome: ChromeLink?
+    private let progress: CatchProgress?
     private let reader = WindowText()
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "River", category: "Catch")
 
-    public init(library: Library, pages: CaughtPages, chrome: ChromeLink? = nil) {
+    public init(library: Library, pages: CaughtPages, chrome: ChromeLink? = nil, progress: CatchProgress? = nil) {
         self.library = library
         self.pages = pages
         self.chrome = chrome
+        self.progress = progress
     }
 
     @concurrent
@@ -91,41 +94,76 @@ public struct WindowCatcher: Sendable {
             pid: target.pid, windowID: target.windowID, frame: target.frame, title: page.page.title, appName: target.appName,
             bundleID: target.bundleID, bundleURL: target.bundleURL, launchDate: target.launchDate
         )
-        let saved = try await save(
-            read, from: window, picture: EncodedCatch(file: picture), article: try RichNote(markdown: page.markdown, images: page.images, in: folder)
-        )
+        let saved = try await save(read, from: window, picture: EncodedCatch(file: picture), article: page.markdown)
         logger.notice(
             """
             \(saved.outcome == .modelNotReady ? "Not caught, the embedding model is not ready:" : "Caught", privacy: .public) \
             a page from Chrome's extension, \(read.text.count) chars, \(page.markdown.count) chars as an article, \
-            \(page.images.count) images, \(saved.cleaned.map(Self.described) ?? "not cleaned", privacy: .public), \
+            \(saved.cleaned.map(Self.described) ?? "not cleaned", privacy: .public), \
             total \((ContinuousClock().now - start).milliseconds) ms
             """
         )
+        if case .caught(let item) = saved.outcome, saved.asArticle {
+            await progress?.began(item)
+            Task {
+                await attach(page.images, to: item)
+                await progress?.ended(item)
+            }
+        }
         return saved.outcome
     }
 
+    private func attach(_ images: AsyncStream<ChromePage.Image>, to item: Item.ID) async {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var added = 0
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for await image in images {
+                guard let type = UTType(mimeType: image.type), let ending = type.preferredFilenameExtension else { continue }
+                added += 1
+                let name = "image-\(added).\(ending)"
+                let file = folder.appendingPathComponent(name)
+                try image.data.write(to: file)
+                try await library.addFile(to: item, name: name, type: type.identifier, contents: file)
+                let editing = try await library.edit(item)
+                let note = await editing.text
+                let placed = note.replacingOccurrences(of: "](\(image.url)", with: "](\(name)")
+                if placed != note {
+                    try await editing.save(placed)
+                }
+            }
+            logger.notice("Added \(added) images to a page caught from Chrome's extension")
+        } catch {
+            logger.error("Could not add the images of a caught page: \(String(describing: error), privacy: .public)")
+        }
+    }
+
     func save(
-        _ caught: CaughtText, from target: CatchTarget, picture: EncodedCatch, article: RichNote? = nil
-    ) async throws -> (outcome: Outcome, cleaned: Declutter.Cleaned?) {
+        _ caught: CaughtText, from target: CatchTarget, picture: EncodedCatch, article: String? = nil
+    ) async throws -> (outcome: Outcome, cleaned: Declutter.Cleaned?, asArticle: Bool) {
         let record = CatchRecord(target: target, page: caught)
         var cleaned: Declutter.Cleaned?
         if let page = caught.page {
-            guard let embedder = await library.embedder else { return (.modelNotReady, nil) }
+            guard let embedder = await library.embedder else { return (.modelNotReady, nil, false) }
             cleaned = try await Declutter(embedder: embedder).cleaned(page)
         }
         let item: Item.ID
-        if let cleaned, cleaned.isArticle, let article, !article.text.isEmpty {
+        var asArticle = false
+        if let cleaned, cleaned.isArticle, let article, !article.isEmpty {
             item = try await library.add(
-                article.text, source: record.source, tags: record.tags, attaching: [record.attachment(picture)] + article.attachments
+                record.note(article), source: record.source, tags: record.tags, kind: .note, attaching: [record.attachment(picture)]
             ).item
+            asArticle = true
         } else if let cleaned, !cleaned.text.passages.isEmpty {
             item = try await library.add(
-                cleaned.text, asNote: cleaned.isArticle, source: record.source, tags: record.tags, attaching: record.attachment(picture)
+                cleaned.text, asNote: cleaned.isArticle, title: record.title(of: article), source: record.source, tags: record.tags,
+                attaching: record.attachment(picture)
             ).item
         } else {
             item = try await library.add(
-                source: record.source, tags: record.tags, attaching: record.attachment(picture, text: record.text)
+                Titled(title: record.title(of: article), body: "").text, source: record.source, tags: record.tags, kind: .picture,
+                attaching: record.attachment(picture, text: record.text)
             ).item
         }
         if let page = caught.page {
@@ -135,7 +173,7 @@ public struct WindowCatcher: Sendable {
                 logger.error("Could not keep the page: \(String(describing: error), privacy: .public)")
             }
         }
-        return (.caught(item), cleaned)
+        return (.caught(item), cleaned, asArticle)
     }
 
     private static func described(_ cleaned: Declutter.Cleaned) -> String {

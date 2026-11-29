@@ -1,7 +1,7 @@
 import GRDB
 
 enum Schema {
-    static let format = 1
+    static let format = 2
 
     static func open(path: String) throws -> DatabasePool {
         let pool = try DatabasePool(path: path)
@@ -28,6 +28,7 @@ enum Schema {
             app            TEXT,
             bundle_id      TEXT,
             window_title   TEXT,
+            kind           TEXT,
             text           TEXT NOT NULL DEFAULT '',
             embedded_model TEXT,
             generation     INTEGER NOT NULL DEFAULT 0,

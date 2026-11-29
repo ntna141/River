@@ -4,13 +4,14 @@ enum Splitter {
     private typealias Piece = (range: Range<String.Index>, tokens: Int)
 
     private static let separators = ["\n\n", "\n", " "]
+    private static let longestToken = 64
 
     static func split(
         _ text: String, budget: Int, overlap: Int = 0, count: @Sendable (String) async throws -> Int
     ) async throws -> [Range<String.Index>] {
         guard !text.allSatisfy(\.isWhitespace) else { return [] }
         let whole = text.startIndex..<text.endIndex
-        if try await count(text) <= budget {
+        if mightFit(text[...], budget), try await count(text) <= budget {
             return [whole]
         }
         let overlap = min(max(overlap, 0), budget / 2)
@@ -42,13 +43,19 @@ enum Splitter {
         return overlapping
     }
 
+    private static func mightFit(_ text: Substring, _ budget: Int) -> Bool {
+        text.utf8.count <= max(budget, 1) * longestToken
+    }
+
     private static func pieces(
         of text: String, in range: Range<String.Index>, _ budget: Int, _ separators: [String],
         _ count: @Sendable (String) async throws -> Int
     ) async throws -> [Piece] {
-        let tokens = try await count(String(text[range]))
-        if tokens <= budget {
-            return [(range, tokens)]
+        if mightFit(text[range], budget) {
+            let tokens = try await count(String(text[range]))
+            if tokens <= budget {
+                return [(range, tokens)]
+            }
         }
         var parts: [Range<String.Index>] = []
         var remaining = separators
@@ -62,7 +69,9 @@ enum Splitter {
                     cursor = found.upperBound
                 }
             } else {
-                guard text.distance(from: range.lowerBound, to: range.upperBound) > 1 else { return [(range, tokens)] }
+                guard text.distance(from: range.lowerBound, to: range.upperBound) > 1 else {
+                    return [(range, try await count(String(text[range])))]
+                }
                 let middle = text.index(range.lowerBound, offsetBy: text.distance(from: range.lowerBound, to: range.upperBound) / 2)
                 parts.append(cursor..<middle)
                 cursor = middle

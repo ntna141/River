@@ -36,22 +36,25 @@ struct LibraryEntry: Identifiable, Equatable {
     init(item: Item, snippet: String, picture: Picture?) {
         self.item = item
         self.picture = picture
-        kind = item.text.isEmpty && picture != nil ? .screen : .doc
+        let note = Titled(String(item.text.prefix(1500)))
+        kind = switch item.kind {
+        case .note: .doc
+        case .picture where picture != nil: .screen
+        default: note.body.isEmpty && picture != nil ? .screen : .doc
+        }
         isSnippet = !snippet.isEmpty
 
-        var lines = item.text.prefix(1500).split(separator: "\n", omittingEmptySubsequences: true)
-        let firstLine = lines.first.map { Plain.text(String($0)) } ?? ""
-        if case .app(_, _, let window?, _) = item.source, !window.isEmpty {
+        let heading = Plain.text(note.title)
+        if !heading.isEmpty {
+            title = heading
+        } else if case .app(_, _, let window?, _) = item.source, !window.isEmpty {
             title = window
         } else if kind == .screen {
             title = item.origin ?? "Screenshot"
         } else {
-            title = firstLine.isEmpty ? "Empty note" : firstLine
+            title = "Untitled"
         }
-        if firstLine == title, !lines.isEmpty {
-            lines.removeFirst()
-        }
-        excerpt = Plain.text(snippet.isEmpty ? lines.joined(separator: "\n") : snippet)
+        excerpt = Plain.text(snippet.isEmpty ? note.body : snippet)
 
         let origin = item.origin.map { $0.lowercased() }.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
         tags = item.tags.sorted { ($0 == origin ? 0 : 1, $0) < ($1 == origin ? 0 : 1, $1) }
@@ -117,6 +120,43 @@ final class LibraryModel {
         }
     }
 
+    func delete(_ entry: LibraryEntry) async -> Bool {
+        do {
+            try await library.delete(entry.id)
+            entries.removeAll { $0.id == entry.id }
+            return true
+        } catch {
+            failure = error.localizedDescription
+            return false
+        }
+    }
+
+    func show(_ entry: LibraryEntry, as kind: Item.Kind) async -> LibraryEntry? {
+        do {
+            return try await Self.show(entry, as: kind, in: library)
+        } catch {
+            failure = error.localizedDescription
+            return nil
+        }
+    }
+
+    static func show(_ entry: LibraryEntry, as kind: Item.Kind, in library: Library) async throws -> LibraryEntry {
+        try await library.setKind(kind, of: entry.id)
+        if kind == .note, let picture = entry.picture,
+           let file = try await library.files(of: entry.id).first(where: { $0.id == picture.file }) {
+            let name = file.name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? file.name
+            let mark = "![](\(name))"
+            let editing = try await library.edit(entry.id)
+            var note = Titled(await editing.text)
+            if !note.body.contains(mark) {
+                let captured = try await library.text(of: file.id).sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n")
+                note.body = [mark, note.body, captured].filter { !$0.isEmpty }.joined(separator: "\n\n")
+                try await editing.save(note.text)
+            }
+        }
+        return LibraryEntry(item: try await library.item(entry.id), snippet: "", picture: entry.picture)
+    }
+
     func watch(_ request: Request) async {
         for await _ in await library.updates() {
             await load(request)
@@ -133,7 +173,7 @@ final class LibraryModel {
             guard !Task.isCancelled else { return }
             pictures.merge(fresh) { _, new in new }
             entries = found.map { LibraryEntry(item: $0.0, snippet: $0.1, picture: pictures[$0.0.id]) }
-            var top = counts.prefix(8).map(\.tag)
+            var top = counts.filter { !Self.isWebsite($0.tag) || $0.count > Self.websiteItems }.prefix(8).map(\.tag)
             if let tag = request.tag, !top.contains(tag) {
                 top.append(tag)
             }
@@ -145,12 +185,18 @@ final class LibraryModel {
         }
     }
 
+    private static let websiteItems = 5
+
+    private static func isWebsite(_ tag: String) -> Bool {
+        tag.wholeMatch(of: /[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}/) != nil
+    }
+
     @concurrent
     private static func pictures(of items: [Item.ID], in library: Library) async -> [Item.ID: LibraryEntry.Picture] {
         var found: [Item.ID: LibraryEntry.Picture] = [:]
         for item in items {
-            let files = (try? await library.files(of: item)) ?? []
-            if let file = files.first(where: { UTType($0.type)?.conforms(to: .image) == true }) {
+            let images = ((try? await library.files(of: item)) ?? []).filter { UTType($0.type)?.conforms(to: .image) == true }
+            if let file = images.first(where: { $0.name.wholeMatch(of: /image-\d+\..+/) == nil }) ?? images.first {
                 found[item] = LibraryEntry.Picture(file: file.id, aspect: aspect(of: file))
             }
         }

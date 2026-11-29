@@ -272,6 +272,71 @@ import Testing
         }
     }
 
+    @Test func anOpenNoteWaitsForAMinuteWithoutEdits() async throws {
+        try await withLibrary { library, directory in
+            let worker = Indexer(library: library, embedder: fakeEmbedder(), quiet: .seconds(10), whileOpen: .seconds(60))
+            let id = try await library.add("receipt from the airport")
+            await library.beginEditing(id)
+            try execute(directory, "UPDATE items SET modified = modified - 30000")
+            #expect(await worker.embedPending(quiet: 10) == 0)
+
+            try execute(directory, "UPDATE items SET modified = modified - 40000")
+            #expect(await worker.embedPending(quiet: 10) == 1)
+        }
+    }
+
+    @Test func aClosedNoteSettlesLikeAnyOther() async throws {
+        try await withLibrary { library, directory in
+            let worker = Indexer(library: library, embedder: fakeEmbedder(), quiet: .seconds(10), whileOpen: .seconds(60))
+            let id = try await library.add("receipt from the airport")
+            await library.beginEditing(id)
+            await library.beginEditing(id)
+            try execute(directory, "UPDATE items SET modified = modified - 30000")
+            await library.endEditing(id)
+            #expect(await worker.embedPending(quiet: 10) == 0)
+
+            await library.endEditing(id)
+            #expect(await worker.embedPending(quiet: 10) == 1)
+        }
+    }
+
+    @Test func flushingEmbedsOpenNotesToo() async throws {
+        try await withLibrary { library, _ in
+            let worker = Indexer(library: library, embedder: fakeEmbedder(), quiet: .seconds(10), whileOpen: .seconds(60))
+            let id = try await library.add("receipt from the airport")
+            await library.beginEditing(id)
+            #expect(await worker.embedPending(quiet: 0) == 1)
+        }
+    }
+
+    @Test func onlyChangedParagraphsAreCountedAgain() async throws {
+        try await withLibrary { library, _ in
+            let counted = Embedded()
+            let fake = fakeEmbedder(budget: 20)
+            let embedder = TextEmbedder(
+                model: "fake", maxTokens: 20, minimumScore: 0.25,
+                countTokens: {
+                    await counted.add([$0])
+                    return try await fake.countTokens($0)
+                },
+                embedDocuments: fake.embedDocuments, embedQuery: fake.embedQuery
+            )
+            let worker = indexer(library, embedder)
+            var paragraphs = (1...40).map { number in (1...12).map { "p\(number)w\($0)" }.joined(separator: " ") }
+            let id = try await library.add(paragraphs.joined(separator: "\n\n"))
+            #expect(await worker.embedPending(quiet: 0) == 1)
+            #expect(await !counted.all.contains(paragraphs.joined(separator: "\n\n")))
+
+            await counted.clear()
+            paragraphs[20] = paragraphs[20].replacingOccurrences(of: "p21w5 ", with: "edited ")
+            try await library.setText(paragraphs.joined(separator: "\n\n"), of: id)
+            #expect(await worker.embedPending(quiet: 0) == 1)
+            let again = await counted.all
+            #expect(!again.isEmpty)
+            #expect(again.allSatisfy { $0.contains("edited") })
+        }
+    }
+
     @Test func storedChunksOfALongNoteOverlap() async throws {
         try await withLibrary { library, _ in
             let texts = Embedded()
@@ -368,6 +433,19 @@ import Testing
             await library.startEmbedding(with: fakeEmbedder(), quiet: .milliseconds(400))
             try await library.add("receipt from the airport")
             #expect(try await library.waiting() == 1)
+            #expect(try await eventually { try await library.waiting() == 0 })
+        }
+    }
+
+    @Test func anOpenNoteIsEmbeddedSoonAfterItCloses() async throws {
+        try await withLibrary { library, _ in
+            await library.startEmbedding(with: fakeEmbedder(), quiet: .milliseconds(200), whileOpen: .seconds(3600))
+            let id = try await library.add("receipt from the airport")
+            await library.beginEditing(id)
+            try await Task.sleep(for: .milliseconds(700))
+            #expect(try await library.waiting() == 1)
+
+            await library.endEditing(id)
             #expect(try await eventually { try await library.waiting() == 0 })
         }
     }

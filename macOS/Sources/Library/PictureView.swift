@@ -1,37 +1,48 @@
 import AppKit
+import RiverCore
 import RiverKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct PictureView: View {
+    private static let shownLines = 8
+
     let library: Library
     let entry: LibraryEntry
     let tag: String?
     let close: () -> Void
     let pick: (String) -> Void
-    let open: (LibraryEntry) -> Void
+    let turn: (Item.Kind) -> Void
     @Environment(Toast.self) private var toast
+    @State private var draft: Draft
     @State private var image: CGImage?
-    @State private var file: FileInfo?
-    @State private var text = ""
+    @State private var captured = ""
     @State private var isActualSize = false
+    @State private var showsCaptured = false
+    @State private var showsAllCaptured = false
+    @State private var didCopy = false
+
+    init(
+        library: Library, entry: LibraryEntry, tag: String?, close: @escaping () -> Void, pick: @escaping (String) -> Void,
+        turn: @escaping (Item.Kind) -> Void
+    ) {
+        self.library = library
+        self.entry = entry
+        self.tag = tag
+        self.close = close
+        self.pick = pick
+        self.turn = turn
+        _draft = State(initialValue: Draft(library: library, id: entry.id))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            DetailBar(from: entry.from, close: close) {
-                Button("Turn into note", action: turnIntoNote)
-                    .buttonStyle(.quiet)
+            DetailBar(from: entry.from, close: leave) {
                 if let link = entry.item.link {
-                    Button("Copy image", action: copyImage)
-                        .buttonStyle(.quiet)
                     Button("Copy link") {
                         Clipboard.copy(link.absoluteString)
                         toast.show("Link copied")
                     }
                     .buttonStyle(.pill)
-                } else {
-                    Button("Copy image", action: copyImage)
-                        .buttonStyle(.pill)
                 }
             }
             GeometryReader { area in
@@ -44,7 +55,13 @@ struct PictureView: View {
         }
         .background(Palette.window.ignoresSafeArea())
         .task {
+            await draft.follow()
+        }
+        .task {
             await load()
+        }
+        .onDisappear {
+            Task { await draft.flush() }
         }
     }
 
@@ -67,9 +84,9 @@ struct PictureView: View {
     }
 
     private func tall(in size: CGSize) -> some View {
-        HStack(alignment: .top, spacing: 48) {
+        HStack(alignment: .top, spacing: 64) {
             picture(corner: 28)
-                .frame(maxHeight: max(size.height - 40, 120))
+                .frame(maxHeight: max(size.height - 76, 120))
             ScrollView {
                 words
                     .padding(.top, 18)
@@ -79,8 +96,8 @@ struct PictureView: View {
             .frame(maxWidth: 520)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .padding(.horizontal, 32)
-        .padding(.top, 8)
+        .padding(.horizontal, 72)
+        .padding(.top, 44)
     }
 
     @ViewBuilder private func picture(corner: CGFloat) -> some View {
@@ -100,66 +117,109 @@ struct PictureView: View {
 
     private var words: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(entry.title)
-                .font(.system(size: 24, weight: .bold))
-                .kerning(-0.6)
+            TitleField(draft: draft, shown: entry.title, size: 24)
             TagChips(tags: entry.tags, picked: tag, pick: pick)
                 .padding(.top, 14)
-            HStack {
-                Text("Text in this picture")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Palette.gray)
-                Spacer()
-                if !text.isEmpty {
-                    Button("Copy text") {
-                        Clipboard.copy(text)
-                        toast.show("Text copied")
-                    }
-                    .buttonStyle(.quiet)
-                }
-            }
-            .padding(.top, 26)
-            Text(text.isEmpty ? "No text was read from this picture." : text)
-                .font(.system(size: 15))
-                .lineSpacing(7)
-                .foregroundStyle(text.isEmpty ? Palette.gray : Palette.body)
-                .textSelection(.enabled)
-                .padding(.top, 8)
+            capturedText
+                .padding(.top, 26)
+            notes
+                .padding(.top, 26)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func load() async {
-        guard let id = entry.picture?.file else { return }
-        file = try? await library.files(of: entry.id).first { $0.id == id }
-        image = try? await library.thumbnail(of: id, maxSide: 2800)
-        text = ((try? await library.text(of: id)) ?? [:]).sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n")
-    }
-
-    private func turnIntoNote() {
-        guard let file, case .local(let url, _) = file.contents else { return }
-        let name = "picture." + (UTType(file.type)?.preferredFilenameExtension ?? "png")
-        let note = (["# \(entry.title)", "![](\(name))"] + (text.isEmpty ? [] : [text])).joined(separator: "\n\n")
-        let picture = Attachment(name: name, type: file.type, contents: url)
-        Task {
-            do {
-                let added = try await library.add(note, source: entry.item.source, tags: entry.item.tags, attaching: [picture])
-                open(LibraryEntry(item: try await library.item(added.item), snippet: "", picture: nil))
-                toast.show("Note made")
-            } catch {
-                toast.show("Could not make the note", symbol: "exclamationmark.triangle")
+    private var capturedText: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) { showsCaptured.toggle() }
+                } label: {
+                    HStack(spacing: 7) {
+                        Text("Captured text")
+                            .font(.system(size: 15, weight: .semibold))
+                            .kerning(-0.2)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(showsCaptured ? 90 : 0))
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                if showsCaptured, !captured.isEmpty {
+                    Button(action: copyCaptured) {
+                        Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(width: 18, height: 18)
+                    }
+                    .buttonStyle(.quiet(isOn: didCopy))
+                    .help("Copy")
+                }
+            }
+            if showsCaptured {
+                Text(captured.isEmpty ? "No text was read from this picture." : captured)
+                    .font(.system(size: 15))
+                    .lineSpacing(7)
+                    .foregroundStyle(captured.isEmpty ? Palette.gray : Palette.body)
+                    .lineLimit(showsAllCaptured ? nil : Self.shownLines)
+                    .textSelection(.enabled)
+                if isLong {
+                    Button(showsAllCaptured ? "Show less" : "Show all") { showsAllCaptured.toggle() }
+                        .buttonStyle(.quiet)
+                }
             }
         }
     }
 
-    private func copyImage() {
-        if case .local(let url, _) = file?.contents, let whole = NSImage(contentsOf: url) {
-            Clipboard.copy(whole)
-        } else if let image {
-            Clipboard.copy(NSImage(cgImage: image, size: .zero))
-        } else {
-            return
+    private var notes: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Notes")
+                .font(.system(size: 15, weight: .semibold))
+                .kerning(-0.2)
+            TextField("Add a note", text: Bindable(draft).body, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 15))
+                .foregroundStyle(Palette.body)
+                .disabled(!draft.isLoaded)
+            if draft.isSettled, !draft.body.allSatisfy(\.isWhitespace) {
+                Button("Open in editor", action: openInEditor)
+                    .buttonStyle(.quiet)
+                    .padding(.top, 4)
+                    .transition(.opacity)
+            }
         }
-        toast.show("Picture copied")
+        .animation(.easeOut(duration: 0.15), value: draft.isSettled)
+    }
+
+    private var isLong: Bool {
+        captured.count > Self.shownLines * 70 || captured.count(where: \.isNewline) >= Self.shownLines
+    }
+
+    private func load() async {
+        guard let id = entry.picture?.file else { return }
+        image = try? await library.thumbnail(of: id, maxSide: 2800)
+        captured = ((try? await library.text(of: id)) ?? [:]).sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n")
+    }
+
+    private func leave() {
+        Task { await draft.flush() }
+        close()
+    }
+
+    private func openInEditor() {
+        Task {
+            await draft.flush()
+            turn(.note)
+        }
+    }
+
+    private func copyCaptured() {
+        Clipboard.copy(captured)
+        didCopy = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.4))
+            didCopy = false
+        }
     }
 }

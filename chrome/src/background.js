@@ -31,6 +31,7 @@ async function answer(request) {
     const [{ result: page }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => globalThis.riverPage() });
     const images = page.images.slice(0, imageLimit);
     link.postMessage({ type: "page", id, ...page, images: images.length });
+    link.postMessage({ type: "picture", id, data: picture.slice(picture.indexOf(",") + 1) });
     const deadline = AbortSignal.timeout(imageSeconds * 1000);
     await Promise.all(images.map(async (url) => {
       try {
@@ -42,7 +43,6 @@ async function answer(request) {
         }
       } catch {}
     }));
-    link.postMessage({ type: "picture", id, data: picture.slice(picture.indexOf(",") + 1) });
     link.postMessage({ type: "done", id });
   } catch (error) {
     link.postMessage({ type: "failed", id, reason: String(error?.message ?? error) });

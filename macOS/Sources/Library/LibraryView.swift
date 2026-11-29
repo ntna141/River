@@ -1,5 +1,6 @@
 import RiverCore
 import RiverKit
+import RiverMacKit
 import SwiftUI
 
 struct LibraryView: View {
@@ -24,30 +25,57 @@ struct LibraryView: View {
     private static let minimumWidth: CGFloat = 240
 
     let river: River
+    let progress: CatchProgress
     @State private var model: LibraryModel
     @State private var shown = Shown.all
-    @State private var opened: LibraryEntry?
     @State private var toast = Toast()
+    @State private var opened: LibraryEntry?
+    @State private var forward: LibraryEntry?
+    @State private var swipe = SwipeProgress()
     @FocusState private var isSearching: Bool
 
-    init(river: River) {
+    init(river: River, progress: CatchProgress) {
         self.river = river
+        self.progress = progress
         _model = State(initialValue: LibraryModel(library: river.library))
     }
 
     var body: some View {
-        ZStack {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                grid
+        GeometryReader { area in
+            ZStack {
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    grid
+                }
+                .overlay(alignment: .bottom) {
+                    searchBar
+                }
+                .modifier(LibraryParallax(progress: swipe, isCovered: opened != nil, width: area.size.width))
+                .allowsHitTesting(opened == nil)
+                .accessibilityHidden(opened != nil)
+                if let page = opened ?? (swipe.isForwarding ? forward : nil) {
+                    detail(page)
+                        .background(Palette.page.ignoresSafeArea())
+                        .background(alignment: .leading) {
+                            LinearGradient(colors: [.clear, Palette.float], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: 16)
+                                .offset(x: -16)
+                                .allowsHitTesting(false)
+                        }
+                        .modifier(PageSlide(progress: swipe, isOpen: opened != nil, width: area.size.width))
+                        .transition(.move(edge: .trailing))
+                        .zIndex(1)
+                }
             }
-            .overlay(alignment: .bottomTrailing) { kinds }
-            .overlay(alignment: .bottomLeading) { status }
-            .allowsHitTesting(opened == nil)
-            .accessibilityHidden(opened != nil)
-            if let opened {
-                detail(opened)
-                    .transition(.opacity)
+            .background {
+                SwipeNavigation(
+                    canGoBack: opened != nil, canGoForward: opened == nil && forward != nil, progress: swipe,
+                    finish: finishSwipe, go: { $0 == .back ? goBack() : goForward() }
+                )
+                Button("Forward", action: goForward)
+                    .keyboardShortcut("]", modifiers: .command)
+                    .opacity(0)
+                    .accessibilityHidden(true)
             }
         }
         .overlay(alignment: .bottom) {
@@ -56,11 +84,13 @@ struct LibraryView: View {
         .background(Palette.window.ignoresSafeArea())
         .frame(minWidth: 760, minHeight: 520)
         .environment(toast)
-        .animation(.easeOut(duration: 0.18), value: opened?.id)
         .task(id: model.request) {
             await model.watch(model.request)
         }
-        .onAppear { isSearching = true }
+        .onAppear {
+            isSearching = true
+            EditorPool.shared.prepare()
+        }
     }
 
     private var entries: [LibraryEntry] {
@@ -72,40 +102,57 @@ struct LibraryView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 9) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(isSearching ? Palette.ink : Palette.gray)
-                TextField("Search", text: Binding(get: { model.request.query }, set: { model.search($0) }))
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 20, weight: .semibold))
-                    .focused($isSearching)
-                    .onExitCommand { model.search("") }
-                if model.request.isSearch {
-                    Text("\(entries.count)")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Palette.gray)
-                }
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 22) {
-                    tab("All", tag: nil)
-                    ForEach(model.tabs, id: \.self) { tab($0, tag: $0) }
-                }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 2) {
+                ForEach(Shown.allCases) { tab($0.rawValue, kind: $0, tag: nil) }
+                ForEach(model.tabs, id: \.self) { tab($0, kind: .all, tag: $0) }
             }
         }
         .padding(.horizontal, Self.margin)
         .padding(.top, 20)
     }
 
-    private func tab(_ title: String, tag: String?) -> some View {
+    private var searchBar: some View {
+        HStack(spacing: 2) {
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(isSearching ? Palette.ink : Palette.gray)
+                TextField("Search", text: Binding(get: { model.request.query }, set: { model.search($0) }))
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 14, weight: .medium))
+                    .focused($isSearching)
+                    .onExitCommand { model.search("") }
+                    .frame(width: 260)
+                searchStatus
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.gray)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            BarDivider()
+            SettingsLink {
+                BarIcon(symbol: "gearshape")
+            }
+            .buttonStyle(.plain)
+            .help("Settings")
+        }
+        .padding(4)
+        .floating()
+        .hiddenWhileToasting(toast)
+        .padding(.bottom, 20)
+    }
+
+    private func tab(_ title: String, kind: Shown, tag: String?) -> some View {
         Button(title) {
+            shown = kind
             if model.request.tag != tag {
                 model.pick(tag)
             }
         }
-        .buttonStyle(.quiet(isOn: model.request.tag == tag))
+        .buttonStyle(.tab(isOn: shown == kind && model.request.tag == tag))
     }
 
     private var grid: some View {
@@ -155,7 +202,13 @@ struct LibraryView: View {
             ForEach(placed) { placed in
                 LibraryCard(
                     entry: placed.entry, library: model.library, query: model.request.query, tag: model.request.tag,
-                    open: { opened = placed.entry }, pick: { model.pick($0) }
+                    isLoading: progress.loading.contains(placed.entry.id),
+                    open: { open(placed.entry) },
+                    pick: {
+                        shown = .all
+                        model.pick($0)
+                    },
+                    delete: { delete(placed.entry) }
                 )
                 .frame(width: width, height: Self.height(rows: placed.cell.rows))
                 .offset(
@@ -178,11 +231,11 @@ struct LibraryView: View {
         } else if !model.isLoaded {
             EmptyView()
         } else if model.request.isSearch {
-            notice("Nothing", Text("No catch mentions \(Text(model.request.query.trimmingCharacters(in: .whitespaces)).foregroundStyle(.primary))."))
+            notice("Nothing", Text("No capture mentions \(Text(model.request.query.trimmingCharacters(in: .whitespaces)).foregroundStyle(.primary))."))
         } else if model.request.tag != nil || shown != .all {
             notice("Nothing", Text("Nothing here yet."))
         } else {
-            notice("Empty", Text("Press \(Text("⇧⌘").foregroundStyle(.primary)) on any window to catch it."))
+            notice("Empty", Text("Press \(Text("⇧⌘").foregroundStyle(.primary)) on any window to capture it."))
         }
     }
 
@@ -198,48 +251,114 @@ struct LibraryView: View {
         }
     }
 
-    private var kinds: some View {
-        HStack(spacing: 16) {
-            ForEach(Shown.allCases) { kind in
-                Button(kind.rawValue) { shown = kind }
-                    .buttonStyle(.quiet(isOn: shown == kind))
+    @ViewBuilder private var searchStatus: some View {
+        switch river.model {
+        case .ready:
+            if model.request.isSearch {
+                Text("\(entries.count)")
             }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .floating()
-        .padding(.trailing, Self.margin)
-        .padding(.bottom, 20)
-    }
-
-    @ViewBuilder private var status: some View {
-        if river.model != .ready {
-            ModelStatus(river: river)
-                .frame(maxWidth: 300, alignment: .leading)
-                .floating()
-                .padding(.leading, Self.margin)
-                .padding(.bottom, 20)
+        case .idle, .loading:
+            Text("Preparing search")
+        case .downloading(let fraction):
+            Text("Downloading the search model \(Int(fraction * 100))%")
+        case .failed:
+            HStack(spacing: 12) {
+                Text("Search by meaning is unavailable")
+                Button("Try again") {
+                    Task { await river.prepareModel() }
+                }
+                .buttonStyle(.quiet)
+            }
         }
     }
 
     @ViewBuilder private func detail(_ entry: LibraryEntry) -> some View {
-        let close = {
-            opened = nil
-            isSearching = true
-        }
         let pick = { (tag: String) in
+            shown = .all
             if model.request.tag != tag {
                 model.pick(tag)
             }
-            close()
+            goBack()
         }
         switch entry.kind {
         case .doc:
-            ArticleView(library: model.library, entry: entry, tag: model.request.tag, close: close, pick: pick)
-                .id(entry.id)
+            ArticleView(library: model.library, entry: entry, tag: model.request.tag, close: goBack, pick: pick) {
+                turn(entry, into: $0)
+            }
+            .id(entry.id)
         case .screen:
-            PictureView(library: model.library, entry: entry, tag: model.request.tag, close: close, pick: pick) { opened = $0 }
-                .id(entry.id)
+            PictureView(library: model.library, entry: entry, tag: model.request.tag, close: goBack, pick: pick) {
+                turn(entry, into: $0)
+            }
+            .id(entry.id)
+        }
+    }
+
+    private func open(_ entry: LibraryEntry) {
+        swipe.reset()
+        forward = nil
+        withAnimation(.smooth(duration: 0.3)) {
+            opened = entry
+        }
+    }
+
+    private func goBack() {
+        guard let page = opened else { return }
+        forward = page
+        withAnimation(.smooth(duration: 0.26)) {
+            opened = nil
+        }
+        isSearching = true
+    }
+
+    private func goForward() {
+        guard opened == nil, let page = forward else { return }
+        swipe.reset()
+        withAnimation(.smooth(duration: 0.3)) {
+            opened = page
+        }
+    }
+
+    private func finishSwipe(_ direction: SwipeNavigation.Direction?) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            switch direction {
+            case .back:
+                forward = opened
+                opened = nil
+            case .forward:
+                opened = forward
+            case nil:
+                break
+            }
+            swipe.reset()
+        }
+        if direction == .back {
+            isSearching = true
+        }
+    }
+
+    private func delete(_ entry: LibraryEntry) {
+        Task {
+            if await model.delete(entry) {
+                if forward?.id == entry.id {
+                    forward = nil
+                }
+                toast.show("Deleted", symbol: "trash")
+            }
+        }
+    }
+
+    private func turn(_ entry: LibraryEntry, into kind: Item.Kind) {
+        Task {
+            if let shown = await model.show(entry, as: kind) {
+                if opened == nil {
+                    open(shown)
+                } else {
+                    opened = shown
+                }
+            }
         }
     }
 }
@@ -264,6 +383,7 @@ struct DetailBar<Actions: View>: View {
             }
             .buttonStyle(.quiet)
             .keyboardShortcut(.cancelAction)
+            .help("Back to the library (⌘[)")
             Text(from)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Palette.gray)
@@ -272,6 +392,12 @@ struct DetailBar<Actions: View>: View {
             actions
         }
         .padding(EdgeInsets(top: 16, leading: 32, bottom: 12, trailing: 32))
+        .background {
+            Button("Back", action: close)
+                .keyboardShortcut("[", modifiers: .command)
+                .opacity(0)
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -302,14 +428,21 @@ struct ToastView: View {
     var body: some View {
         Label(toast.text, systemImage: toast.symbol)
             .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(Color(nsColor: .windowBackgroundColor))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .background(Color.primary, in: .rect(cornerRadius: 11))
-            .scaleEffect(toast.isShown ? 1 : 0.1, anchor: .bottom)
+            .foregroundStyle(Palette.ink)
+            .padding(.horizontal, 16)
+            .frame(height: 38)
+            .floating()
+            .scaleEffect(toast.isShown ? 1 : 0.92, anchor: .bottom)
             .opacity(toast.isShown ? 1 : 0)
-            .animation(.spring(duration: 0.4, bounce: 0.3), value: toast.isShown)
-            .padding(.bottom, 74)
+            .animation(.spring(duration: 0.35, bounce: 0.2), value: toast.isShown)
+            .padding(.bottom, 20)
             .allowsHitTesting(false)
+    }
+}
+
+extension View {
+    func hiddenWhileToasting(_ toast: Toast) -> some View {
+        opacity(toast.isShown ? 0 : 1)
+            .animation(.easeOut(duration: 0.15), value: toast.isShown)
     }
 }

@@ -11,7 +11,7 @@ public enum ChromeHost {
         let folder = chrome.appendingPathComponent("NativeMessagingHosts")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let manifest: [String: Any] = [
-            "name": ChromeLink.host, "description": "Lets River read the page you catch in Chrome.", "path": executable.path,
+            "name": ChromeLink.host, "description": "Lets River read the page you capture in Chrome.", "path": executable.path,
             "type": "stdio", "allowed_origins": ["chrome-extension://\(ChromeLink.extensionID)/"],
         ]
         try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])

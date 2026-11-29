@@ -23,6 +23,23 @@ public struct CatchRecord: Equatable, Sendable {
         Attachment(name: fileName, type: UTType.png.identifier, contents: encoded.file, text: text)
     }
 
+    public func title(of article: String? = nil) -> String {
+        let heading = Titled(article ?? "").title.trimmingCharacters(in: .whitespaces)
+        if !heading.isEmpty {
+            return heading
+        }
+        if case .app(_, _, let window?, _) = source {
+            return window
+        }
+        return ""
+    }
+
+    public func note(_ article: String) -> String {
+        let picture = "![](\(fileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? fileName))"
+        let words = String(Titled(article).body.drop(while: \.isNewline))
+        return Titled(title: title(of: article), body: [picture, words].filter { !$0.isEmpty }.joined(separator: "\n\n")).text
+    }
+
     static func tag(appName: String, url: URL?) -> String? {
         if let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
            var host = url.host(percentEncoded: false)?.lowercased(), !host.isEmpty {

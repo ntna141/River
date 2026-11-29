@@ -153,13 +153,78 @@ function read() {
   return { role: "AXWebArea", children: children(document.body, false).nodes };
 }
 
+function words(text) {
+  return (text ?? "").replace(/\s+/g, " ").trim();
+}
+
+function isSeen(element) {
+  const box = element.getBoundingClientRect();
+  return box.width > 0 && box.height > 0 && element.checkVisibility({ visibilityProperty: true });
+}
+
+function mainHeading(headings, titles) {
+  for (const title of titles) {
+    const close = headings.filter(({ text }) => {
+      const heading = text.toLowerCase();
+      return (title.includes(heading) || heading.includes(title))
+        && Math.min(title.length, heading.length) * 2 >= Math.max(title.length, heading.length);
+    });
+    if (close.length > 0) return close.reduce((best, next) => (next.text.length > best.text.length ? next : best));
+  }
+  return headings.find(({ element }) => element.tagName === "H1");
+}
+
+function leadImage(heading) {
+  const beside = heading.getBoundingClientRect();
+  return [...document.querySelectorAll("img")].find((image) => {
+    const box = image.getBoundingClientRect();
+    return /^https?:/.test(image.currentSrc || image.src) && isSeen(image) && box.width >= 300 && box.height >= 150
+      && !image.closest("nav, aside, footer, [role=navigation]")
+      && box.bottom > beside.top - 200 && box.top < beside.bottom + 400;
+  });
+}
+
+function article() {
+  const stamp = `riverheading${Date.now()}x`;
+  const headings = [...document.querySelectorAll("h1, h2")]
+    .filter((heading) => isSeen(heading) && words(heading.textContent) !== "")
+    .map((element, place) => ({ element, text: words(element.textContent), mark: `${stamp}${place}x`, marker: document.createElement("p") }));
+  for (const heading of headings) {
+    heading.marker.textContent = heading.mark;
+    heading.element.after(heading.marker);
+  }
+  let found;
+  try {
+    found = new Defuddle(document, { markdown: true, url: location.href }).parse();
+  } finally {
+    for (const heading of headings) heading.marker.remove();
+  }
+  const titles = [words(found.title), words(document.title)].filter((title) => title !== "");
+  const heading = mainHeading(headings, titles.map((title) => title.toLowerCase()));
+  const at = heading ? found.content.indexOf(heading.mark) : -1;
+  let body = (at < 0 ? found.content : found.content.slice(at + heading.mark.length))
+    .replace(new RegExp(`\\n*${stamp}\\d+x\\n*`, "g"), "\n\n").trim();
+  const title = heading
+    ? titles.find((title) => heading.text.toLowerCase().includes(title.toLowerCase())) ?? heading.text
+    : titles[0] ?? "";
+  if (!/^# /.test(body) && title !== "") body = `# ${title}\n\n${body}`;
+  const image = heading && leadImage(heading.element);
+  const address = image && (image.currentSrc || image.src);
+  if (address && !body.includes(new URL(address).pathname)) {
+    const [first, ...rest] = body.split("\n");
+    const picture = `![${words(image.alt).replace(/[\[\]]/g, "")}](${address})`;
+    body = (/^# /.test(first) ? [first, "", picture, ...rest] : [picture, "", first, ...rest]).join("\n");
+  }
+  return { ...found, content: body.trim() };
+}
+
 globalThis.riverPage = () => {
   const root = read();
-  const article = new Defuddle(document, { markdown: true, url: location.href }).parse();
-  const images = [...new Set([...article.content.matchAll(/!\[[^\]]*\]\((\S+?)(?:\s+"[^"]*")?\)/g)].map((match) => match[1]))]
+  const found = article();
+  const images = [...new Set([...found.content.matchAll(/!\[[^\]]*\]\((\S+?)(?:\s+"[^"]*")?\)/g)].map((match) => match[1]))]
     .filter((url) => /^https?:/.test(url));
   return {
     url: location.href, title: document.title, view: [0, 0, innerWidth, innerHeight], root,
-    markdown: article.content, author: article.author, published: article.published, site: article.site, images,
+    markdown: found.content, author: found.author, published: found.published, site: found.site, images,
   };
 };

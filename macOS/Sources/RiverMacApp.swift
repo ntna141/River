@@ -22,7 +22,7 @@ struct RiverMacApp: App {
             Group {
                 switch appDelegate.river {
                 case .success(let river):
-                    LibraryView(river: river)
+                    LibraryView(river: river, progress: appDelegate.progress)
                 case .failure(let error):
                     ContentUnavailableView(
                         "River could not open its library", systemImage: "exclamationmark.triangle",
@@ -38,7 +38,7 @@ struct RiverMacApp: App {
         .defaultSize(width: 1180, height: 760)
 
         Settings {
-            PermissionsSettings()
+            SettingsView()
         }
     }
 

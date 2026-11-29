@@ -33,7 +33,11 @@ targets:
   RiverMac:
     type: application
     platform: macOS
-    sources: [macOS/Sources]
+    sources:
+      - macOS/Sources
+      - path: macOS/Editor
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: RiverKit
         product: RiverCore

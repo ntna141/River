@@ -13,6 +13,7 @@ public actor Library {
     private let thumbnailsDirectory: URL
     private var listeners: [AsyncStream<Void>.Continuation] = []
     private var indexer: Indexer?
+    private var editors: [Item.ID: Int] = [:]
     private var sync: Sync?
 
     public init(directory: URL) throws {
@@ -43,10 +44,10 @@ public actor Library {
 
     @discardableResult
     public func add(
-        _ text: String = "", source: Item.Source? = nil, tags: Set<String> = [], at date: Date = Date()
+        _ text: String = "", source: Item.Source? = nil, tags: Set<String> = [], kind: Item.Kind? = nil, at date: Date = Date()
     ) throws -> Item.ID {
         let doc = try ItemDoc(Item.ID(), author: author)
-        try doc.fill(text: text, source: source, tags: tags, at: date)
+        try doc.fill(text: text, source: source, tags: tags, kind: kind, at: date)
         try write { db in
             try Docs.save(db, doc, over: nil)
         }
@@ -55,35 +56,41 @@ public actor Library {
 
     @discardableResult
     public func add(
-        _ text: String = "", source: Item.Source? = nil, tags: Set<String> = [], at date: Date = Date(),
+        _ text: String = "", source: Item.Source? = nil, tags: Set<String> = [], kind: Item.Kind? = nil, at date: Date = Date(),
         attaching attachment: Attachment
     ) throws -> (item: Item.ID, file: FileID) {
-        let added = try add(text, source: source, tags: tags, at: date, attaching: [attachment])
+        let added = try add(text, source: source, tags: tags, kind: kind, at: date, attaching: [attachment])
         return (added.item, added.files[0])
     }
 
     @discardableResult
     public func add(
-        _ text: String = "", source: Item.Source? = nil, tags: Set<String> = [], at date: Date = Date(),
+        _ text: String = "", source: Item.Source? = nil, tags: Set<String> = [], kind: Item.Kind? = nil, at date: Date = Date(),
         attaching attachments: [Attachment]
     ) throws -> (item: Item.ID, files: [FileID]) {
-        try add(note: text, source: source, tags: tags, at: date, attaching: attachments) { _, _, _ in }
+        try add(note: text, source: source, tags: tags, kind: kind, at: date, attaching: attachments) { _, _, _ in }
     }
 
     @discardableResult
     public func add(
-        _ text: EmbeddedText, asNote: Bool, source: Item.Source? = nil, tags: Set<String> = [], at date: Date = Date(),
-        attaching attachment: Attachment
+        _ text: EmbeddedText, asNote: Bool, title: String = "", source: Item.Source? = nil, tags: Set<String> = [],
+        at date: Date = Date(), attaching attachment: Attachment
     ) throws -> (item: Item.ID, file: FileID) {
         let file = asNote ? attachment : Attachment(
             name: attachment.name, type: attachment.type, contents: attachment.contents, preview: attachment.preview, text: text.text
         )
-        let added = try add(note: asNote ? text.text : "", source: source, tags: tags, at: date, attaching: [file]) { db, item, files in
+        let words = asNote ? text.text : ""
+        let note = title.isEmpty ? words : Titled(title: title, body: words).text
+        let shift = note.utf16.count - words.utf16.count
+        let added = try add(
+            note: note, source: source, tags: tags, kind: asNote ? .note : .picture, at: date, attaching: [file]
+        ) { db, item, files in
             let page = asNote ? nil : FilePage(file: files[0], page: 0)
             let chunks = text.chunks.map { chunk in
-                var chunk = chunk
-                chunk.filePage = page
-                return chunk
+                Chunk(
+                    filePage: page, start: chunk.start + (asNote ? shift : 0), end: chunk.end + (asNote ? shift : 0),
+                    fingerprint: chunk.fingerprint, vector: chunk.vector
+                )
             }
             try Vectors.set(db, item: item, model: text.model, chunks: chunks)
         }
@@ -91,11 +98,11 @@ public actor Library {
     }
 
     private func add(
-        note: String, source: Item.Source?, tags: Set<String>, at date: Date, attaching attachments: [Attachment],
+        note: String, source: Item.Source?, tags: Set<String>, kind: Item.Kind?, at date: Date, attaching attachments: [Attachment],
         then finish: (Database, Item.ID, [FileID]) throws -> Void
     ) throws -> (item: Item.ID, files: [FileID]) {
         let doc = try ItemDoc(Item.ID(), author: author)
-        try doc.fill(text: note, source: source, tags: tags, at: date)
+        try doc.fill(text: note, source: source, tags: tags, kind: kind, at: date)
         let files = attachments.map { _ in FileID() }
         for (file, attachment) in zip(files, attachments) where !attachment.text.isEmpty {
             try doc.setFileText(attachment.text, of: file, page: 0)
@@ -126,6 +133,10 @@ public actor Library {
         try change(id) { try $0.setText(text) }
     }
 
+    public func setKind(_ kind: Item.Kind, of id: Item.ID) throws {
+        try change(id) { try $0.setKind(kind) }
+    }
+
     public func tag(_ id: Item.ID, _ tag: String) throws {
         try change(id) { try $0.setTag(tag, true) }
     }
@@ -146,11 +157,11 @@ public actor Library {
         removeFiles(files)
     }
 
-    public func edit(_ id: Item.ID) async throws -> Editing {
+    public func edit(_ id: Item.ID, quiet: Duration = .milliseconds(600)) async throws -> Editing {
         guard let state = try await read({ try Items.state($0, id) }) else {
             throw LibraryError.unknownItem(id)
         }
-        let editing = Editing(library: self, id: id, text: state.text, version: state.version)
+        let editing = Editing(library: self, id: id, text: state.text, version: state.version, quiet: quiet)
         await editing.listen(to: updates())
         return editing
     }
@@ -240,9 +251,11 @@ public actor Library {
         indexer?.embedder
     }
 
-    public func startEmbedding(with embedder: TextEmbedder, quiet: Duration = .seconds(10)) async {
+    public func startEmbedding(
+        with embedder: TextEmbedder, quiet: Duration = .seconds(10), whileOpen: Duration = .seconds(60)
+    ) async {
         await indexer?.stop()
-        let indexer = Indexer(library: self, embedder: embedder, quiet: quiet)
+        let indexer = Indexer(library: self, embedder: embedder, quiet: quiet, whileOpen: whileOpen)
         self.indexer = indexer
         await indexer.start(listeningTo: updates())
     }
@@ -329,6 +342,14 @@ public actor Library {
 
     @concurrent
     public nonisolated func thumbnail(of file: FileID, maxSide: Int) async throws -> CGImage? {
+        if let data = try await thumbnailData(of: file, maxSide: maxSide), let image = Thumbnails.image(data) {
+            return image
+        }
+        return try await thumbnailData(of: file, maxSide: maxSide, reusing: false).flatMap(Thumbnails.image)
+    }
+
+    @concurrent
+    public nonisolated func thumbnailData(of file: FileID, maxSide: Int, reusing: Bool = true) async throws -> Data? {
         guard maxSide > 0 else { return nil }
         let (exists, crop) = try await database.read { db in (try Files.exists(db, file), try Files.crop(db, of: file)) }
         guard exists else {
@@ -337,15 +358,17 @@ public actor Library {
         let region = crop.map { "\($0.x)-\($0.y)-\($0.width)-\($0.height)" } ?? "whole"
         let prefix = "\(file.rawValue)-\(maxSide)-"
         let cached = thumbnailsDirectory.appendingPathComponent(prefix + region + ".png")
-        if let data = try? Data(contentsOf: cached), let image = Thumbnails.image(data) {
-            return image
+        if reusing, let data = try? Data(contentsOf: cached), !data.isEmpty {
+            return data
         }
-        guard let image = Thumbnails.render(location(file), crop: crop, maxSide: maxSide) else { return nil }
+        guard let image = Thumbnails.render(location(file), crop: crop, maxSide: maxSide), let data = Thumbnails.png(image) else {
+            return nil
+        }
         for name in (try? FileManager.default.contentsOfDirectory(atPath: thumbnailsDirectory.path)) ?? [] where name.hasPrefix(prefix) {
             try? FileManager.default.removeItem(at: thumbnailsDirectory.appendingPathComponent(name))
         }
-        try? Thumbnails.png(image)?.write(to: cached, options: .atomic)
-        return image
+        try? data.write(to: cached, options: .atomic)
+        return data
     }
 
     func setChunks(_ chunks: [Chunk], model: String, for item: Item.ID, ifPartsAre parts: [Part]) throws -> Bool {
@@ -367,8 +390,32 @@ public actor Library {
         try await database.read { try Items.needingVectors($0, model: model, unchangedSince: cutoff, limit: limit) }
     }
 
-    nonisolated func earliestChangeNeedingVectors(model: String, after cutoff: Date) async throws -> Date? {
-        try await database.read { try Items.earliestChangeNeedingVectors($0, model: model, after: cutoff) }
+    nonisolated func itemsNeedingVectors(
+        model: String, limit: Int, when ready: @escaping @Sendable (Item.ID, Date) -> Bool
+    ) async throws -> [(id: Item.ID, parts: [Part])] {
+        try await database.read { try Items.needingVectors($0, model: model, limit: limit, when: ready) }
+    }
+
+    nonisolated func pendingVectors(model: String) async throws -> [(id: Item.ID, modified: Date)] {
+        try await database.read { try Items.pendingVectors($0, model: model) }
+    }
+
+    public func beginEditing(_ id: Item.ID) {
+        editors[id, default: 0] += 1
+    }
+
+    public func endEditing(_ id: Item.ID) async {
+        guard let count = editors[id] else { return }
+        if count > 1 {
+            editors[id] = count - 1
+        } else {
+            editors[id] = nil
+            await indexer?.wakeUp()
+        }
+    }
+
+    func openItems() -> Set<Item.ID> {
+        Set(editors.keys)
     }
 
     nonisolated func nearest(

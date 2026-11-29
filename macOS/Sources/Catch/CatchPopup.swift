@@ -47,12 +47,11 @@ final class CatchPopup {
 
     private func frame(over window: CGRect, size: CGSize) -> NSRect {
         let caught = CatchOverlay.rect(of: window)
-        var origin = CGPoint(x: caught.midX - size.width / 2, y: caught.minY + 16)
-        if let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: caught.midX, y: caught.midY)) }) {
-            origin.x = min(max(origin.x, screen.visibleFrame.minX + 8), screen.visibleFrame.maxX - size.width - 8)
-            origin.y = min(max(origin.y, screen.visibleFrame.minY + 8), screen.visibleFrame.maxY - size.height - 8)
+        let screen = NSScreen.screens.first { $0.frame.contains(CGPoint(x: caught.midX, y: caught.midY)) } ?? NSScreen.main
+        guard let area = screen?.visibleFrame else {
+            return NSRect(x: caught.midX - size.width / 2, y: caught.minY + 6, width: size.width, height: size.height)
         }
-        return NSRect(origin: origin, size: size)
+        return NSRect(x: area.midX - size.width / 2, y: area.minY + 6, width: size.width, height: size.height)
     }
 }
 
@@ -69,15 +68,15 @@ private struct CatchPopupView: View {
         Group {
             switch message {
             case .caught:
-                Label("Caught", systemImage: "checkmark")
+                Label("Captured", systemImage: "checkmark")
                     .font(.system(size: 13, weight: .semibold))
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
-                    .background(.black.opacity(0.9), in: .rect(cornerRadius: 11, style: .continuous))
+                    .background(.black.opacity(0.9), in: .capsule)
             case .pageNotRead:
                 notice("Page not read", "Stay on the window until the frame fades.")
             case .modelNotReady:
-                notice("Not caught", "River is still getting ready. Try again in a moment.")
+                notice("Not captured", "River is still getting ready. Try again in a moment.")
             }
         }
         .foregroundStyle(.white)

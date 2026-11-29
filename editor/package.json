@@ -1,0 +1,32 @@
+{
+  "name": "river-editor",
+  "private": true,
+  "scripts": {
+    "build": "esbuild src/editor.js --bundle --minify --format=iife --target=safari17 --outfile=../macOS/Editor/editor.js && rm -rf ../macOS/Editor/katex && mkdir -p ../macOS/Editor/katex/fonts && cp node_modules/katex/dist/katex.min.css ../macOS/Editor/katex/ && cp node_modules/katex/dist/fonts/*.woff2 ../macOS/Editor/katex/fonts/"
+  },
+  "dependencies": {
+    "@codemirror/commands": "^6.8.0",
+    "@codemirror/lang-cpp": "^6.0.2",
+    "@codemirror/lang-css": "^6.3.0",
+    "@codemirror/lang-go": "^6.0.1",
+    "@codemirror/lang-html": "^6.4.0",
+    "@codemirror/lang-java": "^6.0.1",
+    "@codemirror/lang-javascript": "^6.2.0",
+    "@codemirror/lang-json": "^6.0.1",
+    "@codemirror/lang-markdown": "^6.3.0",
+    "@codemirror/lang-python": "^6.1.0",
+    "@codemirror/lang-rust": "^6.0.1",
+    "@codemirror/lang-sql": "^6.8.0",
+    "@codemirror/lang-yaml": "^6.1.0",
+    "@codemirror/language": "^6.11.0",
+    "@codemirror/legacy-modes": "^6.5.0",
+    "@codemirror/state": "^6.5.0",
+    "@codemirror/view": "^6.36.0",
+    "@lezer/highlight": "^1.2.0",
+    "@lezer/markdown": "^1.4.0",
+    "katex": "^0.19.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

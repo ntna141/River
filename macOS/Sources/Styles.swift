@@ -41,12 +41,63 @@ struct PillButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(Color(nsColor: .windowBackgroundColor))
+            .foregroundStyle(isEnabled ? Palette.body : Palette.gray)
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
-            .background(Color.primary.opacity(isEnabled ? 1 : 0.15), in: .rect(cornerRadius: 9))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .background {
+                if isEnabled {
+                    Capsule()
+                        .fill(Palette.raised)
+                        .shadow(color: Palette.lift, radius: 3, y: 1)
+                    Capsule()
+                        .fill(Palette.line)
+                    Capsule()
+                        .inset(by: 1)
+                        .fill(Palette.raised)
+                } else {
+                    Capsule()
+                        .fill(Palette.chip)
+                }
+            }
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .contentShape(.capsule)
+    }
+}
+
+struct TabButtonStyle: ButtonStyle {
+    var isOn: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(isOn ? Palette.ink : Palette.gray)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(isOn ? Palette.chip : .clear, in: .rect(cornerRadius: 9, style: .continuous))
+            .opacity(configuration.isPressed ? 0.6 : 1)
             .contentShape(.rect)
+    }
+}
+
+struct Chip: View {
+    let text: String
+    var symbol: String?
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 10, weight: .bold))
+            }
+            Text(text)
+        }
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(Palette.gray)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Palette.chip, in: .capsule)
     }
 }
 
@@ -64,6 +115,10 @@ struct QuietButtonStyle: ButtonStyle {
 
 extension ButtonStyle where Self == PillButtonStyle {
     static var pill: PillButtonStyle { PillButtonStyle() }
+}
+
+extension ButtonStyle where Self == TabButtonStyle {
+    static func tab(isOn: Bool) -> TabButtonStyle { TabButtonStyle(isOn: isOn) }
 }
 
 extension ButtonStyle where Self == QuietButtonStyle {

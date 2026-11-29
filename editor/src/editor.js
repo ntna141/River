@@ -1,0 +1,787 @@
+import { EditorSelection, EditorState, StateEffect, StateField, Transaction } from "@codemirror/state"
+import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from "@codemirror/view"
+import { defaultKeymap, history, historyKeymap, indentLess, indentMore, redo, redoDepth, selectAll, undo, undoDepth } from "@codemirror/commands"
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown"
+import { languages } from "./languages.js"
+import { HighlightStyle, indentUnit, syntaxHighlighting, syntaxTree } from "@codemirror/language"
+import { tags as t } from "@lezer/highlight"
+import katex from "katex"
+
+const post = (body) => window.webkit?.messageHandlers?.river?.postMessage(body)
+
+let version = 0
+let titleVersion = 0
+let known = new Set()
+
+const setPictures = StateEffect.define()
+const hold = StateEffect.define()
+
+const held = StateField.define({
+  create: () => null,
+  update(value, tr) {
+    for (const effect of tr.effects) if (effect.is(hold)) return effect.value
+    return tr.docChanged ? null : value
+  },
+})
+
+const isHoldChange = (tr) => tr.effects.some((effect) => effect.is(hold))
+
+const style = HighlightStyle.define([
+  { tag: t.heading, fontWeight: "700", color: "var(--ink)" },
+  { tag: t.strong, fontWeight: "650", color: "var(--ink)" },
+  { tag: t.emphasis, fontStyle: "italic" },
+  { tag: t.strikethrough, textDecoration: "line-through", color: "var(--gray)" },
+  { tag: t.link, color: "var(--ink)", textDecoration: "underline", textDecorationColor: "var(--faint)", textUnderlineOffset: "3px" },
+  { tag: t.url, color: "var(--gray)" },
+  { tag: t.processingInstruction, color: "var(--gray)", fontWeight: "400", fontStyle: "normal" },
+  { tag: t.labelName, color: "var(--gray)" },
+  { tag: t.contentSeparator, color: "var(--gray)" },
+  { tag: t.quote, color: "var(--ink)" },
+  { tag: [t.keyword, t.operatorKeyword, t.modifier, t.controlKeyword, t.definitionKeyword], color: "var(--code-keyword)" },
+  { tag: [t.string, t.special(t.string), t.regexp, t.character], color: "var(--code-string)" },
+  { tag: [t.number, t.bool, t.null, t.atom], color: "var(--code-number)" },
+  { tag: [t.comment, t.lineComment, t.blockComment, t.docComment], color: "var(--code-comment)", fontStyle: "italic" },
+  { tag: [t.typeName, t.className, t.namespace], color: "var(--code-type)" },
+  { tag: [t.function(t.variableName), t.function(t.propertyName), t.function(t.definition(t.variableName))], color: "var(--code-function)" },
+  { tag: [t.tagName, t.attributeName], color: "var(--code-keyword)" },
+  { tag: [t.propertyName, t.attributeValue], color: "var(--code-property)" },
+  { tag: [t.punctuation, t.bracket, t.operator], color: "var(--code-punctuation)" },
+])
+
+const theme = EditorView.theme({
+  "&": { color: "var(--body)", backgroundColor: "transparent", fontSize: "16px" },
+  "&.cm-focused": { outline: "none" },
+  ".cm-scroller": { fontFamily: "inherit", lineHeight: "1.62", overflow: "visible" },
+  ".cm-content": { padding: "0 0 2px", caretColor: "var(--ink)", minHeight: "28px" },
+  ".cm-line": { padding: "0" },
+  ".cm-h1": { fontSize: "28px", lineHeight: "1.3", paddingTop: "14px", paddingBottom: "4px", letterSpacing: "-0.4px" },
+  ".cm-h2": { fontSize: "21px", lineHeight: "1.35", paddingTop: "12px", paddingBottom: "2px", letterSpacing: "-0.2px" },
+  ".cm-h3": { fontSize: "18px", lineHeight: "1.4", paddingTop: "8px" },
+  ".cm-h4, .cm-h5, .cm-h6": { paddingTop: "6px" },
+  ".cm-hangs": { position: "relative" },
+  ".cm-hanging": { position: "absolute", right: "100%", whiteSpace: "pre", color: "var(--gray)", fontWeight: "400" },
+  ".cm-quote": { borderLeft: "3px solid var(--faint)", paddingLeft: "14px" },
+  ".cm-quote .cm-hanging": { marginRight: "17px" },
+  ".cm-code": {
+    position: "relative", fontFamily: "var(--mono)", fontSize: "13px", lineHeight: "1.6", color: "var(--code-text)",
+    backgroundColor: "var(--code-background)", padding: "0 16px",
+  },
+  ".cm-code-first": { borderTopLeftRadius: "10px", borderTopRightRadius: "10px", paddingTop: "12px", marginTop: "4px" },
+  ".cm-code-last": { borderBottomLeftRadius: "10px", borderBottomRightRadius: "10px", paddingBottom: "12px", marginBottom: "4px" },
+  ".cm-code-fence": { color: "var(--gray)" },
+  ".cm-fence-closed": { height: "0", overflow: "hidden" },
+  ".cm-code-first.cm-fence-closed": { height: "0", paddingTop: "12px" },
+  ".cm-code-first.cm-fence-closed[data-lang]": { paddingTop: "28px" },
+  ".cm-code-last.cm-fence-closed": { height: "0", paddingBottom: "12px" },
+  ".cm-code-first.cm-fence-closed[data-lang]::after": {
+    content: "attr(data-lang)", position: "absolute", left: "16px", top: "9px", fontFamily: "var(--mono)", fontSize: "11px",
+    lineHeight: "1", color: "var(--gray)", textTransform: "lowercase",
+  },
+  ".cm-inline-code": {
+    fontFamily: "var(--mono)", fontSize: "0.85em", color: "var(--code-text)", backgroundColor: "var(--code-background)",
+    borderRadius: "5px", padding: "2px 5px",
+  },
+  ".cm-bullet": { color: "var(--gray)", display: "inline-block", width: "1.1em" },
+  ".cm-task": { verticalAlign: "-2px", margin: "0 6px 0 1px", accentColor: "var(--ink)" },
+  ".cm-task-done": { color: "var(--gray)", textDecoration: "line-through" },
+  ".cm-hr": { display: "inline-block", width: "100%", height: "1px", backgroundColor: "var(--faint)", verticalAlign: "middle" },
+  ".cm-hide": { display: "none" },
+  ".cm-picture-source": { fontSize: "11px", color: "var(--gray)" },
+  ".cm-picture": { padding: "8px 0 10px" },
+  ".cm-picture img": { display: "block", width: "auto", height: "auto", maxWidth: "100%", maxHeight: "460px", borderRadius: "8px", cursor: "text" },
+  ".cm-math-inline": { padding: "0 1px" },
+  ".cm-math-inline .katex": { fontSize: "1.05em" },
+  ".cm-math-display": { padding: "6px 0 10px", overflowX: "auto", overflowY: "hidden" },
+  ".cm-math-display .katex-display": { margin: "0" },
+  ".cm-math-source, .cm-math-lines": { fontFamily: "var(--mono)", fontSize: "13.5px", color: "var(--code-text)" },
+  ".cm-svg img": { width: "100%", maxHeight: "520px", objectFit: "contain", objectPosition: "left top" },
+})
+
+class Bullet extends WidgetType {
+  eq() { return true }
+  toDOM() {
+    const dot = document.createElement("span")
+    dot.className = "cm-bullet"
+    dot.textContent = "•"
+    return dot
+  }
+}
+
+class Task extends WidgetType {
+  constructor(done) { super(); this.done = done }
+  eq(other) { return other.done === this.done }
+  toDOM(view) {
+    const box = document.createElement("input")
+    box.type = "checkbox"
+    box.className = "cm-task"
+    box.checked = this.done
+    box.addEventListener("mousedown", (event) => {
+      event.preventDefault()
+      const from = view.posAtDOM(box)
+      const mark = view.state.sliceDoc(from, from + 3)
+      if (/^\[[ xX]\]$/.test(mark)) {
+        view.dispatch({ changes: { from: from + 1, to: from + 2, insert: this.done ? " " : "x" }, userEvent: "input" })
+      }
+    })
+    return box
+  }
+  ignoreEvent() { return false }
+}
+
+class Rule extends WidgetType {
+  eq() { return true }
+  toDOM() {
+    const rule = document.createElement("span")
+    rule.className = "cm-hr"
+    return rule
+  }
+}
+
+const images = new Map()
+
+function loadPicture(name) {
+  let image = images.get(name)
+  if (!image) {
+    image = new Image()
+    image.decoding = "async"
+    image.draggable = false
+    image.src = `river://picture/${encodeURIComponent(name)}`
+    image.decode().then(() => view.requestMeasure(), () => {})
+    images.set(name, image)
+  }
+  return image
+}
+
+class Picture extends WidgetType {
+  constructor(name) { super(); this.name = name }
+  eq(other) { return other.name === this.name }
+  get estimatedHeight() {
+    const image = images.get(this.name)
+    if (!image?.naturalWidth) return 240
+    const width = Math.min(image.naturalWidth, view.contentDOM.clientWidth || 596)
+    return Math.min(460, (image.naturalHeight * width) / image.naturalWidth) + 18
+  }
+  toDOM(view) {
+    const frame = document.createElement("div")
+    frame.className = "cm-picture"
+    let image = loadPicture(this.name)
+    if (image.isConnected) image = image.cloneNode()
+    if (!image.complete) image.addEventListener("load", () => view.requestMeasure(), { once: true })
+    frame.appendChild(image)
+    return frame
+  }
+  ignoreEvent() { return false }
+}
+
+const drawings = new Map()
+
+function drawing(source) {
+  let address = drawings.get(source)
+  if (!address) {
+    const open = source.slice(0, source.indexOf(">"))
+    let standalone = source
+    if (!/\sxmlns=/.test(open)) standalone = standalone.replace(/^\s*<svg/, '<svg xmlns="http://www.w3.org/2000/svg"')
+    if (source.includes("xlink:") && !/\sxmlns:xlink=/.test(open)) {
+      standalone = standalone.replace(/^\s*<svg/, '<svg xmlns:xlink="http://www.w3.org/1999/xlink"')
+    }
+    address = URL.createObjectURL(new Blob([standalone], { type: "image/svg+xml" }))
+    drawings.set(source, address)
+  }
+  return address
+}
+
+class Drawing extends WidgetType {
+  constructor(source) { super(); this.source = source }
+  eq(other) { return other.source === this.source }
+  get estimatedHeight() { return 280 }
+  toDOM(view) {
+    const frame = document.createElement("div")
+    frame.className = "cm-picture cm-svg"
+    const image = new Image()
+    image.decoding = "async"
+    image.draggable = false
+    image.alt = /aria-label="([^"]*)"/.exec(this.source.slice(0, 2000))?.[1] ?? ""
+    image.addEventListener("load", () => view.requestMeasure(), { once: true })
+    image.src = drawing(this.source)
+    frame.appendChild(image)
+    return frame
+  }
+  ignoreEvent() { return false }
+}
+
+const bullet = Decoration.replace({ widget: new Bullet() })
+const hide = Decoration.mark({ class: "cm-hide" })
+const hanging = Decoration.mark({ class: "cm-hanging" })
+const rule = Decoration.replace({ widget: new Rule() })
+const inlineCode = Decoration.mark({ class: "cm-inline-code" })
+const fence = Decoration.mark({ class: "cm-code-fence" })
+const done = Decoration.mark({ class: "cm-task-done" })
+const lineClass = (name, attributes) => Decoration.line(attributes ? { class: name, attributes } : { class: name })
+
+function cursors(state) {
+  const frozen = state.field(held, false)
+  if (frozen) return frozen
+  const heads = state.selection.ranges.map((range) => range.head)
+  return { heads, lines: new Set(heads.map((head) => state.doc.lineAt(head).number)) }
+}
+
+function livePreview(view) {
+  const { state } = view
+  const { heads, lines } = cursors(state)
+  const onLine = (pos) => lines.has(state.doc.lineAt(pos).number)
+  const touches = (from, to) => heads.some((head) => head >= from && head <= to)
+  const found = []
+  const add = (from, to, decoration) => found.push(decoration.range(from, to))
+  const withSpace = (to) => (state.sliceDoc(to, to + 1) === " " ? to + 1 : to)
+  const hideMarks = (node, mark) => {
+    for (const child of node.node.getChildren(mark)) add(child.from, child.to, hide)
+  }
+  const hang = (from, to) => {
+    const end = withSpace(to)
+    const line = state.doc.lineAt(from)
+    add(line.from, line.from, lineClass("cm-hangs"))
+    add(from, end, onLine(from) ? hanging : hide)
+  }
+
+  for (const { from, to } of view.visibleRanges) {
+    syntaxTree(state).iterate({
+      from, to,
+      enter: (node) => {
+        const name = node.name
+        const heading = /^(ATXHeading|SetextHeading)(\d)$/.exec(name)
+        if (heading) {
+          const line = state.doc.lineAt(node.from)
+          add(line.from, line.from, lineClass(`cm-h${heading[2]}`))
+          if (name.startsWith("ATX")) {
+            const mark = node.node.firstChild
+            if (mark?.name === "HeaderMark" && mark.from === line.from) hang(mark.from, mark.to)
+          }
+          return
+        }
+        switch (name) {
+          case "Emphasis":
+          case "StrongEmphasis":
+            if (!touches(node.from, node.to)) hideMarks(node, "EmphasisMark")
+            return
+          case "Strikethrough":
+            if (!touches(node.from, node.to)) hideMarks(node, "StrikethroughMark")
+            return
+          case "InlineCode":
+            add(node.from, node.to, inlineCode)
+            if (!touches(node.from, node.to)) hideMarks(node, "CodeMark")
+            return
+          case "FencedCode":
+          case "CodeBlock": {
+            const first = state.doc.lineAt(node.from).number
+            const last = state.doc.lineAt(node.to).number
+            const inside = touches(node.from, node.to)
+            const fenced = name === "FencedCode"
+            const info = fenced ? /^\s*(?:```|~~~)\s*([\w#+.-]+)/.exec(state.doc.line(first).text)?.[1] : undefined
+            for (let number = first; number <= last; number++) {
+              const line = state.doc.line(number)
+              const classes = ["cm-code"]
+              if (number === first) classes.push("cm-code-first")
+              if (number === last) classes.push("cm-code-last")
+              const isFence = fenced && (number === first || (number === last && /^\s*(```|~~~)/.test(line.text)))
+              if (isFence && !inside) classes.push("cm-fence-closed")
+              add(line.from, line.from, lineClass(classes.join(" "), number === first && info ? { "data-lang": info } : undefined))
+              if (isFence && line.to > line.from) add(line.from, line.to, inside ? fence : hide)
+            }
+            return false
+          }
+          case "Blockquote": {
+            const first = state.doc.lineAt(node.from).number
+            const last = state.doc.lineAt(node.to).number
+            for (let number = first; number <= last; number++) {
+              const line = state.doc.line(number)
+              add(line.from, line.from, lineClass("cm-quote"))
+            }
+            return
+          }
+          case "QuoteMark":
+            hang(node.from, node.to)
+            return
+          case "ListMark": {
+            const end = Math.min(node.to + 1, state.doc.lineAt(node.from).to)
+            if (touches(node.from, end)) return
+            const mark = state.sliceDoc(node.from, node.to)
+            if (node.node.nextSibling?.name === "Task") {
+              add(node.from, end, hide)
+            } else if (/^[-*+]$/.test(mark)) {
+              add(node.from, end, bullet)
+            }
+            return
+          }
+          case "TaskMarker": {
+            const checked = /x/i.test(state.sliceDoc(node.from, node.to))
+            if (checked) {
+              const line = state.doc.lineAt(node.from)
+              if (node.to + 1 < line.to) add(node.to + 1, line.to, done)
+            }
+            const end = withSpace(node.to)
+            const list = node.node.parent?.prevSibling
+            if (touches(list?.name === "ListMark" ? list.from : node.from, end)) return
+            add(node.from, end, Decoration.replace({ widget: new Task(checked) }))
+            return
+          }
+          case "HorizontalRule":
+            if (!onLine(node.from)) add(node.from, node.to, rule)
+            return
+          case "Image":
+            return false
+          case "Link": {
+            if (touches(node.from, node.to)) return
+            const marks = node.node.getChildren("LinkMark")
+            if (marks.length >= 2) {
+              add(marks[0].from, marks[0].to, hide)
+              add(marks[1].from, node.to, hide)
+            }
+            return
+          }
+          case "Autolink":
+            if (!touches(node.from, node.to)) hideMarks(node, "LinkMark")
+            return
+        }
+      },
+    })
+  }
+  return Decoration.set(found, true)
+}
+
+const preview = ViewPlugin.fromClass(class {
+  constructor(view) { this.decorations = livePreview(view) }
+  update(update) {
+    if (update.docChanged || update.selectionSet || update.viewportChanged || update.transactions.some(isHoldChange) || syntaxTree(update.startState) !== syntaxTree(update.state)) {
+      this.decorations = livePreview(update.view)
+    }
+  }
+}, { decorations: (plugin) => plugin.decorations })
+
+const pictureLine = /^\s*!\[[^\]]*\]\((\S+?)(?:\s+"[^"]*")?\)\s*$/
+
+function pictureName(text) {
+  const match = pictureLine.exec(text)
+  if (!match) return null
+  try { return decodeURIComponent(match[1]) } catch { return match[1] }
+}
+
+const isDrawing = (text) => /^\s*<svg[\s>]/.test(text) && /<\/svg>\s*$/.test(text)
+
+function pictureDecorations(state) {
+  const found = []
+  const { lines } = cursors(state)
+  for (let number = 1; number <= state.doc.lines; number++) {
+    const line = state.doc.line(number)
+    if (line.text.startsWith("<svg") || line.text.trimStart().startsWith("<svg")) {
+      if (isDrawing(line.text)) found.push(Decoration.replace({ widget: new Drawing(line.text), block: true }).range(line.from, line.to))
+      continue
+    }
+    if (!line.text.includes("![")) continue
+    const name = pictureName(line.text)
+    if (!name || !known.has(name)) continue
+    const widget = new Picture(name)
+    if (lines.has(number)) {
+      found.push(Decoration.line({ class: "cm-picture-source" }).range(line.from))
+      found.push(Decoration.widget({ widget, block: true, side: 1 }).range(line.to))
+    } else {
+      found.push(Decoration.replace({ widget, block: true }).range(line.from, line.to))
+    }
+  }
+  return Decoration.set(found, true)
+}
+
+const pictures = StateField.define({
+  create: pictureDecorations,
+  update(value, tr) {
+    if (tr.docChanged || tr.selection || isHoldChange(tr) || tr.effects.some((effect) => effect.is(setPictures))) {
+      return pictureDecorations(tr.state)
+    }
+    return value
+  },
+  provide: (field) => EditorView.decorations.from(field),
+})
+
+const dollar = 36
+const isSpace = (code) => code === 32 || code === 9 || code === 10
+
+const mathSyntax = {
+  defineNodes: [
+    { name: "InlineMath" },
+    { name: "BlockMath", block: true },
+    { name: "MathMark", style: t.processingInstruction },
+  ],
+  parseInline: [{
+    name: "InlineMath",
+    before: "Emphasis",
+    parse(cx, next, pos) {
+      if (next !== dollar || cx.char(pos + 1) === dollar) return -1
+      const previous = cx.char(pos - 1)
+      if (previous === dollar || previous === 92 || (previous >= 48 && previous <= 57) || /\w/.test(String.fromCharCode(previous))) return -1
+      if (isSpace(cx.char(pos + 1)) || cx.char(pos + 1) === -1) return -1
+      for (let end = pos + 1; end < cx.end; end++) {
+        const code = cx.char(end)
+        if (code === 10) return -1
+        if (code === 92) {
+          end += 1
+          continue
+        }
+        if (code !== dollar || end === pos + 1 || isSpace(cx.char(end - 1))) continue
+        const after = cx.char(end + 1)
+        if (after === dollar || (after >= 48 && after <= 57)) continue
+        return cx.addElement(cx.elt("InlineMath", pos, end + 1, [cx.elt("MathMark", pos, pos + 1), cx.elt("MathMark", end, end + 1)]))
+      }
+      return -1
+    },
+  }],
+  parseBlock: [{
+    name: "BlockMath",
+    before: "FencedCode",
+    parse(cx, line) {
+      const text = line.text.slice(line.pos)
+      if (!text.startsWith("$$")) return false
+      const start = cx.lineStart + line.pos
+      const rest = text.slice(2).trimEnd()
+      if (rest.length > 2 && rest.endsWith("$$")) {
+        cx.addElement(cx.elt("BlockMath", start, cx.lineStart + line.text.length))
+        cx.nextLine()
+        return true
+      }
+      if (rest.length > 0) return false
+      let end = cx.lineStart + line.text.length
+      while (cx.nextLine()) {
+        end = cx.lineStart + line.text.length
+        if (/^\s*\$\$\s*$/.test(line.text)) {
+          cx.nextLine()
+          break
+        }
+      }
+      cx.addElement(cx.elt("BlockMath", start, end))
+      return true
+    },
+  }],
+}
+
+const typeset = new Map()
+
+function rendered(source, display) {
+  const key = `${display ? "D" : "I"}${source}`
+  let html = typeset.get(key)
+  if (html === undefined) {
+    html = katex.renderToString(source, { displayMode: display, throwOnError: false, strict: "ignore", trust: false, output: "html" })
+    if (typeset.size > 2000) typeset.clear()
+    typeset.set(key, html)
+  }
+  return html
+}
+
+class Formula extends WidgetType {
+  constructor(source, display) { super(); this.source = source; this.display = display }
+  eq(other) { return other.source === this.source && other.display === this.display }
+  get estimatedHeight() { return this.display ? 56 : -1 }
+  toDOM() {
+    const holder = document.createElement(this.display ? "div" : "span")
+    holder.className = this.display ? "cm-math-display" : "cm-math-inline"
+    holder.innerHTML = rendered(this.source, this.display)
+    return holder
+  }
+  ignoreEvent() { return false }
+}
+
+const mathSource = Decoration.mark({ class: "cm-math-source" })
+
+function blockSource(state, node) {
+  const text = state.sliceDoc(node.from, node.to).trim()
+  return text.replace(/^\$\$/, "").replace(/\$\$$/, "").trim()
+}
+
+function mathDecorations(state) {
+  const found = []
+  const { heads } = cursors(state)
+  const touches = (from, to) => heads.some((head) => head >= from && head <= to)
+  syntaxTree(state).iterate({
+    enter: (node) => {
+      if (node.name === "InlineMath") {
+        const source = state.sliceDoc(node.from + 1, node.to - 1)
+        if (touches(node.from, node.to)) {
+          found.push(mathSource.range(node.from, node.to))
+        } else {
+          found.push(Decoration.replace({ widget: new Formula(source, false) }).range(node.from, node.to))
+        }
+        return false
+      }
+      if (node.name === "BlockMath") {
+        const first = state.doc.lineAt(node.from)
+        const last = state.doc.lineAt(node.to)
+        const widget = new Formula(blockSource(state, node), true)
+        if (touches(first.from, last.to)) {
+          for (let number = first.number; number <= last.number; number++) {
+            found.push(Decoration.line({ class: "cm-math-lines" }).range(state.doc.line(number).from))
+          }
+          found.push(Decoration.widget({ widget, block: true, side: 1 }).range(last.to))
+        } else {
+          found.push(Decoration.replace({ widget, block: true }).range(first.from, last.to))
+        }
+        return false
+      }
+      if (/^(FencedCode|CodeBlock|InlineCode|HTMLBlock)$/.test(node.name)) return false
+    },
+  })
+  return Decoration.set(found, true)
+}
+
+const math = StateField.define({
+  create: mathDecorations,
+  update(value, tr) {
+    if (tr.docChanged || tr.selection || isHoldChange(tr) || syntaxTree(tr.startState) !== syntaxTree(tr.state)) {
+      return mathDecorations(tr.state)
+    }
+    return value
+  },
+  provide: (field) => EditorView.decorations.from(field),
+})
+
+const drawingsAreAtomic = EditorView.atomicRanges.of((view) => {
+  const ranges = []
+  const decorations = view.state.field(pictures)
+  decorations.between(0, view.state.doc.length, (from, to, value) => {
+    if (value.spec.widget instanceof Drawing) ranges.push(Decoration.mark({}).range(from, to))
+  })
+  return Decoration.set(ranges)
+})
+
+function wrap(mark) {
+  const { state } = view
+  const range = state.selection.main
+  const size = mark.length
+  const before = state.sliceDoc(range.from - size, range.from)
+  const after = state.sliceDoc(range.to, range.to + size)
+  if (before === mark && after === mark) {
+    view.dispatch({
+      changes: [{ from: range.from - size, to: range.from }, { from: range.to, to: range.to + size }],
+      selection: EditorSelection.range(range.from - size, range.to - size),
+      userEvent: "input",
+    })
+  } else {
+    view.dispatch({
+      changes: { from: range.from, to: range.to, insert: mark + state.sliceDoc(range.from, range.to) + mark },
+      selection: EditorSelection.range(range.from + size, range.to + size),
+      userEvent: "input",
+    })
+  }
+  view.focus()
+  return true
+}
+
+function link() {
+  const { state } = view
+  const range = state.selection.main
+  const picked = state.sliceDoc(range.from, range.to)
+  const start = range.from + picked.length + 3
+  view.dispatch({
+    changes: { from: range.from, to: range.to, insert: `[${picked}](url)` },
+    selection: EditorSelection.range(start, start + 3),
+    userEvent: "input",
+  })
+  view.focus()
+  return true
+}
+
+function prefix(mark) {
+  const { state } = view
+  const range = state.selection.main
+  const first = state.doc.lineAt(range.from)
+  const last = state.doc.lineAt(range.to)
+  const lines = []
+  for (let number = first.number; number <= last.number; number++) lines.push(state.doc.line(number))
+  const isHeading = mark.startsWith("#")
+  const marked = lines.every((line) => line.text.startsWith(mark))
+  const changes = state.changes(lines.map((line) => {
+    if (marked) return { from: line.from, to: line.from + mark.length }
+    const bare = isHeading ? /^#*\s*/.exec(line.text)[0].length : 0
+    return { from: line.from, to: line.from + bare, insert: mark }
+  }))
+  view.dispatch({
+    changes,
+    selection: EditorSelection.range(changes.mapPos(first.from, -1), changes.mapPos(last.to, 1)),
+    userEvent: "input",
+  })
+  view.focus()
+  return true
+}
+
+function linkAt(pos) {
+  for (let node = syntaxTree(view.state).resolveInner(pos, 1); node; node = node.parent) {
+    if (node.name === "Link" || node.name === "Autolink") {
+      const url = node.getChild("URL")
+      return url ? view.state.sliceDoc(url.from, url.to) : null
+    }
+    if (node.name === "URL") return view.state.sliceDoc(node.from, node.to)
+  }
+  return null
+}
+
+const title = document.getElementById("title")
+const tags = document.getElementById("tags")
+let shownHistory = ""
+
+function reportHistory() {
+  const inTitle = document.activeElement === title
+  const canUndo = inTitle || undoDepth(view.state) > 0
+  const canRedo = inTitle || redoDepth(view.state) > 0
+  const history = `${canUndo} ${canRedo}`
+  if (history === shownHistory) return
+  shownHistory = history
+  post({ kind: "history", canUndo, canRedo })
+}
+
+function fitTitle() {
+  title.style.height = "auto"
+  title.style.height = `${title.scrollHeight}px`
+}
+
+const bridge = EditorView.updateListener.of((update) => {
+  if (update.docChanged && update.transactions.some((tr) => !tr.annotation(Transaction.remote))) {
+    version += 1
+    post({ kind: "text", text: update.state.doc.toString(), version })
+  }
+  if (update.docChanged || update.focusChanged) reportHistory()
+})
+
+const view = new EditorView({
+  parent: document.getElementById("editor"),
+  state: EditorState.create({
+    doc: "",
+    extensions: [
+      history(),
+      indentUnit.of("    "),
+      EditorView.lineWrapping,
+      EditorView.contentAttributes.of({ spellcheck: "true", autocorrect: "off", autocapitalize: "off" }),
+      keymap.of([
+        { key: "Mod-b", run: () => wrap("**") },
+        { key: "Mod-i", run: () => wrap("*") },
+        { key: "Mod-e", run: () => wrap("`") },
+        { key: "Mod-k", run: link },
+        { key: "Tab", run: indentMore, shift: indentLess },
+        ...historyKeymap,
+        ...defaultKeymap,
+      ]),
+      markdown({ base: markdownLanguage, codeLanguages: languages, extensions: [mathSyntax] }),
+      syntaxHighlighting(style),
+      theme,
+      preview,
+      held,
+      pictures,
+      drawingsAreAtomic,
+      math,
+      bridge,
+      EditorView.scrollMargins.of(() => ({ top: 40, bottom: 120 })),
+      EditorView.domEventHandlers({
+        mousedown(event, view) {
+          if (event.button === 0 && !view.state.field(held)) view.dispatch({ effects: hold.of(cursors(view.state)) })
+          if (!event.metaKey) return false
+          const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
+          const url = pos == null ? null : linkAt(pos)
+          if (!url) return false
+          event.preventDefault()
+          post({ kind: "open", url })
+          return true
+        },
+      }),
+    ],
+  }),
+})
+
+const release = () => {
+  if (view.state.field(held)) view.dispatch({ effects: hold.of(null) })
+}
+window.addEventListener("mouseup", release, true)
+window.addEventListener("blur", release)
+
+title.addEventListener("input", () => {
+  if (title.value.includes("\n")) title.value = title.value.replace(/\s*\n\s*/g, " ")
+  fitTitle()
+  titleVersion += 1
+  post({ kind: "title", title: title.value, version: titleVersion })
+})
+title.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.isComposing) {
+    event.preventDefault()
+    focus(true)
+  } else if (event.key === "ArrowDown" && title.selectionStart === title.value.length) {
+    event.preventDefault()
+    focus(true)
+  }
+})
+title.addEventListener("focus", reportHistory)
+title.addEventListener("blur", reportHistory)
+new ResizeObserver(fitTitle).observe(title)
+
+function set(text, basedOn) {
+  if (basedOn !== version) return false
+  const current = view.state.doc.toString()
+  if (current === text) return true
+  let start = 0
+  const limit = Math.min(current.length, text.length)
+  while (start < limit && current.charCodeAt(start) === text.charCodeAt(start)) start++
+  let end = 0
+  while (end < limit - start && current.charCodeAt(current.length - 1 - end) === text.charCodeAt(text.length - 1 - end)) end++
+  view.dispatch({
+    changes: { from: start, to: current.length - end, insert: text.slice(start, text.length - end) },
+    annotations: [Transaction.remote.of(true), Transaction.addToHistory.of(false)],
+  })
+  return true
+}
+
+function focus(atStart) {
+  view.focus()
+  if (atStart) view.dispatch({ selection: EditorSelection.cursor(0), scrollIntoView: false })
+}
+
+function show(pictures) {
+  known = new Set(pictures)
+  for (const name of images.keys()) if (!known.has(name)) images.delete(name)
+  for (const name of known) loadPicture(name)
+  view.dispatch({ effects: setPictures.of(pictures) })
+}
+
+function setTitle(text, basedOn) {
+  if (basedOn !== titleVersion) return false
+  if (title.value !== text) {
+    title.value = text
+    fitTitle()
+  }
+  return true
+}
+
+function header(names, picked) {
+  tags.replaceChildren(...names.map((name) => {
+    const chip = document.createElement("button")
+    chip.className = name === picked ? "tag picked" : "tag"
+    chip.textContent = name
+    chip.addEventListener("mousedown", (event) => event.preventDefault())
+    chip.addEventListener("click", () => post({ kind: "pick", tag: name }))
+    return chip
+  }))
+  tags.hidden = names.length === 0
+}
+
+function inTitle(command) {
+  if (document.activeElement !== title) return false
+  document.execCommand(command)
+  return true
+}
+
+const painted = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+
+function run(command) {
+  view.focus()
+  command(view)
+}
+
+window.river = {
+  set, setTitle, header, wrap, link, prefix, focus, show, painted, view,
+  undo: () => inTitle("undo") || run(undo),
+  redo: () => inTitle("redo") || run(redo),
+  selectAll: () => (document.activeElement === title ? title.select() : run(selectAll)),
+}
+post({ kind: "ready" })

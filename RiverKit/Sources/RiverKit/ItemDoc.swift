@@ -63,7 +63,7 @@ struct ItemDoc {
         return ItemDoc(id, document: fork)
     }
 
-    func fill(text: String, source: Item.Source?, tags: Set<String>, at date: Date) throws {
+    func fill(text: String, source: Item.Source?, tags: Set<String>, kind: Item.Kind? = nil, at date: Date) throws {
         let fields = document.getMap(id: "item")
         try fields.insert(key: "created", v: date.milliseconds)
         let stored = source?.fields
@@ -75,10 +75,19 @@ struct ItemDoc {
                 try fields.insert(key: key, v: value)
             }
         }
+        if let kind {
+            try setKind(kind)
+        }
         try setText(text)
         for tag in tags {
             try setTag(tag, true)
         }
+    }
+
+    func setKind(_ kind: Item.Kind) throws {
+        let fields = document.getMap(id: "item")
+        if case .string(kind.rawValue)? = fields.get(key: "kind")?.asValue() { return }
+        try fields.insert(key: "kind", v: kind.rawValue)
     }
 
     func setText(_ text: String) throws {
@@ -166,7 +175,8 @@ struct ItemDoc {
             let tags = Set(document.getMap(id: "tags").keys().map(Tags.normalised)).subtracting([""])
             return Item(
                 id: id, createdAt: Date(milliseconds: created), text: document.getText(id: "note").description, tags: tags,
-                source: Item.Source(.init(link: string("link"), app: string("app"), bundleID: string("bundleID"), window: string("window")))
+                source: Item.Source(.init(link: string("link"), app: string("app"), bundleID: string("bundleID"), window: string("window"))),
+                kind: string("kind").flatMap(Item.Kind.init(rawValue:))
             )
         }
     }

@@ -92,13 +92,13 @@ struct Fixture: Sendable, CustomTestStringConvertible {
         return node
     }
 
-    func embedder(recording asked: Asked = Asked()) -> TextEmbedder {
+    func embedder(recording asked: Asked = Asked(), knowingAnyText: Bool = false) -> TextEmbedder {
         TextEmbedder(
             model: "fixture", maxTokens: 512, minimumScore: 0.99,
             countTokens: { $0.unicodeScalars.count / 4 },
             embedDocuments: { [vectors] texts in
                 await asked.add(texts)
-                return try texts.map { .success(try #require(vectors[$0])) }
+                return try texts.map { .success(try #require(vectors[$0] ?? (knowingAnyText ? vectors.values.first : nil))) }
             },
             embedQuery: { _ in [] }
         )
@@ -433,19 +433,22 @@ struct ClutterModelTests {
     }
 
     @Test(arguments: Fixture.all)
-    func aCaughtPageIsCleanedThenSavedOnceAndNotEmbeddedAgain(_ fixture: Fixture) async throws {
+    func aCaughtPageIsCleanedThenSavedUnderItsTitleAndItsPageTextIsNotEmbeddedAgain(_ fixture: Fixture) async throws {
         try await withCatcher { catching in
             let asked = Asked()
-            await catching.library.startEmbedding(with: fixture.embedder(recording: asked), quiet: .seconds(3600))
+            await catching.library.startEmbedding(
+                with: fixture.embedder(recording: asked, knowingAnyText: true), quiet: .seconds(3600)
+            )
             let page = fixture.asRead
             let (item, pageText) = try await saved(catching, read(page))
 
             let cleaned = fixture.expected.asRead.saved.joined(separator: "\n")
-            if fixture.expected.asRead.article >= Declutter.sureArticle {
-                #expect(item.text == cleaned)
+            let isArticle = fixture.expected.asRead.article >= Declutter.sureArticle
+            if isArticle {
+                #expect(item.text == "# A page\n\n\(cleaned)")
                 #expect(pageText.isEmpty)
             } else {
-                #expect(item.text.isEmpty)
+                #expect(item.text == "# A page")
                 #expect(pageText == [0: cleaned])
             }
             #expect(item.source == .app(name: "Google Chrome", bundleID: "com.google.Chrome", window: "A page", url: page.url))
@@ -453,7 +456,9 @@ struct ClutterModelTests {
             let askedForThePage = await asked.texts.count
             #expect(askedForThePage == fixture.expected.asRead.chunks.count + 1)
             await catching.library.flushEmbedding()
-            #expect(await asked.texts.count == askedForThePage)
+            if !isArticle {
+                #expect(await asked.texts.dropFirst(askedForThePage) == ["# A page"])
+            }
         }
     }
 
@@ -463,7 +468,7 @@ struct ClutterModelTests {
             try await withCatcher { catching in
                 await catching.library.startEmbedding(with: fixture.embedder(), quiet: .seconds(3600))
                 let (item, pageText) = try await saved(catching, read(fixture.asRead))
-                #expect(item.text.isEmpty != isArticle)
+                #expect((item.text == "# A page") != isArticle)
                 #expect(pageText.isEmpty == isArticle)
             }
         }
@@ -499,7 +504,7 @@ struct ClutterModelTests {
     @Test func aWindowWithNoPageIsSavedWholeWithItsPictureWithoutTheModel() async throws {
         try await withCatcher { catching in
             let (item, pageText) = try await saved(catching, CaughtText(text: "words in a window", url: nil, method: .walk))
-            #expect(item.text.isEmpty)
+            #expect(item.text == "# A page")
             #expect(pageText == [0: "words in a window"])
             #expect(try kept(in: catching.kept).isEmpty)
         }
@@ -511,7 +516,7 @@ struct ClutterModelTests {
             await catching.library.startEmbedding(with: fixture.embedder(), quiet: .seconds(3600))
             let empty = CaughtPage(root: PageNode(role: "AXWebArea"), view: fixture.view, title: "A page", url: nil)
             let (item, pageText) = try await saved(catching, CaughtText(text: "words on a canvas", url: nil, method: .recognition, page: empty))
-            #expect(item.text.isEmpty)
+            #expect(item.text == "# A page")
             #expect(pageText == [0: "words on a canvas"])
             #expect(try kept(in: catching.kept) == [Kept(item: item.id, page: empty)])
         }

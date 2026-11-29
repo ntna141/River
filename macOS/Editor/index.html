@@ -1,0 +1,126 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="katex/katex.min.css">
+<style>
+:root {
+  --ink: #111111;
+  --body: #2c2c2e;
+  --gray: #8e8e93;
+  --chip: rgba(0, 0, 0, 0.055);
+  --faint: #d1d1d6;
+  --page: #ffffff;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --code-background: rgba(0, 0, 0, 0.035);
+  --code-text: #24292f;
+  --code-keyword: #cf222e;
+  --code-string: #0a3069;
+  --code-number: #0550ae;
+  --code-type: #953800;
+  --code-function: #8250df;
+  --code-property: #0550ae;
+  --code-comment: #6e7781;
+  --code-punctuation: #57606a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #ffffff;
+    --body: #d6d6d8;
+    --gray: #8b8b90;
+    --chip: rgba(255, 255, 255, 0.07);
+    --faint: #333336;
+    --page: #0b0b0c;
+    --code-background: rgba(255, 255, 255, 0.045);
+    --code-text: #e6edf3;
+    --code-keyword: #ff7b72;
+    --code-string: #a5d6ff;
+    --code-number: #79c0ff;
+    --code-type: #ffa657;
+    --code-function: #d2a8ff;
+    --code-property: #79c0ff;
+    --code-comment: #8b949e;
+    --code-punctuation: #9da7b3;
+  }
+  .cm-svg img {
+    background: #ffffff;
+    border-radius: 8px;
+    padding: 10px;
+    box-sizing: border-box;
+  }
+}
+html, body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+html {
+  scrollbar-width: none;
+}
+html::-webkit-scrollbar {
+  display: none;
+}
+body {
+  font: 16px/1.62 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  -webkit-text-size-adjust: none;
+}
+main {
+  max-width: 660px;
+  margin: 0 auto;
+  padding: 30px 32px 120px;
+}
+#tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 26px;
+}
+#tags[hidden] {
+  display: none;
+}
+.tag {
+  font: 600 12px -apple-system, BlinkMacSystemFont, sans-serif;
+  color: var(--gray);
+  background: var(--chip);
+  border: 0;
+  border-radius: 999px;
+  padding: 5px 10px;
+  cursor: default;
+}
+.tag.picked {
+  color: var(--page);
+  background: var(--ink);
+}
+#title {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 14px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  color: var(--ink);
+  caret-color: var(--ink);
+  font: 700 28px/1.25 -apple-system, BlinkMacSystemFont, sans-serif;
+  letter-spacing: -0.8px;
+}
+#title::placeholder {
+  color: var(--gray);
+  opacity: 0.6;
+}
+</style>
+</head>
+<body>
+<main>
+<div id="tags" hidden></div>
+<textarea id="title" rows="1" placeholder="Untitled" spellcheck="true" autocomplete="off"></textarea>
+<div id="editor"></div>
+</main>
+<script src="editor.js"></script>
+</body>
+</html>

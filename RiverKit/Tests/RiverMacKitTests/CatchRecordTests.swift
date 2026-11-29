@@ -47,5 +47,25 @@ struct CatchRecordTests {
         let unnamed = CatchRecord(target: target(app: " "), page: CaughtText(text: "", url: nil, method: .none))
         #expect(unnamed.attachment(encoded).name == "Window.png")
     }
+
+    @Test func aNoteShowsTheScreenshotUnderItsTitle() {
+        let record = CatchRecord(target: target(app: "Google Chrome"), page: CaughtText(text: "", url: nil, method: .chrome))
+        #expect(record.note("# Attention\n\nThe dominant models") == "# Attention\n\n![](Google%20Chrome.png)\n\nThe dominant models")
+        #expect(record.note("# Attention") == "# Attention\n\n![](Google%20Chrome.png)")
+        #expect(record.note("The dominant models\n\n# Later") == "![](Google%20Chrome.png)\n\nThe dominant models\n\n# Later")
+        #expect(record.note("## Smaller\n\nwords") == "![](Google%20Chrome.png)\n\n## Smaller\n\nwords")
+    }
+
+    @Test func theTitleIsThePageHeadingOrElseTheWindowTitle() {
+        let record = CatchRecord(
+            target: target(app: "Google Chrome", title: "Attention | arXiv"), page: CaughtText(text: "", url: nil, method: .chrome)
+        )
+        #expect(record.title(of: "# Attention Is All You Need\n\nThe dominant models") == "Attention Is All You Need")
+        #expect(record.title(of: "The dominant models") == "Attention | arXiv")
+        #expect(record.title() == "Attention | arXiv")
+        #expect(record.note("The dominant models") == "# Attention | arXiv\n\n![](Google%20Chrome.png)\n\nThe dominant models")
+        let unnamed = CatchRecord(target: target(app: "Slack"), page: CaughtText(text: "", url: nil, method: .none))
+        #expect(unnamed.title() == "")
+    }
 }
 #endif

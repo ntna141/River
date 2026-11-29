@@ -108,8 +108,18 @@ public enum WindowCapture {
             guard window.alpha > 0, window.frame.width > 40, window.frame.height > 40 else { continue }
             group.append(window)
         }
-        return group.first { $0.frame.width >= stripSize && $0.frame.height >= stripSize }
+        let whole = group.filter { $0.frame.width >= stripSize && $0.frame.height >= stripSize }
+        return whole.first { window in !whole.contains { isBar(window.frame, over: $0.frame) } }
+            ?? whole.first
             ?? group.max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
+    }
+
+    static let barSize: CGFloat = 200
+
+    static func isBar(_ bar: CGRect, over page: CGRect) -> Bool {
+        bar.height < barSize && page.height > bar.height * 2
+            && abs(bar.minX - page.minX) <= 2 && abs(bar.width - page.width) <= 2
+            && bar.minY <= page.minY + 2 && bar.maxY >= page.minY - 2
     }
 }
 #endif

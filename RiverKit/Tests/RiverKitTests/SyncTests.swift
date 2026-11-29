@@ -43,6 +43,18 @@ import Testing
         #expect(try await b.library.item(id).source == source)
     }
 
+    @Test func whatAnItemOpensAsTravelsInBothDirections() async throws {
+        let (_, a, b) = try await pair()
+        let id = try await a.library.add("caught on the mac", kind: .picture)
+        try await settle([a, b])
+        #expect(try await b.library.item(id).kind == .picture)
+
+        try await b.library.setKind(.note, of: id)
+        try await settle([a, b])
+        #expect(try await a.library.item(id).kind == .note)
+        #expect(try await a.library.item(id) == (try await b.library.item(id)))
+    }
+
     @Test func laterEditsTravelInBothDirections() async throws {
         let (_, a, b) = try await pair()
         let id = try await a.library.add("first", tags: ["one"])
@@ -555,6 +567,45 @@ import Testing
             await #expect(throws: LibraryError.unknownItem(id)) {
                 try await editing.save("still typing")
             }
+        }
+    }
+
+    @Test func aBurstOfTypingIsSavedOnceItGoesQuiet() async throws {
+        try await withLibrary { library, _ in
+            let id = try await library.add("buy")
+            let editing = try await library.edit(id, quiet: .milliseconds(150))
+            var settled = await editing.settled().makeAsyncIterator()
+
+            for text in ["buy m", "buy mi", "buy milk"] {
+                await editing.update(text)
+            }
+            #expect(try await library.item(id).text == "buy")
+            #expect(await settled.next() == Editing.Settled(typed: "buy milk", saved: "buy milk"))
+            #expect(try await library.item(id).text == "buy milk")
+            try await expect(library, signals: false) { try await Task.sleep(for: .milliseconds(300)) }
+        }
+    }
+
+    @Test func flushingSavesWhatWasTypedWithoutWaiting() async throws {
+        try await withLibrary { library, _ in
+            let id = try await library.add("buy")
+            let editing = try await library.edit(id, quiet: .seconds(60))
+            await editing.update("buy milk")
+            #expect(try await editing.flush() == "buy milk")
+            #expect(try await library.item(id).text == "buy milk")
+            #expect(try await editing.flush() == "buy milk")
+        }
+    }
+
+    @Test func typingKeepsWhatChangedElsewhereMeanwhile() async throws {
+        try await withLibrary { library, _ in
+            let id = try await library.add("buy milk")
+            let editing = try await library.edit(id, quiet: .seconds(60))
+            try await library.setText("buy milk and eggs", of: id)
+            await editing.update("buy milk!")
+            let merged = try await editing.flush()
+            #expect(merged.contains("!") && merged.contains(" and eggs"))
+            #expect(try await library.item(id).text == merged)
         }
     }
 }

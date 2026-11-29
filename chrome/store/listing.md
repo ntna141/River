@@ -16,18 +16,18 @@ River
 
 **Summary** (132 characters at most)
 
-Gives River the page you catch: its text, images and a picture of the tab.
+Gives River the page you capture: its text, images and a picture of the tab.
 
 **Description**
 
-River is a Mac app that keeps what you catch on your screen. This extension is its companion for Chrome.
+River is a Mac app that keeps what you capture on your screen. This extension is its companion for Chrome.
 
-When you choose Catch Window in River while a Chrome tab is in front, River asks this extension for the page. The extension reads the page's text and structure, pulls out the article as Markdown with its images, takes a picture of the visible tab, and hands all of it to River on the same Mac.
+When you choose Capture Window in River while a Chrome tab is in front, River asks this extension for the page. The extension reads the page's text and structure, pulls out the article as Markdown with its images, takes a picture of the visible tab, and hands all of it to River on the same Mac.
 
 - Articles are saved in River as notes with their headings, links and images.
 - Other pages are saved as a picture with the text that was on screen.
 - The extension has no button and no window of its own. It does nothing until River asks.
-- The extension passes captured content only to the River app on your Mac. It fetches article images from their source URLs when you catch a page; it does not upload captured content.
+- The extension passes captured content only to the River app on your Mac. It fetches article images from their source URLs when you capture a page; it does not upload captured content.
 
 The River app must be installed and running. Without it the extension stays idle.
 
@@ -41,7 +41,7 @@ English
 
 **Screenshot**
 
-`chrome/store/screenshot-1280x800.jpg` (an article caught through the extension, shown in River)
+`chrome/store/screenshot-1280x800.jpg` (an article captured through the extension, shown in River)
 
 **Icon**
 
@@ -51,14 +51,14 @@ Already in the package (`icons/128.png`).
 
 **Single purpose**
 
-Hands the page in the active tab (its text, images and a picture of the tab) to the River app on the same Mac, when the user catches that page in River.
+Hands the page in the active tab (its text, images and a picture of the tab) to the River app on the same Mac, when the user captures that page in River.
 
 **Permission justifications**
 
 - `nativeMessaging`: The extension's only job is to talk to the River app installed on the same computer. River asks for the page over this channel and the extension answers over it. There is no other way for the two to exchange the page.
 - `scripting`: When River asks for the page, the extension runs its bundled page reader in the active tab to read the text and structure and to extract the article. It runs only in response to a request from River.
 - `alarms`: Used to retry the connection to River every 30 seconds when River is not running, so the extension is ready once River starts. No other use.
-- Host permission `<all_urls>`: The user can catch any page they are looking at, so the page reader must be able to run on any site. The catch is started from River's menu, outside Chrome, so there is no click on the extension that would grant `activeTab`. The same permission is needed to take the picture of the visible tab and to download the images that belong to the article.
+- Host permission `<all_urls>`: The user can capture any page they are looking at, so the page reader must be able to run on any site. The capture is started from River's menu, outside Chrome, so there is no click on the extension that would grant `activeTab`. The same permission is needed to take the picture of the visible tab and to download the images that belong to the article.
 
 **Remote code**
 
@@ -66,10 +66,10 @@ No, I am not using remote code. All code is in the package. The page reader bund
 
 **Data usage**
 
-What the extension handles, only when the user catches a page:
+What the extension handles, only when the user captures a page:
 
-- Website content: the text, images and a picture of the page being caught.
-- Web history, in the narrow sense that the address and title of the caught page are included.
+- Website content: the text, images and a picture of the page being captured.
+- Web history, in the narrow sense that the address and title of the captured page are included.
 
 Where it goes: only to the River app on the same Mac, through Chrome's native messaging. It is not sent to any server.
 
@@ -90,7 +90,7 @@ The extension needs the River Mac app to do anything. A reviewer who cannot inst
 1. Install and open River. Opening it once registers its helper with Chrome.
 2. Install the extension.
 3. Open any article in Chrome.
-4. Choose Catch Window from River's menu bar icon.
+4. Choose Capture Window from River's menu bar icon.
 5. Open River's window: the article is there as a note with its images.
 
 ## After the first upload: keep one extension ID

@@ -35,8 +35,8 @@ struct CatchOnboarding: View {
     @ViewBuilder private var card: some View {
         switch stage {
         case .intro:
-            Card(title: "Catch") {
-                Text("Press \(key) in any app to catch \(bold("the window and its text")) in River.")
+            Card(title: "Capture") {
+                Text("Press \(key) in any app to capture \(bold("the window and its text")) in River.")
             } footer: {
                 Button("Not now") { stage = .later }.buttonStyle(.quiet)
                 Spacer()
@@ -77,7 +77,7 @@ struct CatchOnboarding: View {
             }
         case .later, .skipped:
             Card(title: "Later") {
-                Text("Turn on Catch any time in \(bold("Settings")).")
+                Text("Turn on Capture any time in \(bold("Settings")).")
             } footer: {
                 Button("Back") { stage = .intro }.buttonStyle(.quiet)
                 Spacer()
@@ -88,7 +88,7 @@ struct CatchOnboarding: View {
 
     @ViewBuilder private func status(for kind: Permissions.Kind) -> some View {
         if permissions.isGranted(kind) {
-            Text("Allowed").foregroundStyle(.secondary)
+            Chip(text: "Allowed", symbol: "checkmark")
         } else if kind == .screenRecording, permissions.requested.contains(kind) {
             HStack(spacing: 16) {
                 Button("Reopen River", action: relaunch).buttonStyle(.pill)

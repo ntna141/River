@@ -15,9 +15,12 @@ final class CatchFrame {
         panel?.orderOut(nil)
 
         let state = FrameState()
-        panel = CatchOverlay.panel(
-            CatchOverlay.rect(of: window).insetBy(dx: -Self.margin, dy: -Self.margin), showing: CatchFrameView(state: state)
-        )
+        let around = CatchOverlay.rect(of: window).insetBy(dx: -Self.margin, dy: -Self.margin)
+        let screen = NSScreen.screens.map(\.frame).max {
+            $0.intersection(around).width * $0.intersection(around).height < $1.intersection(around).width * $1.intersection(around).height
+        }
+        let shown = screen.map(around.intersection) ?? around
+        panel = CatchOverlay.panel(shown.isEmpty ? around : shown, showing: CatchFrameView(state: state))
         self.state = state
     }
 
@@ -25,7 +28,7 @@ final class CatchFrame {
         guard let panel, let state, state.phase != .gone else { return }
         state.phase = .gone
         hiding = Task {
-            try? await Task.sleep(for: .seconds(0.4))
+            try? await Task.sleep(for: .seconds(0.3))
             guard !Task.isCancelled else { return }
             panel.orderOut(nil)
         }
@@ -45,12 +48,11 @@ private struct CatchFrameView: View {
     let state: FrameState
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .strokeBorder(.black.opacity(0.3), lineWidth: 5)
-            .overlay(RoundedRectangle(cornerRadius: 17.5, style: .continuous).strokeBorder(.white, lineWidth: 4).padding(0.5))
-            .scaleEffect(state.phase == .waiting ? 1.02 : 1)
+        Rectangle()
+            .strokeBorder(.white, lineWidth: 2)
+            .shadow(color: .black.opacity(0.25), radius: 3)
             .opacity(state.phase == .shown ? 1 : 0)
-            .animation(.easeOut(duration: state.phase == .gone ? 0.35 : 0.16), value: state.phase)
+            .animation(.easeOut(duration: state.phase == .gone ? 0.25 : 0.12), value: state.phase)
             .onAppear {
                 if state.phase == .waiting {
                     state.phase = .shown

@@ -6,22 +6,34 @@ struct LibraryCard: View {
     let library: Library
     let query: String
     let tag: String?
+    let isLoading: Bool
     let open: () -> Void
     let pick: (String) -> Void
+    let delete: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            switch entry.kind {
-            case .doc:
-                words
-                Spacer(minLength: 0)
-            case .screen:
-                picture
+            Group {
+                switch entry.kind {
+                case .doc:
+                    words
+                    Spacer(minLength: 0)
+                case .screen:
+                    picture
+                }
             }
-            TagLine(tags: entry.tags, picked: tag, pick: pick)
-                .padding(.horizontal, 20)
-                .frame(height: 24)
-                .padding(.bottom, 16)
+            .opacity(isLoading ? 0.5 : 1)
+            HStack(spacing: 10) {
+                TagLine(tags: entry.tags, picked: tag, pick: pick)
+                    .opacity(isLoading ? 0.5 : 1)
+                if isLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+            }
+            .padding(.horizontal, 20)
+            .frame(height: 24)
+            .padding(.bottom, 16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Palette.card)
@@ -30,6 +42,10 @@ struct LibraryCard: View {
         .shadow(color: Palette.lift, radius: 1.5, y: 1)
         .contentShape(.rect(cornerRadius: 14))
         .onTapGesture(perform: open)
+        .contextMenu {
+            Button("Delete", systemImage: "trash", role: .destructive, action: delete)
+        }
+        .allowsHitTesting(!isLoading)
     }
 
     private var words: some View {
@@ -131,11 +147,11 @@ struct TagChips: View {
             ForEach(tags, id: \.self) { tag in
                 Button(tag) { pick(tag) }
                     .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(tag == picked ? Color(nsColor: .windowBackgroundColor) : Palette.gray)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(tag == picked ? Palette.ink : Palette.chip, in: .rect(cornerRadius: 9))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(tag == picked ? Palette.ink : Palette.chip, in: .capsule)
             }
         }
     }

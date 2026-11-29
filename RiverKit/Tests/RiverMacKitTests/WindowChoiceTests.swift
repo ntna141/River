@@ -18,6 +18,25 @@ struct WindowChoiceTests {
         #expect(WindowCapture.choose(from: windows, pid: chrome)?.id == 4)
     }
 
+    @Test func fullScreenChromePicksThePageNotTheToolbarShownOverIt() {
+        let windows = [
+            Window(id: 1, pid: chrome, frame: CGRect(x: 135, y: 59, width: 1064, height: 89)),
+            Window(id: 2, pid: chrome, frame: CGRect(x: 0, y: 33, width: 1512, height: 124)),
+            Window(id: 3, pid: chrome, frame: CGRect(x: 0, y: 33, width: 1512, height: 41)),
+            Window(id: 4, pid: chrome, frame: CGRect(x: 0, y: 74, width: 1512, height: 47)),
+            Window(id: 5, pid: chrome, frame: CGRect(x: 0, y: 121, width: 1512, height: 861)),
+        ]
+        #expect(WindowCapture.choose(from: windows, pid: chrome)?.id == 5)
+    }
+
+    @Test func aShortWindowOnItsOwnIsStillCaught() {
+        let windows = [
+            Window(id: 1, pid: chrome, frame: CGRect(x: 200, y: 100, width: 900, height: 150)),
+            Window(id: 2, pid: chrome, frame: CGRect(x: 0, y: 33, width: 1512, height: 949)),
+        ]
+        #expect(WindowCapture.choose(from: windows, pid: chrome)?.id == 1)
+    }
+
     @Test func aSmallerWindowInFrontWinsOverABiggerOneBehind() {
         let windows = [
             Window(id: 1, pid: chrome, frame: CGRect(x: 100, y: 100, width: 800, height: 600)),

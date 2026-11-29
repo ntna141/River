@@ -13,8 +13,8 @@ public struct ChromePage: Sendable {
 
     public let page: CaughtPage
     public let markdown: String
-    public let images: [Image]
     public let picture: Data
+    public let images: AsyncStream<Image>
 }
 
 public actor ChromeLink {
@@ -31,11 +31,12 @@ public actor ChromeLink {
     public static let socket = URL.applicationSupportDirectory.appendingPathComponent("River/chrome.sock")
 
     private struct Waiting {
-        let id: String
         let answer: CheckedContinuation<ChromePage, any Error>
+        let images: AsyncStream<ChromePage.Image>
+        let arriving: AsyncStream<ChromePage.Image>.Continuation
         var page: (CaughtPage, markdown: String)?
-        var images: [ChromePage.Image] = []
         var picture: Data?
+        var isAnswered = false
     }
 
     private let socket: URL
@@ -43,7 +44,8 @@ public actor ChromeLink {
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "River", category: "ChromeLink")
     private var listener: NWListener?
     private var connection: NWConnection?
-    private var waiting: Waiting?
+    private var waiting: [String: Waiting] = [:]
+    private var watchdogs: [String: Task<Void, Never>] = [:]
 
     public init(socket: URL) {
         self.socket = socket
@@ -69,17 +71,16 @@ public actor ChromeLink {
     public func page(timeout: Duration = .seconds(20)) async throws -> ChromePage {
         guard let connection else { throw Failure.notConnected }
         let id = UUID().uuidString
-        fail(.disconnected)
         let request = ChromeFrame.encode(try JSONEncoder().encode(["type": "catch", "id": id]))
-        let watchdog = Task {
-            try await Task.sleep(for: timeout)
-            if waiting?.id == id {
-                fail(.timedOut)
-            }
-        }
-        defer { watchdog.cancel() }
+        let (images, arriving) = AsyncStream.makeStream(of: ChromePage.Image.self)
         return try await withCheckedThrowingContinuation { answer in
-            waiting = Waiting(id: id, answer: answer)
+            waiting[id] = Waiting(answer: answer, images: images, arriving: arriving)
+            watchdogs[id] = Task {
+                try? await Task.sleep(for: timeout)
+                if !Task.isCancelled {
+                    end(id, .timedOut)
+                }
+            }
             connection.send(content: request, completion: .contentProcessed { _ in })
         }
     }
@@ -98,7 +99,9 @@ public actor ChromeLink {
             }
             if self.connection === connection {
                 self.connection = nil
-                fail(.disconnected)
+                for id in waiting.keys {
+                    end(id, .disconnected)
+                }
             }
             connection.cancel()
         }
@@ -112,33 +115,33 @@ public actor ChromeLink {
             logger.error("Ignored a message from Chrome: \(String(describing: error), privacy: .public)")
             return
         }
-        guard var waiting, waiting.id == message.id else { return }
+        guard var asked = waiting[message.id] else { return }
         switch message.body {
         case let .page(page, markdown):
-            waiting.page = (page, markdown)
+            asked.page = (page, markdown)
         case let .image(image):
-            waiting.images.append(image)
+            asked.arriving.yield(image)
         case let .picture(picture):
-            waiting.picture = picture
+            asked.picture = picture
         case .done:
-            self.waiting = nil
-            if let (page, markdown) = waiting.page, let picture = waiting.picture {
-                waiting.answer.resume(returning: ChromePage(page: page, markdown: markdown, images: waiting.images, picture: picture))
-            } else {
-                waiting.answer.resume(throwing: Failure.refused("the answer was incomplete"))
-            }
-            return
+            return end(message.id, .refused("the answer was incomplete"))
         case let .failed(reason):
-            self.waiting = nil
-            waiting.answer.resume(throwing: Failure.refused(reason))
-            return
+            return end(message.id, .refused(reason))
         }
-        self.waiting = waiting
+        if !asked.isAnswered, let (page, markdown) = asked.page, let picture = asked.picture {
+            asked.isAnswered = true
+            asked.answer.resume(returning: ChromePage(page: page, markdown: markdown, picture: picture, images: asked.images))
+        }
+        waiting[message.id] = asked
     }
 
-    private func fail(_ failure: Failure) {
-        waiting?.answer.resume(throwing: failure)
-        waiting = nil
+    private func end(_ id: String, _ failure: Failure) {
+        watchdogs.removeValue(forKey: id)?.cancel()
+        guard let asked = waiting.removeValue(forKey: id) else { return }
+        asked.arriving.finish()
+        if !asked.isAnswered {
+            asked.answer.resume(throwing: failure)
+        }
     }
 
     private static func frames(from connection: NWConnection) -> AsyncThrowingStream<Data, any Error> {

@@ -12,11 +12,15 @@ final class Catcher {
     private let frame = CatchFrame()
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "River", category: "Catch")
     private var statusItem: StatusItem?
+    private var shortcut: CatchShortcut?
     private var catching: Task<Void, Never>?
 
-    init(library: Library, pages: CaughtPages, chrome: ChromeLink) {
-        catcher = WindowCatcher(library: library, pages: pages, chrome: chrome)
+    init(library: Library, pages: CaughtPages, chrome: ChromeLink, progress: CatchProgress) {
+        catcher = WindowCatcher(library: library, pages: pages, chrome: chrome, progress: progress)
         statusItem = StatusItem { [weak self] in
+            self?.catchNow()
+        }
+        shortcut = CatchShortcut { [weak self] in
             self?.catchNow()
         }
     }

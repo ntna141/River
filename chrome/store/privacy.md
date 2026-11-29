@@ -1,10 +1,10 @@
 # River for Chrome: privacy
 
-River for Chrome is a companion to the River app for Mac. It gives River the page you choose to catch.
+River for Chrome is a companion to the River app for Mac. It gives River the page you choose to capture.
 
 ## What it reads
 
-Only when you catch a page in River, and only the tab in front:
+Only when you capture a page in River, and only the tab in front:
 
 - the page's address and title;
 - the page's text and structure;
@@ -17,9 +17,9 @@ It reads nothing at any other time. It keeps no history and stores nothing itsel
 
 To the River app on the same Mac, through Chrome's native messaging. That is the only place.
 
-The extension does not upload captured content. It has no analytics, advertising, or extension account. When you catch a page, the extension downloads its article images from their source URLs. Chrome may include existing site credentials when fetching those images, subject to its normal cookie and privacy settings.
+The extension does not upload captured content. It has no analytics, advertising, or extension account. When you capture a page, the extension downloads its article images from their source URLs. Chrome may include existing site credentials when fetching those images, subject to its normal cookie and privacy settings.
 
-What River then does with a caught page, including syncing it to your own iCloud if you turn that on, is up to River and your settings there.
+What River then does with a captured page, including syncing it to your own iCloud if you turn that on, is up to River and your settings there.
 
 ## Sharing and selling
 

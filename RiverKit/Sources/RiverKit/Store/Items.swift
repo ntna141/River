@@ -3,7 +3,7 @@ import GRDB
 
 enum Items {
     private static let columns = """
-        id, created, link, app, bundle_id, window_title, text,
+        id, created, link, app, bundle_id, window_title, kind, text,
         (SELECT json_group_array(tag) FROM item_tags WHERE item_id = items.id) AS tags
         """
 
@@ -16,19 +16,20 @@ enum Items {
         let statement = try db.cachedStatement(
             sql: """
                 UPDATE items SET created = :created, link = :link, app = :app, bundle_id = :bundleID, window_title = :window,
-                    text = :text,
+                    kind = :kind, text = :text,
                     modified = CASE WHEN text IS NOT :text OR modified = 0 THEN :now ELSE modified END,
                     embedded_model = CASE WHEN text IS NOT :text THEN NULL ELSE embedded_model END
                 WHERE id = :id AND (
                     created IS NOT :created OR link IS NOT :link OR app IS NOT :app OR bundle_id IS NOT :bundleID
-                    OR window_title IS NOT :window OR text IS NOT :text OR modified = 0
+                    OR window_title IS NOT :window OR kind IS NOT :kind OR text IS NOT :text OR modified = 0
                 )
                 """
         )
         let source = item.source?.fields
         try statement.execute(arguments: [
             "id": item.id.rawValue, "created": item.createdAt.milliseconds, "link": source?.link, "app": source?.app,
-            "bundleID": source?.bundleID, "window": source?.window, "text": item.text, "now": now.milliseconds,
+            "bundleID": source?.bundleID, "window": source?.window, "kind": item.kind?.rawValue, "text": item.text,
+            "now": now.milliseconds,
         ])
         try Tags.set(db, item.id, item.tags)
     }
@@ -70,11 +71,21 @@ enum Items {
         }
     }
 
-    static func earliestChangeNeedingVectors(_ db: Database, model: String, after cutoff: Date) throws -> Date? {
+    static func needingVectors(
+        _ db: Database, model: String, limit: Int, when ready: (Item.ID, Date) -> Bool
+    ) throws -> [(id: Item.ID, parts: [Part])] {
+        try pendingVectors(db, model: model).filter { ready($0.id, $0.modified) }.prefix(limit).map {
+            ($0.id, try parts(db, $0.id) ?? [])
+        }
+    }
+
+    static func pendingVectors(_ db: Database, model: String) throws -> [(id: Item.ID, modified: Date)] {
         let statement = try db.cachedStatement(
-            sql: "SELECT min(modified) FROM items WHERE embedded_model IS NOT ? AND modified > ?"
+            sql: "SELECT id, modified FROM items WHERE embedded_model IS NOT ? ORDER BY modified DESC"
         )
-        return try Int64.fetchOne(statement, arguments: [model, cutoff.milliseconds]).map(Date.init(milliseconds:))
+        return try Row.fetchAll(statement, arguments: [model]).map {
+            (Item.ID(rawValue: $0[0]), Date(milliseconds: $0[1]))
+        }
     }
 
     static func exists(_ db: Database, _ id: Item.ID) throws -> Bool {
@@ -140,7 +151,8 @@ enum Items {
         return Item(
             id: Item.ID(rawValue: row["id"]), createdAt: Date(milliseconds: row["created"]),
             text: row["text"], tags: Set(try JSONDecoder().decode([String].self, from: Data(tags.utf8))),
-            source: Item.Source(.init(link: row["link"], app: row["app"], bundleID: row["bundle_id"], window: row["window_title"]))
+            source: Item.Source(.init(link: row["link"], app: row["app"], bundleID: row["bundle_id"], window: row["window_title"])),
+            kind: (row["kind"] as String?).flatMap(Item.Kind.init(rawValue:))
         )
     }
 }

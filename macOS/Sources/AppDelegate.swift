@@ -6,9 +6,11 @@ import RiverMacKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let river = Result { try River() }
+    let progress = CatchProgress()
     private var catcher: Catcher?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Appearance.applySaved()
         guard case .success(let river) = river else { return }
         let pages = CaughtPages(
             directory: URL.applicationSupportDirectory.appendingPathComponent("River/caught"), library: river.library
@@ -25,7 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     .error("Could not open the link to Chrome: \(String(describing: error), privacy: .public)")
             }
         }
-        let catcher = Catcher(library: river.library, pages: pages, chrome: chrome)
+        let catcher = Catcher(library: river.library, pages: pages, chrome: chrome, progress: progress)
         Task {
             await river.prepareModel()
         }
