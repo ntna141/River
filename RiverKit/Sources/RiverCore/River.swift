@@ -52,8 +52,10 @@ public final class River {
                 try await setUp()
             }
             model = .loading
-            await library.startEmbedding(with: try await source.load())
+            let embedder = try await source.load()
+            await library.startEmbedding(with: embedder)
             model = .ready
+            _ = try await embedder.embedDocuments(["River"])
         } catch {
             model = .failed(error.localizedDescription)
         }

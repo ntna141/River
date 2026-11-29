@@ -58,7 +58,16 @@ public actor Library {
         _ text: String = "", source: Item.Source? = nil, tags: Set<String> = [], at date: Date = Date(),
         attaching attachment: Attachment
     ) throws -> (item: Item.ID, file: FileID) {
-        try add(note: text, fileText: attachment.text, source: source, tags: tags, at: date, attaching: attachment) { _, _, _ in }
+        let added = try add(text, source: source, tags: tags, at: date, attaching: [attachment])
+        return (added.item, added.files[0])
+    }
+
+    @discardableResult
+    public func add(
+        _ text: String = "", source: Item.Source? = nil, tags: Set<String> = [], at date: Date = Date(),
+        attaching attachments: [Attachment]
+    ) throws -> (item: Item.ID, files: [FileID]) {
+        try add(note: text, source: source, tags: tags, at: date, attaching: attachments) { _, _, _ in }
     }
 
     @discardableResult
@@ -66,11 +75,11 @@ public actor Library {
         _ text: EmbeddedText, asNote: Bool, source: Item.Source? = nil, tags: Set<String> = [], at date: Date = Date(),
         attaching attachment: Attachment
     ) throws -> (item: Item.ID, file: FileID) {
-        try add(
-            note: asNote ? text.text : "", fileText: asNote ? attachment.text : text.text, source: source, tags: tags, at: date,
-            attaching: attachment
-        ) { db, item, file in
-            let page = asNote ? nil : FilePage(file: file, page: 0)
+        let file = asNote ? attachment : Attachment(
+            name: attachment.name, type: attachment.type, contents: attachment.contents, preview: attachment.preview, text: text.text
+        )
+        let added = try add(note: asNote ? text.text : "", source: source, tags: tags, at: date, attaching: [file]) { db, item, files in
+            let page = asNote ? nil : FilePage(file: files[0], page: 0)
             let chunks = text.chunks.map { chunk in
                 var chunk = chunk
                 chunk.filePage = page
@@ -78,34 +87,39 @@ public actor Library {
             }
             try Vectors.set(db, item: item, model: text.model, chunks: chunks)
         }
+        return (added.item, added.files[0])
     }
 
     private func add(
-        note: String, fileText: String, source: Item.Source?, tags: Set<String>, at date: Date, attaching attachment: Attachment,
-        then finish: (Database, Item.ID, FileID) throws -> Void
-    ) throws -> (item: Item.ID, file: FileID) {
+        note: String, source: Item.Source?, tags: Set<String>, at date: Date, attaching attachments: [Attachment],
+        then finish: (Database, Item.ID, [FileID]) throws -> Void
+    ) throws -> (item: Item.ID, files: [FileID]) {
         let doc = try ItemDoc(Item.ID(), author: author)
         try doc.fill(text: note, source: source, tags: tags, at: date)
-        let file = FileID()
-        if !fileText.isEmpty {
-            try doc.setFileText(fileText, of: file, page: 0)
+        let files = attachments.map { _ in FileID() }
+        for (file, attachment) in zip(files, attachments) where !attachment.text.isEmpty {
+            try doc.setFileText(attachment.text, of: file, page: 0)
         }
         do {
             try write { db in
                 try Docs.save(db, doc, over: nil)
-                let size = try attachment.contents.map { try copy($0, to: location(file)) }
-                try Files.insert(
-                    db, file, item: doc.id, name: attachment.name, type: attachment.type, size: size,
-                    preview: attachment.preview
-                )
+                for (file, attachment) in zip(files, attachments) {
+                    let size = try attachment.contents.map { try copy($0, to: location(file)) }
+                    try Files.insert(
+                        db, file, item: doc.id, name: attachment.name, type: attachment.type, size: size,
+                        preview: attachment.preview
+                    )
+                }
                 try Docs.copyFileText(db, from: doc)
-                try finish(db, doc.id, file)
+                try finish(db, doc.id, files)
             }
         } catch {
-            remove(location(file))
+            for file in files {
+                remove(location(file))
+            }
             throw error
         }
-        return (doc.id, file)
+        return (doc.id, files)
     }
 
     public func setText(_ text: String, of id: Item.ID) throws {

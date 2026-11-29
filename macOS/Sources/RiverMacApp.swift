@@ -3,6 +3,16 @@ import RiverMacKit
 import SwiftUI
 
 @main
+enum Launch {
+    static func main() {
+        if ChromeHost.isLaunch(CommandLine.arguments) {
+            ChromeHost.relay(to: ChromeLink.socket)
+        } else {
+            RiverMacApp.main()
+        }
+    }
+}
+
 struct RiverMacApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @AppStorage(PreferenceKey.catchOnboarding) private var catchStage = CatchStage.intro

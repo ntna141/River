@@ -4,7 +4,7 @@ import Foundation
 
 public struct CaughtText: Sendable {
     public enum Method: String, Sendable {
-        case walk, recognition, none
+        case walk, recognition, chrome, none
     }
 
     public enum Outcome: String, Sendable {

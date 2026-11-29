@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 import RiverCore
 import RiverMacKit
 
@@ -12,7 +13,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let pages = CaughtPages(
             directory: URL.applicationSupportDirectory.appendingPathComponent("River/caught"), library: river.library
         )
-        let catcher = Catcher(library: river.library, pages: pages)
+        let chrome = ChromeLink(socket: ChromeLink.socket)
+        Task {
+            do {
+                try await chrome.start()
+                if let executable = Bundle.main.executableURL {
+                    try ChromeHost.register(executable: executable, in: URL.applicationSupportDirectory.appendingPathComponent("Google/Chrome"))
+                }
+            } catch {
+                Logger(subsystem: Bundle.main.bundleIdentifier ?? "River", category: "ChromeLink")
+                    .error("Could not open the link to Chrome: \(String(describing: error), privacy: .public)")
+            }
+        }
+        let catcher = Catcher(library: river.library, pages: pages, chrome: chrome)
         Task {
             await river.prepareModel()
         }

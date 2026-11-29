@@ -21,7 +21,6 @@ public enum WindowCapture {
 
     @MainActor
     public static func frontTarget() throws -> CatchTarget {
-        guard CGPreflightScreenCaptureAccess() else { throw Failure.notAllowed }
         guard let app = NSWorkspace.shared.frontmostApplication,
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
               let target = target(of: app)
@@ -47,6 +46,7 @@ public enum WindowCapture {
 
     @concurrent
     public static func capture(_ target: CatchTarget) async throws -> CGImage {
+        guard CGPreflightScreenCaptureAccess() else { throw Failure.notAllowed }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let window = content.windows.first(where: { $0.windowID == target.windowID }) else { throw Failure.noWindow }
         let filter = SCContentFilter(desktopIndependentWindow: window)

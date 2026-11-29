@@ -1,4 +1,5 @@
 import RiverKit
+import RiverMacKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -10,6 +11,8 @@ struct NoteView: View {
     @State private var note: Result<Item, any Error>?
     @State private var picture: (file: FileID, image: CGImage)?
     @State private var pageText = ""
+    @State private var blocks: [NoteBlock] = []
+    @State private var files: [String: FileInfo] = [:]
 
     var body: some View {
         Group {
@@ -46,7 +49,12 @@ struct NoteView: View {
                     .foregroundStyle(.secondary)
                 }
                 .padding(.bottom, 16)
-                lines(of: item.text, in: "note")
+                ForEach(blocks) { block in
+                    NoteBlockView(library: library, block: block, files: files)
+                }
+                if !blocks.isEmpty {
+                    Color.clear.frame(height: 16)
+                }
                 if let picture {
                     Image(decorative: picture.image, scale: 2)
                         .resizable()
@@ -61,8 +69,11 @@ struct NoteView: View {
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .padding(.bottom, 6)
-                    lines(of: pageText, in: "page")
-                        .foregroundStyle(.secondary)
+                    ForEach(Array(pageText.split(separator: "\n", omittingEmptySubsequences: false).enumerated()), id: \.offset) { line in
+                        Text(line.element)
+                            .textSelection(.enabled)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -70,29 +81,16 @@ struct NoteView: View {
         }
     }
 
-    private struct Line: Identifiable {
-        let id: String
-        let text: Substring
-    }
-
-    @ViewBuilder
-    private func lines(of text: String, in part: String) -> some View {
-        if !text.isEmpty {
-            let lines = text.split(separator: "\n", omittingEmptySubsequences: false).enumerated().map {
-                Line(id: "\(part) \($0.offset)", text: $0.element)
-            }
-            ForEach(lines) { line in
-                Text(line.text)
-                    .textSelection(.enabled)
-            }
-            Color.clear.frame(height: 16)
-        }
-    }
-
     private func load() async {
         do {
-            note = .success(try await library.item(id))
-            let file = try await library.files(of: id).first { UTType($0.type)?.conforms(to: .image) == true }?.id
+            let item = try await library.item(id)
+            let attached = try await library.files(of: id)
+            if case .success(let shown) = note, shown.text == item.text {} else {
+                blocks = await Self.blocks(of: item.text)
+            }
+            note = .success(item)
+            files = Dictionary(attached.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+            let file = attached.first { UTType($0.type)?.conforms(to: .image) == true }?.id
             if let file, file != picture?.file, let image = try await library.thumbnail(of: file, maxSide: Self.pictureSide) {
                 picture = (file, image)
             }
@@ -102,5 +100,10 @@ struct NoteView: View {
         } catch {
             note = .failure(error)
         }
+    }
+
+    @concurrent
+    private static func blocks(of text: String) async -> [NoteBlock] {
+        NoteBlock.blocks(of: text)
     }
 }

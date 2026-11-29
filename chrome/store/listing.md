@@ -1,0 +1,106 @@
+# Chrome Web Store listing
+
+Everything to paste into the developer dashboard. Build the package first:
+
+```bash
+script/package_extension.sh
+```
+
+It writes `build/river-chrome-<version>.zip`, without the development key and without `node_modules`.
+
+## Store listing tab
+
+**Name**
+
+River
+
+**Summary** (132 characters at most)
+
+Gives River the page you catch: its text, images and a picture of the tab.
+
+**Description**
+
+River is a Mac app that keeps what you catch on your screen. This extension is its companion for Chrome.
+
+When you choose Catch Window in River while a Chrome tab is in front, River asks this extension for the page. The extension reads the page's text and structure, pulls out the article as Markdown with its images, takes a picture of the visible tab, and hands all of it to River on the same Mac.
+
+- Articles are saved in River as notes with their headings, links and images.
+- Other pages are saved as a picture with the text that was on screen.
+- The extension has no button and no window of its own. It does nothing until River asks.
+- The extension passes captured content only to the River app on your Mac. It fetches article images from their source URLs when you catch a page; it does not upload captured content.
+
+The River app must be installed and running. Without it the extension stays idle.
+
+**Category**
+
+Productivity (Workflow & Planning or Tools, whichever the dashboard offers)
+
+**Language**
+
+English
+
+**Screenshot**
+
+`chrome/store/screenshot-1280x800.jpg` (an article caught through the extension, shown in River)
+
+**Icon**
+
+Already in the package (`icons/128.png`).
+
+## Privacy practices tab
+
+**Single purpose**
+
+Hands the page in the active tab (its text, images and a picture of the tab) to the River app on the same Mac, when the user catches that page in River.
+
+**Permission justifications**
+
+- `nativeMessaging`: The extension's only job is to talk to the River app installed on the same computer. River asks for the page over this channel and the extension answers over it. There is no other way for the two to exchange the page.
+- `scripting`: When River asks for the page, the extension runs its bundled page reader in the active tab to read the text and structure and to extract the article. It runs only in response to a request from River.
+- `alarms`: Used to retry the connection to River every 30 seconds when River is not running, so the extension is ready once River starts. No other use.
+- Host permission `<all_urls>`: The user can catch any page they are looking at, so the page reader must be able to run on any site. The catch is started from River's menu, outside Chrome, so there is no click on the extension that would grant `activeTab`. The same permission is needed to take the picture of the visible tab and to download the images that belong to the article.
+
+**Remote code**
+
+No, I am not using remote code. All code is in the package. The page reader bundles the open-source Defuddle library (MIT) for article extraction.
+
+**Data usage**
+
+What the extension handles, only when the user catches a page:
+
+- Website content: the text, images and a picture of the page being caught.
+- Web history, in the narrow sense that the address and title of the caught page are included.
+
+Where it goes: only to the River app on the same Mac, through Chrome's native messaging. It is not sent to any server.
+
+Certifications to tick: not sold to third parties; not used or transferred for purposes unrelated to the single purpose; not used for creditworthiness or lending.
+
+**Privacy policy**
+
+The text is in `chrome/store/privacy.md`. The dashboard wants a link, so it has to be published somewhere public first.
+
+## Distribution tab
+
+Visibility: Unlisted or Private while River itself is not publicly available.
+
+## Test instructions for the reviewer
+
+The extension needs the River Mac app to do anything. A reviewer who cannot install River will see an extension that does nothing. Give them a download link for River and these steps:
+
+1. Install and open River. Opening it once registers its helper with Chrome.
+2. Install the extension.
+3. Open any article in Chrome.
+4. Choose Catch Window from River's menu bar icon.
+5. Open River's window: the article is there as a note with its images.
+
+## After the first upload: keep one extension ID
+
+The store gives the extension its own ID, and River only accepts the ID it knows.
+
+1. Upload the zip and save it as a draft, without submitting.
+2. In the dashboard open the Package tab, choose View public key, and copy the text between the BEGIN and END lines with the line breaks removed.
+3. Put that text in `chrome/manifest.json` as `"key"`.
+4. Put the item ID shown in the dashboard in `ChromeLink.extensionID` in `RiverKit/Sources/RiverMacKit/ChromeLink.swift`.
+5. Rebuild River and run it once, so the helper is registered for the new ID.
+
+After that the folder loaded in developer mode and the store version have the same ID.

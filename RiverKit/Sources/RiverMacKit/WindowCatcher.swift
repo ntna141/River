@@ -12,18 +12,27 @@ public struct WindowCatcher: Sendable {
 
     private let library: Library
     private let pages: CaughtPages
+    private let chrome: ChromeLink?
     private let reader = WindowText()
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "River", category: "Catch")
 
-    public init(library: Library, pages: CaughtPages) {
+    public init(library: Library, pages: CaughtPages, chrome: ChromeLink? = nil) {
         self.library = library
         self.pages = pages
+        self.chrome = chrome
     }
 
     @concurrent
     public func catchWindow(_ target: CatchTarget) async throws -> Outcome {
         let clock = ContinuousClock()
         let start = clock.now
+        if target.bundleID == ChromeLink.browser, let chrome, await chrome.isConnected {
+            do {
+                return try await catchPage(try await chrome.page(), in: target, since: start)
+            } catch let failure as ChromeLink.Failure {
+                logger.notice("Chrome's extension did not give the page (\(String(describing: failure), privacy: .public)), reading the window instead")
+            }
+        }
         async let picture = WindowCapture.capture(target)
         async let read = timed { await reader.read(target) }
 
@@ -71,8 +80,33 @@ public struct WindowCatcher: Sendable {
         return saved.outcome
     }
 
+    func catchPage(_ page: ChromePage, in target: CatchTarget, since start: ContinuousClock.Instant) async throws -> Outcome {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let picture = folder.appendingPathComponent("picture.png")
+        try page.picture.write(to: picture)
+        let read = CaughtText(text: PageText.text(from: page.page.root), url: page.page.url, method: .chrome, page: page.page)
+        let window = CatchTarget(
+            pid: target.pid, windowID: target.windowID, frame: target.frame, title: page.page.title, appName: target.appName,
+            bundleID: target.bundleID, bundleURL: target.bundleURL, launchDate: target.launchDate
+        )
+        let saved = try await save(
+            read, from: window, picture: EncodedCatch(file: picture), article: try RichNote(markdown: page.markdown, images: page.images, in: folder)
+        )
+        logger.notice(
+            """
+            \(saved.outcome == .modelNotReady ? "Not caught, the embedding model is not ready:" : "Caught", privacy: .public) \
+            a page from Chrome's extension, \(read.text.count) chars, \(page.markdown.count) chars as an article, \
+            \(page.images.count) images, \(saved.cleaned.map(Self.described) ?? "not cleaned", privacy: .public), \
+            total \((ContinuousClock().now - start).milliseconds) ms
+            """
+        )
+        return saved.outcome
+    }
+
     func save(
-        _ caught: CaughtText, from target: CatchTarget, picture: EncodedCatch
+        _ caught: CaughtText, from target: CatchTarget, picture: EncodedCatch, article: RichNote? = nil
     ) async throws -> (outcome: Outcome, cleaned: Declutter.Cleaned?) {
         let record = CatchRecord(target: target, page: caught)
         var cleaned: Declutter.Cleaned?
@@ -81,7 +115,11 @@ public struct WindowCatcher: Sendable {
             cleaned = try await Declutter(embedder: embedder).cleaned(page)
         }
         let item: Item.ID
-        if let cleaned, !cleaned.text.passages.isEmpty {
+        if let cleaned, cleaned.isArticle, let article, !article.text.isEmpty {
+            item = try await library.add(
+                article.text, source: record.source, tags: record.tags, attaching: [record.attachment(picture)] + article.attachments
+            ).item
+        } else if let cleaned, !cleaned.text.passages.isEmpty {
             item = try await library.add(
                 cleaned.text, asNote: cleaned.isArticle, source: record.source, tags: record.tags, attaching: record.attachment(picture)
             ).item

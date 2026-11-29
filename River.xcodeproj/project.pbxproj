@@ -26,12 +26,14 @@
 		D87D0855D6C46BE1C60C3847 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81141717CCF83DD46EE4C928 /* ContentView.swift */; };
 		F0E6A19DCD74191AC2E0E779 /* Catcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF983B5A329A24059A61ADCB /* Catcher.swift */; };
 		F4FA575EA5EA6915114F5D9E /* CatchOnboarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = B30016D1BF26DC096A117D24 /* CatchOnboarding.swift */; };
+		FA07D04A553E412BAE103147 /* NoteBlockView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F17AC3371F0702E0EF444F9 /* NoteBlockView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		0BBF4D960FB0515ABCE2FEB9 /* RiverMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RiverMacApp.swift; sourceTree = "<group>"; };
 		0C0B69F421AC7EB9DE85BCC7 /* RiverKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RiverKit; path = RiverKit; sourceTree = SOURCE_ROOT; };
 		30861353134FF039E6227447 /* River.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = River.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		3F17AC3371F0702E0EF444F9 /* NoteBlockView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteBlockView.swift; sourceTree = "<group>"; };
 		4556C4B327FE39C7111D38D1 /* RiverMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RiverMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		51C9C0D0D6AA8719F1A7C2DD /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		61A86D6CFA4A33B576731FEA /* CatchPopup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatchPopup.swift; sourceTree = "<group>"; };
@@ -75,6 +77,7 @@
 		0BCC732B9E914940A81B6032 /* Notes */ = {
 			isa = PBXGroup;
 			children = (
+				3F17AC3371F0702E0EF444F9 /* NoteBlockView.swift */,
 				A6ADDCFF7A52F38064B61D2A /* NoteLabels.swift */,
 				DA9B42E268217ADE84A8A602 /* NotesList.swift */,
 				C3812C4F9FB109D23A3C18D2 /* NoteView.swift */,
@@ -260,6 +263,7 @@
 				20B0F53183E84D668E6AAEDB /* CatchPopup.swift in Sources */,
 				F0E6A19DCD74191AC2E0E779 /* Catcher.swift in Sources */,
 				BFD1F11A5160E6D16B07028A /* ContentView.swift in Sources */,
+				FA07D04A553E412BAE103147 /* NoteBlockView.swift in Sources */,
 				0C78BA6628B488FE46FEF40A /* NoteLabels.swift in Sources */,
 				92DE1746915EF9B6F723AB81 /* NoteView.swift in Sources */,
 				BA69A5DE87CDC70D1FAC1C77 /* NotesList.swift in Sources */,

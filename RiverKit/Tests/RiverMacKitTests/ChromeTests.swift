@@ -1,0 +1,321 @@
+import CoreGraphics
+import Foundation
+import os
+import RiverKit
+import Testing
+@testable import RiverMacKit
+
+final class FakeChrome: Sendable {
+    private let toRelay: Int32
+
+    init(socket: URL, answering: @escaping @Sendable (_ id: String) -> [[String: any Sendable]]) {
+        var incoming: [Int32] = [0, 0]
+        var outgoing: [Int32] = [0, 0]
+        pipe(&incoming)
+        pipe(&outgoing)
+        let (relayInput, toRelay) = (incoming[0], incoming[1])
+        let (fromRelay, relayOutput) = (outgoing[0], outgoing[1])
+        self.toRelay = toRelay
+        Thread.detachNewThread {
+            ChromeHost.relay(input: relayInput, output: relayOutput, to: socket)
+            close(relayInput)
+            close(relayOutput)
+        }
+        Thread.detachNewThread {
+            var buffer = Data()
+            var bytes = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let count = read(fromRelay, &bytes, bytes.count)
+                guard count > 0 else { return }
+                buffer.append(contentsOf: bytes.prefix(count))
+                while let frame = ChromeFrame.next(in: &buffer) {
+                    let request = try! JSONDecoder().decode([String: String].self, from: frame.dropFirst(4))
+                    for message in answering(request["id"]!) {
+                        let sent = ChromeFrame.encode(try! JSONSerialization.data(withJSONObject: message))
+                        sent.withUnsafeBytes { _ = write(toRelay, $0.baseAddress, $0.count) }
+                    }
+                }
+            }
+        }
+    }
+
+    func quit() {
+        close(toRelay)
+    }
+
+    static func page(_ fixture: String, id: String, markdown: String) -> [String: any Sendable] {
+        let file = Bundle.module.url(forResource: "Fixtures/\(fixture).page.json", withExtension: nil)!
+        var message = try! JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: any Sendable]
+        message["type"] = "page"
+        message["id"] = id
+        message["markdown"] = markdown
+        return message
+    }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct ChromeLinkTests {
+    static let pixels = Data("pixels".utf8)
+    static let figure = Data("a figure".utf8)
+
+    private func withLink(
+        answering: @escaping @Sendable (_ id: String) -> [[String: any Sendable]], _ body: (ChromeLink) async throws -> Void
+    ) async throws {
+        let socket = FileManager.default.temporaryDirectory.appendingPathComponent("river-\(UUID().uuidString.prefix(8)).sock")
+        defer { try? FileManager.default.removeItem(at: socket) }
+        let link = ChromeLink(socket: socket)
+        try await link.start()
+        let chrome = FakeChrome(socket: socket, answering: answering)
+        defer { chrome.quit() }
+        try #require(try await eventually { await link.isConnected })
+        try await body(link)
+    }
+
+    private func eventually(_ condition: () async throws -> Bool) async throws -> Bool {
+        for _ in 0..<200 {
+            if try await condition() { return true }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        return false
+    }
+
+    static func whole(_ fixture: String, markdown: String) -> @Sendable (String) -> [[String: any Sendable]] {
+        { id in
+            [
+                FakeChrome.page(fixture, id: id, markdown: markdown),
+                ["type": "image", "id": id, "url": "https://example.com/figure.png?size=2", "mime": "image/png", "data": figure.base64EncodedString()],
+                ["type": "image", "id": "another catch", "url": "https://example.com/stray.png", "mime": "image/png", "data": ""],
+                ["type": "picture", "id": id, "data": pixels.base64EncodedString()],
+                ["type": "done", "id": id],
+            ]
+        }
+    }
+
+    @Test func framesAreTakenOnlyOnceTheyAreWhole() {
+        let frame = ChromeFrame.encode(Data("{}".utf8))
+        var buffer = Data(frame.prefix(5))
+        #expect(ChromeFrame.next(in: &buffer) == nil)
+        buffer.append(frame.dropFirst(5))
+        buffer.append(frame)
+        #expect(ChromeFrame.next(in: &buffer) == frame)
+        #expect(ChromeFrame.next(in: &buffer) == frame)
+        #expect(ChromeFrame.next(in: &buffer) == nil)
+    }
+
+    @Test func thePageChromeSendsArrivesReadTheWayRiverReadsPages() async throws {
+        let fixture = try Fixture("arxiv")
+        try await withLink(answering: Self.whole("arxiv", markdown: "# Attention")) { link in
+            let page = try await link.page(timeout: .seconds(10))
+            #expect(page.page == fixture.asRead)
+            #expect(page.markdown == "# Attention")
+            #expect(page.images == [ChromePage.Image(url: "https://example.com/figure.png?size=2", type: "image/png", data: Self.figure)])
+            #expect(page.picture == Self.pixels)
+        }
+    }
+
+    @Test func aPageChromeCannotReadIsRefused() async throws {
+        try await withLink(answering: { [["type": "failed", "id": $0, "reason": "Cannot access a chrome:// URL"]] }) { link in
+            await #expect(throws: ChromeLink.Failure.refused("Cannot access a chrome:// URL")) {
+                _ = try await link.page(timeout: .seconds(10))
+            }
+        }
+    }
+
+    @Test func anAnswerWithoutItsPictureIsRefused() async throws {
+        try await withLink(answering: { [FakeChrome.page("arxiv", id: $0, markdown: ""), ["type": "done", "id": $0]] }) { link in
+            await #expect(throws: ChromeLink.Failure.refused("the answer was incomplete")) {
+                _ = try await link.page(timeout: .seconds(10))
+            }
+        }
+    }
+
+    @Test func noAnswerInTimeIsATimeoutAndTheNextRequestStillWorks() async throws {
+        let first = OSAllocatedUnfairLock(initialState: true)
+        let answer = Self.whole("arxiv", markdown: "")
+        try await withLink(answering: { id in
+            let silent = first.withLock { first in
+                defer { first = false }
+                return first
+            }
+            return silent ? [] : answer(id)
+        }) { link in
+            await #expect(throws: ChromeLink.Failure.timedOut) {
+                _ = try await link.page(timeout: .milliseconds(200))
+            }
+            let page = try await link.page(timeout: .seconds(10))
+            #expect(page.picture == Self.pixels)
+        }
+    }
+
+    @Test func withoutChromeThereIsNothingToAsk() async throws {
+        let socket = FileManager.default.temporaryDirectory.appendingPathComponent("river-\(UUID().uuidString.prefix(8)).sock")
+        defer { try? FileManager.default.removeItem(at: socket) }
+        let link = ChromeLink(socket: socket)
+        try await link.start()
+        #expect(await !link.isConnected)
+        await #expect(throws: ChromeLink.Failure.notConnected) {
+            _ = try await link.page()
+        }
+    }
+
+    @Test func whenChromeQuitsTheLinkIsGone() async throws {
+        let socket = FileManager.default.temporaryDirectory.appendingPathComponent("river-\(UUID().uuidString.prefix(8)).sock")
+        defer { try? FileManager.default.removeItem(at: socket) }
+        let link = ChromeLink(socket: socket)
+        try await link.start()
+        let chrome = FakeChrome(socket: socket, answering: { _ in [] })
+        try #require(try await eventually { await link.isConnected })
+        chrome.quit()
+        #expect(try await eventually { await !link.isConnected })
+    }
+
+    @Test func theHelperIsRegisteredOnlyWhereChromeIsInstalled() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("river-chrome-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let chrome = home.appendingPathComponent("Google/Chrome")
+        let manifest = chrome.appendingPathComponent("NativeMessagingHosts/app.river.catch.json")
+        let executable = URL(fileURLWithPath: "/Applications/River.app/Contents/MacOS/River")
+
+        try ChromeHost.register(executable: executable, in: chrome)
+        #expect(!FileManager.default.fileExists(atPath: home.path))
+
+        try FileManager.default.createDirectory(at: chrome, withIntermediateDirectories: true)
+        try ChromeHost.register(executable: executable, in: chrome)
+        let written = try JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: any Sendable]
+        #expect(written?["name"] as? String == "app.river.catch")
+        #expect(written?["path"] as? String == "/Applications/River.app/Contents/MacOS/River")
+        #expect(written?["type"] as? String == "stdio")
+        #expect(written?["allowed_origins"] as? [String] == ["chrome-extension://\(ChromeLink.extensionID)/"])
+    }
+
+    @Test func onlyAStartByChromeIsARelay() {
+        #expect(ChromeHost.isLaunch(["/Applications/River.app/Contents/MacOS/River", "chrome-extension://\(ChromeLink.extensionID)/"]))
+        #expect(!ChromeHost.isLaunch(["/Applications/River.app/Contents/MacOS/River", "-catchOnboarding", "finished"]))
+        #expect(!ChromeHost.isLaunch(["chrome-extension://launched/from/an/odd/place"]))
+    }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct ChromeCatchTests {
+    private static let markdown = "# Attention Is All You Need\n\n![Figure 1](https://example.com/figure.png?size=2)\n\nThe dominant sequence transduction models"
+
+    private let chrome = CatchTarget(
+        pid: 1, windowID: 1, frame: .zero, title: "", appName: "Google Chrome", bundleID: "com.google.Chrome", bundleURL: nil,
+        launchDate: nil
+    )
+
+    private func withCatcher(
+        _ fixture: Fixture, answering: @escaping @Sendable (_ id: String) -> [[String: any Sendable]],
+        _ body: (WindowCatcher, Library, _ kept: URL) async throws -> Void
+    ) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("river-chrome-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = try Library(directory: directory.appendingPathComponent("library"))
+        await library.startEmbedding(with: fixture.embedder(), quiet: .seconds(3600))
+        let link = ChromeLink(socket: directory.appendingPathComponent("chrome.sock"))
+        try await link.start()
+        let extensionInChrome = FakeChrome(socket: directory.appendingPathComponent("chrome.sock"), answering: answering)
+        defer { extensionInChrome.quit() }
+        for _ in 0..<200 where await !link.isConnected {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let kept = directory.appendingPathComponent("caught")
+        try await body(WindowCatcher(library: library, pages: CaughtPages(directory: kept, library: library), chrome: link), library, kept)
+    }
+
+    private func contents(_ file: FileInfo) throws -> Data {
+        guard case let .local(url, _) = file.contents else { return Data() }
+        return try Data(contentsOf: url)
+    }
+
+    @Test func anArticleCaughtInChromeBecomesAMarkdownNoteWithItsImages() async throws {
+        let fixture = try Fixture("arxiv")
+        try await withCatcher(fixture, answering: ChromeLinkTests.whole("arxiv", markdown: Self.markdown)) { catcher, library, kept in
+            guard case .caught(let id) = try await catcher.catchWindow(chrome) else {
+                Issue.record("not caught")
+                return
+            }
+            let item = try await library.item(id)
+            #expect(item.text == "# Attention Is All You Need\n\n![Figure 1](image-1.png)\n\nThe dominant sequence transduction models")
+            #expect(item.source == .app(name: "Google Chrome", bundleID: "com.google.Chrome", window: fixture.page.title, url: fixture.page.url))
+            let files = try await library.files(of: id)
+            #expect(files.map(\.name) == ["Google Chrome.png", "image-1.png"])
+            #expect(files.map(\.type) == ["public.png", "public.png"])
+            #expect(try files.map(contents) == [ChromeLinkTests.pixels, ChromeLinkTests.figure])
+            for file in files {
+                #expect(try await library.text(of: file.id).isEmpty)
+            }
+            #expect(FileManager.default.fileExists(atPath: kept.appendingPathComponent(id.rawValue + ".json").path))
+        }
+    }
+
+    @Test func anyOtherPageCaughtInChromeKeepsItsCleanedTextWithThePicture() async throws {
+        let fixture = try Fixture("issue")
+        try await withCatcher(fixture, answering: ChromeLinkTests.whole("issue", markdown: Self.markdown)) { catcher, library, _ in
+            guard case .caught(let id) = try await catcher.catchWindow(chrome) else {
+                Issue.record("not caught")
+                return
+            }
+            #expect(try await library.item(id).text.isEmpty)
+            let files = try await library.files(of: id)
+            #expect(files.map(\.name) == ["Google Chrome.png"])
+            #expect(try await library.text(of: files[0].id) == [0: fixture.expected.asRead.saved.joined(separator: "\n")])
+        }
+    }
+
+    @Test func aPageChromeWillNotGiveIsReadFromTheWindowInstead() async throws {
+        let fixture = try Fixture("arxiv")
+        try await withCatcher(fixture, answering: { [["type": "failed", "id": $0, "reason": "Cannot access a chrome:// URL"]] }) { catcher, library, _ in
+            await #expect(throws: WindowCapture.Failure.self) {
+                _ = try await catcher.catchWindow(chrome)
+            }
+            let saved = try await library.items()
+            #expect(saved.isEmpty)
+        }
+    }
+}
+
+struct NoteBlocksTests {
+    private func kinds(_ note: String) -> [NoteBlock.Kind] {
+        NoteBlock.blocks(of: note).map(\.kind)
+    }
+
+    @Test func aMarkdownNoteIsCutIntoItsParts() {
+        let blocks = NoteBlock.blocks(of: """
+            # Sourdough
+
+            Bread made by **fermenting** dough.
+
+            ## History
+            > An old saying
+            - flour
+              - rye
+            2. water
+            ---
+            ![A loaf](image-1.png)
+            ![Remote](https://example.com/loaf.gif "A loaf")
+            [![Linked](image-2.jpeg)](https://example.com/file)
+            """)
+        #expect(blocks.map(\.kind) == [
+            .heading(level: 1), .paragraph, .heading(level: 2), .quote, .item(marker: "•", depth: 0), .item(marker: "•", depth: 1),
+            .item(marker: "2.", depth: 0), .rule, .image(file: "image-1.png"), .image(file: "https://example.com/loaf.gif"),
+            .image(file: "image-2.jpeg"),
+        ])
+        #expect(blocks.map(\.text) == [
+            "Sourdough", "Bread made by **fermenting** dough.", "History", "An old saying", "flour", "rye", "water", "", "A loaf", "Remote",
+            "Linked",
+        ])
+        #expect(blocks.map(\.id) == Array(0..<11))
+    }
+
+    @Test func codeIsKeptAsWrittenEvenWhenItLooksLikeMarkdown() {
+        let blocks = NoteBlock.blocks(of: "Run this:\n```swift\n# not a heading\n\n  let x = 1\n```\nDone")
+        #expect(blocks.map(\.kind) == [.paragraph, .code, .paragraph])
+        #expect(blocks[1].text == "# not a heading\n\n  let x = 1")
+        #expect(kinds("```\nnever closed") == [.code])
+    }
+
+    @Test func aPlainNoteIsOneParagraphPerLine() {
+        #expect(NoteBlock.blocks(of: "milk\neggs\n\n#hashtag and 3 * 4").map(\.text) == ["milk", "eggs", "#hashtag and 3 * 4"])
+        #expect(kinds("milk\neggs\n\n#hashtag and 3 * 4") == [.paragraph, .paragraph, .paragraph])
+        #expect(NoteBlock.blocks(of: "").isEmpty)
+    }
+}

@@ -7,3 +7,5 @@ xcuserdata/
 .DS_Store
 RiverKit/Tests/RiverMacKitTests/Fixtures/
 Local.xcconfig
+chrome/node_modules/
+chrome/dist/

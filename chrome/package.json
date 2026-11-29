@@ -1,0 +1,13 @@
+{
+  "name": "river-chrome",
+  "private": true,
+  "scripts": {
+    "build": "esbuild src/page.js --bundle --format=iife --target=chrome120 --outfile=dist/page.js"
+  },
+  "dependencies": {
+    "defuddle": "0.19.13"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

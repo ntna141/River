@@ -28,7 +28,9 @@ struct NotesList: View {
                 Text(row.item.title)
                     .font(.headline)
                     .lineLimit(1)
-                let preview = row.snippet.isEmpty ? String(row.item.text.prefix(300)) : row.snippet
+                let shown = row.snippet.isEmpty ? String(row.item.text.prefix(300)) : row.snippet
+                let preview = (try? AttributedString(markdown: shown, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+                    .map { String($0.characters) } ?? shown
                 if !preview.isEmpty {
                     Text(preview)
                         .lineLimit(2)

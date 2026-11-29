@@ -14,8 +14,8 @@ final class Catcher {
     private var statusItem: StatusItem?
     private var catching: Task<Void, Never>?
 
-    init(library: Library, pages: CaughtPages) {
-        catcher = WindowCatcher(library: library, pages: pages)
+    init(library: Library, pages: CaughtPages, chrome: ChromeLink) {
+        catcher = WindowCatcher(library: library, pages: pages, chrome: chrome)
         statusItem = StatusItem { [weak self] in
             self?.catchNow()
         }
