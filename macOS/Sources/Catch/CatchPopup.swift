@@ -71,9 +71,9 @@ private struct CatchPopupView: View {
             case .caught:
                 Label("Caught", systemImage: "checkmark")
                     .font(.system(size: 13, weight: .semibold))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(.black.opacity(0.9), in: .capsule)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(.black.opacity(0.9), in: .rect(cornerRadius: 11, style: .continuous))
             case .pageNotRead:
                 notice("Page not read", "Stay on the window until the frame fades.")
             case .modelNotReady:

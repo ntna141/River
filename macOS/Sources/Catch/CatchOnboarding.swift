@@ -213,36 +213,3 @@ private struct WindowShape<Outline: ShapeStyle>: View {
             }
     }
 }
-
-private struct PillButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(Color(nsColor: .windowBackgroundColor))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .background(Color.primary.opacity(isEnabled ? 1 : 0.15), in: .rect(cornerRadius: 9))
-            .opacity(configuration.isPressed ? 0.8 : 1)
-            .contentShape(.rect)
-    }
-}
-
-private struct QuietButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .opacity(configuration.isPressed ? 0.6 : 1)
-            .contentShape(.rect)
-    }
-}
-
-extension ButtonStyle where Self == PillButtonStyle {
-    fileprivate static var pill: PillButtonStyle { PillButtonStyle() }
-}
-
-extension ButtonStyle where Self == QuietButtonStyle {
-    fileprivate static var quiet: QuietButtonStyle { QuietButtonStyle() }
-}
