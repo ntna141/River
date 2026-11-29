@@ -36,10 +36,8 @@ struct LibraryCard: View {
             .padding(.bottom, 16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Palette.card)
         .clipShape(.rect(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.line))
-        .shadow(color: Palette.lift, radius: 1.5, y: 1)
+        .surface(RoundedRectangle(cornerRadius: 14), fill: Palette.card, shadow: Palette.lift, radius: 1.5, y: 1)
         .contentShape(.rect(cornerRadius: 14))
         .onTapGesture(perform: open)
         .contextMenu {
@@ -88,7 +86,11 @@ struct LibraryCard: View {
 }
 
 struct Thumbnail: View {
-    private static let cache = NSCache<NSString, CGImage>()
+    private static let cache: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.totalCostLimit = 256 * 1024 * 1024
+        return cache
+    }()
 
     let library: Library
     let file: FileID
@@ -109,7 +111,7 @@ struct Thumbnail: View {
             if let cached = Self.cache.object(forKey: key) {
                 image = cached
             } else if let made = try? await library.thumbnail(of: file, maxSide: maxSide) {
-                Self.cache.setObject(made, forKey: key)
+                Self.cache.setObject(made, forKey: key, cost: made.bytesPerRow * made.height)
                 image = made
             }
         }
@@ -146,12 +148,7 @@ struct TagChips: View {
         HStack(spacing: 6) {
             ForEach(tags, id: \.self) { tag in
                 Button(tag) { pick(tag) }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(tag == picked ? Color(nsColor: .windowBackgroundColor) : Palette.gray)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(tag == picked ? Palette.ink : Palette.chip, in: .capsule)
+                    .buttonStyle(.chip(isOn: tag == picked))
             }
         }
     }

@@ -1,22 +1,55 @@
-import CoreGraphics
-import Foundation
+public import CoreGraphics
+public import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-enum Thumbnails {
-    static func render(_ url: URL, crop: Crop?, maxSide: Int) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? Int,
-              let height = properties[kCGImagePropertyPixelHeight] as? Int
+public struct ImageShape: Equatable, Sendable {
+    public let size: CGSize
+    public let frames: Int
+    let isUpright: Bool
+}
+
+public struct EncodedImage: Equatable, Sendable {
+    public let data: Data
+    public let type: String
+}
+
+extension FileInfo {
+    public func imageShape() -> ImageShape? {
+        guard case .local(let url, _) = contents, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let whole = Thumbnails.shape(of: source)
         else { return nil }
+        return ImageShape(
+            size: CGSize(width: whole.size.width * (crop?.width ?? 1), height: whole.size.height * (crop?.height ?? 1)),
+            frames: whole.frames, isUpright: whole.isUpright
+        )
+    }
+}
+
+enum Thumbnails {
+    static let pngType = UTType.png.identifier
+
+    static func shape(of source: CGImageSource) -> ImageShape? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Double,
+              let height = properties[kCGImagePropertyPixelHeight] as? Double, width > 0, height > 0
+        else { return nil }
+        let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
+        return ImageShape(
+            size: (5...8).contains(orientation) ? CGSize(width: height, height: width) : CGSize(width: width, height: height),
+            frames: CGImageSourceGetCount(source), isUpright: orientation == 1
+        )
+    }
+
+    static func render(_ url: URL, crop: Crop?, maxSide: Int) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let whole = shape(of: source)?.size else { return nil }
         let region = crop ?? Crop(x: 0, y: 0, width: 1, height: 1)!
-        let regionSide = max(region.width * Double(width), region.height * Double(height))
+        let regionSide = max(region.width * whole.width, region.height * whole.height)
         let scale = min(1, Double(maxSide) / regionSide)
         let options = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(1, Int((Double(max(width, height)) * scale).rounded(.up))),
+            kCGImageSourceThumbnailMaxPixelSize: max(1, Int((max(whole.width, whole.height) * scale).rounded(.up))),
         ] as CFDictionary
         guard let scaled = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
         let rect = CGRect(
@@ -26,9 +59,17 @@ enum Thumbnails {
         return scaled.cropping(to: rect)
     }
 
+    static func original(_ url: URL, fitting maxSide: Int) -> EncodedImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let shape = shape(of: source),
+              shape.frames == 1, shape.isUpright, max(shape.size.width, shape.size.height) <= Double(maxSide),
+              let type = CGImageSourceGetType(source), let data = try? Data(contentsOf: url, options: .mappedIfSafe)
+        else { return nil }
+        return EncodedImage(data: data, type: type as String)
+    }
+
     static func png(_ image: CGImage) -> Data? {
         let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
+        guard let destination = CGImageDestinationCreateWithData(data, pngType as CFString, 1, nil) else {
             return nil
         }
         CGImageDestinationAddImage(destination, image, nil)
@@ -36,6 +77,7 @@ enum Thumbnails {
     }
 
     static func image(_ data: Data) -> CGImage? {
-        CGImageSourceCreateWithData(data as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+        let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        return CGImageSourceCreateWithData(data as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, options) }
     }
 }

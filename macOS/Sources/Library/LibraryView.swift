@@ -19,6 +19,18 @@ struct LibraryView: View {
         var id: Item.ID { entry.id }
     }
 
+    private enum Sheet: Identifiable {
+        case screenshot(LibraryEntry, LibraryEntry.Picture)
+        case settings
+
+        var id: String {
+            switch self {
+            case .screenshot(let entry, _): "screenshot-\(entry.id.rawValue)"
+            case .settings: "settings"
+            }
+        }
+    }
+
     private static let margin: CGFloat = 32
     private static let gap: CGFloat = 18
     private static let rowHeight: CGFloat = 208
@@ -32,6 +44,8 @@ struct LibraryView: View {
     @State private var opened: LibraryEntry?
     @State private var forward: LibraryEntry?
     @State private var swipe = SwipeProgress()
+    @State private var sheet: Sheet?
+    @State private var settings = SettingsRequest()
     @FocusState private var isSearching: Bool
 
     init(river: River, progress: CatchProgress) {
@@ -41,45 +55,32 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        GeometryReader { area in
-            ZStack {
-                VStack(alignment: .leading, spacing: 0) {
-                    header
-                    grid
-                }
-                .overlay(alignment: .bottom) {
-                    searchBar
-                }
-                .modifier(LibraryParallax(progress: swipe, isCovered: opened != nil, width: area.size.width))
-                .allowsHitTesting(opened == nil)
-                .accessibilityHidden(opened != nil)
-                if let page = opened ?? (swipe.isForwarding ? forward : nil) {
-                    detail(page)
-                        .background(Palette.page.ignoresSafeArea())
-                        .background(alignment: .leading) {
-                            LinearGradient(colors: [.clear, Palette.float], startPoint: .leading, endPoint: .trailing)
-                                .frame(width: 16)
-                                .offset(x: -16)
-                                .allowsHitTesting(false)
-                        }
-                        .modifier(PageSlide(progress: swipe, isOpen: opened != nil, width: area.size.width))
-                        .transition(.move(edge: .trailing))
-                        .zIndex(1)
-                }
+        ZStack {
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                grid
             }
-            .background {
-                SwipeNavigation(
-                    canGoBack: opened != nil, canGoForward: opened == nil && forward != nil, progress: swipe,
-                    finish: finishSwipe, go: { $0 == .back ? goBack() : goForward() }
-                )
-                Button("Forward", action: goForward)
-                    .keyboardShortcut("]", modifiers: .command)
-                    .opacity(0)
-                    .accessibilityHidden(true)
+            .overlay(alignment: .bottom) {
+                searchBar
+            }
+            .allowsHitTesting(opened == nil)
+            .accessibilityHidden(opened != nil)
+            if let page = opened ?? preview {
+                PageHost(content: detail(page).background(Palette.page.ignoresSafeArea()).environment(toast), swipe: swipe)
+                    .ignoresSafeArea()
+                    .transition(.move(edge: .trailing))
+                    .zIndex(1)
             }
         }
-        .overlay(alignment: .bottom) {
-            ToastView(toast: toast)
+        .background {
+            SwipeNavigation(
+                canGoBack: sheet == nil && opened != nil, canGoForward: sheet == nil && opened == nil && forward != nil,
+                progress: swipe, finish: finishSwipe, go: { $0 == .back ? goBack() : goForward() }
+            )
+            Button("Forward", action: goForward)
+                .keyboardShortcut("]", modifiers: .command)
+                .opacity(0)
+                .accessibilityHidden(true)
         }
         .background(Palette.window.ignoresSafeArea())
         .frame(minWidth: 760, minHeight: 520)
@@ -87,10 +88,21 @@ struct LibraryView: View {
         .task(id: model.request) {
             await model.watch(model.request)
         }
+        .sheet(item: $sheet) { shown in
+            content(of: shown)
+                .background(OutsideClick(action: closeSheet))
+                .presentationSizing(.fitted)
+        }
+        .focusedSceneValue(settings)
+        .onChange(of: settings.opens) { sheet = .settings }
         .onAppear {
             isSearching = true
             EditorPool.shared.prepare()
         }
+    }
+
+    private var preview: LibraryEntry? {
+        swipe.isForwarding ? forward : nil
     }
 
     private var entries: [LibraryEntry] {
@@ -103,8 +115,14 @@ struct LibraryView: View {
 
     private var header: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 2) {
+            HStack(spacing: 6) {
                 ForEach(Shown.allCases) { tab($0.rawValue, kind: $0, tag: nil) }
+                if !model.tabs.isEmpty {
+                    Rectangle()
+                        .fill(Palette.faint)
+                        .frame(width: 1, height: 14)
+                        .padding(.horizontal, 6)
+                }
                 ForEach(model.tabs, id: \.self) { tab($0, kind: .all, tag: $0) }
             }
         }
@@ -113,35 +131,43 @@ struct LibraryView: View {
     }
 
     private var searchBar: some View {
-        HStack(spacing: 2) {
-            HStack(spacing: 7) {
+        HStack(spacing: 8) {
+            HStack(spacing: 2) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(isSearching ? Palette.ink : Palette.gray)
-                TextField("Search", text: Binding(get: { model.request.query }, set: { model.search($0) }))
+                    .font(Control.symbol)
+                    .foregroundStyle(Palette.gray)
+                    .frame(width: Control.height, height: Control.height)
+                TextField("", text: Binding(get: { model.request.query }, set: { model.search($0) }))
                     .textFieldStyle(.plain)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(Control.label)
+                    .foregroundStyle(Palette.ink)
                     .focused($isSearching)
+                    .focusEffectDisabled()
                     .onExitCommand { model.search("") }
-                    .frame(width: 260)
+                    .accessibilityLabel("Search")
+                    .frame(width: 220, height: Control.height)
+                    .overlay(alignment: .leading) {
+                        if model.request.query.isEmpty {
+                            Text("Search")
+                                .font(Control.label)
+                                .foregroundStyle(Palette.gray)
+                                .allowsHitTesting(false)
+                        }
+                    }
                 searchStatus
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 12))
                     .foregroundStyle(Palette.gray)
                     .lineLimit(1)
                     .fixedSize()
+                    .padding(.trailing, 10)
             }
-            .padding(.horizontal, 10)
-            .frame(height: 30)
-            BarDivider()
-            SettingsLink {
-                BarIcon(symbol: "gearshape")
-            }
-            .buttonStyle(.plain)
-            .help("Settings")
+            .padding(5)
+            .floating()
+            ToolButton(symbol: "gearshape", help: "Settings") { sheet = .settings }
+                .padding(5)
+                .floating()
         }
-        .padding(4)
-        .floating()
-        .hiddenWhileToasting(toast)
+        .confirming(toast)
         .padding(.bottom, 20)
     }
 
@@ -173,19 +199,20 @@ struct LibraryView: View {
                             }
                     }
                 }
-                .padding(EdgeInsets(top: 24, leading: Self.margin, bottom: 96, trailing: Self.margin))
+                .padding(EdgeInsets(top: 24, leading: Self.margin, bottom: 78, trailing: Self.margin))
             }
             .scrollIndicators(.hidden)
-            .mask {
+            .overlay {
                 VStack(spacing: 0) {
-                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                    LinearGradient(colors: [Palette.window, Palette.window.opacity(0)], startPoint: .top, endPoint: .bottom)
                         .frame(height: 22)
-                    Color.black
-                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    Spacer(minLength: 0)
+                    LinearGradient(colors: [Palette.window.opacity(0), Palette.window], startPoint: .top, endPoint: .bottom)
                         .frame(height: 72)
-                    Color.clear.frame(height: 12)
                 }
+                .allowsHitTesting(false)
             }
+            .padding(.bottom, 62)
             .overlay(alignment: .topLeading) {
                 if entries.isEmpty {
                     empty
@@ -262,9 +289,9 @@ struct LibraryView: View {
         case .downloading(let fraction):
             Text("Downloading the search model \(Int(fraction * 100))%")
         case .failed:
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Text("Search by meaning is unavailable")
-                Button("Try again") {
+                Button("Try again", systemImage: "arrow.clockwise") {
                     Task { await river.prepareModel() }
                 }
                 .buttonStyle(.quiet)
@@ -272,30 +299,35 @@ struct LibraryView: View {
         }
     }
 
-    @ViewBuilder private func detail(_ entry: LibraryEntry) -> some View {
-        let pick = { (tag: String) in
-            shown = .all
-            if model.request.tag != tag {
-                model.pick(tag)
-            }
-            goBack()
-        }
-        switch entry.kind {
-        case .doc:
-            ArticleView(library: model.library, entry: entry, tag: model.request.tag, close: goBack, pick: pick) {
-                turn(entry, into: $0)
-            }
-            .id(entry.id)
-        case .screen:
-            PictureView(library: model.library, entry: entry, tag: model.request.tag, close: goBack, pick: pick) {
-                turn(entry, into: $0)
-            }
-            .id(entry.id)
+    private func detail(_ entry: LibraryEntry) -> some View {
+        ArticleView(
+            library: model.library, entry: entry, tag: model.request.tag, close: goBack,
+            pick: { tag in
+                show(tagged: tag)
+                goBack()
+            },
+            showPicture: entry.kind == .doc ? entry.picture.map { picture in { sheet = .screenshot(entry, picture) } } : nil
+        )
+        .id(entry.id)
+    }
+
+    private func show(tagged tag: String) {
+        shown = .all
+        if model.request.tag != tag {
+            model.pick(tag)
         }
     }
 
     private func open(_ entry: LibraryEntry) {
-        swipe.reset()
+        if entry.kind == .screen, let picture = entry.picture {
+            sheet = .screenshot(entry, picture)
+        } else {
+            edit(entry)
+        }
+    }
+
+    private func edit(_ entry: LibraryEntry) {
+        swipe.settle(open: true)
         forward = nil
         withAnimation(.smooth(duration: 0.3)) {
             opened = entry
@@ -303,8 +335,9 @@ struct LibraryView: View {
     }
 
     private func goBack() {
-        guard let page = opened else { return }
+        guard sheet == nil, let page = opened else { return }
         forward = page
+        swipe.release()
         withAnimation(.smooth(duration: 0.26)) {
             opened = nil
         }
@@ -312,8 +345,8 @@ struct LibraryView: View {
     }
 
     private func goForward() {
-        guard opened == nil, let page = forward else { return }
-        swipe.reset()
+        guard sheet == nil, opened == nil, let page = forward else { return }
+        swipe.settle(open: true)
         withAnimation(.smooth(duration: 0.3)) {
             opened = page
         }
@@ -324,18 +357,16 @@ struct LibraryView: View {
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             switch direction {
-            case .back:
+            case .back where opened != nil:
                 forward = opened
                 opened = nil
-            case .forward:
+                isSearching = true
+            case .forward where opened == nil && forward != nil:
                 opened = forward
-            case nil:
+            default:
                 break
             }
-            swipe.reset()
-        }
-        if direction == .back {
-            isSearching = true
+            swipe.settle(open: opened != nil)
         }
     }
 
@@ -346,28 +377,50 @@ struct LibraryView: View {
                     forward = nil
                 }
                 toast.show("Deleted", symbol: "trash")
+            } else {
+                toast.show("Could not delete", symbol: "exclamationmark.triangle")
             }
         }
     }
 
-    private func turn(_ entry: LibraryEntry, into kind: Item.Kind) {
-        Task {
-            if let shown = await model.show(entry, as: kind) {
-                if opened == nil {
-                    open(shown)
-                } else {
-                    opened = shown
+    private func closeSheet() {
+        sheet = nil
+    }
+
+    private func isShowing(_ entry: LibraryEntry) -> Bool {
+        if case .screenshot(let shown, _) = sheet {
+            shown.id == entry.id
+        } else {
+            false
+        }
+    }
+
+    @ViewBuilder private func content(of sheet: Sheet) -> some View {
+        switch sheet {
+        case .screenshot(let entry, let picture):
+            ScreenshotSheet(
+                library: model.library, entry: entry, picture: picture, tag: model.request.tag, close: closeSheet,
+                pick: { tag in
+                    closeSheet()
+                    show(tagged: tag)
+                    goBack()
+                },
+                createNote: { captured in
+                    let note = try await model.note(from: captured, of: entry)
+                    guard isShowing(entry) else { return }
+                    closeSheet()
+                    edit(note)
+                    toast.show("Note created", symbol: "doc.text")
+                },
+                openEditor: {
+                    guard isShowing(entry) else { return }
+                    closeSheet()
+                    edit(entry)
                 }
-            }
+            )
+        case .settings:
+            SettingsView(close: closeSheet)
         }
-    }
-}
-
-extension View {
-    func floating() -> some View {
-        background(Palette.raised, in: .rect(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.line))
-            .shadow(color: Palette.float, radius: 15, y: 10)
     }
 }
 
@@ -377,15 +430,14 @@ struct DetailBar<Actions: View>: View {
     @ViewBuilder let actions: Actions
 
     var body: some View {
-        HStack(spacing: 18) {
-            Button(action: close) {
-                Label("Library", systemImage: "arrow.left")
-            }
-            .buttonStyle(.quiet)
-            .keyboardShortcut(.cancelAction)
-            .help("Back to the library (⌘[)")
+        HStack(spacing: 8) {
+            Button("Library", systemImage: "arrow.left", action: close)
+                .buttonStyle(.quiet)
+                .padding(.leading, -9)
+                .keyboardShortcut(.cancelAction)
+                .help("Back to the library (⌘[)")
             Text(from)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 12))
                 .foregroundStyle(Palette.gray)
                 .lineLimit(1)
             Spacer(minLength: 12)
@@ -398,51 +450,5 @@ struct DetailBar<Actions: View>: View {
                 .opacity(0)
                 .accessibilityHidden(true)
         }
-    }
-}
-
-@MainActor @Observable
-final class Toast {
-    private(set) var text = ""
-    private(set) var symbol = "checkmark"
-    private(set) var isShown = false
-    private var hiding: Task<Void, Never>?
-
-    func show(_ text: String, symbol: String = "checkmark") {
-        self.text = text
-        self.symbol = symbol
-        isShown = true
-        hiding?.cancel()
-        hiding = Task {
-            try? await Task.sleep(for: .seconds(1.4))
-            if !Task.isCancelled {
-                isShown = false
-            }
-        }
-    }
-}
-
-struct ToastView: View {
-    let toast: Toast
-
-    var body: some View {
-        Label(toast.text, systemImage: toast.symbol)
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(Palette.ink)
-            .padding(.horizontal, 16)
-            .frame(height: 38)
-            .floating()
-            .scaleEffect(toast.isShown ? 1 : 0.92, anchor: .bottom)
-            .opacity(toast.isShown ? 1 : 0)
-            .animation(.spring(duration: 0.35, bounce: 0.2), value: toast.isShown)
-            .padding(.bottom, 20)
-            .allowsHitTesting(false)
-    }
-}
-
-extension View {
-    func hiddenWhileToasting(_ toast: Toast) -> some View {
-        opacity(toast.isShown ? 0 : 1)
-            .animation(.easeOut(duration: 0.15), value: toast.isShown)
     }
 }

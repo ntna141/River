@@ -40,7 +40,7 @@ struct CatchOnboarding: View {
             } footer: {
                 Button("Not now") { stage = .later }.buttonStyle(.quiet)
                 Spacer()
-                Button("Set up") { stage = .read }.buttonStyle(.pill).keyboardShortcut(.defaultAction)
+                Button("Set up") { stage = .read }.buttonStyle(.raised).keyboardShortcut(.defaultAction)
             }
         case .read:
             Card(title: "Read", step: "1/2") {
@@ -51,7 +51,7 @@ struct CatchOnboarding: View {
                 Button("Later") { stage = .later }.buttonStyle(.quiet)
                 Spacer()
                 Button("Continue") { stage = .capture }
-                    .buttonStyle(.pill)
+                    .buttonStyle(.raised)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!permissions.accessibility)
             }
@@ -64,7 +64,7 @@ struct CatchOnboarding: View {
                 Button("Later") { stage = .later }.buttonStyle(.quiet)
                 Spacer()
                 Button("Continue") { stage = .ready }
-                    .buttonStyle(.pill)
+                    .buttonStyle(.raised)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!permissions.screenRecording)
             }
@@ -73,7 +73,7 @@ struct CatchOnboarding: View {
                 Text("Press \(key) on any window.")
             } footer: {
                 Spacer()
-                Button("Done") { stage = .finished }.buttonStyle(.pill).keyboardShortcut(.defaultAction)
+                Button("Done") { stage = .finished }.buttonStyle(.raised).keyboardShortcut(.defaultAction)
             }
         case .later, .skipped:
             Card(title: "Later") {
@@ -81,7 +81,7 @@ struct CatchOnboarding: View {
             } footer: {
                 Button("Back") { stage = .intro }.buttonStyle(.quiet)
                 Spacer()
-                Button("Close") { stage = .skipped }.buttonStyle(.pill).keyboardShortcut(.defaultAction)
+                Button("Close") { stage = .skipped }.buttonStyle(.raised).keyboardShortcut(.defaultAction)
             }
         }
     }
@@ -90,12 +90,12 @@ struct CatchOnboarding: View {
         if permissions.isGranted(kind) {
             Chip(text: "Allowed", symbol: "checkmark")
         } else if kind == .screenRecording, permissions.requested.contains(kind) {
-            HStack(spacing: 16) {
-                Button("Reopen River", action: relaunch).buttonStyle(.pill)
+            HStack(spacing: 8) {
+                Button("Reopen River", systemImage: "arrow.clockwise", action: relaunch).buttonStyle(.raised)
                 Button("Open Settings") { permissions.openSettings(for: kind) }.buttonStyle(.quiet)
             }
         } else {
-            Button("Allow") { permissions.request(kind) }.buttonStyle(.pill)
+            Button("Allow") { permissions.request(kind) }.buttonStyle(.raised)
         }
     }
 
@@ -147,7 +147,6 @@ private struct Card<Message: View, Status: View, Footer: View>: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 12)
             status
-                .font(.system(size: 13, weight: .semibold))
                 .padding(.top, 18)
             Spacer(minLength: 0)
             HStack { footer }

@@ -4,7 +4,7 @@ import SwiftUI
 @MainActor
 enum Palette {
     static let inkColor = dynamic(light: gray(0x11), dark: gray(0xFF))
-    static let grayColor = dynamic(light: rgb(0x8E, 0x8E, 0x93), dark: rgb(0x8B, 0x8B, 0x90))
+    static let grayColor = dynamic(light: rgb(0x6E, 0x6E, 0x73), dark: rgb(0x98, 0x98, 0x9D))
     static let bodyColor = dynamic(light: rgb(0x2C, 0x2C, 0x2E), dark: rgb(0xD6, 0xD6, 0xD8))
     static let chipColor = dynamic(light: gray(0x00, 0.055), dark: gray(0xFF, 0.07))
 
@@ -21,6 +21,11 @@ enum Palette {
     static let gray = Color(nsColor: grayColor)
     static let body = Color(nsColor: bodyColor)
     static let chip = Color(nsColor: chipColor)
+    static let well = Color(nsColor: dynamic(light: rgb(0xF1, 0xF1, 0xF2), dark: rgb(0x0F, 0x0F, 0x10)))
+    static let edge = Color(nsColor: dynamic(light: gray(0x00, 0.1), dark: gray(0xFF, 0.1)))
+    static let good = Color(nsColor: dynamic(light: rgb(0x30, 0xA4, 0x6C), dark: rgb(0x3D, 0xD6, 0x8C)))
+    static let knob = Color(nsColor: dynamic(light: gray(0xFF), dark: gray(0xFF, 0.16)))
+    static let hover = Color(nsColor: dynamic(light: gray(0x00, 0.1), dark: gray(0xFF, 0.13)))
 
     private static func dynamic(light: NSColor, dark: NSColor) -> NSColor {
         NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light }
@@ -35,32 +40,105 @@ enum Palette {
     }
 }
 
-struct PillButtonStyle: ButtonStyle {
+enum Control {
+    static let height: CGFloat = 28
+    static let small: CGFloat = 24
+    static let corner: CGFloat = 8
+    static let tight: CGFloat = 6
+    static let label = Font.system(size: 13)
+    static let strong = Font.system(size: 13, weight: .semibold)
+    static let symbol = Font.system(size: 13, weight: .medium)
+    static let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+    static let chip = RoundedRectangle(cornerRadius: tight, style: .continuous)
+}
+
+struct ActionLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) {
+            configuration.icon
+                .font(.system(size: 12, weight: .semibold))
+            configuration.title
+        }
+    }
+}
+
+struct Hovering<Content: View>: View {
+    @ViewBuilder let content: (_ isHovered: Bool, _ isEnabled: Bool) -> Content
     @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+
+    var body: some View {
+        content(isHovered && isEnabled, isEnabled)
+            .onHover { isHovered = $0 }
+            .animation(.easeOut(duration: 0.12), value: isHovered)
+    }
+}
+
+struct ActionButtonStyle: ButtonStyle {
+    enum Tone {
+        case raised, quiet
+    }
+
+    var tone = Tone.raised
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(isEnabled ? Palette.body : Palette.gray)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .background {
-                if isEnabled {
-                    Capsule()
-                        .fill(Palette.raised)
-                        .shadow(color: Palette.lift, radius: 3, y: 1)
-                    Capsule()
-                        .fill(Palette.line)
-                    Capsule()
-                        .inset(by: 1)
-                        .fill(Palette.raised)
-                } else {
-                    Capsule()
-                        .fill(Palette.chip)
-                }
-            }
-            .opacity(configuration.isPressed ? 0.7 : 1)
-            .contentShape(.capsule)
+        Hovering { isHovered, isEnabled in
+            configuration.label
+                .labelStyle(ActionLabelStyle())
+                .font(Control.strong)
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(ink(isHovered: isHovered, isEnabled: isEnabled))
+                .padding(.horizontal, tone == .raised ? 12 : 9)
+                .frame(height: Control.height)
+                .background { face(isHovered: isHovered, isEnabled: isEnabled) }
+                .opacity(configuration.isPressed ? 0.7 : 1)
+                .contentShape(Control.shape)
+        }
+    }
+
+    private func ink(isHovered: Bool, isEnabled: Bool) -> Color {
+        guard isEnabled else { return Palette.gray.opacity(tone == .raised ? 1 : 0.55) }
+        switch tone {
+        case .raised: return isHovered ? Palette.ink : Palette.body
+        case .quiet: return isHovered ? Palette.ink : Palette.gray
+        }
+    }
+
+    @ViewBuilder private func face(isHovered: Bool, isEnabled: Bool) -> some View {
+        switch tone {
+        case .raised where isEnabled:
+            Control.shape
+                .fill(Palette.raised)
+                .shadow(color: Palette.lift, radius: 3, y: 1)
+            Control.shape
+                .fill(isHovered ? Palette.chip : .clear)
+            Control.shape
+                .strokeBorder(Palette.edge)
+        case .raised:
+            Control.shape
+                .fill(Palette.chip)
+        case .quiet:
+            Control.shape
+                .fill(isHovered ? Palette.chip : .clear)
+        }
+    }
+}
+
+struct IconButtonStyle: ButtonStyle {
+    var isFilled = true
+
+    func makeBody(configuration: Configuration) -> some View {
+        Hovering { isHovered, _ in
+            configuration.label
+                .labelStyle(.iconOnly)
+                .font(Control.symbol)
+                .foregroundStyle(isHovered ? Palette.ink : Palette.body)
+                .frame(width: Control.height, height: Control.height)
+                .background(isHovered ? Palette.hover : isFilled ? Palette.chip : .clear, in: Control.shape)
+                .opacity(configuration.isPressed ? 0.6 : 1)
+                .contentShape(Control.shape)
+        }
     }
 }
 
@@ -68,61 +146,74 @@ struct TabButtonStyle: ButtonStyle {
     var isOn: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(isOn ? Palette.ink : Palette.gray)
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
-            .background(isOn ? Palette.chip : .clear, in: .rect(cornerRadius: 9, style: .continuous))
-            .opacity(configuration.isPressed ? 0.6 : 1)
-            .contentShape(.rect)
-    }
-}
-
-struct Chip: View {
-    let text: String
-    var symbol: String?
-
-    var body: some View {
-        HStack(spacing: 5) {
-            if let symbol {
-                Image(systemName: symbol)
-                    .font(.system(size: 10, weight: .bold))
-            }
-            Text(text)
+        Hovering { isHovered, _ in
+            configuration.label
+                .font(Control.strong)
+                .foregroundStyle(isOn || isHovered ? Palette.ink : Palette.gray)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 11)
+                .frame(height: Control.height)
+                .background(isOn ? Palette.chip : .clear, in: Control.shape)
+                .opacity(configuration.isPressed ? 0.6 : 1)
+                .contentShape(.rect)
         }
-        .font(.system(size: 12, weight: .semibold))
-        .foregroundStyle(Palette.gray)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(Palette.chip, in: .capsule)
     }
 }
 
-struct QuietButtonStyle: ButtonStyle {
-    var isOn = false
+struct ChipButtonStyle: ButtonStyle {
+    var isOn: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(isOn ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-            .opacity(configuration.isPressed ? 0.6 : 1)
-            .contentShape(.rect)
+        Hovering { isHovered, _ in
+            configuration.label
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(isOn ? Palette.page : isHovered ? Palette.ink : Palette.gray)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 9)
+                .frame(height: Control.small)
+                .background(isOn ? Palette.ink : isHovered ? Palette.hover : Palette.chip, in: Control.chip)
+                .opacity(configuration.isPressed ? 0.6 : 1)
+                .contentShape(.rect)
+        }
     }
 }
 
-extension ButtonStyle where Self == PillButtonStyle {
-    static var pill: PillButtonStyle { PillButtonStyle() }
+extension ButtonStyle where Self == ActionButtonStyle {
+    static var raised: ActionButtonStyle { ActionButtonStyle(tone: .raised) }
+
+    static var quiet: ActionButtonStyle { ActionButtonStyle(tone: .quiet) }
+}
+
+extension ButtonStyle where Self == IconButtonStyle {
+    static var icon: IconButtonStyle { IconButtonStyle() }
+
+    static func icon(isFilled: Bool) -> IconButtonStyle { IconButtonStyle(isFilled: isFilled) }
 }
 
 extension ButtonStyle where Self == TabButtonStyle {
     static func tab(isOn: Bool) -> TabButtonStyle { TabButtonStyle(isOn: isOn) }
 }
 
-extension ButtonStyle where Self == QuietButtonStyle {
-    static var quiet: QuietButtonStyle { QuietButtonStyle() }
+extension ButtonStyle where Self == ChipButtonStyle {
+    static func chip(isOn: Bool) -> ChipButtonStyle { ChipButtonStyle(isOn: isOn) }
+}
 
-    static func quiet(isOn: Bool) -> QuietButtonStyle { QuietButtonStyle(isOn: isOn) }
+extension View {
+    func surface(
+        _ shape: some InsettableShape, fill: Color = Palette.raised, line: Color = Palette.line, shadow: Color = Palette.float,
+        radius: CGFloat, y: CGFloat
+    ) -> some View {
+        background {
+            shape
+                .fill(fill)
+                .shadow(color: shadow, radius: radius, y: y)
+        }
+        .overlay(shape.strokeBorder(line))
+    }
+
+    func floating() -> some View {
+        surface(RoundedRectangle(cornerRadius: 12, style: .continuous), radius: 12, y: 5)
+    }
 }

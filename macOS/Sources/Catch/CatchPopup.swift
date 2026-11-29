@@ -11,8 +11,8 @@ final class CatchPopup {
 
         var size: CGSize {
             switch self {
-            case .caught: CGSize(width: 160, height: 70)
-            case .pageNotRead, .modelNotReady: CGSize(width: 300, height: 86)
+            case .caught: CGSize(width: 220, height: 90)
+            case .pageNotRead, .modelNotReady: CGSize(width: 560, height: 90)
             }
         }
 
@@ -51,7 +51,7 @@ final class CatchPopup {
         guard let area = screen?.visibleFrame else {
             return NSRect(x: caught.midX - size.width / 2, y: caught.minY + 6, width: size.width, height: size.height)
         }
-        return NSRect(x: area.midX - size.width / 2, y: area.minY + 6, width: size.width, height: size.height)
+        return NSRect(x: area.midX - size.width / 2, y: area.minY, width: size.width, height: size.height)
     }
 }
 
@@ -68,37 +68,38 @@ private struct CatchPopupView: View {
         Group {
             switch message {
             case .caught:
-                Label("Captured", systemImage: "checkmark")
-                    .font(.system(size: 13, weight: .semibold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(.black.opacity(0.9), in: .capsule)
+                pill(symbol: "checkmark", title: "Captured")
             case .pageNotRead:
-                notice("Page not read", "Stay on the window until the frame fades.")
+                pill(symbol: "exclamationmark.triangle", title: "Page not read", hint: "Stay on the window until the frame fades.")
             case .modelNotReady:
-                notice("Not captured", "River is still getting ready. Try again in a moment.")
+                pill(symbol: "exclamationmark.triangle", title: "Not captured", hint: "River is still getting ready. Try again in a moment.")
             }
         }
-        .foregroundStyle(.white)
-        .scaleEffect(state.shown ? 1 : 0.1, anchor: .bottom)
+        .scaleEffect(state.shown ? 1 : 0.92, anchor: .bottom)
         .opacity(state.shown ? 1 : 0)
-        .animation(.spring(duration: 0.4, bounce: 0.3), value: state.shown)
-        .padding(.bottom, 8)
+        .animation(.spring(duration: 0.35, bounce: 0.2), value: state.shown)
+        .padding(.bottom, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .onAppear { state.shown = true }
     }
 
-    private func notice(_ title: String, _ hint: String) -> some View {
-        VStack(spacing: 3) {
-            Label(title, systemImage: "exclamationmark.triangle.fill")
+    private func pill(symbol: String, title: String, hint: String? = nil) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: symbol)
+                .font(Control.symbol)
+                .foregroundStyle(Palette.ink)
+            Text(title)
                 .font(.system(size: 13, weight: .semibold))
-                .symbolRenderingMode(.multicolor)
-            Text(hint)
-                .font(.system(size: 11))
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(Palette.ink)
+            if let hint {
+                Text(hint)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.gray)
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(.black.opacity(0.9), in: .rect(cornerRadius: 14, style: .continuous))
+        .lineLimit(1)
+        .padding(.horizontal, 16)
+        .frame(height: 38)
+        .floating()
     }
 }

@@ -36,6 +36,11 @@ struct RiverMacApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 760)
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                SettingsCommand()
+            }
+        }
 
         Settings {
             SettingsView()

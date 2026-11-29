@@ -6,12 +6,20 @@ import { languages } from "./languages.js"
 import { HighlightStyle, indentUnit, syntaxHighlighting, syntaxTree } from "@codemirror/language"
 import { tags as t } from "@lezer/highlight"
 import katex from "katex"
+import { closeTag, drawingSize, inlineTags, readTag } from "./markup.js"
 
 const post = (body) => window.webkit?.messageHandlers?.river?.postMessage(body)
+const report = (error) => post({ kind: "error", message: String(error?.stack ?? error) })
+
+window.addEventListener("error", (event) => report(event.error ?? event.message))
+window.addEventListener("unhandledrejection", (event) => report(event.reason))
+
+const tallestPicture = 460
+const tallestDrawing = 520
 
 let version = 0
 let titleVersion = 0
-let known = new Set()
+let known = new Map()
 
 const setPictures = StateEffect.define()
 const hold = StateEffect.define()
@@ -88,13 +96,22 @@ const theme = EditorView.theme({
   ".cm-hide": { display: "none" },
   ".cm-picture-source": { fontSize: "11px", color: "var(--gray)" },
   ".cm-picture": { padding: "8px 0 10px" },
-  ".cm-picture img": { display: "block", width: "auto", height: "auto", maxWidth: "100%", maxHeight: "460px", borderRadius: "8px", cursor: "text" },
+  ".cm-picture img": { display: "block", width: "auto", height: "auto", maxWidth: "100%", maxHeight: `${tallestPicture}px`, borderRadius: "8px", cursor: "text" },
   ".cm-math-inline": { padding: "0 1px" },
   ".cm-math-inline .katex": { fontSize: "1.05em" },
   ".cm-math-display": { padding: "6px 0 10px", overflowX: "auto", overflowY: "hidden" },
   ".cm-math-display .katex-display": { margin: "0" },
   ".cm-math-source, .cm-math-lines": { fontFamily: "var(--mono)", fontSize: "13.5px", color: "var(--code-text)" },
-  ".cm-svg img": { width: "100%", maxHeight: "520px", objectFit: "contain", objectPosition: "left top" },
+  ".cm-html-tag": { color: "var(--gray)", fontFamily: "var(--mono)", fontSize: "0.82em" },
+  ".cm-html-link": { color: "var(--ink)", textDecoration: "underline", textDecorationColor: "var(--faint)", textUnderlineOffset: "3px" },
+  ".cm-html-sup, .cm-html-sub": { fontSize: "0.75em", lineHeight: "0" },
+  ".cm-html-kbd": {
+    fontFamily: "var(--mono)", fontSize: "0.82em", padding: "1px 5px", borderRadius: "4px",
+    border: "1px solid var(--faint)", backgroundColor: "var(--code-background)",
+  },
+  ".cm-html-mark": { backgroundColor: "rgba(255, 214, 10, 0.35)", color: "inherit", borderRadius: "2px" },
+  ".cm-html-code": { fontFamily: "var(--mono)", fontSize: "0.85em" },
+  ".cm-svg img": { width: "100%", maxHeight: `${tallestDrawing}px`, objectFit: "contain", objectPosition: "left top" },
 })
 
 class Bullet extends WidgetType {
@@ -152,20 +169,38 @@ function loadPicture(name) {
   return image
 }
 
+const contentWidth = () => view.contentDOM.clientWidth || 596
+
+function pictureSize(name, size) {
+  if (size) return size
+  const image = images.get(name)
+  return image?.naturalWidth ? [image.naturalWidth, image.naturalHeight] : null
+}
+
+function shownWidth([width, height]) {
+  return Math.min(width, contentWidth(), (tallestPicture * width) / height)
+}
+
 class Picture extends WidgetType {
-  constructor(name) { super(); this.name = name }
-  eq(other) { return other.name === this.name }
+  constructor(name, size) { super(); this.name = name; this.size = size }
+  eq(other) { return other.name === this.name && other.size?.[0] === this.size?.[0] && other.size?.[1] === this.size?.[1] }
   get estimatedHeight() {
-    const image = images.get(this.name)
-    if (!image?.naturalWidth) return 240
-    const width = Math.min(image.naturalWidth, view.contentDOM.clientWidth || 596)
-    return Math.min(460, (image.naturalHeight * width) / image.naturalWidth) + 18
+    const size = pictureSize(this.name, this.size)
+    if (!size) return 240
+    return (shownWidth(size) * size[1]) / size[0] + 18
   }
   toDOM(view) {
     const frame = document.createElement("div")
     frame.className = "cm-picture"
     let image = loadPicture(this.name)
     if (image.isConnected) image = image.cloneNode()
+    if (this.size) {
+      const [width, height] = this.size
+      image.width = Math.round(width)
+      image.height = Math.round(height)
+      image.style.width = `min(100%, ${width}px, ${(tallestPicture * width) / height}px)`
+      image.style.aspectRatio = `${width} / ${height}`
+    }
     if (!image.complete) image.addEventListener("load", () => view.requestMeasure(), { once: true })
     frame.appendChild(image)
     return frame
@@ -190,10 +225,20 @@ function drawing(source) {
   return address
 }
 
+const drawingSizes = new Map()
+
+function sizeOfDrawing(source) {
+  if (!drawingSizes.has(source)) drawingSizes.set(source, drawingSize(source))
+  return drawingSizes.get(source)
+}
+
 class Drawing extends WidgetType {
   constructor(source) { super(); this.source = source }
   eq(other) { return other.source === this.source }
-  get estimatedHeight() { return 280 }
+  get estimatedHeight() {
+    const size = sizeOfDrawing(this.source)
+    return size ? Math.min(tallestDrawing, (contentWidth() * size[1]) / size[0]) + 18 : 280
+  }
   toDOM(view) {
     const frame = document.createElement("div")
     frame.className = "cm-picture cm-svg"
@@ -201,6 +246,8 @@ class Drawing extends WidgetType {
     image.decoding = "async"
     image.draggable = false
     image.alt = /aria-label="([^"]*)"/.exec(this.source.slice(0, 2000))?.[1] ?? ""
+    const size = sizeOfDrawing(this.source)
+    if (size) image.style.aspectRatio = `${size[0]} / ${size[1]}`
     image.addEventListener("load", () => view.requestMeasure(), { once: true })
     image.src = drawing(this.source)
     frame.appendChild(image)
@@ -216,6 +263,10 @@ const rule = Decoration.replace({ widget: new Rule() })
 const inlineCode = Decoration.mark({ class: "cm-inline-code" })
 const fence = Decoration.mark({ class: "cm-code-fence" })
 const done = Decoration.mark({ class: "cm-task-done" })
+const htmlTag = Decoration.mark({ class: "cm-html-tag" })
+const htmlWrap = new Map([...inlineTags].map((name) => [name, Decoration.mark({ tagName: name, class: `cm-html-${name}` })]))
+htmlWrap.set("a", Decoration.mark({ class: "cm-html-link" }))
+
 const lineClass = (name, attributes) => Decoration.line(attributes ? { class: name, attributes } : { class: name })
 
 function cursors(state) {
@@ -244,6 +295,7 @@ function livePreview(view) {
   }
 
   for (const { from, to } of view.visibleRanges) {
+    const open = []
     syntaxTree(state).iterate({
       from, to,
       enter: (node) => {
@@ -341,6 +393,23 @@ function livePreview(view) {
           case "Autolink":
             if (!touches(node.from, node.to)) hideMarks(node, "LinkMark")
             return
+          case "HTMLTag": {
+            const tag = readTag(state.sliceDoc(node.from, node.to))
+            if (!tag || tag.empty) return
+            const parent = node.node.parent
+            const block = parent ? `${parent.name}:${parent.from}` : ""
+            if (!tag.closes) {
+              open.push({ name: tag.name, block, from: node.from, to: node.to })
+              return
+            }
+            const start = closeTag(open, tag.name, block)
+            if (!start) return
+            if (node.from > start.to) add(start.to, node.from, htmlWrap.get(tag.name))
+            const shown = touches(start.from, node.to)
+            add(start.from, start.to, shown ? htmlTag : hide)
+            add(node.from, node.to, shown ? htmlTag : hide)
+            return
+          }
         }
       },
     })
@@ -379,7 +448,7 @@ function pictureDecorations(state) {
     if (!line.text.includes("![")) continue
     const name = pictureName(line.text)
     if (!name || !known.has(name)) continue
-    const widget = new Picture(name)
+    const widget = new Picture(name, known.get(name))
     if (lines.has(number)) {
       found.push(Decoration.line({ class: "cm-picture-source" }).range(line.from))
       found.push(Decoration.widget({ widget, block: true, side: 1 }).range(line.to))
@@ -653,6 +722,7 @@ const view = new EditorView({
     doc: "",
     extensions: [
       history(),
+      EditorView.exceptionSink.of(report),
       indentUnit.of("    "),
       EditorView.lineWrapping,
       EditorView.contentAttributes.of({ spellcheck: "true", autocorrect: "off", autocapitalize: "off" }),
@@ -738,10 +808,10 @@ function focus(atStart) {
 }
 
 function show(pictures) {
-  known = new Set(pictures)
+  known = new Map(Object.entries(pictures))
   for (const name of images.keys()) if (!known.has(name)) images.delete(name)
-  for (const name of known) loadPicture(name)
-  view.dispatch({ effects: setPictures.of(pictures) })
+  for (const name of known.keys()) loadPicture(name)
+  view.dispatch({ effects: setPictures.of(null) })
 }
 
 function setTitle(text, basedOn) {

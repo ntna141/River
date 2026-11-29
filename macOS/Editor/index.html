@@ -9,7 +9,7 @@
 :root {
   --ink: #111111;
   --body: #2c2c2e;
-  --gray: #8e8e93;
+  --gray: #6e6e73;
   --chip: rgba(0, 0, 0, 0.055);
   --faint: #d1d1d6;
   --page: #ffffff;
@@ -29,7 +29,7 @@
   :root {
     --ink: #ffffff;
     --body: #d6d6d8;
-    --gray: #8b8b90;
+    --gray: #98989d;
     --chip: rgba(255, 255, 255, 0.07);
     --faint: #333336;
     --page: #0b0b0c;
@@ -81,13 +81,18 @@ main {
   display: none;
 }
 .tag {
+  box-sizing: border-box;
+  height: 24px;
   font: 600 12px -apple-system, BlinkMacSystemFont, sans-serif;
   color: var(--gray);
   background: var(--chip);
   border: 0;
-  border-radius: 999px;
-  padding: 5px 10px;
+  border-radius: 6px;
+  padding: 0 9px;
   cursor: default;
+}
+.tag:hover {
+  color: var(--ink);
 }
 .tag.picked {
   color: var(--page);

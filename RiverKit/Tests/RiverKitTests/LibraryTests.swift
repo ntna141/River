@@ -18,19 +18,16 @@ import Testing
         }
     }
 
-    @Test func whatAnItemOpensAsIsKeptAndCanChange() async throws {
+    @Test func whatAnItemOpensAsIsKept() async throws {
         try await withLibrary { library, directory in
             let plain = try await library.add("a line")
             let caught = try await library.add("page text", kind: .picture)
             #expect(try await library.item(plain).kind == nil)
             #expect(try await library.item(caught).kind == .picture)
 
-            try await library.setKind(.note, of: caught)
             let reopened = try Library(directory: directory)
-            let changed = try await reopened.item(caught)
-            #expect(changed.kind == .note)
-            #expect(changed.text == "page text")
-            #expect(try await reopened.items().first { $0.id == caught }?.kind == .note)
+            #expect(try await reopened.item(caught).kind == .picture)
+            #expect(try await reopened.items().first { $0.id == caught }?.kind == .picture)
         }
     }
 

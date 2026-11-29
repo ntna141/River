@@ -133,10 +133,6 @@ public actor Library {
         try change(id) { try $0.setText(text) }
     }
 
-    public func setKind(_ kind: Item.Kind, of id: Item.ID) throws {
-        try change(id) { try $0.setKind(kind) }
-    }
-
     public func tag(_ id: Item.ID, _ tag: String) throws {
         try change(id) { try $0.setTag(tag, true) }
     }
@@ -342,33 +338,39 @@ public actor Library {
 
     @concurrent
     public nonisolated func thumbnail(of file: FileID, maxSide: Int) async throws -> CGImage? {
-        if let data = try await thumbnailData(of: file, maxSide: maxSide), let image = Thumbnails.image(data) {
+        if let made = try await thumbnailData(of: file, maxSide: maxSide), let image = Thumbnails.image(made.data) {
             return image
         }
-        return try await thumbnailData(of: file, maxSide: maxSide, reusing: false).flatMap(Thumbnails.image)
+        return try await thumbnailData(of: file, maxSide: maxSide, reusing: false).flatMap { Thumbnails.image($0.data) }
     }
 
     @concurrent
-    public nonisolated func thumbnailData(of file: FileID, maxSide: Int, reusing: Bool = true) async throws -> Data? {
+    public nonisolated func thumbnailData(of file: FileID, maxSide: Int, reusing: Bool = true) async throws -> EncodedImage? {
         guard maxSide > 0 else { return nil }
         let (exists, crop) = try await database.read { db in (try Files.exists(db, file), try Files.crop(db, of: file)) }
         guard exists else {
             throw LibraryError.unknownFile(file)
         }
+        if crop == nil, let original = Thumbnails.original(location(file), fitting: maxSide) {
+            return original
+        }
         let region = crop.map { "\($0.x)-\($0.y)-\($0.width)-\($0.height)" } ?? "whole"
         let prefix = "\(file.rawValue)-\(maxSide)-"
         let cached = thumbnailsDirectory.appendingPathComponent(prefix + region + ".png")
         if reusing, let data = try? Data(contentsOf: cached), !data.isEmpty {
-            return data
+            return EncodedImage(data: data, type: Thumbnails.pngType)
         }
         guard let image = Thumbnails.render(location(file), crop: crop, maxSide: maxSide), let data = Thumbnails.png(image) else {
+            if FileManager.default.fileExists(atPath: location(file).path) {
+                log.error("could not make a thumbnail of \(file.rawValue, privacy: .public)")
+            }
             return nil
         }
         for name in (try? FileManager.default.contentsOfDirectory(atPath: thumbnailsDirectory.path)) ?? [] where name.hasPrefix(prefix) {
             try? FileManager.default.removeItem(at: thumbnailsDirectory.appendingPathComponent(name))
         }
         try? data.write(to: cached, options: .atomic)
-        return data
+        return EncodedImage(data: data, type: Thumbnails.pngType)
     }
 
     func setChunks(_ chunks: [Chunk], model: String, for item: Item.ID, ifPartsAre parts: [Part]) throws -> Bool {

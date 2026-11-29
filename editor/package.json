@@ -1,7 +1,9 @@
 {
   "name": "river-editor",
   "private": true,
+  "type": "module",
   "scripts": {
+    "test": "node --test",
     "build": "esbuild src/editor.js --bundle --minify --format=iife --target=safari17 --outfile=../macOS/Editor/editor.js && rm -rf ../macOS/Editor/katex && mkdir -p ../macOS/Editor/katex/fonts && cp node_modules/katex/dist/katex.min.css ../macOS/Editor/katex/ && cp node_modules/katex/dist/fonts/*.woff2 ../macOS/Editor/katex/fonts/"
   },
   "dependencies": {

@@ -1,9 +1,10 @@
-import CoreGraphics
 import Foundation
-import ImageIO
 import Observation
+import OSLog
 import RiverKit
 import UniformTypeIdentifiers
+
+private let log = Logger(subsystem: "River", category: "LibraryModel")
 
 struct LibraryEntry: Identifiable, Equatable {
     enum Kind: Equatable {
@@ -22,6 +23,7 @@ struct LibraryEntry: Identifiable, Equatable {
     let excerpt: String
     let tags: [String]
     let isSnippet: Bool
+    let topics: [String]
 
     var id: Item.ID { item.id }
     var isTall: Bool { kind == .screen && (picture?.aspect ?? 1.5) < 0.8 }
@@ -58,6 +60,7 @@ struct LibraryEntry: Identifiable, Equatable {
 
         let origin = item.origin.map { $0.lowercased() }.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
         tags = item.tags.sorted { ($0 == origin ? 0 : 1, $0) < ($1 == origin ? 0 : 1, $1) }
+        topics = tags.filter { $0 != origin }
     }
 }
 
@@ -126,35 +129,21 @@ final class LibraryModel {
             entries.removeAll { $0.id == entry.id }
             return true
         } catch {
-            failure = error.localizedDescription
+            log.error("could not delete \(entry.id.rawValue, privacy: .public): \(String(describing: error), privacy: .public)")
             return false
         }
     }
 
-    func show(_ entry: LibraryEntry, as kind: Item.Kind) async -> LibraryEntry? {
+    func note(from captured: String, of entry: LibraryEntry) async throws -> LibraryEntry {
         do {
-            return try await Self.show(entry, as: kind, in: library)
+            let added = try await library.add(
+                Titled(title: entry.title, body: captured).text, source: entry.item.source, tags: entry.item.tags, kind: .note
+            )
+            return LibraryEntry(item: try await library.item(added), snippet: "", picture: nil)
         } catch {
-            failure = error.localizedDescription
-            return nil
+            log.error("could not make a note from \(entry.id.rawValue, privacy: .public): \(String(describing: error), privacy: .public)")
+            throw error
         }
-    }
-
-    static func show(_ entry: LibraryEntry, as kind: Item.Kind, in library: Library) async throws -> LibraryEntry {
-        try await library.setKind(kind, of: entry.id)
-        if kind == .note, let picture = entry.picture,
-           let file = try await library.files(of: entry.id).first(where: { $0.id == picture.file }) {
-            let name = file.name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? file.name
-            let mark = "![](\(name))"
-            let editing = try await library.edit(entry.id)
-            var note = Titled(await editing.text)
-            if !note.body.contains(mark) {
-                let captured = try await library.text(of: file.id).sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n")
-                note.body = [mark, note.body, captured].filter { !$0.isEmpty }.joined(separator: "\n\n")
-                try await editing.save(note.text)
-            }
-        }
-        return LibraryEntry(item: try await library.item(entry.id), snippet: "", picture: entry.picture)
     }
 
     func watch(_ request: Request) async {
@@ -168,7 +157,7 @@ final class LibraryModel {
             let found = request.isSearch
                 ? try await library.search(request.query, limit: request.limit, tagged: request.tag).map { ($0.item, $0.snippet) }
                 : try await library.items(limit: request.limit, tagged: request.tag).map { ($0, "") }
-            let fresh = await Self.pictures(of: found.map(\.0.id).filter { pictures[$0] == nil }, in: library)
+            let fresh = await Self.pictures(of: found.map(\.0.id).filter { pictures[$0]?.aspect == nil }, in: library)
             let counts = try await library.tags()
             guard !Task.isCancelled else { return }
             pictures.merge(fresh) { _, new in new }
@@ -197,20 +186,10 @@ final class LibraryModel {
         for item in items {
             let images = ((try? await library.files(of: item)) ?? []).filter { UTType($0.type)?.conforms(to: .image) == true }
             if let file = images.first(where: { $0.name.wholeMatch(of: /image-\d+\..+/) == nil }) ?? images.first {
-                found[item] = LibraryEntry.Picture(file: file.id, aspect: aspect(of: file))
+                let size = file.imageShape()?.size
+                found[item] = LibraryEntry.Picture(file: file.id, aspect: size.map { $0.width / $0.height })
             }
         }
         return found
-    }
-
-    private nonisolated static func aspect(of file: FileInfo) -> Double? {
-        guard case .local(let url, _) = file.contents,
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? Double,
-              let height = properties[kCGImagePropertyPixelHeight] as? Double, height > 0
-        else { return nil }
-        let crop = file.crop
-        return width * (crop?.width ?? 1) / (height * (crop?.height ?? 1))
     }
 }

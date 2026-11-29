@@ -10,41 +10,39 @@ struct ArticleView: View {
     let tag: String?
     let close: () -> Void
     let pick: (String) -> Void
-    let turn: (Item.Kind) -> Void
+    let showPicture: (() -> Void)?
     @Environment(Toast.self) private var toast
     @State private var draft: Draft
     @State private var controller = MarkdownEditor.Controller()
-    @State private var pictures: [String: FileInfo] = [:]
+    @State private var pictures: [String: EditorPicture] = [:]
     @State private var isEditorShown = false
 
     init(
         library: Library, entry: LibraryEntry, tag: String?, close: @escaping () -> Void, pick: @escaping (String) -> Void,
-        turn: @escaping (Item.Kind) -> Void
+        showPicture: (() -> Void)?
     ) {
         self.library = library
         self.entry = entry
         self.tag = tag
         self.close = close
         self.pick = pick
-        self.turn = turn
+        self.showPicture = showPicture
         _draft = State(initialValue: Draft(library: library, id: entry.id))
     }
 
     var body: some View {
         VStack(spacing: 0) {
             DetailBar(from: entry.from, close: leave) {
-                if entry.picture != nil {
-                    Button("Show as image", action: showAsImage)
+                if let showPicture {
+                    Button("Screenshot", systemImage: "photo", action: showPicture)
                         .buttonStyle(.quiet)
                 }
                 if let link = entry.item.link {
-                    Button("Copy link") { copy(link.absoluteString, saying: "Link copied") }
+                    Button("Copy link", systemImage: "link") { copy(link.absoluteString, saying: "Link copied") }
                         .buttonStyle(.quiet)
                 }
-                Button("Copy with source") { copy(withSource, saying: "Copied with source") }
-                    .buttonStyle(.quiet)
-                Button("Copy") { copy(draft.text, saying: "Copied") }
-                    .buttonStyle(.pill)
+                Button("Copy text", systemImage: "square.on.square") { copy(draft.text, saying: "Text copied") }
+                    .buttonStyle(.raised)
             }
             if draft.isGone {
                 ContentUnavailableView("This note is gone", systemImage: "trash")
@@ -100,34 +98,36 @@ struct ArticleView: View {
 
     private var tools: some View {
         HStack(spacing: 2) {
-            ToolButton(symbol: "bold", help: "Bold") { controller.wrap("**") }
+            ToolButton(symbol: "bold", help: "Bold", weight: .regular) { controller.wrap("**") }
             ToolButton(symbol: "italic", help: "Italic") { controller.wrap("*") }
             ToolButton(symbol: "chevron.left.forwardslash.chevron.right", help: "Code") { controller.wrap("`") }
             ToolButton(symbol: "link", help: "Link") { controller.link() }
             BarDivider()
-            ToolButton(symbol: "H", help: "Heading") { controller.prefix("## ") }
-            ToolButton(symbol: "text.quote", help: "Quote") { controller.prefix("> ") }
+            ToolButton(letter: "H", help: "Heading", weight: .regular) { controller.prefix("## ") }
+            ToolButton(symbol: "quote.bubble", help: "Quote") { controller.prefix("> ") }
             ToolButton(symbol: "list.bullet", help: "List") { controller.prefix("- ") }
         }
-        .padding(4)
+        .padding(5)
         .floating()
-        .hiddenWhileToasting(toast)
+        .confirming(toast)
         .padding(.bottom, 20)
     }
 
-    private var withSource: String {
-        ([draft.text, "", entry.title] + (entry.item.link.map { [$0.absoluteString] } ?? [])).joined(separator: "\n")
-    }
-
     private func loadPictures() async {
-        let files = (try? await library.files(of: entry.id)) ?? []
-        let found = Dictionary(
-            files.filter { UTType($0.type)?.conforms(to: .image) == true }.map { ($0.name, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        let found = await Self.pictures(of: entry.id, in: library)
         if found != pictures {
             pictures = found
         }
+    }
+
+    @concurrent
+    private static func pictures(of item: Item.ID, in library: Library) async -> [String: EditorPicture] {
+        let files = (try? await library.files(of: item)) ?? []
+        return Dictionary(
+            files.filter { UTType($0.type)?.conforms(to: .image) == true }
+                .map { ($0.name, EditorPicture(file: $0, size: $0.imageShape()?.size)) },
+            uniquingKeysWith: { first, _ in first }
+        )
     }
 
     private func leave() {
@@ -135,82 +135,9 @@ struct ArticleView: View {
         close()
     }
 
-    private func showAsImage() {
-        Task {
-            await draft.flush()
-            turn(.picture)
-        }
-    }
-
     private func copy(_ string: String, saying message: String) {
         Clipboard.copy(string)
         toast.show(message)
-    }
-}
-
-struct TitleField: View {
-    let draft: Draft
-    let shown: String
-    let size: CGFloat
-    var next: () -> Void = {}
-
-    var body: some View {
-        Group {
-            if draft.isLoaded {
-                TextField("Untitled", text: Bindable(draft).title, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .onSubmit(next)
-            } else {
-                Text(shown)
-            }
-        }
-        .font(.system(size: size, weight: .bold))
-        .kerning(-0.8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct ToolButton: View {
-    let symbol: String
-    let help: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            BarIcon(symbol: symbol)
-        }
-        .buttonStyle(.plain)
-        .help(help)
-    }
-}
-
-struct BarIcon: View {
-    let symbol: String
-    @State private var isHovered = false
-
-    var body: some View {
-        Group {
-            if symbol.count == 1 {
-                Text(symbol)
-            } else {
-                Image(systemName: symbol)
-            }
-        }
-        .font(.system(size: 13, weight: .semibold))
-        .foregroundStyle(isHovered ? Palette.ink : Palette.gray)
-        .frame(width: 34, height: 30)
-        .background(isHovered ? Palette.chip : .clear, in: .rect(cornerRadius: 8))
-        .contentShape(.rect)
-        .onHover { isHovered = $0 }
-    }
-}
-
-struct BarDivider: View {
-    var body: some View {
-        Rectangle()
-            .fill(Palette.faint)
-            .frame(width: 1, height: 16)
-            .padding(.horizontal, 4)
     }
 }
 

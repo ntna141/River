@@ -43,15 +43,11 @@ import Testing
         #expect(try await b.library.item(id).source == source)
     }
 
-    @Test func whatAnItemOpensAsTravelsInBothDirections() async throws {
+    @Test func whatAnItemOpensAsTravels() async throws {
         let (_, a, b) = try await pair()
         let id = try await a.library.add("caught on the mac", kind: .picture)
         try await settle([a, b])
         #expect(try await b.library.item(id).kind == .picture)
-
-        try await b.library.setKind(.note, of: id)
-        try await settle([a, b])
-        #expect(try await a.library.item(id).kind == .note)
         #expect(try await a.library.item(id) == (try await b.library.item(id)))
     }
 

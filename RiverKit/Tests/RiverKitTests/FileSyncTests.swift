@@ -223,35 +223,72 @@ import UniformTypeIdentifiers
 }
 
 @Suite struct ThumbnailTests {
-    func png(width: Int, height: Int, in directory: URL) throws -> URL {
+    func picture(width: Int, height: Int, as type: UTType = .png, turned orientation: Int = 1, in directory: URL) throws -> URL {
         let context = try #require(CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
         ))
         context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         let image = try #require(context.makeImage())
-        let url = directory.appendingPathComponent("\(UUID().uuidString).png")
-        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
-        CGImageDestinationAddImage(destination, image, nil)
+        let url = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(for: type)
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, [kCGImagePropertyOrientation: orientation] as CFDictionary)
         #expect(CGImageDestinationFinalize(destination))
         return url
     }
 
     @Test func thumbnailsFollowTheCrop() async throws {
         try await withLibrary { library, directory in
-            let picture = try png(width: 2000, height: 1000, in: directory)
-            let (_, file) = try await library.add(attaching: Attachment(name: "a.png", type: "public.png", contents: picture))
+            let picture = try picture(width: 2000, height: 1000, in: directory)
+            let (item, file) = try await library.add(attaching: Attachment(name: "a.png", type: "public.png", contents: picture))
 
             let whole = try #require(try await library.thumbnail(of: file, maxSide: 400))
             #expect((whole.width, whole.height) == (400, 200))
+            #expect(try await library.files(of: item).first?.imageShape()?.size == CGSize(width: 2000, height: 1000))
 
             try await library.setCrop(Crop(x: 0.5, y: 0, width: 0.25, height: 1), of: file)
             let cropped = try #require(try await library.thumbnail(of: file, maxSide: 400))
             #expect((cropped.width, cropped.height) == (200, 400))
+            #expect(try await library.files(of: item).first?.imageShape()?.size == CGSize(width: 500, height: 1000))
 
             let again = try #require(try await library.thumbnail(of: file, maxSide: 400))
             #expect((again.width, again.height) == (200, 400))
+        }
+    }
+
+    @Test func aPictureThatAlreadyFitsIsServedAsItIs() async throws {
+        try await withLibrary { library, directory in
+            let picture = try picture(width: 600, height: 300, as: .jpeg, in: directory)
+            let (_, file) = try await library.add(attaching: Attachment(name: "a.jpg", type: "public.jpeg", contents: picture))
+
+            let served = try #require(try await library.thumbnailData(of: file, maxSide: 800))
+            #expect(served.data == (try Data(contentsOf: picture)))
+            #expect(served.type == "public.jpeg")
+
+            #expect(try await library.thumbnailData(of: file, maxSide: 300)?.type == "public.png")
+            let smaller = try #require(try await library.thumbnail(of: file, maxSide: 300))
+            #expect((smaller.width, smaller.height) == (300, 150))
+
+            try await library.setCrop(Crop(x: 0, y: 0, width: 0.5, height: 1), of: file)
+            #expect(try await library.thumbnailData(of: file, maxSide: 800)?.type == "public.png")
+            let cropped = try #require(try await library.thumbnail(of: file, maxSide: 800))
+            #expect((cropped.width, cropped.height) == (300, 300))
+        }
+    }
+
+    @Test func aTurnedPictureIsShownUpright() async throws {
+        try await withLibrary { library, directory in
+            let picture = try picture(width: 600, height: 300, as: .jpeg, turned: 6, in: directory)
+            let (item, file) = try await library.add(attaching: Attachment(name: "a.jpg", type: "public.jpeg", contents: picture))
+
+            let shape = try #require(try await library.files(of: item).first?.imageShape())
+            #expect(shape.size == CGSize(width: 300, height: 600))
+            #expect(shape.frames == 1)
+
+            #expect(try await library.thumbnailData(of: file, maxSide: 800)?.type == "public.png")
+            let upright = try #require(try await library.thumbnail(of: file, maxSide: 800))
+            #expect((upright.width, upright.height) == (300, 600))
         }
     }
 

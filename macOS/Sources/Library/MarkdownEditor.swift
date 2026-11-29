@@ -1,9 +1,16 @@
 import AppKit
-import ImageIO
+import OSLog
 import RiverKit
 import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
+
+private let log = Logger(subsystem: "River", category: "Editor")
+
+struct EditorPicture: Equatable, Sendable {
+    let file: FileInfo
+    let size: CGSize?
+}
 
 struct MarkdownEditor: NSViewRepresentable {
     @MainActor
@@ -37,7 +44,7 @@ struct MarkdownEditor: NSViewRepresentable {
         private var shownText: String?
         private var shownTitle: String?
         private var shownHeader: [String]?
-        private var shownPictures: Set<String>?
+        private var shownPictures: [String: EditorPicture]?
         private var textVersion = 0
         private var titleVersion = 0
 
@@ -82,16 +89,19 @@ struct MarkdownEditor: NSViewRepresentable {
                     editor.pick(tag)
                 }
             case "open":
-                if let link = (body["url"] as? String).flatMap(URL.init(string:)), link.scheme != nil {
+                if let link = (body["url"] as? String).flatMap(URL.init(string:)),
+                   ["http", "https", "mailto"].contains(link.scheme?.lowercased()) {
                     NSWorkspace.shared.open(link)
                 }
+            case "error":
+                log.error("the editor page failed: \(body["message"] as? String ?? "", privacy: .public)")
             default:
                 break
             }
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-            action.request.url?.scheme == EditorFiles.scheme ? .allow : .cancel
+            action.request.url == EditorFiles.page ? .allow : .cancel
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -109,10 +119,10 @@ struct MarkdownEditor: NSViewRepresentable {
                 shownHeader = header
                 view.call("river.header(tags, picked)", ["tags": editor.tags, "picked": editor.picked ?? NSNull()])
             }
-            let pictures = Set(editor.pictures.keys)
-            if pictures != shownPictures {
-                shownPictures = pictures
-                view.call("river.show(pictures)", ["pictures": Array(pictures)])
+            if editor.pictures != shownPictures {
+                shownPictures = editor.pictures
+                let sizes = editor.pictures.mapValues { $0.size.map { [$0.width, $0.height] as Any } ?? NSNull() }
+                view.call("river.show(pictures)", ["pictures": sizes])
             }
             guard editor.isLoaded else { return }
             if editor.title != shownTitle {
@@ -156,7 +166,7 @@ struct MarkdownEditor: NSViewRepresentable {
     let isLoaded: Bool
     let tags: [String]
     let picked: String?
-    let pictures: [String: FileInfo]
+    let pictures: [String: EditorPicture]
     let library: Library
     let controller: Controller
     let pick: (String) -> Void
@@ -207,7 +217,7 @@ final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         spare = nil
         preparing?.cancel()
         preparing = Task {
-            try? await Task.sleep(for: .seconds(1))
+            try? await Task.sleep(for: .seconds(2.5))
             if !Task.isCancelled {
                 prepare()
             }
@@ -280,7 +290,11 @@ final class EditorWebView: WKWebView {
     }
 
     func call(_ script: String, _ arguments: [String: Any] = [:]) {
-        callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page, completionHandler: nil)
+        callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page) { result in
+            if case .failure(let error) = result {
+                log.error("\(script, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+            }
+        }
     }
 }
 
@@ -290,7 +304,7 @@ final class EditorFiles: NSObject, WKURLSchemeHandler {
     static let page = URL(string: "\(scheme)://editor/index.html")!
     nonisolated static let largestSide = 1600
 
-    var pictures: [String: FileInfo] = [:]
+    var pictures: [String: EditorPicture] = [:]
     var library: Library?
     private var loading: [ObjectIdentifier: Task<Void, Never>] = [:]
 
@@ -304,7 +318,7 @@ final class EditorFiles: NSObject, WKURLSchemeHandler {
         case "editor":
             respond(to: task, with: Self.bundled(name))
         case "picture":
-            guard let file = pictures[name] else {
+            guard let file = pictures[name]?.file else {
                 respond(to: task, with: nil)
                 return
             }
@@ -346,25 +360,22 @@ final class EditorFiles: NSObject, WKURLSchemeHandler {
 
     @concurrent
     private nonisolated static func load(_ file: FileInfo, from library: Library?) async -> (data: Data, type: String)? {
-        if file.crop == nil, case .local(let url, _) = file.contents, !isLarge(url),
+        if file.crop == nil, case .local(let url, _) = file.contents, library == nil || !isLarge(file),
            let data = try? Data(contentsOf: url, options: .mappedIfSafe) {
             return (data, UTType(file.type)?.preferredMIMEType ?? "application/octet-stream")
         }
-        if let library, let data = try? await library.thumbnailData(of: file.id, maxSide: largestSide) {
-            return (data, "image/png")
+        if let library, let made = try? await library.thumbnailData(of: file.id, maxSide: largestSide) {
+            return (made.data, UTType(made.type)?.preferredMIMEType ?? "image/png")
+        }
+        if case .local = file.contents {
+            log.error("could not load the picture \(file.id.rawValue, privacy: .public)")
         }
         return file.preview.map { ($0, "image/jpeg") }
     }
 
-    private nonisolated static func isLarge(_ url: URL) -> Bool {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let type = CGImageSourceGetType(source).map({ UTType($0 as String) }) ?? nil,
-              !type.conforms(to: .svg), !type.conforms(to: .gif), CGImageSourceGetCount(source) == 1,
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? Int,
-              let height = properties[kCGImagePropertyPixelHeight] as? Int
-        else { return false }
-        return max(width, height) > largestSide
+    private nonisolated static func isLarge(_ file: FileInfo) -> Bool {
+        guard let shape = file.imageShape(), shape.frames == 1 else { return false }
+        return max(shape.size.width, shape.size.height) > Double(largestSide)
     }
 }
 

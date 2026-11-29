@@ -3,19 +3,44 @@ import SwiftUI
 
 @MainActor @Observable
 final class SwipeProgress {
-    var amount: CGFloat = 0
     private(set) var isForwarding = false
+    @ObservationIgnored private var amount: CGFloat = 0
+    @ObservationIgnored private var isOpen = false
+    @ObservationIgnored private weak var page: PageContainer?
+
+    func attach(_ page: PageContainer) {
+        self.page = page
+        apply()
+    }
+
+    func detach(_ page: PageContainer) {
+        if self.page === page {
+            self.page = nil
+        }
+    }
 
     func track(_ amount: CGFloat) {
         self.amount = amount
         if amount < 0, !isForwarding {
             isForwarding = true
         }
+        apply()
     }
 
-    func reset() {
+    func settle(open: Bool) {
+        isOpen = open
         amount = 0
         isForwarding = false
+        apply()
+    }
+
+    func release() {
+        page = nil
+        settle(open: false)
+    }
+
+    private func apply() {
+        page?.shift = isOpen ? max(0, amount) : 1 + min(0, amount)
     }
 }
 
@@ -37,6 +62,7 @@ struct SwipeNavigation: NSViewRepresentable {
         private var monitor: Any?
         private var isTracking = false
         private var committed: Direction?
+        private var pending: CGSize?
 
         init(parent: SwipeNavigation) {
             self.parent = parent
@@ -97,10 +123,24 @@ struct SwipeNavigation: NSViewRepresentable {
         }
 
         private func track(_ event: NSEvent) -> Bool {
-            guard event.phase == .began, NSEvent.isSwipeTrackingFromScrollEventsEnabled,
-                  abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) * 1.5, !scrollsSideways(at: event)
-            else { return false }
-            let fingersMoveRight = event.isDirectionInvertedFromDevice ? event.scrollingDeltaX > 0 : event.scrollingDeltaX < 0
+            guard event.momentumPhase.isEmpty, NSEvent.isSwipeTrackingFromScrollEventsEnabled else { return false }
+            if event.phase == .began {
+                pending = scrollsSideways(at: event) ? nil : .zero
+            }
+            guard var moved = pending, event.phase == .began || event.phase == .changed else {
+                pending = nil
+                return false
+            }
+            moved.width += event.scrollingDeltaX
+            moved.height += event.scrollingDeltaY
+            pending = moved
+            if abs(moved.height) >= 8, abs(moved.height) >= abs(moved.width) {
+                pending = nil
+                return false
+            }
+            guard abs(moved.width) >= 8, abs(moved.width) > abs(moved.height) * 2 else { return false }
+            pending = nil
+            let fingersMoveRight = event.isDirectionInvertedFromDevice ? moved.width > 0 : moved.width < 0
             guard fingersMoveRight ? parent.canGoBack : parent.canGoForward else { return false }
             isTracking = true
             committed = nil
@@ -151,23 +191,71 @@ struct SwipeNavigation: NSViewRepresentable {
     }
 }
 
-struct PageSlide: ViewModifier {
-    let progress: SwipeProgress
-    let isOpen: Bool
-    let width: CGFloat
+struct PageHost<Content: View>: NSViewRepresentable {
+    let content: Content
+    let swipe: SwipeProgress
 
-    func body(content: Content) -> some View {
-        content.offset(x: width * (isOpen ? max(0, progress.amount) : 1 + min(0, progress.amount)))
+    func makeCoordinator() -> SwipeProgress {
+        swipe
+    }
+
+    func makeNSView(context: Context) -> PageContainer {
+        let container = PageContainer(rootView: AnyView(content))
+        swipe.attach(container)
+        return container
+    }
+
+    func updateNSView(_ container: PageContainer, context: Context) {
+        container.hosting.rootView = AnyView(content)
+        swipe.attach(container)
+    }
+
+    static func dismantleNSView(_ container: PageContainer, coordinator: SwipeProgress) {
+        coordinator.detach(container)
+        container.hosting.rootView = AnyView(EmptyView())
     }
 }
 
-struct LibraryParallax: ViewModifier {
-    let progress: SwipeProgress
-    let isCovered: Bool
-    let width: CGFloat
+final class PageContainer: NSView {
+    let hosting: NSHostingView<AnyView>
+    private let edge = NSView()
+    private let gradient = CAGradientLayer()
 
-    func body(content: Content) -> some View {
-        let covered = isCovered ? 1 - max(0, progress.amount) : -min(0, progress.amount)
-        content.offset(x: -width * 0.3 * covered)
+    var shift: CGFloat = 0 {
+        didSet {
+            if shift != oldValue {
+                place()
+            }
+        }
+    }
+
+    init(rootView: AnyView) {
+        hosting = NSHostingView(rootView: rootView)
+        hosting.sizingOptions = []
+        super.init(frame: .zero)
+        wantsLayer = true
+        edge.wantsLayer = true
+        gradient.startPoint = CGPoint(x: 0, y: 0.5)
+        gradient.endPoint = CGPoint(x: 1, y: 0.5)
+        gradient.colors = [NSColor.black.withAlphaComponent(0).cgColor, NSColor.black.withAlphaComponent(0.14).cgColor]
+        edge.layer?.addSublayer(gradient)
+        addSubview(edge)
+        addSubview(hosting)
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    override func layout() {
+        super.layout()
+        place()
+    }
+
+    private func place() {
+        let x = (shift * bounds.width).rounded()
+        hosting.frame = NSRect(x: x, y: 0, width: bounds.width, height: bounds.height)
+        edge.frame = NSRect(x: x - 16, y: 0, width: 16, height: bounds.height)
+        gradient.frame = edge.bounds
     }
 }
