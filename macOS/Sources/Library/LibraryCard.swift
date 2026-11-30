@@ -37,7 +37,8 @@ struct LibraryCard: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .clipShape(.rect(cornerRadius: 14))
-        .surface(RoundedRectangle(cornerRadius: 14), fill: Palette.card, shadow: Palette.lift, radius: 1.5, y: 1)
+        .background(Palette.card, in: .rect(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.line))
         .contentShape(.rect(cornerRadius: 14))
         .onTapGesture(perform: open)
         .contextMenu {
@@ -53,7 +54,7 @@ struct LibraryCard: View {
                 .kerning(-0.14)
                 .lineSpacing(1)
                 .lineLimit(2)
-            Text(Highlight.text(entry.excerpt, query: query))
+            excerpt
                 .font(.system(size: 13))
                 .lineSpacing(4)
                 .lineLimit(4)
@@ -72,7 +73,7 @@ struct LibraryCard: View {
             .clipped()
             .overlay(alignment: .bottom) {
                 if entry.isSnippet {
-                    Text(Highlight.text(entry.excerpt, query: query))
+                    excerpt
                         .font(.system(size: 13))
                         .lineSpacing(3)
                         .lineLimit(2)
@@ -82,6 +83,14 @@ struct LibraryCard: View {
                 }
             }
             .padding(.bottom, 16)
+    }
+
+    private var excerpt: Text {
+        if query.split(whereSeparator: \.isWhitespace).contains(where: { $0.count > 1 }) {
+            Text(Highlight.text(entry.excerpt, query: query))
+        } else {
+            Text(verbatim: entry.excerpt).foregroundStyle(Palette.gray)
+        }
     }
 }
 
@@ -157,17 +166,19 @@ struct TagChips: View {
 struct FittingRow: Layout {
     var spacing: CGFloat
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+    func makeCache(subviews: Subviews) -> [CGSize] {
+        subviews.map { $0.sizeThatFits(.unspecified) }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache sizes: inout [CGSize]) -> CGSize {
         let natural = sizes.map(\.width).reduce(0, +) + spacing * CGFloat(max(sizes.count - 1, 0))
         return CGSize(width: min(natural, proposal.width ?? natural), height: sizes.map(\.height).max() ?? 0)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache sizes: inout [CGSize]) {
         var x = bounds.minX
         var fits = true
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+        for (subview, size) in zip(subviews, sizes) {
             fits = fits && x + size.width <= bounds.maxX + 0.5
             let point = fits ? CGPoint(x: x, y: bounds.midY) : CGPoint(x: bounds.maxX + 10_000, y: bounds.midY)
             subview.place(at: point, anchor: .leading, proposal: ProposedViewSize(size))

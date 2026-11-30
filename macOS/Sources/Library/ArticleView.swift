@@ -32,7 +32,7 @@ struct ArticleView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            DetailBar(from: entry.from, close: leave) {
+            DetailBar(from: entry.from, close: close) {
                 if let showPicture {
                     Button("Screenshot", systemImage: "photo", action: showPicture)
                         .buttonStyle(.quiet)
@@ -59,9 +59,6 @@ struct ArticleView: View {
         }
         .task {
             await draft.follow()
-        }
-        .onDisappear {
-            Task { await draft.flush() }
         }
         .task {
             for await _ in await library.updates() {
@@ -128,11 +125,6 @@ struct ArticleView: View {
                 .map { ($0.name, EditorPicture(file: $0, size: $0.imageShape()?.size)) },
             uniquingKeysWith: { first, _ in first }
         )
-    }
-
-    private func leave() {
-        Task { await draft.flush() }
-        close()
     }
 
     private func copy(_ string: String, saying message: String) {

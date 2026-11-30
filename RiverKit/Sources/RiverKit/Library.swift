@@ -189,16 +189,12 @@ public actor Library {
         removeFiles(files)
     }
 
-    public func edit(_ id: Item.ID, quiet: Duration = .milliseconds(600)) async throws -> Editing {
-        guard let state = try await read({ try Items.state($0, id) }) else {
-            throw LibraryError.unknownItem(id)
-        }
-        let editing = Editing(library: self, id: id, text: state.text, version: state.version, quiet: quiet)
-        await editing.listen(to: updates())
-        return editing
+    public nonisolated func state(of id: Item.ID) async throws -> (text: String, version: Data)? {
+        try await read { try Items.state($0, id) }
     }
 
-    func save(_ text: String, of id: Item.ID, basedOn version: Data) throws -> (text: String, version: Data) {
+    @discardableResult
+    public func save(_ text: String, of id: Item.ID, basedOn version: Data) throws -> (text: String, version: Data) {
         try write { db in
             let (doc, stored) = try Docs.load(db, id, author: author)
             if version != stored.version, let fork = doc.fork(at: version) {
@@ -214,7 +210,7 @@ public actor Library {
         }
     }
 
-    nonisolated func version(of id: Item.ID) async throws -> Data? {
+    public nonisolated func version(of id: Item.ID) async throws -> Data? {
         try await read { try ItemState.version($0, id) }
     }
 

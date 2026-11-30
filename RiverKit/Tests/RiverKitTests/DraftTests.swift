@@ -77,4 +77,61 @@ import Testing
             #expect(await draft.isGone)
         }
     }
+
+    @Test func typingKeepsWhatChangedElsewhereMeanwhile() async throws {
+        try await withLibrary { library, _ in
+            let id = try await library.add("buy milk")
+            let (draft, following) = try await following(id, in: library, quiet: .seconds(60))
+            defer { following.cancel() }
+
+            await MainActor.run { draft.text = "buy milk!" }
+            try await library.setText("buy milk and eggs", of: id)
+            #expect(try await eventually { await draft.isSettled })
+            let merged = await draft.text
+            #expect(merged.contains("!") && merged.contains(" and eggs"))
+            #expect(try await library.item(id).text == merged)
+        }
+    }
+
+    @Test func deletingElsewhereWhileDirtyMarksTheDraftGone() async throws {
+        try await withLibrary { library, _ in
+            let id = try await library.add("buy milk")
+            let (draft, following) = try await following(id, in: library, quiet: .seconds(60))
+            defer { following.cancel() }
+
+            await MainActor.run { draft.text = "buy milk!" }
+            try await library.delete(id)
+            #expect(try await eventually { await draft.isGone })
+        }
+    }
+
+    @Test func overlappingFlushesDoNotDuplicateOrLoseText() async throws {
+        try await withLibrary { library, _ in
+            let id = try await library.add("start")
+            let (draft, following) = try await following(id, in: library, quiet: .milliseconds(10))
+            defer { following.cancel() }
+
+            for step in 1...15 {
+                await MainActor.run { draft.text = "start \(step)" }
+                async let first: Void = draft.flush()
+                async let second: Void = draft.flush()
+                _ = await (first, second)
+            }
+            #expect(await draft.isSettled)
+            #expect(await draft.text == "start 15")
+            #expect(try await library.item(id).text == "start 15")
+        }
+    }
+
+    @Test func cancellingFollowFlushesUnsavedTyping() async throws {
+        try await withLibrary { library, _ in
+            let id = try await library.add("buy")
+            let (draft, following) = try await following(id, in: library, quiet: .seconds(60))
+
+            await MainActor.run { draft.text = "buy milk" }
+            following.cancel()
+            await following.value
+            #expect(try await library.item(id).text == "buy milk")
+        }
+    }
 }

@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 import RiverKit
 
@@ -7,7 +8,7 @@ public final class Draft {
         didSet {
             if text != oldValue, !isShowing {
                 isSettled = false
-                typing?.yield(text)
+                schedule()
             }
         }
     }
@@ -37,8 +38,9 @@ public final class Draft {
     private let library: Library
     private let id: Item.ID
     private let quiet: Duration
-    private var editing: Editing?
-    private var typing: AsyncStream<String>.Continuation?
+    private var version: Data?
+    private var timer: Task<Void, Never>?
+    private var active: Task<Void, Never>?
     private var isShowing = false
 
     public init(library: Library, id: Item.ID, quiet: Duration = .milliseconds(600)) {
@@ -49,62 +51,88 @@ public final class Draft {
 
     public func follow() async {
         await library.beginEditing(id)
-        do {
-            while !Task.isCancelled {
-                let editing = try await library.edit(id, quiet: quiet)
-                let (typed, typing) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(1))
-                self.editing = editing
-                self.typing = typing
-                if isSettled {
-                    show(await editing.text)
-                } else {
-                    typing.yield(text)
-                }
-                isLoaded = true
-                await withTaskGroup(of: Void.self) { group in
-                    group.addTask {
-                        for await text in typed {
-                            await editing.update(text)
-                        }
-                    }
-                    group.addTask { [weak self] in
-                        for await result in await editing.settled() {
-                            await self?.settle(result)
-                        }
-                    }
-                    group.addTask { [weak self] in
-                        for await _ in await editing.changes() {
-                            if await self?.isSettled ?? true { return }
-                            _ = try? await editing.flush()
-                        }
-                    }
-                    await group.next()
-                    group.cancelAll()
-                }
+        let updates = await library.updates()
+        await serialize { await self.pull() }
+        isLoaded = true
+        if !isGone {
+            for await _ in updates {
+                if Task.isCancelled { break }
+                await serialize { await self.pull() }
+                if isGone { break }
             }
-        } catch {
-            isGone = true
         }
-        await library.endEditing(id)
+        timer?.cancel()
+        await Task {
+            await flush()
+            await library.endEditing(id)
+        }.value
     }
 
     public func flush() async {
-        guard let editing, !isSettled else { return }
-        let typed = text
-        await editing.update(typed)
-        if let saved = try? await editing.flush() {
-            settle(typed, as: saved)
+        timer?.cancel()
+        await serialize { await self.save() }
+    }
+
+    private func schedule() {
+        timer?.cancel()
+        timer = Task { [weak self, quiet] in
+            try? await Task.sleep(for: quiet)
+            if !Task.isCancelled {
+                await self?.flush()
+            }
         }
     }
 
-    private func settle(_ result: Editing.Settled) {
-        settle(result.typed, as: result.saved)
+    private func save() async {
+        while let base = version, !isSettled {
+            let typed = text
+            do {
+                let saved = try await library.save(typed, of: id, basedOn: base)
+                version = saved.version
+                if text == typed {
+                    show(saved.text)
+                    isSettled = true
+                }
+            } catch LibraryError.unknownItem {
+                return markGone()
+            } catch {
+                return
+            }
+        }
     }
 
-    private func settle(_ typed: String, as saved: String) {
-        guard typed == text else { return }
-        show(saved)
-        isSettled = true
+    private func pull() async {
+        do {
+            if let version {
+                guard let current = try await library.version(of: id) else { return markGone() }
+                guard current != version else { return }
+                if !isSettled { return await save() }
+            }
+            guard let state = try await library.state(of: id) else { return markGone() }
+            if version == nil || isSettled {
+                version = state.version
+                if isSettled { show(state.text) }
+            } else {
+                await save()
+            }
+        } catch {}
+    }
+
+    private func serialize(_ work: @MainActor @escaping () async -> Void) async {
+        while let active {
+            await active.value
+        }
+        let task = Task {
+            defer { self.active = nil }
+            await work()
+        }
+        active = task
+        await task.value
+    }
+
+    private func markGone() {
+        version = nil
+        isGone = true
     }
 
     private func show(_ shown: String) {

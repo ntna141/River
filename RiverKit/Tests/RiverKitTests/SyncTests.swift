@@ -325,12 +325,12 @@ import Testing
         let id = try await a.library.add("buy milk")
         try await settle([a, b])
 
-        let editing = try await b.library.edit(id)
+        let initial = try #require(try await b.library.state(of: id))
         try await a.library.setText("buy milk and eggs", of: id)
         try await a.sync()
-        #expect(try await announces(editing) { try await b.fetch() })
+        try await expect(b.library, signals: true) { try await b.fetch() }
 
-        let merged = try await editing.save("buy milk!")
+        let merged = try await b.library.save("buy milk!", of: id, basedOn: initial.version).text
         #expect(merged.hasPrefix("buy milk") && merged.contains("!") && merged.contains(" and eggs"))
         try await settle([a, b])
         #expect(try await a.library.item(id).text == merged)
@@ -415,9 +415,9 @@ import Testing
                 text = bulk()
                 try await library.setText(text, of: id)
             }
-            let editing = try await library.edit(id)
+            let initial = try #require(try await library.state(of: id))
             try await library.setText("outside change. " + text, of: id)
-            #expect(try await editing.save(text + " typed") == "outside change. " + text + " typed")
+            #expect(try await library.save(text + " typed", of: id, basedOn: initial.version).text == "outside change. " + text + " typed")
             #expect(try await library.item(id).text == "outside change. " + text + " typed")
         }
     }
@@ -486,13 +486,14 @@ import Testing
     @Test func savingStoresTheTextAndReturnsIt() async throws {
         try await withLibrary { library, _ in
             let id = try await library.add("buy milk")
-            let editing = try await library.edit(id)
-            #expect(await editing.text == "buy milk")
+            let initial = try #require(try await library.state(of: id))
+            #expect(initial.text == "buy milk")
 
-            #expect(try await editing.save("buy milk and bread") == "buy milk and bread")
-            #expect(await editing.text == "buy milk and bread")
+            let first = try await library.save("buy milk and bread", of: id, basedOn: initial.version)
+            #expect(first.text == "buy milk and bread")
             #expect(try await library.item(id).text == "buy milk and bread")
-            #expect(try await editing.save("buy bread") == "buy bread")
+            let second = try await library.save("buy bread", of: id, basedOn: first.version)
+            #expect(second.text == "buy bread")
             #expect(try await library.item(id) == (try await saved(library, id)))
         }
     }
@@ -500,27 +501,27 @@ import Testing
     @Test func aSaveKeepsWhatChangedSinceTheEditorLastLooked() async throws {
         try await withLibrary { library, _ in
             let id = try await library.add("buy milk")
-            let editing = try await library.edit(id)
+            let initial = try #require(try await library.state(of: id))
             try await library.setText("buy milk and eggs", of: id)
 
-            let merged = try await editing.save("buy milk!")
-            #expect(merged.hasPrefix("buy milk") && merged.contains("!") && merged.contains(" and eggs"))
-            #expect(try await library.item(id).text == merged)
+            let merged = try await library.save("buy milk!", of: id, basedOn: initial.version)
+            #expect(merged.text.hasPrefix("buy milk") && merged.text.contains("!") && merged.text.contains(" and eggs"))
+            #expect(try await library.item(id).text == merged.text)
 
-            try await library.setText(merged + " today", of: id)
-            #expect(try await editing.save("buy oat" + merged.dropFirst(3)) == "buy oat" + merged.dropFirst(3) + " today")
+            try await library.setText(merged.text + " today", of: id)
+            let next = try await library.save("buy oat" + merged.text.dropFirst(3), of: id, basedOn: merged.version)
+            #expect(next.text == "buy oat" + merged.text.dropFirst(3) + " today")
         }
     }
 
     @Test func savingUnchangedTextBringsInWhatChangedElsewhere() async throws {
         try await withLibrary { library, directory in
             let id = try await library.add(bulk())
-            let editing = try await library.edit(id)
-            let text = await editing.text
-            try await library.setText(text + " and eggs", of: id)
+            let initial = try #require(try await library.state(of: id))
+            try await library.setText(initial.text + " and eggs", of: id)
             let before = try pendingEdits(directory)
 
-            #expect(try await editing.save(text) == text + " and eggs")
+            #expect(try await library.save(initial.text, of: id, basedOn: initial.version).text == initial.text + " and eggs")
             #expect(try pendingEdits(directory) == before)
         }
     }
@@ -528,80 +529,27 @@ import Testing
     @Test func twoEditorsOnTheSameNoteBothKeepTheirWork() async throws {
         try await withLibrary { library, _ in
             let id = try await library.add("middle")
-            let first = try await library.edit(id)
-            let second = try await library.edit(id)
+            let first = try #require(try await library.state(of: id))
+            let second = try #require(try await library.state(of: id))
 
-            #expect(try await first.save("start middle") == "start middle")
-            #expect(try await second.save("middle end") == "start middle end")
-            #expect(try await first.save("start middle") == "start middle end")
-        }
-    }
-
-    @Test func changesAnnounceOutsideEditsButNotTheEditorsOwnSaves() async throws {
-        try await withLibrary { library, _ in
-            let id = try await library.add("buy milk")
-            let other = try await library.add("something else")
-            let editing = try await library.edit(id)
-
-            #expect(try await announces(editing) { try await editing.save("buy milk!") } == false)
-            #expect(try await announces(editing) { try await library.setText("changed", of: other) } == false)
-            #expect(try await announces(editing) { try await library.tag(id, "shopping") })
-            #expect(try await announces(editing) { try await editing.save("buy milk!") } == false)
-            #expect(try await announces(editing) { try await library.setText("buy milk! and eggs", of: id) })
+            let savedFirst = try await library.save("start middle", of: id, basedOn: first.version)
+            #expect(savedFirst.text == "start middle")
+            let savedSecond = try await library.save("middle end", of: id, basedOn: second.version)
+            #expect(savedSecond.text == "start middle end")
+            #expect(try await library.save("start middle", of: id, basedOn: savedFirst.version).text == "start middle end")
         }
     }
 
     @Test func editingAnItemThatIsGoneFails() async throws {
         try await withLibrary { library, _ in
             let missing = Item.ID()
-            await #expect(throws: LibraryError.unknownItem(missing)) {
-                try await library.edit(missing)
-            }
+            #expect(try await library.state(of: missing) == nil)
             let id = try await library.add("here")
-            let editing = try await library.edit(id)
-            #expect(try await announces(editing) { try await library.delete(id) })
+            let initial = try #require(try await library.state(of: id))
+            try await library.delete(id)
             await #expect(throws: LibraryError.unknownItem(id)) {
-                try await editing.save("still typing")
+                try await library.save("still typing", of: id, basedOn: initial.version)
             }
-        }
-    }
-
-    @Test func aBurstOfTypingIsSavedOnceItGoesQuiet() async throws {
-        try await withLibrary { library, _ in
-            let id = try await library.add("buy")
-            let editing = try await library.edit(id, quiet: .milliseconds(150))
-            var settled = await editing.settled().makeAsyncIterator()
-
-            for text in ["buy m", "buy mi", "buy milk"] {
-                await editing.update(text)
-            }
-            #expect(try await library.item(id).text == "buy")
-            #expect(await settled.next() == Editing.Settled(typed: "buy milk", saved: "buy milk"))
-            #expect(try await library.item(id).text == "buy milk")
-            try await expect(library, signals: false) { try await Task.sleep(for: .milliseconds(300)) }
-        }
-    }
-
-    @Test func flushingSavesWhatWasTypedWithoutWaiting() async throws {
-        try await withLibrary { library, _ in
-            let id = try await library.add("buy")
-            let editing = try await library.edit(id, quiet: .seconds(60))
-            await editing.update("buy milk")
-            #expect(try await editing.flush() == "buy milk")
-            #expect(try await library.item(id).text == "buy milk")
-            #expect(try await editing.flush() == "buy milk")
-        }
-    }
-
-    @Test func typingKeepsWhatChangedElsewhereMeanwhile() async throws {
-        try await withLibrary { library, _ in
-            let id = try await library.add("buy milk")
-            let editing = try await library.edit(id, quiet: .seconds(60))
-            try await library.setText("buy milk and eggs", of: id)
-            await editing.update("buy milk!")
-            let merged = try await editing.flush()
-            #expect(merged.contains("!") && merged.contains(" and eggs"))
-            #expect(try await library.item(id).text == merged)
         }
     }
 }

@@ -248,21 +248,3 @@ func settle(_ devices: [Device]) async throws {
         try await device.fetch()
     }
 }
-
-func announces(_ editing: Editing, after action: () async throws -> Void) async throws -> Bool {
-    let changes = await editing.changes()
-    try await action()
-    return await withTaskGroup(of: Bool.self) { group in
-        group.addTask {
-            for await _ in changes { return true }
-            return false
-        }
-        group.addTask {
-            try? await Task.sleep(for: .milliseconds(150))
-            return false
-        }
-        let first = await group.next()!
-        group.cancelAll()
-        return first
-    }
-}

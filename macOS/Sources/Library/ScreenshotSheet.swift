@@ -91,9 +91,6 @@ struct ScreenshotSheet: View {
         .task {
             await load()
         }
-        .onDisappear {
-            Task { await draft.flush() }
-        }
     }
 
     private var hasNotes: Bool {

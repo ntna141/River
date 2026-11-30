@@ -12,13 +12,6 @@ struct LibraryView: View {
         var id: Self { self }
     }
 
-    private struct Placed: Identifiable {
-        let cell: GridBand.Cell
-        let entry: LibraryEntry
-
-        var id: Item.ID { entry.id }
-    }
-
     private enum Sheet: Identifiable {
         case screenshot(LibraryEntry, LibraryEntry.Picture)
         case settings
@@ -32,9 +25,6 @@ struct LibraryView: View {
     }
 
     private static let margin: CGFloat = 32
-    private static let gap: CGFloat = 18
-    private static let rowHeight: CGFloat = 208
-    private static let minimumWidth: CGFloat = 240
 
     let river: River
     let progress: CatchProgress
@@ -183,74 +173,24 @@ struct LibraryView: View {
     }
 
     private var grid: some View {
-        GeometryReader { area in
-            let inner = max(area.size.width - Self.margin * 2, Self.minimumWidth)
-            let columns = max(1, Int((inner + Self.gap) / (Self.minimumWidth + Self.gap)))
-            let width = (inner - Self.gap * CGFloat(columns - 1)) / CGFloat(columns)
-            let entries = entries
-            let bands = GridPacking.bands(spans: entries.map { $0.isTall ? 2 : 1 }, columns: columns)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: Self.gap) {
-                    ForEach(bands) { band in
-                        self.band(band, of: entries, width: width)
-                            .onAppear {
-                                if band.id == bands.last?.id {
-                                    model.loadMore()
-                                }
-                            }
-                    }
-                }
-                .padding(EdgeInsets(top: 24, leading: Self.margin, bottom: 78, trailing: Self.margin))
-            }
-            .scrollIndicators(.hidden)
-            .overlay {
-                VStack(spacing: 0) {
-                    LinearGradient(colors: [Palette.window, Palette.window.opacity(0)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 22)
-                    Spacer(minLength: 0)
-                    LinearGradient(colors: [Palette.window.opacity(0), Palette.window], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 72)
-                }
-                .allowsHitTesting(false)
-            }
-            .padding(.bottom, 62)
-            .overlay(alignment: .topLeading) {
-                if entries.isEmpty {
-                    empty
-                        .padding(.horizontal, Self.margin)
-                        .padding(.top, 70)
-                }
+        LibraryGrid(
+            entries: entries, library: model.library, query: model.request.query, tag: model.request.tag,
+            loading: progress.loading,
+            open: open,
+            pick: {
+                shown = .all
+                model.pick($0)
+            },
+            delete: delete,
+            loadMore: model.loadMore
+        )
+        .overlay(alignment: .topLeading) {
+            if entries.isEmpty {
+                empty
+                    .padding(.horizontal, Self.margin)
+                    .padding(.top, 70)
             }
         }
-    }
-
-    private func band(_ band: GridBand, of entries: [LibraryEntry], width: CGFloat) -> some View {
-        let placed = band.cells.map { Placed(cell: $0, entry: entries[$0.index]) }
-        return ZStack(alignment: .topLeading) {
-            ForEach(placed) { placed in
-                LibraryCard(
-                    entry: placed.entry, library: model.library, query: model.request.query, tag: model.request.tag,
-                    isLoading: progress.loading.contains(placed.entry.id),
-                    open: { open(placed.entry) },
-                    pick: {
-                        shown = .all
-                        model.pick($0)
-                    },
-                    delete: { delete(placed.entry) }
-                )
-                .frame(width: width, height: Self.height(rows: placed.cell.rows))
-                .offset(
-                    x: CGFloat(placed.cell.column) * (width + Self.gap),
-                    y: CGFloat(placed.cell.row) * (Self.rowHeight + Self.gap)
-                )
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: Self.height(rows: band.rows), alignment: .topLeading)
-    }
-
-    private static func height(rows: Int) -> CGFloat {
-        rowHeight * CGFloat(rows) + gap * CGFloat(rows - 1)
     }
 
     @ViewBuilder private var empty: some View {
