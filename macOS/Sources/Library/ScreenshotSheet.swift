@@ -1,6 +1,7 @@
 import AppKit
 import RiverCore
 import RiverKit
+import RiverMacKit
 import SwiftUI
 
 struct ScreenshotSheet: View {
@@ -20,13 +21,14 @@ struct ScreenshotSheet: View {
     let tag: String?
     let close: () -> Void
     let pick: (String) -> Void
-    let createNote: @MainActor (String) async throws -> Void
+    let createNote: @MainActor () async throws -> Void
     let openEditor: () -> Void
     @Environment(\.displayScale) private var displayScale
     @State private var draft: Draft
     @State private var copied = Toast()
     @State private var image = Loaded.waiting
-    @State private var captured = ""
+    @State private var captured: [NoteBlock] = []
+    @State private var files: [String: FileInfo] = [:]
     @State private var length = ""
     @State private var showsText = false
     @State private var isLeaving = false
@@ -35,7 +37,7 @@ struct ScreenshotSheet: View {
 
     init(
         library: Library, entry: LibraryEntry, picture: LibraryEntry.Picture, tag: String?, close: @escaping () -> Void,
-        pick: @escaping (String) -> Void, createNote: @escaping @MainActor (String) async throws -> Void,
+        pick: @escaping (String) -> Void, createNote: @escaping @MainActor () async throws -> Void,
         openEditor: @escaping () -> Void
     ) {
         self.library = library
@@ -129,7 +131,7 @@ struct ScreenshotSheet: View {
 
     private var capturedPage: some View {
         VStack(spacing: 0) {
-            CapturedText(text: captured)
+            CapturedNote(library: library, blocks: captured, files: files)
                 .padding(.horizontal, 28)
                 .overlay(alignment: .bottom) {
                     LinearGradient(
@@ -152,7 +154,7 @@ struct ScreenshotSheet: View {
             }
             .padding(EdgeInsets(top: 4, leading: 28, bottom: 14, trailing: 20))
         }
-        .frame(maxWidth: CapturedText.column + 56)
+        .frame(maxWidth: CapturedNote.column + 56)
         .surface(
             RoundedRectangle(cornerRadius: 10), fill: Palette.card, line: Palette.edge, shadow: Palette.float.opacity(0.6),
             radius: 12, y: 3
@@ -266,9 +268,16 @@ struct ScreenshotSheet: View {
     }
 
     private func load() async {
-        captured = ((try? await library.text(of: picture.file)) ?? [:]).sorted { $0.key < $1.key }.map(\.value)
-            .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        length = "\(captured.split(whereSeparator: \.isWhitespace).count.formatted()) words"
+        let attached = (try? await library.files(of: entry.id)) ?? []
+        files = Dictionary(attached.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        let text = ((try? await library.text(of: picture.file)) ?? [:]).sorted { $0.key < $1.key }.map(\.value)
+            .joined(separator: "\n")
+        let shown = attached.first { $0.id == picture.file }.map { NotePicture.address(of: $0.name) }
+        captured = NoteBlock.blocks(of: Titled(text).body).filter { block in
+            guard case .image(let file) = block.kind else { return true }
+            return file != shown
+        }
+        length = "\(captured.flatMap { $0.text.split(whereSeparator: \.isWhitespace) }.count.formatted()) words"
         let side = Self.pixels(showing: picture.aspect, scale: displayScale)
         image = (try? await library.thumbnail(of: picture.file, maxSide: side)).map(Loaded.ready) ?? .missing
     }
@@ -288,7 +297,7 @@ struct ScreenshotSheet: View {
         failure = nil
         Task {
             do {
-                try await createNote(captured)
+                try await createNote()
             } catch {
                 failure = "The note could not be created. \(error.localizedDescription)"
                 isLeaving = false
@@ -305,63 +314,22 @@ private extension View {
     }
 }
 
-struct CapturedText: NSViewRepresentable {
+struct CapturedNote: View {
     static let column: CGFloat = 560
 
-    final class Page: NSTextView {
-        override func setFrameSize(_ size: NSSize) {
-            super.setFrameSize(size)
-            textContainer?.size.width = min(size.width, CapturedText.column)
+    let library: Library
+    let blocks: [NoteBlock]
+    let files: [String: FileInfo]
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                NoteBlockList(library: library, blocks: blocks, files: files)
+            }
+            .frame(maxWidth: Self.column, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 24)
         }
-    }
-
-    final class Coordinator {
-        var shown: String?
-    }
-
-    let text: String
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
-    }
-
-    func makeNSView(context: Context) -> NSScrollView {
-        let page = Page(usingTextLayoutManager: false)
-        page.isEditable = false
-        page.isSelectable = true
-        page.isRichText = false
-        page.drawsBackground = false
-        page.textContainerInset = NSSize(width: 0, height: 24)
-        page.textContainer?.lineFragmentPadding = 0
-        page.textContainer?.widthTracksTextView = false
-        page.textContainer?.size = NSSize(width: Self.column, height: .greatestFiniteMagnitude)
-        page.layoutManager?.allowsNonContiguousLayout = false
-        page.isVerticallyResizable = true
-        page.isHorizontallyResizable = false
-        page.autoresizingMask = [.width]
-        page.minSize = .zero
-        page.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
-        let scroll = NSScrollView()
-        scroll.documentView = page
-        scroll.drawsBackground = false
-        scroll.borderType = .noBorder
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = false
-        scroll.autohidesScrollers = true
-        scroll.scrollerStyle = .overlay
-        return scroll
-    }
-
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
-        guard context.coordinator.shown != text, let page = scroll.documentView as? Page else { return }
-        context.coordinator.shown = text
-        let spacing = NSMutableParagraphStyle()
-        spacing.lineSpacing = 7
-        page.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: [
-            .font: NSFont.systemFont(ofSize: 15),
-            .foregroundColor: Palette.bodyColor,
-            .paragraphStyle: spacing,
-        ]))
-        page.scroll(.zero)
+        .scrollIndicators(.automatic)
     }
 }

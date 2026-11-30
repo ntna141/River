@@ -49,9 +49,7 @@ struct NoteView: View {
                     .foregroundStyle(.secondary)
                 }
                 .padding(.bottom, 16)
-                ForEach(blocks) { block in
-                    NoteBlockView(library: library, block: block, files: files)
-                }
+                NoteBlockList(library: library, blocks: blocks, files: files)
                 if !blocks.isEmpty {
                     Color.clear.frame(height: 16)
                 }

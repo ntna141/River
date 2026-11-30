@@ -189,21 +189,48 @@ function article() {
   const headings = [...document.querySelectorAll("h1, h2")]
     .filter((heading) => isSeen(heading) && words(heading.textContent) !== "")
     .map((element, place) => ({ element, text: words(element.textContent), mark: `${stamp}${place}x`, marker: document.createElement("p") }));
+  const offStamp = `riveroff${Date.now()}x`;
+  const offScreen = [...document.querySelectorAll("p, li, h1, h2, h3, h4, h5, h6, pre, blockquote, figure, td")]
+    .filter((element) => isSeen(element) && words(element.textContent) !== "" && !isOnScreen(element));
+  const videos = [...document.querySelectorAll("video[poster]")]
+    .filter((video) => isSeen(video) && /^https?:/.test(video.poster));
   for (const heading of headings) {
     heading.marker.textContent = heading.mark;
     heading.element.after(heading.marker);
   }
+  const off = offScreen.map((element) => {
+    const marker = document.createElement("span");
+    marker.textContent = offStamp;
+    element.prepend(marker);
+    return marker;
+  });
+  const posters = videos.map((video) => {
+    const poster = document.createElement("img");
+    poster.src = video.poster;
+    poster.alt = "Video";
+    poster.width = Math.round(video.getBoundingClientRect().width);
+    poster.height = Math.round(video.getBoundingClientRect().height);
+    poster.dataset.testid = "tweet-image";
+    video.after(poster);
+    return poster;
+  });
   let found;
   try {
     found = new Defuddle(document, { markdown: true, url: location.href }).parse();
   } finally {
     for (const heading of headings) heading.marker.remove();
+    for (const marker of off) marker.remove();
+    for (const poster of posters) poster.remove();
   }
+  found.content = found.content.replace(/<video\b[\s\S]*?<\/video>/gi, "").replace(/\n{3,}/g, "\n\n");
+  found.title = (found.title ?? "").replaceAll(offStamp, "");
   const titles = [words(found.title), words(document.title)].filter((title) => title !== "");
   const heading = mainHeading(headings, titles.map((title) => title.toLowerCase()));
   const at = heading ? found.content.indexOf(heading.mark) : -1;
   let body = (at < 0 ? found.content : found.content.slice(at + heading.mark.length))
     .replace(new RegExp(`\\n*${stamp}\\d+x\\n*`, "g"), "\n\n").trim();
+  const spills = body.includes(offStamp);
+  body = body.replaceAll(offStamp, "");
   const title = heading
     ? titles.find((title) => heading.text.toLowerCase().includes(title.toLowerCase())) ?? heading.text
     : titles[0] ?? "";
@@ -215,7 +242,12 @@ function article() {
     const picture = `![${words(image.alt).replace(/[\[\]]/g, "")}](${address})`;
     body = (/^# /.test(first) ? [first, "", picture, ...rest] : [picture, "", first, ...rest]).join("\n");
   }
-  return { ...found, content: body.trim() };
+  return { ...found, content: body.trim(), spills };
+}
+
+function isOnScreen(element) {
+  const box = element.getBoundingClientRect();
+  return box.top >= 0 && box.left >= 0 && box.bottom <= innerHeight && box.right <= innerWidth;
 }
 
 globalThis.riverPage = () => {
@@ -225,6 +257,6 @@ globalThis.riverPage = () => {
     .filter((url) => /^https?:/.test(url));
   return {
     url: location.href, title: document.title, view: [0, 0, innerWidth, innerHeight], root,
-    markdown: found.content, author: found.author, published: found.published, site: found.site, images,
+    markdown: found.content, spills: found.spills, author: found.author, published: found.published, site: found.site, images,
   };
 };

@@ -92,6 +92,11 @@ struct Fixture: Sendable, CustomTestStringConvertible {
         return node
     }
 
+    func spills(_ page: CaughtPage, _ judged: Judged) -> Bool {
+        let below = PageChunks.chunks(of: PageBlocks.blocks(in: page.root, view: page.view)).filter { !$0.onScreen }.map(\.text)
+        return !Set(below).isDisjoint(with: judged.saved)
+    }
+
     func embedder(recording asked: Asked = Asked(), knowingAnyText: Bool = false) -> TextEmbedder {
         TextEmbedder(
             model: "fixture", maxTokens: 512, minimumScore: 0.99,
@@ -310,7 +315,6 @@ struct ClutterModelTests {
     func theCutOffsAreTheOnesUsedInTraining(_ fixture: Fixture) {
         #expect(Declutter.sureToDrop == fixture.expected.sureToDrop)
         #expect(Declutter.sureOneThing == fixture.expected.sureOneThing)
-        #expect(Declutter.sureArticle == fixture.expected.sureArticle)
     }
 
     @Test(arguments: Fixture.all)
@@ -319,7 +323,8 @@ struct ClutterModelTests {
             let cleaned = try await Declutter(embedder: fixture.embedder()).cleaned(page)
             #expect(cleaned.chunks == expected.chunks.count)
             #expect(abs(cleaned.oneThing - expected.oneThing) < 1e-4)
-            #expect(abs(cleaned.article - expected.article) < 1e-4)
+            #expect(cleaned.spills == fixture.spills(page, expected))
+            #expect(cleaned.title == fixture.vectors[page.title])
             #expect(cleaned.text.passages.map(\.text) == expected.saved)
             #expect(cleaned.text.passages.map(\.vector) == expected.saved.map { fixture.vectors[$0] })
             #expect(cleaned.text.model == "fixture")
@@ -340,10 +345,10 @@ struct ClutterModelTests {
         #expect(!Set(below).isDisjoint(with: fixture.expected.whole.saved))
     }
 
-    @Test func onlyAnArticleIsSureEnoughToBecomeANote() async throws {
-        for (name, isArticle) in [("arxiv", true), ("issue", false), ("profile", false)] {
+    @Test func onlyAPageAboutOneThingThatRunsPastTheScreenBecomesANote() async throws {
+        for (name, spills) in [("arxiv", false), ("issue", true), ("profile", false)] {
             let fixture = try Fixture(name)
-            #expect(try await Declutter(embedder: fixture.embedder()).cleaned(fixture.asRead).isArticle == isArticle)
+            #expect(try await Declutter(embedder: fixture.embedder()).cleaned(fixture.asRead).spills == spills)
         }
     }
 
@@ -433,7 +438,7 @@ struct ClutterModelTests {
     }
 
     @Test(arguments: Fixture.all)
-    func aCaughtPageIsCleanedThenSavedUnderItsTitleAndItsPageTextIsNotEmbeddedAgain(_ fixture: Fixture) async throws {
+    func aCaughtPageIsSavedAsOneNoteWithTheVectorsMadeWhileCleaningIt(_ fixture: Fixture) async throws {
         try await withCatcher { catching in
             let asked = Asked()
             await catching.library.startEmbedding(
@@ -442,35 +447,23 @@ struct ClutterModelTests {
             let page = fixture.asRead
             let (item, pageText) = try await saved(catching, read(page))
 
-            let cleaned = fixture.expected.asRead.saved.joined(separator: "\n")
-            let isArticle = fixture.expected.asRead.article >= Declutter.sureArticle
-            if isArticle {
-                #expect(item.text == "# A page\n\n\(cleaned)")
+            let note = "# A page\n\n![](Google%20Chrome.png)\n\n" + fixture.expected.asRead.saved.joined(separator: "\n")
+            let spills = fixture.spills(page, fixture.expected.asRead)
+            if spills {
+                #expect(item.text == note)
+                #expect(item.kind == .note)
                 #expect(pageText.isEmpty)
             } else {
                 #expect(item.text == "# A page")
-                #expect(pageText == [0: cleaned])
+                #expect(item.kind == .picture)
+                #expect(pageText == [0: note])
             }
             #expect(item.source == .app(name: "Google Chrome", bundleID: "com.google.Chrome", window: "A page", url: page.url))
             #expect(try kept(in: catching.kept) == [Kept(item: item.id, page: page)])
             let askedForThePage = await asked.texts.count
             #expect(askedForThePage == fixture.expected.asRead.chunks.count + 1)
             await catching.library.flushEmbedding()
-            if !isArticle {
-                #expect(await asked.texts.dropFirst(askedForThePage) == ["# A page"])
-            }
-        }
-    }
-
-    @Test func anArticleBecomesTheNoteAndAnythingElseStaysWithItsPicture() async throws {
-        for (name, isArticle) in [("arxiv", true), ("issue", false), ("profile", false)] {
-            let fixture = try Fixture(name)
-            try await withCatcher { catching in
-                await catching.library.startEmbedding(with: fixture.embedder(), quiet: .seconds(3600))
-                let (item, pageText) = try await saved(catching, read(fixture.asRead))
-                #expect((item.text == "# A page") != isArticle)
-                #expect(pageText.isEmpty == isArticle)
-            }
+            #expect(await asked.texts.dropFirst(askedForThePage).isEmpty)
         }
     }
 
@@ -505,7 +498,7 @@ struct ClutterModelTests {
         try await withCatcher { catching in
             let (item, pageText) = try await saved(catching, CaughtText(text: "words in a window", url: nil, method: .walk))
             #expect(item.text == "# A page")
-            #expect(pageText == [0: "words in a window"])
+            #expect(pageText == [0: "# A page\n\n![](Google%20Chrome.png)\n\nwords in a window"])
             #expect(try kept(in: catching.kept).isEmpty)
         }
     }
@@ -517,7 +510,7 @@ struct ClutterModelTests {
             let empty = CaughtPage(root: PageNode(role: "AXWebArea"), view: fixture.view, title: "A page", url: nil)
             let (item, pageText) = try await saved(catching, CaughtText(text: "words on a canvas", url: nil, method: .recognition, page: empty))
             #expect(item.text == "# A page")
-            #expect(pageText == [0: "words on a canvas"])
+            #expect(pageText == [0: "# A page\n\n![](Google%20Chrome.png)\n\nwords on a canvas"])
             #expect(try kept(in: catching.kept) == [Kept(item: item.id, page: empty)])
         }
     }

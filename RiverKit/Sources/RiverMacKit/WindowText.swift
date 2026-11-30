@@ -91,9 +91,9 @@ public actor WindowText {
 
         var budget = Budget(nodes: 10_000, deadline: .now + .milliseconds(350))
         let tree = walk(content, budget: &budget)
-        let page = kind == .chromium
-            ? CaughtPage(root: tree, view: tree.frame ?? target.frame, title: content.string(kAXTitleAttribute) ?? target.title, url: url)
-            : nil
+        let page = CaughtPage(
+            root: tree, view: tree.frame ?? target.frame, title: content.string(kAXTitleAttribute) ?? target.title, url: url
+        )
         return CaughtText(
             text: PageText.text(from: tree), url: url, method: .walk, matchedWindow: matched, cutShort: budget.exhausted, page: page
         )

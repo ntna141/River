@@ -73,28 +73,64 @@ public actor Library {
 
     @discardableResult
     public func add(
-        _ text: EmbeddedText, asNote: Bool, title: String = "", source: Item.Source? = nil, tags: Set<String> = [],
-        at date: Date = Date(), attaching attachment: Attachment
+        _ text: EmbeddedText, kind: Item.Kind, title: String = "", titleVector: [Float] = [], source: Item.Source? = nil,
+        tags: Set<String> = [], at date: Date = Date(), attaching attachment: Attachment
     ) throws -> (item: Item.ID, file: FileID) {
-        let file = asNote ? attachment : Attachment(
+        let isNote = kind == .note
+        let file = isNote ? attachment : Attachment(
             name: attachment.name, type: attachment.type, contents: attachment.contents, preview: attachment.preview, text: text.text
         )
-        let words = asNote ? text.text : ""
-        let note = title.isEmpty ? words : Titled(title: title, body: words).text
-        let shift = note.utf16.count - words.utf16.count
-        let added = try add(
-            note: note, source: source, tags: tags, kind: asNote ? .note : .picture, at: date, attaching: [file]
-        ) { db, item, files in
-            let page = asNote ? nil : FilePage(file: files[0], page: 0)
-            let chunks = text.chunks.map { chunk in
-                Chunk(
-                    filePage: page, start: chunk.start + (asNote ? shift : 0), end: chunk.end + (asNote ? shift : 0),
-                    fingerprint: chunk.fingerprint, vector: chunk.vector
-                )
+        let note = isNote ? text.text : title.isEmpty ? "" : Titled(title: title, body: "").text
+        let titled = isNote || note.isEmpty ? [] : Vectors.pack(titleVector).map { vector in
+            [Chunk(start: 0, end: note.utf16.count, fingerprint: Chunk.fingerprint(of: note), vector: vector)]
+        } ?? []
+        let added = try add(note: note, source: source, tags: tags, kind: kind, at: date, attaching: [file]) { db, item, files in
+            let page = isNote ? nil : FilePage(file: files[0], page: 0)
+            let chunks = titled + text.chunks.map { chunk in
+                var placed = chunk
+                placed.filePage = page
+                return placed
             }
-            try Vectors.set(db, item: item, model: text.model, chunks: chunks)
+            if !chunks.isEmpty {
+                try Vectors.set(db, item: item, model: text.model, chunks: chunks)
+            }
         }
         return (added.item, added.files[0])
+    }
+
+    @discardableResult
+    public func note(from file: FileID) throws -> Item.ID {
+        typealias Found = (item: Item, file: FileInfo, files: [FileInfo], text: String, model: String?, chunks: [Chunk])
+        let found = try database.read { db -> Found? in
+            guard let stored = try FileState.file(db, file), let item = try Items.get(db, stored.item) else { return nil }
+            let files = try Files.of(db, item: stored.item, location: self.location)
+            guard let info = files.first(where: { $0.id == file }) else { return nil }
+            let text = try Files.text(db, of: file).sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n")
+            let model = try Vectors.model(db, item: stored.item)
+            let chunks = try model.map { try Vectors.of(db, item: stored.item, model: $0) } ?? []
+            let own = chunks.filter { $0.filePage == FilePage(file: file, page: 0) }
+            return (item, info, [info] + files.filter { $0.id != file }, text, model, own)
+        }
+        guard let found else { throw LibraryError.unknownFile(file) }
+        let picture = NotePicture.line(of: found.file.name)
+        let isWritten = found.text.hasPrefix(picture) || Titled(found.text).body.drop(while: \.isNewline).hasPrefix(picture)
+        let note = isWritten
+            ? found.text
+            : Titled(title: Titled(found.item.text).title, body: [picture, found.text].filter { !$0.isEmpty }.joined(separator: "\n\n")).text
+        let attachments = found.files.map { info in
+            let contents: URL? = if case .local(let url, _) = info.contents { url } else { nil }
+            return Attachment(name: info.name, type: info.type, contents: contents, preview: info.preview)
+        }
+        return try add(
+            note: note, source: found.item.source, tags: found.item.tags, kind: .note, at: Date(), attaching: attachments
+        ) { db, item, _ in
+            guard isWritten, let model = found.model, !found.chunks.isEmpty else { return }
+            try Vectors.set(db, item: item, model: model, chunks: found.chunks.map { chunk in
+                var placed = chunk
+                placed.filePage = nil
+                return placed
+            })
+        }.item
     }
 
     private func add(

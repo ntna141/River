@@ -134,11 +134,9 @@ final class LibraryModel {
         }
     }
 
-    func note(from captured: String, of entry: LibraryEntry) async throws -> LibraryEntry {
+    func note(from picture: LibraryEntry.Picture, of entry: LibraryEntry) async throws -> LibraryEntry {
         do {
-            let added = try await library.add(
-                Titled(title: entry.title, body: captured).text, source: entry.item.source, tags: entry.item.tags, kind: .note
-            )
+            let added = try await library.note(from: picture.file)
             return LibraryEntry(item: try await library.item(added), snippet: "", picture: nil)
         } catch {
             log.error("could not make a note from \(entry.id.rawValue, privacy: .public): \(String(describing: error), privacy: .public)")

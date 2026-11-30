@@ -13,6 +13,7 @@ public struct ChromePage: Sendable {
 
     public let page: CaughtPage
     public let markdown: String
+    public let spills: Bool
     public let picture: Data
     public let images: AsyncStream<Image>
 }
@@ -34,7 +35,7 @@ public actor ChromeLink {
         let answer: CheckedContinuation<ChromePage, any Error>
         let images: AsyncStream<ChromePage.Image>
         let arriving: AsyncStream<ChromePage.Image>.Continuation
-        var page: (CaughtPage, markdown: String)?
+        var page: (CaughtPage, markdown: String, spills: Bool)?
         var picture: Data?
         var isAnswered = false
     }
@@ -117,8 +118,8 @@ public actor ChromeLink {
         }
         guard var asked = waiting[message.id] else { return }
         switch message.body {
-        case let .page(page, markdown):
-            asked.page = (page, markdown)
+        case let .page(page, markdown, spills):
+            asked.page = (page, markdown, spills)
         case let .image(image):
             asked.arriving.yield(image)
         case let .picture(picture):
@@ -128,9 +129,11 @@ public actor ChromeLink {
         case let .failed(reason):
             return end(message.id, .refused(reason))
         }
-        if !asked.isAnswered, let (page, markdown) = asked.page, let picture = asked.picture {
+        if !asked.isAnswered, let (page, markdown, spills) = asked.page, let picture = asked.picture {
             asked.isAnswered = true
-            asked.answer.resume(returning: ChromePage(page: page, markdown: markdown, picture: picture, images: asked.images))
+            asked.answer.resume(
+                returning: ChromePage(page: page, markdown: markdown, spills: spills, picture: picture, images: asked.images)
+            )
         }
         waiting[message.id] = asked
     }
@@ -165,7 +168,7 @@ public actor ChromeLink {
 
 struct ChromeMessage: Decodable {
     enum Body {
-        case page(CaughtPage, markdown: String)
+        case page(CaughtPage, markdown: String, spills: Bool)
         case image(ChromePage.Image)
         case picture(Data)
         case done
@@ -189,7 +192,7 @@ struct ChromeMessage: Decodable {
     }
 
     private enum Key: String, CodingKey {
-        case type, id, url, title, view, root, markdown, mime, data, reason
+        case type, id, url, title, view, root, markdown, spills, mime, data, reason
     }
 
     let id: String
@@ -208,7 +211,10 @@ struct ChromeMessage: Decodable {
                 root: try values.decode(Tree.self, forKey: .root).node, view: CGRect(x: view[0], y: view[1], width: view[2], height: view[3]),
                 title: try values.decode(String.self, forKey: .title), url: URL(string: try values.decode(String.self, forKey: .url))
             )
-            body = .page(page, markdown: try values.decode(String.self, forKey: .markdown))
+            body = .page(
+                page, markdown: try values.decode(String.self, forKey: .markdown),
+                spills: try values.decodeIfPresent(Bool.self, forKey: .spills) ?? true
+            )
         case "image":
             body = .image(ChromePage.Image(
                 url: try values.decode(String.self, forKey: .url), type: try values.decode(String.self, forKey: .mime),

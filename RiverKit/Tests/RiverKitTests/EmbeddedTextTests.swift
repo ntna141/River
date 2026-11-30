@@ -11,11 +11,30 @@ import Testing
         #expect(cleaned("receipt from the airport", "ideas for the garden").text == "receipt from the airport\nideas for the garden")
     }
 
+    @Test func aHeaderSitsAboveThePassagesWithABlankLineAndKeepsItsVector() {
+        let headed = cleaned("receipt from the airport", "ideas for the garden").headed(by: "# Spring", vector: meaning("spring"))
+        #expect(headed.text == "# Spring\n\nreceipt from the airport\nideas for the garden")
+        #expect(Chunk.cover(headed.chunks, headed.text))
+        #expect(EmbeddedText(model: "fake", passages: []).headed(by: "# Spring", vector: meaning("spring")).text == "# Spring")
+    }
+
+    @Test func textSavedWithoutVectorsIsEmbeddedByRiver() async throws {
+        try await withLibrary { library, directory in
+            let embedded = Embedded()
+            await library.startEmbedding(with: fakeEmbedder(recording: embedded), quiet: .seconds(3600))
+            let picture = Attachment(name: "Window.png", type: "public.png", contents: try source(in: directory, "pixels"))
+            let added = try await library.add(.unembedded("ideas for the garden"), kind: .picture, title: "Spring", attaching: picture)
+            #expect(try await library.text(of: added.file) == [0: "ideas for the garden"])
+            await library.flushEmbedding()
+            #expect(Set(await embedded.all) == ["# Spring", "ideas for the garden"])
+        }
+    }
+
     private func caught(
         _ text: EmbeddedText, asNote: Bool, by library: Library, in directory: URL
     ) async throws -> (item: Item.ID, file: FileID) {
         let picture = Attachment(name: "Window.png", type: "public.png", contents: try source(in: directory, "pixels"))
-        return try await library.add(text, asNote: asNote, attaching: picture)
+        return try await library.add(text, kind: asNote ? .note : .picture, attaching: picture)
     }
 
     @Test func anArticleIsSavedAsTheNote() async throws {
@@ -37,17 +56,53 @@ import Testing
         }
     }
 
-    @Test(arguments: [true, false])
-    func aTitleIsWrittenAsTheFirstLineOfTheNote(asNote: Bool) async throws {
+    @Test func aScreenshotKeepsItsTitleAsItsNote() async throws {
         try await withLibrary { library, directory in
             let picture = Attachment(name: "Window.png", type: "public.png", contents: try source(in: directory, "pixels"))
-            let added = try await library.add(cleaned("ideas for the garden"), asNote: asNote, title: "Spring", attaching: picture)
-            #expect(try await library.item(added.item).text == (asNote ? "# Spring\n\nideas for the garden" : "# Spring"))
+            let added = try await library.add(cleaned("ideas for the garden"), kind: .picture, title: "Spring", attaching: picture)
+            #expect(try await library.item(added.item).text == "# Spring")
+            #expect(try await library.text(of: added.file) == [0: "ideas for the garden"])
             #expect(try await library.search("spring").map(\.id) == [added.item])
             await library.startEmbedding(with: fakeEmbedder(recording: Embedded()), quiet: .seconds(3600))
             let hits = try await library.search("flower soil")
             #expect(hits.map(\.id) == [added.item])
             #expect(hits.first?.snippet == "ideas for the garden")
+        }
+    }
+
+    @Test func aScreenshotBecomesANoteWithItsTextPicturesAndVectorsAndNothingIsEmbeddedAgain() async throws {
+        try await withLibrary { library, directory in
+            let embedded = Embedded()
+            await library.startEmbedding(with: fakeEmbedder(recording: embedded), quiet: .seconds(3600))
+            let text = cleaned("# Spring\n\n![](Window.png)\n", "ideas for the garden")
+            let picture = Attachment(name: "Window.png", type: "public.png", contents: try source(in: directory, "pixels"))
+            let screenshot = try await library.add(text, kind: .picture, title: "Spring", attaching: picture)
+            try await library.addFile(to: screenshot.item, name: "image-1.png", type: "public.png", contents: try source(in: directory, "figure"))
+            await library.flushEmbedding()
+            let before = await embedded.all
+
+            let note = try await library.note(from: screenshot.file)
+            await library.flushEmbedding()
+
+            let item = try await library.item(note)
+            #expect(item.text == "# Spring\n\n![](Window.png)\n\nideas for the garden")
+            #expect(item.kind == .note)
+            #expect(try await library.files(of: note).map(\.name) == ["Window.png", "image-1.png"])
+            let pageVectors = try await library.chunks(of: screenshot.item, model: "fake").filter { $0.filePage != nil }.map(\.vector)
+            #expect(try await library.chunks(of: note, model: "fake").map(\.vector) == pageVectors)
+            #expect(await embedded.all == before)
+            #expect(try await library.search("flower soil").map(\.id).contains(note))
+        }
+    }
+
+    @Test func aScreenshotSavedAsPlainTextBecomesANoteUnderItsTitleAndPicture() async throws {
+        try await withLibrary { library, directory in
+            let picture = Attachment(
+                name: "Window.png", type: "public.png", contents: try source(in: directory, "pixels"), text: "ideas for the garden"
+            )
+            let screenshot = try await library.add("# Spring", kind: .picture, attaching: picture)
+            let note = try await library.note(from: screenshot.file)
+            #expect(try await library.item(note).text == "# Spring\n\n![](Window.png)\n\nideas for the garden")
         }
     }
 
@@ -159,7 +214,7 @@ import Testing
         try await withLibrary { library, directory in
             let missing = Attachment(name: "Window.png", type: "public.png", contents: directory.appendingPathComponent("nowhere"))
             await #expect(throws: CocoaError.self) {
-                _ = try await library.add(cleaned("receipt from the airport"), asNote: false, attaching: missing)
+                _ = try await library.add(cleaned("receipt from the airport"), kind: .picture, attaching: missing)
             }
             let saved = try await library.items()
             #expect(saved.isEmpty)

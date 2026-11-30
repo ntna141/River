@@ -84,54 +84,44 @@ public struct WindowCatcher: Sendable {
     }
 
     func catchPage(_ page: ChromePage, in target: CatchTarget, since start: ContinuousClock.Instant) async throws -> Outcome {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let picture = folder.appendingPathComponent("picture.png")
-        try page.picture.write(to: picture)
-        let read = CaughtText(text: PageText.text(from: page.page.root), url: page.page.url, method: .chrome, page: page.page)
-        let window = CatchTarget(
-            pid: target.pid, windowID: target.windowID, frame: target.frame, title: page.page.title, appName: target.appName,
-            bundleID: target.bundleID, bundleURL: target.bundleURL, launchDate: target.launchDate
-        )
-        let saved = try await save(read, from: window, picture: EncodedCatch(file: picture), article: page.markdown)
+        let record = CatchRecord(target: target, url: page.page.url, window: page.page.title)
+        let added = try await temporaryFolder { folder in
+            let picture = folder.appendingPathComponent("picture.png")
+            try page.picture.write(to: picture)
+            return try await store(
+                .unembedded(record.note(page.markdown)), as: page.spills ? .note : .picture, record: record,
+                title: record.title(of: page.markdown), picture: EncodedCatch(file: picture), page: page.page
+            )
+        }
         logger.notice(
             """
-            \(saved.outcome == .modelNotReady ? "Not caught, the embedding model is not ready:" : "Caught", privacy: .public) \
-            a page from Chrome's extension, \(read.text.count) chars, \(page.markdown.count) chars as an article, \
-            \(saved.cleaned.map(Self.described) ?? "not cleaned", privacy: .public), \
+            Caught a page from Chrome's extension, \(page.markdown.count) chars, \
+            saved as \(page.spills ? "a note" : "a screenshot", privacy: .public), \
             total \((ContinuousClock().now - start).milliseconds) ms
             """
         )
-        if case .caught(let item) = saved.outcome, saved.asArticle {
-            await progress?.began(item)
-            Task {
-                await attach(page.images, to: item)
-                await progress?.ended(item)
-            }
+        await progress?.began(added.item)
+        Task {
+            await attach(page.images, to: added.item, writtenIn: page.spills ? nil : added.file)
+            await progress?.ended(added.item)
         }
-        return saved.outcome
+        return .caught(added.item)
     }
 
-    private func attach(_ images: AsyncStream<ChromePage.Image>, to item: Item.ID) async {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        var added = 0
+    private func attach(_ images: AsyncStream<ChromePage.Image>, to item: Item.ID, writtenIn file: FileID?) async {
         do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            for await image in images {
-                guard let type = UTType(mimeType: image.type), let ending = type.preferredFilenameExtension else { continue }
-                added += 1
-                let name = "image-\(added).\(ending)"
-                let file = folder.appendingPathComponent(name)
-                try image.data.write(to: file)
-                try await library.addFile(to: item, name: name, type: type.identifier, contents: file)
-                let editing = try await library.edit(item)
-                let note = await editing.text
-                let placed = note.replacingOccurrences(of: "](\(image.url)", with: "](\(name)")
-                if placed != note {
-                    try await editing.save(placed)
+            let added = try await temporaryFolder { folder in
+                var added = 0
+                for await image in images {
+                    guard let type = UTType(mimeType: image.type), let ending = type.preferredFilenameExtension else { continue }
+                    added += 1
+                    let name = "image-\(added).\(ending)"
+                    let location = folder.appendingPathComponent(name)
+                    try image.data.write(to: location)
+                    try await library.addFile(to: item, name: name, type: type.identifier, contents: location)
+                    try await rewrite(item, writtenIn: file) { $0.replacingOccurrences(of: "](\(image.url)", with: "](\(name)") }
                 }
+                return added
             }
             logger.notice("Added \(added) images to a page caught from Chrome's extension")
         } catch {
@@ -139,49 +129,72 @@ public struct WindowCatcher: Sendable {
         }
     }
 
-    func save(
-        _ caught: CaughtText, from target: CatchTarget, picture: EncodedCatch, article: String? = nil
-    ) async throws -> (outcome: Outcome, cleaned: Declutter.Cleaned?, asArticle: Bool) {
-        let record = CatchRecord(target: target, page: caught)
+    private func rewrite(_ item: Item.ID, writtenIn file: FileID?, _ change: (String) -> String) async throws {
+        let text = if let file { try await library.text(of: file)[0] ?? "" } else { try await library.item(item).text }
+        let changed = change(text)
+        guard changed != text else { return }
+        if let file {
+            try await library.setText(changed, of: file)
+        } else {
+            try await library.setText(changed, of: item)
+        }
+    }
+
+    func save(_ caught: CaughtText, from target: CatchTarget, picture: EncodedCatch) async throws -> (outcome: Outcome, cleaned: Declutter.Cleaned?) {
+        let record = CatchRecord(target: target, url: caught.url)
         var cleaned: Declutter.Cleaned?
         if let page = caught.page {
-            guard let embedder = await library.embedder else { return (.modelNotReady, nil, false) }
+            guard let embedder = await library.embedder else { return (.modelNotReady, nil) }
             cleaned = try await Declutter(embedder: embedder).cleaned(page)
         }
-        let item: Item.ID
-        var asArticle = false
-        if let cleaned, cleaned.isArticle, let article, !article.isEmpty {
-            item = try await library.add(
-                record.note(article), source: record.source, tags: record.tags, kind: .note, attaching: [record.attachment(picture)]
-            ).item
-            asArticle = true
-        } else if let cleaned, !cleaned.text.passages.isEmpty {
-            item = try await library.add(
-                cleaned.text, asNote: cleaned.isArticle, title: record.title(of: article), source: record.source, tags: record.tags,
-                attaching: record.attachment(picture)
-            ).item
+        let added = if let cleaned, !cleaned.text.passages.isEmpty {
+            try await store(
+                cleaned.text.headed(by: record.header, vector: cleaned.title), as: cleaned.spills ? .note : .picture, record: record,
+                title: record.title(), titleVector: cleaned.title, picture: picture, page: caught.page
+            )
         } else {
-            item = try await library.add(
-                Titled(title: record.title(of: article), body: "").text, source: record.source, tags: record.tags, kind: .picture,
-                attaching: record.attachment(picture, text: record.text)
-            ).item
+            try await store(
+                .unembedded(record.note(caught.text)), as: .picture, record: record, title: record.title(), picture: picture,
+                page: caught.page
+            )
         }
-        if let page = caught.page {
-            do {
-                try await pages.keep(page, for: item)
-            } catch {
-                logger.error("Could not keep the page: \(String(describing: error), privacy: .public)")
-            }
+        return (.caught(added.item), cleaned)
+    }
+
+    private func store(
+        _ text: EmbeddedText, as kind: Item.Kind, record: CatchRecord, title: String, titleVector: [Float] = [],
+        picture: EncodedCatch, page: CaughtPage?
+    ) async throws -> (item: Item.ID, file: FileID) {
+        let added = try await library.add(
+            text, kind: kind, title: title, titleVector: titleVector, source: record.source, tags: record.tags,
+            attaching: record.attachment(picture)
+        )
+        if let page {
+            await keep(page, for: added.item)
         }
-        return (.caught(item), cleaned, asArticle)
+        return added
+    }
+
+    private func temporaryFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        return try await body(folder)
+    }
+
+    private func keep(_ page: CaughtPage, for item: Item.ID) async {
+        do {
+            try await pages.keep(page, for: item)
+        } catch {
+            logger.error("Could not keep the page: \(String(describing: error), privacy: .public)")
+        }
     }
 
     private static func described(_ cleaned: Declutter.Cleaned) -> String {
-        let kept = cleaned.text.passages.count
-        let place = kept == 0 ? "nothing worth keeping, saved whole" : cleaned.isArticle ? "saved as the note" : "saved with the picture"
-        return String(
-            format: "kept %d of %d chunks, %d chars, one thing %.2f, article %.2f, %@",
-            kept, cleaned.chunks, cleaned.text.text.count, cleaned.oneThing, cleaned.article, place
+        String(
+            format: "kept %d of %d chunks, %d chars, one thing %.2f, saved as %@",
+            cleaned.text.passages.count, cleaned.chunks, cleaned.text.text.count, cleaned.oneThing,
+            cleaned.spills ? "a note" : "a screenshot"
         )
     }
 }

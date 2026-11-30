@@ -128,6 +128,7 @@ struct LibraryView: View {
         }
         .padding(.horizontal, Self.margin)
         .padding(.top, 20)
+        .padding(.bottom, 16)
     }
 
     private var searchBar: some View {
@@ -405,8 +406,8 @@ struct LibraryView: View {
                     show(tagged: tag)
                     goBack()
                 },
-                createNote: { captured in
-                    let note = try await model.note(from: captured, of: entry)
+                createNote: {
+                    let note = try await model.note(from: picture, of: entry)
                     guard isShowing(entry) else { return }
                     closeSheet()
                     edit(note)

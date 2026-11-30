@@ -4,23 +4,24 @@ import RiverKit
 import UniformTypeIdentifiers
 
 public struct CatchRecord: Equatable, Sendable {
-    public let text: String
     public let source: Item.Source
     public let tags: Set<String>
     public let fileName: String
 
-    public init(target: CatchTarget, page: CaughtText) {
-        text = page.text
+    public init(target: CatchTarget, url: URL?, window: String? = nil) {
         let app = target.appName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let window = window ?? target.title
         fileName = "\(app.isEmpty ? "Window" : app).png"
-        source = .app(
-            name: target.appName, bundleID: target.bundleID, window: target.title.isEmpty ? nil : target.title, url: page.url
-        )
-        tags = Self.tag(appName: target.appName, url: page.url).map { [$0] } ?? []
+        source = .app(name: target.appName, bundleID: target.bundleID, window: window.isEmpty ? nil : window, url: url)
+        tags = Self.tag(appName: target.appName, url: url).map { [$0] } ?? []
     }
 
-    public func attachment(_ encoded: EncodedCatch, text: String = "") -> Attachment {
-        Attachment(name: fileName, type: UTType.png.identifier, contents: encoded.file, text: text)
+    public var header: String {
+        note("")
+    }
+
+    public func attachment(_ encoded: EncodedCatch) -> Attachment {
+        Attachment(name: fileName, type: UTType.png.identifier, contents: encoded.file)
     }
 
     public func title(of article: String? = nil) -> String {
@@ -35,7 +36,7 @@ public struct CatchRecord: Equatable, Sendable {
     }
 
     public func note(_ article: String) -> String {
-        let picture = "![](\(fileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? fileName))"
+        let picture = NotePicture.line(of: fileName)
         let words = String(Titled(article).body.drop(while: \.isNewline))
         return Titled(title: title(of: article), body: [picture, words].filter { !$0.isEmpty }.joined(separator: "\n\n")).text
     }

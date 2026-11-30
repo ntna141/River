@@ -4,6 +4,18 @@ import RiverMacKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct NoteBlockList: View {
+    let library: Library
+    let blocks: [NoteBlock]
+    let files: [String: FileInfo]
+
+    var body: some View {
+        ForEach(blocks) { block in
+            NoteBlockView(library: library, block: block, files: files)
+        }
+    }
+}
+
 struct NoteBlockView: View {
     let library: Library
     let block: NoteBlock

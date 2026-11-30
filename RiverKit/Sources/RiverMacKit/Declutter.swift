@@ -4,11 +4,10 @@ import RiverKit
 struct Declutter: Sendable {
     struct Cleaned: Sendable {
         let text: EmbeddedText
+        let title: [Float]
         let chunks: Int
         let oneThing: Float
-        let article: Float
-
-        var isArticle: Bool { article >= Declutter.sureArticle }
+        let spills: Bool
     }
 
     enum Failure: Error {
@@ -17,7 +16,6 @@ struct Declutter: Sendable {
 
     static let sureToDrop: Float = 0.1407
     static let sureOneThing: Float = 0.15
-    static let sureArticle: Float = 0.8
 
     let embedder: TextEmbedder
 
@@ -26,7 +24,7 @@ struct Declutter: Sendable {
         let model = try ClutterModel.bundled.get()
         let chunks = PageChunks.chunks(of: PageBlocks.blocks(in: page.root, view: page.view))
         guard !chunks.isEmpty else {
-            return Cleaned(text: EmbeddedText(model: embedder.model, passages: []), chunks: 0, oneThing: 0, article: 0)
+            return Cleaned(text: EmbeddedText(model: embedder.model, passages: []), title: [], chunks: 0, oneThing: 0, spills: false)
         }
         let title = page.title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         let vectors = try await embedder.embedDocuments(chunks.map(\.text) + [title]).map { try $0.get() }
@@ -36,13 +34,14 @@ struct Declutter: Sendable {
         let rows = PageChunks.rows(chunks, vectors: Array(vectors.dropLast()), title: vectors.last!, url: page.url)
         let verdict = model.judge(chunks: rows.chunks, page: rows.page)
         var passages: [EmbeddedText.Passage] = []
-        for place in Self.chosen(chunks, verdict) {
+        let chosen = Self.chosen(chunks, verdict)
+        for place in chosen {
             let fits = try await embedder.fitsOneVector(chunks[place].text)
             passages.append(EmbeddedText.Passage(text: chunks[place].text, vector: fits ? vectors[place] : []))
         }
         return Cleaned(
-            text: EmbeddedText(model: embedder.model, passages: passages), chunks: chunks.count, oneThing: verdict.oneThing,
-            article: verdict.article
+            text: EmbeddedText(model: embedder.model, passages: passages), title: vectors.last!, chunks: chunks.count,
+            oneThing: verdict.oneThing, spills: chosen.contains { !chunks[$0].onScreen }
         )
     }
 

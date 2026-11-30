@@ -20,6 +20,14 @@ public struct EmbeddedText: Sendable {
         self.passages = passages
     }
 
+    public static func unembedded(_ text: String) -> EmbeddedText {
+        EmbeddedText(model: "", passages: [Passage(text: text, vector: [])])
+    }
+
+    public func headed(by header: String, vector: [Float]) -> EmbeddedText {
+        EmbeddedText(model: model, passages: [Passage(text: passages.isEmpty ? header : header + "\n", vector: vector)] + passages)
+    }
+
     public var text: String {
         passages.map(\.text).joined(separator: "\n")
     }

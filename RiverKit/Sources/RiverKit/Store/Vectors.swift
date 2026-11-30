@@ -80,6 +80,11 @@ enum Vectors {
         }
     }
 
+    static func model(_ db: Database, item: Item.ID) throws -> String? {
+        let statement = try db.cachedStatement(sql: "SELECT model FROM vectors WHERE item_id = ? LIMIT 1")
+        return try String.fetchOne(statement, arguments: [item.rawValue])
+    }
+
     private static func filePage(_ row: Row) -> FilePage? {
         (row["file_id"] as String?).map { FilePage(file: FileID(rawValue: $0), page: row["page"]) }
     }

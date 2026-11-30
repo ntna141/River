@@ -43,12 +43,13 @@ final class FakeChrome: Sendable {
         close(toRelay)
     }
 
-    static func page(_ fixture: String, id: String, markdown: String) -> [String: any Sendable] {
+    static func page(_ fixture: String, id: String, markdown: String, spills: Bool = true) -> [String: any Sendable] {
         let file = Bundle.module.url(forResource: "Fixtures/\(fixture).page.json", withExtension: nil)!
         var message = try! JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: any Sendable]
         message["type"] = "page"
         message["id"] = id
         message["markdown"] = markdown
+        message["spills"] = spills
         return message
     }
 }
@@ -87,10 +88,10 @@ final class FakeChrome: Sendable {
         return false
     }
 
-    static func whole(_ fixture: String, markdown: String) -> @Sendable (String) -> [[String: any Sendable]] {
+    static func whole(_ fixture: String, markdown: String, spills: Bool = true) -> @Sendable (String) -> [[String: any Sendable]] {
         { id in
             [
-                FakeChrome.page(fixture, id: id, markdown: markdown),
+                FakeChrome.page(fixture, id: id, markdown: markdown, spills: spills),
                 ["type": "image", "id": id, "url": "https://example.com/figure.png?size=2", "mime": "image/png", "data": figure.base64EncodedString()],
                 ["type": "image", "id": "another catch", "url": "https://example.com/stray.png", "mime": "image/png", "data": ""],
                 ["type": "picture", "id": id, "data": pixels.base64EncodedString()],
@@ -319,19 +320,48 @@ final class FakeChrome: Sendable {
         }
     }
 
-    @Test func anyOtherPageCaughtInChromeKeepsItsCleanedTextWithThePicture() async throws {
+    @Test func aPageThatFitsOnTheScreenIsAScreenshotHoldingTheSameNote() async throws {
         let fixture = try Fixture("issue")
-        try await withCatcher(fixture, answering: ChromeLinkTests.whole("issue", markdown: Self.markdown)) { catcher, library, _, progress in
+        let answer = ChromeLinkTests.whole("issue", markdown: Self.markdown, spills: false)
+        try await withCatcher(fixture, answering: answer) { catcher, library, _, progress in
             guard case .caught(let id) = try await catcher.catchWindow(chrome) else {
                 Issue.record("not caught")
                 return
             }
+            let placed = """
+                # Attention Is All You Need
+
+                ![](Google%20Chrome.png)
+
+                ![Figure 1](image-1.png)
+
+                The dominant sequence transduction models
+                """
+            let picture = try #require(try await library.files(of: id).first)
+            for _ in 0..<200 where try await library.text(of: picture.id)[0] != placed {
+                try await Task.sleep(for: .milliseconds(25))
+            }
             #expect(try await library.item(id).text == "# Attention Is All You Need")
             #expect(try await library.item(id).kind == .picture)
-            let files = try await library.files(of: id)
-            #expect(files.map(\.name) == ["Google Chrome.png"])
-            #expect(try await library.text(of: files[0].id) == [0: fixture.expected.asRead.saved.joined(separator: "\n")])
+            #expect(try await library.text(of: picture.id) == [0: placed])
+            #expect(try await library.files(of: id).map(\.name) == ["Google Chrome.png", "image-1.png"])
+            for _ in 0..<200 where await !progress.loading.isEmpty {
+                try await Task.sleep(for: .milliseconds(25))
+            }
             #expect(await progress.loading.isEmpty)
+        }
+    }
+
+    @Test func aChromePageIsCaughtWithoutAskingTheEmbedder() async throws {
+        let fixture = try Fixture("arxiv")
+        let asked = Asked()
+        try await withCatcher(fixture, answering: ChromeLinkTests.whole("arxiv", markdown: Self.markdown)) { catcher, library, _, _ in
+            await library.startEmbedding(with: fixture.embedder(recording: asked, knowingAnyText: true), quiet: .seconds(3600))
+            guard case .caught = try await catcher.catchWindow(chrome) else {
+                Issue.record("not caught")
+                return
+            }
+            #expect(await asked.texts.isEmpty)
         }
     }
 
