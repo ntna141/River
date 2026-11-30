@@ -35,10 +35,13 @@ public actor ChromeLink {
         let answer: CheckedContinuation<ChromePage, any Error>
         let images: AsyncStream<ChromePage.Image>
         let arriving: AsyncStream<ChromePage.Image>.Continuation
+        let watchdog: Task<Void, Never>
         var page: (CaughtPage, markdown: String, spills: Bool)?
         var picture: Data?
         var isAnswered = false
     }
+
+    private static let maxFrameBytes = 64 << 20
 
     private let socket: URL
     private let queue = DispatchQueue(label: "app.river.chrome-link")
@@ -46,7 +49,6 @@ public actor ChromeLink {
     private var listener: NWListener?
     private var connection: NWConnection?
     private var waiting: [String: Waiting] = [:]
-    private var watchdogs: [String: Task<Void, Never>] = [:]
 
     public init(socket: URL) {
         self.socket = socket
@@ -57,6 +59,7 @@ public actor ChromeLink {
     }
 
     public func start() throws {
+        listener?.cancel()
         try FileManager.default.createDirectory(at: socket.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: socket)
         let parameters = NWParameters.tcp
@@ -70,24 +73,43 @@ public actor ChromeLink {
     }
 
     public func page(timeout: Duration = .seconds(20)) async throws -> ChromePage {
+        try Task.checkCancellation()
         guard let connection else { throw Failure.notConnected }
         let id = UUID().uuidString
         let request = ChromeFrame.encode(try JSONEncoder().encode(["type": "catch", "id": id]))
         let (images, arriving) = AsyncStream.makeStream(of: ChromePage.Image.self)
-        return try await withCheckedThrowingContinuation { answer in
-            waiting[id] = Waiting(answer: answer, images: images, arriving: arriving)
-            watchdogs[id] = Task {
-                try? await Task.sleep(for: timeout)
-                if !Task.isCancelled {
-                    end(id, .timedOut)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { answer in
+                if Task.isCancelled {
+                    arriving.finish()
+                    answer.resume(throwing: CancellationError())
+                    return
                 }
+                let watchdog = Task {
+                    try? await Task.sleep(for: timeout)
+                    if !Task.isCancelled {
+                        end(id, Failure.timedOut)
+                    }
+                }
+                waiting[id] = Waiting(answer: answer, images: images, arriving: arriving, watchdog: watchdog)
+                connection.send(content: request, completion: .contentProcessed { [weak self] error in
+                    if error != nil {
+                        Task { await self?.end(id, Failure.disconnected) }
+                    }
+                })
             }
-            connection.send(content: request, completion: .contentProcessed { _ in })
+        } onCancel: {
+            Task { await self.end(id, CancellationError()) }
         }
     }
 
     private func accept(_ connection: NWConnection) {
-        self.connection?.cancel()
+        if self.connection != nil {
+            self.connection?.cancel()
+            for id in Array(waiting.keys) {
+                end(id, Failure.disconnected)
+            }
+        }
         self.connection = connection
         connection.start(queue: queue)
         Task {
@@ -100,8 +122,8 @@ public actor ChromeLink {
             }
             if self.connection === connection {
                 self.connection = nil
-                for id in waiting.keys {
-                    end(id, .disconnected)
+                for id in Array(waiting.keys) {
+                    end(id, Failure.disconnected)
                 }
             }
             connection.cancel()
@@ -125,9 +147,9 @@ public actor ChromeLink {
         case let .picture(picture):
             asked.picture = picture
         case .done:
-            return end(message.id, .refused("the answer was incomplete"))
+            return end(message.id, Failure.refused("the answer was incomplete"))
         case let .failed(reason):
-            return end(message.id, .refused(reason))
+            return end(message.id, Failure.refused(reason))
         }
         if !asked.isAnswered, let (page, markdown, spills) = asked.page, let picture = asked.picture {
             asked.isAnswered = true
@@ -138,9 +160,9 @@ public actor ChromeLink {
         waiting[message.id] = asked
     }
 
-    private func end(_ id: String, _ failure: Failure) {
-        watchdogs.removeValue(forKey: id)?.cancel()
+    private func end(_ id: String, _ failure: any Error) {
         guard let asked = waiting.removeValue(forKey: id) else { return }
+        asked.watchdog.cancel()
         asked.arriving.finish()
         if !asked.isAnswered {
             asked.answer.resume(throwing: failure)
@@ -154,6 +176,7 @@ public actor ChromeLink {
                     guard let header, header.count == 4 else { return stream.finish(throwing: error) }
                     let length = Int(header.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) })
                     guard length > 0 else { return next() }
+                    guard length <= maxFrameBytes else { return stream.finish(throwing: Failure.disconnected) }
                     connection.receive(minimumIncompleteLength: length, maximumLength: length) { body, _, _, error in
                         guard let body, body.count == length else { return stream.finish(throwing: error) }
                         stream.yield(body)

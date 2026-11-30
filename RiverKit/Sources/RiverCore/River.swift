@@ -44,6 +44,9 @@ public final class River {
 
     public func enteredBackground() async {
         await library.flushEmbedding()
+        if let embedder = await library.embedder {
+            await embedder.unload()
+        }
     }
 
     private func prepare() async {
@@ -55,7 +58,6 @@ public final class River {
             let embedder = try await source.load()
             await library.startEmbedding(with: embedder)
             model = .ready
-            _ = try await embedder.embedDocuments(["River"])
         } catch {
             model = .failed(error.localizedDescription)
         }

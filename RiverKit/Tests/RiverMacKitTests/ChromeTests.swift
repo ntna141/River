@@ -204,6 +204,40 @@ final class FakeChrome: Sendable {
         #expect(try await eventually { await !link.isConnected })
     }
 
+    @Test func reconnectingChromeEndsPendingRequestsImmediately() async throws {
+        let socket = FileManager.default.temporaryDirectory.appendingPathComponent("river-\(UUID().uuidString.prefix(8)).sock")
+        defer { try? FileManager.default.removeItem(at: socket) }
+        let link = ChromeLink(socket: socket)
+        try await link.start()
+        let first = FakeChrome(socket: socket, answering: { _ in [] })
+        try #require(try await eventually { await link.isConnected })
+
+        let pending = Task { try await link.page(timeout: .seconds(15)) }
+        try await Task.sleep(for: .milliseconds(50))
+        let second = FakeChrome(socket: socket, answering: Self.whole("arxiv", markdown: "# Reconnected"))
+        defer { second.quit() }
+
+        await #expect(throws: ChromeLink.Failure.disconnected) {
+            _ = try await pending.value
+        }
+        first.quit()
+        try await Task.sleep(for: .milliseconds(50))
+        try #require(try await eventually { await link.isConnected })
+        let page = try await link.page(timeout: .seconds(5))
+        #expect(page.markdown == "# Reconnected")
+    }
+
+    @Test func cancellingPageRequestReturnsImmediately() async throws {
+        try await withLink(answering: { _ in [] }) { link in
+            let request = Task { try await link.page(timeout: .seconds(15)) }
+            try await Task.sleep(for: .milliseconds(50))
+            request.cancel()
+            await #expect(throws: CancellationError.self) {
+                _ = try await request.value
+            }
+        }
+    }
+
     @Test func theHelperIsRegisteredOnlyWhereChromeIsInstalled() throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("river-chrome-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: home) }

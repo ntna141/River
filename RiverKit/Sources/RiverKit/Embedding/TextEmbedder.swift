@@ -8,12 +8,14 @@ public struct TextEmbedder: Sendable {
     let countTokens: @Sendable (String) async throws -> Int
     public let embedDocuments: @Sendable ([String]) async throws -> [Result<[Float], any Error>]
     let embedQuery: @Sendable (String) async throws -> [Float]
+    public let unload: @Sendable () async -> Void
 
     public init(
         model: String, maxTokens: Int, minimumScore: Float,
         countTokens: @escaping @Sendable (String) async throws -> Int,
         embedDocuments: @escaping @Sendable ([String]) async throws -> [Result<[Float], any Error>],
-        embedQuery: @escaping @Sendable (String) async throws -> [Float]
+        embedQuery: @escaping @Sendable (String) async throws -> [Float],
+        unload: @escaping @Sendable () async -> Void = {}
     ) {
         self.model = model
         self.maxTokens = maxTokens
@@ -21,6 +23,7 @@ public struct TextEmbedder: Sendable {
         self.countTokens = countTokens
         self.embedDocuments = embedDocuments
         self.embedQuery = embedQuery
+        self.unload = unload
     }
 
     var documentTokens: Int {
@@ -40,13 +43,14 @@ public struct TextEmbedder: Sendable {
             minimumScore: 0.62,
             countTokens: { try await embedder.tokenCount(of: .document($0)) },
             embedDocuments: {
-                try await embedder.load(.documentsUpTo(Indexer.chunkTokens))
                 let inputs = $0.map { Input([.text($0)], prompt: .document(title: nil), truncation: .toLoadedSize) }
                 return try await embedder.embeddings(inputs).collect()
             },
             embedQuery: {
-                try await embedder.load(.queries)
-                return try await embedder.embed(.query($0))
+                try await embedder.embed(.query($0))
+            },
+            unload: {
+                await embedder.unload()
             }
         )
     }

@@ -282,10 +282,15 @@ public actor Library {
     public func startEmbedding(
         with embedder: TextEmbedder, quiet: Duration = .seconds(10), whileOpen: Duration = .seconds(60)
     ) async {
-        await indexer?.stop()
-        let indexer = Indexer(library: self, embedder: embedder, quiet: quiet, whileOpen: whileOpen)
-        self.indexer = indexer
-        await indexer.start(listeningTo: updates())
+        let old = indexer
+        let next = Indexer(library: self, embedder: embedder, quiet: quiet, whileOpen: whileOpen)
+        indexer = next
+        await old?.stop()
+        guard indexer === next else {
+            await next.stop()
+            return
+        }
+        await next.start(listeningTo: updates())
     }
 
     public func flushEmbedding() async {
@@ -398,7 +403,8 @@ public actor Library {
             }
             return nil
         }
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: thumbnailsDirectory.path)) ?? [] where name.hasPrefix(prefix) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: thumbnailsDirectory.path)) ?? []
+        where name.hasPrefix(prefix) && name != cached.lastPathComponent {
             try? FileManager.default.removeItem(at: thumbnailsDirectory.appendingPathComponent(name))
         }
         try? data.write(to: cached, options: .atomic)

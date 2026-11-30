@@ -18,11 +18,11 @@ actor Indexer {
     private let quiet: TimeInterval
     private let whileOpen: TimeInterval
     private let counts: TokenCounts
-    private let wakes: AsyncStream<Void>
-    private let wake: AsyncStream<Void>.Continuation
-    private var pass: Task<Void, Never>?
+    private var active: Task<Void, Never>?
+    private var dirty = false
+    private var stopped = false
     private var timer: Task<Void, Never>?
-    private var listening: [Task<Void, Never>] = []
+    private var updates: Task<Void, Never>?
 
     init(library: Library, embedder: TextEmbedder, quiet: Duration, whileOpen: Duration = .seconds(60)) {
         self.library = library
@@ -30,75 +30,91 @@ actor Indexer {
         self.quiet = Self.seconds(quiet)
         self.whileOpen = Self.seconds(whileOpen)
         counts = TokenCounts(embedder.countTokens)
-        (wakes, wake) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
     deinit {
+        updates?.cancel()
         timer?.cancel()
-        for task in listening {
-            task.cancel()
-        }
+        active?.cancel()
     }
 
     func start(listeningTo updates: AsyncStream<Void>) {
-        listening.append(Task(priority: .background) { [wake] in
+        guard !stopped else { return }
+        self.updates = Task(priority: .background) { [weak self] in
             for await _ in updates {
-                wake.yield()
+                await self?.wakeUp()
             }
-            wake.finish()
-        })
-        listening.append(Task(priority: .background) { [weak self, wakes] in
-            for await _ in wakes {
-                await self?.run(quiet: self?.quiet ?? 0)
-                await self?.wakeWhenTheNextItemSettles()
-            }
-        })
+        }
     }
 
     func stop() {
-        wake.finish()
+        stopped = true
+        updates?.cancel()
         timer?.cancel()
-        pass?.cancel()
-        for task in listening {
-            task.cancel()
-        }
+        active?.cancel()
     }
 
     func flush() async {
-        await run(quiet: 0)
+        guard !stopped else { return }
+        while let active {
+            await active.value
+        }
+        guard !stopped else { return }
+        let task = Task<Void, Never>(priority: .background) { [weak self] in
+            await self?.drainNow()
+        }
+        active = task
+        await task.value
     }
 
     func wakeUp() {
-        wake.yield()
+        guard !stopped else { return }
+        dirty = true
+        if active == nil {
+            active = Task(priority: .background) { [weak self] in
+                await self?.loop()
+            }
+        }
     }
 
-    private func run(quiet: TimeInterval) async {
-        let previous = pass
-        let next = Task(priority: .background) { [weak self] in
-            await previous?.value
-            while !Task.isCancelled, await self?.embedPending(quiet: quiet) ?? 0 > 0 {}
+    private func loop() async {
+        defer { active = nil }
+        while !stopped, !Task.isCancelled {
+            while dirty, !stopped, !Task.isCancelled {
+                dirty = false
+                while !stopped, !Task.isCancelled, await embedPending(quiet: quiet) > 0 {}
+            }
+            await wakeWhenTheNextItemSettles()
+            if !dirty { break }
         }
-        pass = next
-        await withTaskCancellationHandler {
-            await next.value
-        } onCancel: {
-            next.cancel()
+    }
+
+    private func drainNow() async {
+        defer {
+            active = nil
+            if dirty, !stopped {
+                wakeUp()
+            }
         }
+        while !stopped, !Task.isCancelled, await embedPending(quiet: 0) > 0 {}
+        await wakeWhenTheNextItemSettles()
     }
 
     private func wakeWhenTheNextItemSettles() async {
         timer?.cancel()
-        guard let library, let pending = try? await library.pendingVectors(model: embedder.model) else { return }
-        let wait = waiting(for: await library.openItems(), quiet: quiet)
+        guard !stopped, let library, let pending = try? await library.pendingVectors(model: embedder.model) else { return }
+        let open = await library.openItems()
+        guard !stopped else { return }
+        let wait = waiting(for: open, quiet: quiet)
         let now = Date()
         guard let settles = pending.map({ $0.modified.addingTimeInterval(wait($0.id)) }).filter({ $0 > now }).min() else {
             return
         }
         let delay = settles.timeIntervalSince(now) + 0.01
-        timer = Task(priority: .background) { [wake] in
+        timer = Task(priority: .background) { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             if !Task.isCancelled {
-                wake.yield()
+                await self?.wakeUp()
             }
         }
     }

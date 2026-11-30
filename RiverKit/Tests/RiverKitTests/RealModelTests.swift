@@ -75,15 +75,15 @@ struct RealModelTests {
     @Test func onlyTheSizesInUseAreLoaded() async throws {
         let model = try await Embedder.load(from: try #require(modelDirectory))
         let embedder = TextEmbedder.gemma(model)
-        #expect(model.loadedFunctions.isEmpty)
+        #expect(await model.loadedFunctions.isEmpty)
 
         _ = try await embedder.embedQuery("air travel")
-        #expect(model.loadedFunctions == ["embed_64"])
+        #expect(await model.loadedFunctions == ["embed_64"])
 
         let oversized = (0..<3000).map { "word\($0 % 23)" }.joined(separator: " ")
         let results = try await embedder.embedDocuments(["Boarding pass for the 9am departure to Lisbon.", oversized])
         #expect(try results.map { try $0.get().count } == [512, 512])
-        #expect(model.loadedFunctions == ["embed_512", "embed_64"])
+        #expect(await model.loadedFunctions == ["embed_512", "embed_64"])
     }
 
     @Test func aCaughtWindowIsFoundByTheMeaningOfTheTextReadFromIt() async throws {

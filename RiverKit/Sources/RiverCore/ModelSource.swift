@@ -27,8 +27,7 @@ public struct ModelSource: Sendable {
             isSetUp: { ModelStore.isSetUp(TextEmbedder.gemmaUses, in: directory) },
             setUp: { try await ModelStore.setUp(TextEmbedder.gemmaUses, from: address, to: directory, progress: $0) },
             load: {
-                let embedder = try await Embedder.load(from: directory)
-                try await embedder.load(.queries)
+                let embedder = try await Embedder.load(from: directory, idleUnload: .seconds(300))
                 return .gemma(embedder)
             }
         )
