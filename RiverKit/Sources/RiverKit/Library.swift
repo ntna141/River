@@ -73,26 +73,17 @@ public actor Library {
 
     @discardableResult
     public func add(
-        _ text: EmbeddedText, kind: Item.Kind, title: String = "", titleVector: [Float] = [], source: Item.Source? = nil,
-        tags: Set<String> = [], at date: Date = Date(), attaching attachment: Attachment
+        _ text: EmbeddedText, kind: Item.Kind, title: String = "", source: Item.Source? = nil, tags: Set<String> = [],
+        at date: Date = Date(), attaching attachment: Attachment
     ) throws -> (item: Item.ID, file: FileID) {
         let isNote = kind == .note
         let file = isNote ? attachment : Attachment(
             name: attachment.name, type: attachment.type, contents: attachment.contents, preview: attachment.preview, text: text.text
         )
         let note = isNote ? text.text : title.isEmpty ? "" : Titled(title: title, body: "").text
-        let titled = isNote || note.isEmpty ? [] : Vectors.pack(titleVector).map { vector in
-            [Chunk(start: 0, end: note.utf16.count, fingerprint: Chunk.fingerprint(of: note), vector: vector)]
-        } ?? []
-        let added = try add(note: note, source: source, tags: tags, kind: kind, at: date, attaching: [file]) { db, item, files in
-            let page = isNote ? nil : FilePage(file: files[0], page: 0)
-            let chunks = titled + text.chunks.map { chunk in
-                var placed = chunk
-                placed.filePage = page
-                return placed
-            }
-            if !chunks.isEmpty {
-                try Vectors.set(db, item: item, model: text.model, chunks: chunks)
+        let added = try add(note: note, source: source, tags: tags, kind: kind, at: date, attaching: [file]) { db, item, _ in
+            if isNote, !text.chunks.isEmpty {
+                try Vectors.set(db, item: item, model: text.model, chunks: text.chunks)
             }
         }
         return (added.item, added.files[0])
@@ -100,16 +91,13 @@ public actor Library {
 
     @discardableResult
     public func note(from file: FileID) throws -> Item.ID {
-        typealias Found = (item: Item, file: FileInfo, files: [FileInfo], text: String, model: String?, chunks: [Chunk])
+        typealias Found = (item: Item, file: FileInfo, files: [FileInfo], text: String)
         let found = try database.read { db -> Found? in
             guard let stored = try FileState.file(db, file), let item = try Items.get(db, stored.item) else { return nil }
             let files = try Files.of(db, item: stored.item, location: self.location)
             guard let info = files.first(where: { $0.id == file }) else { return nil }
             let text = try Files.text(db, of: file).sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n")
-            let model = try Vectors.model(db, item: stored.item)
-            let chunks = try model.map { try Vectors.of(db, item: stored.item, model: $0) } ?? []
-            let own = chunks.filter { $0.filePage == FilePage(file: file, page: 0) }
-            return (item, info, [info] + files.filter { $0.id != file }, text, model, own)
+            return (item, info, [info] + files.filter { $0.id != file }, text)
         }
         guard let found else { throw LibraryError.unknownFile(file) }
         let picture = NotePicture.line(of: found.file.name)
@@ -123,14 +111,7 @@ public actor Library {
         }
         return try add(
             note: note, source: found.item.source, tags: found.item.tags, kind: .note, at: Date(), attaching: attachments
-        ) { db, item, _ in
-            guard isWritten, let model = found.model, !found.chunks.isEmpty else { return }
-            try Vectors.set(db, item: item, model: model, chunks: found.chunks.map { chunk in
-                var placed = chunk
-                placed.filePage = nil
-                return placed
-            })
-        }.item
+        ) { _, _, _ in }.item
     }
 
     private func add(
@@ -316,14 +297,11 @@ public actor Library {
             return []
         }
         return try await database.read { db in
-            var seen = Set<Item.ID>()
             var hits: [SearchHit] = []
-            for match in try Vectors.nearest(db, to: meaning, model: embedder.model, tagged: tag, limit: limit * 2)
-            where match.score >= embedder.minimumScore && seen.insert(match.item).inserted {
+            for match in embedder.relevant(try Vectors.nearest(db, to: meaning, model: embedder.model, tagged: tag, limit: limit)) {
                 guard let item = try Items.get(db, match.item) else { continue }
                 let text = try match.filePage.map { try Files.text(db, of: $0) ?? "" } ?? item.text
                 hits.append(SearchHit(item: item, snippet: Ranking.passage(text, start: match.start, end: match.end)))
-                if hits.count == limit { break }
             }
             return hits
         }
@@ -335,18 +313,18 @@ public actor Library {
         let tag = tag.map(Tags.normalised).flatMap { $0.isEmpty ? nil : $0 }
         let limit = max(limit, 0)
         return try await database.read { db in
-            func words(every: Bool) throws -> [[(item: Item.ID, snippet: String)]] {
+            func words(_ terms: [String], every: Bool) throws -> [[(item: Item.ID, snippet: String)]] {
                 try [false, true].map {
-                    try TextIndex.matches(db, query, everyWord: every, inFiles: $0, tagged: tag, limit: limit * 2)
+                    try TextIndex.matches(db, terms, everyWord: every, inFiles: $0, tagged: tag, limit: limit * 2)
                 }
             }
-            let everyWord = try words(every: true)
-            let someWords = try words(every: false)
+            let terms = TextIndex.terms(query)
+            let everyWord = try words(terms, every: true)
+            let someWords = try words(terms.count > 1 ? TextIndex.uncommon(db, terms) : [], every: false)
             var passages: [Item.ID: VectorMatch] = [:]
             var similar: [Item.ID] = []
             if let embedder, let meaning {
-                for match in try Vectors.nearest(db, to: meaning, model: embedder.model, tagged: tag, limit: limit * 2)
-                where match.score >= embedder.minimumScore && passages[match.item] == nil {
+                for match in embedder.relevant(try Vectors.nearest(db, to: meaning, model: embedder.model, tagged: tag, limit: limit * 2)) {
                     passages[match.item] = match
                     similar.append(match.item)
                 }

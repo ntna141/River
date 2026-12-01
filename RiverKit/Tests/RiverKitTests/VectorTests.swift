@@ -42,7 +42,7 @@ func cosine(_ a: [Float], _ b: [Float]) -> Float {
         }
     }
 
-    @Test func eachVectorOfAnItemIsMatchedByItsPosition() async throws {
+    @Test func anItemIsMatchedOnceByItsNearestVector() async throws {
         try await withLibrary { library, _ in
             let id = try await library.add()
             let other = try await library.add()
@@ -50,8 +50,19 @@ func cosine(_ a: [Float], _ b: [Float]) -> Float {
             try await library.setVectors([[1, 1]], model: "m", for: other)
 
             let matches = try await library.nearest(to: [0, 1], model: "m")
-            #expect(matches.map(\.item) == [id, other, id, id])
-            #expect(matches.map(\.position) == [1, 0, 0, 2])
+            #expect(matches.map(\.item) == [id, other])
+            #expect(matches.map(\.position) == [1, 0])
+        }
+    }
+
+    @Test func anItemWithManyVectorsLeavesRoomForTheOthers() async throws {
+        try await withLibrary { library, _ in
+            let long = try await library.add()
+            let short = try await library.add()
+            try await library.setVectors((0..<200).map { [1, Float($0) / 1000] }, model: "m", for: long)
+            try await library.setVectors([[1, 1]], model: "m", for: short)
+
+            #expect(try await library.nearest(to: [1, 0], model: "m", limit: 2).map(\.item) == [long, short])
         }
     }
 
@@ -159,8 +170,9 @@ func cosine(_ a: [Float], _ b: [Float]) -> Float {
             var expected: [(item: Item.ID, position: Int, score: Float)] = []
             let query = (0..<24).map { _ in Float.random(in: -1...1, using: &generator) }
             for item in try await library.items(limit: 1000) {
-                for (position, vector) in try await library.vectors(for: item.id, model: "m").enumerated() {
-                    expected.append((item.id, position, cosine(vector, query)))
+                let scored = try await library.vectors(for: item.id, model: "m").enumerated().map { ($0.offset, cosine($0.element, query)) }
+                if let best = scored.max(by: { $0.1 < $1.1 }) {
+                    expected.append((item.id, best.0, best.1))
                 }
             }
             expected.sort { $0.score > $1.score }

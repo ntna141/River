@@ -96,6 +96,38 @@ import Testing
             }
         }
     }
+
+    @Test func aNoteNeedsAtLeastHalfOfTheWordsToBeFound() async throws {
+        try await withLibrary { library, _ in
+            let pie = try await library.add("red apple pie")
+            let car = try await library.add("red car")
+            let tart = try await library.add("green banana tart")
+
+            #expect(try await library.search("red apple banana").map(\.id) == [pie])
+            #expect(Set(try await library.search("green banana apple red").map(\.id)) == [pie, tart])
+            #expect(try await library.search("red banana").count == 3)
+            #expect(try await library.search("car banana lorry").isEmpty)
+            #expect(try await library.search("car banana").count == 2)
+            #expect(try await library.search("red car").first?.id == car)
+            #expect(TextIndex.atLeastHalf(of: ["a", "b", "c"]) == "(a AND b) OR (a AND c) OR (b AND c)")
+            #expect(TextIndex.atLeastHalf(of: ["a", "b"]) == "(a) OR (b)")
+        }
+    }
+
+    @Test func aWordFoundInMuchOfTheLibraryDoesNotMatchOnItsOwn() async throws {
+        try await withLibrary { library, _ in
+            for number in 1...4 {
+                try await library.add("weekly plan \(number)")
+                try await library.add("monthly budget \(number)")
+            }
+            let trip = try await library.add("airport parking")
+
+            #expect(try await library.search("weekly").count == 4)
+            #expect(try await library.search("weekly monthly").isEmpty)
+            #expect(try await library.search("weekly airport").map(\.id) == [trip])
+            #expect(try await library.search("airport weekly").map(\.id) == [trip])
+        }
+    }
 }
 
 @Suite struct SplitterTests {
@@ -461,6 +493,27 @@ import Testing
 }
 
 @Suite(.timeLimit(.minutes(1))) struct MeaningSearchTests {
+    @Test func matchesFarBelowTheBestAreLeftOut() async throws {
+        try await withLibrary { library, _ in
+            let fake = fakeEmbedder()
+            let embedder = TextEmbedder(
+                model: "fake", maxTokens: 500, minimumScore: 0.25, margin: 0.35,
+                countTokens: fake.countTokens, embedDocuments: fake.embedDocuments, embedQuery: fake.embedQuery
+            )
+            await library.startEmbedding(with: embedder, quiet: .seconds(3600))
+            let whole = try await library.add("garden soil")
+            let half = try await library.add("soil receipt")
+            let quarter = try await library.add("soil receipt invoice bill")
+            await library.flushEmbedding()
+
+            #expect(try await library.searchMeaning("flower").map(\.id) == [whole, half])
+            #expect(try await library.search("flower").map(\.id) == [whole, half])
+            try await library.delete(whole)
+            try await library.delete(half)
+            #expect(try await library.searchMeaning("flower").map(\.id) == [quarter])
+        }
+    }
+
     @Test func notesAreFoundByMeaningWithoutSharingAWord() async throws {
         try await withLibrary { library, _ in
             await library.startEmbedding(with: fakeEmbedder(), quiet: .seconds(3600))
@@ -497,7 +550,8 @@ import Testing
             let weaker = try await library.add("food and a flower")
             await library.flushEmbedding()
 
-            #expect(try await library.search("dinner to cook").map(\.id) == [meant, weaker, filler])
+            #expect(try await library.search("dinner to cook").map(\.id) == [meant, weaker])
+            #expect(try await library.search("continue the dinner to cook").map(\.id) == [meant, weaker, filler])
             #expect(try await library.search("to the garden").first?.id == filler)
         }
     }

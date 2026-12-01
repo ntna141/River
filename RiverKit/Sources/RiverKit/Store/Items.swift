@@ -43,9 +43,10 @@ enum Items {
     }
 
     static func parts(_ db: Database, _ id: Item.ID) throws -> [Part]? {
-        let statement = try db.cachedStatement(sql: "SELECT text FROM items WHERE id = ?")
-        guard let note = try String.fetchOne(statement, arguments: [id.rawValue]) else { return nil }
-        return [Part(filePage: nil, text: note)] + (try Files.parts(db, of: id))
+        let statement = try db.cachedStatement(sql: "SELECT text, kind FROM items WHERE id = ?")
+        guard let row = try Row.fetchOne(statement, arguments: [id.rawValue]) else { return nil }
+        if row["kind"] as String? == Item.Kind.picture.rawValue { return [] }
+        return [Part(filePage: nil, text: row["text"])] + (try Files.parts(db, of: id))
     }
 
     static func fileTextChanged(_ db: Database, _ file: FileID, at now: Date) throws {

@@ -5,13 +5,14 @@ public struct TextEmbedder: Sendable {
     public let model: String
     public let maxTokens: Int
     public let minimumScore: Float
+    public let margin: Float
     let countTokens: @Sendable (String) async throws -> Int
     public let embedDocuments: @Sendable ([String]) async throws -> [Result<[Float], any Error>]
     let embedQuery: @Sendable (String) async throws -> [Float]
     public let unload: @Sendable () async -> Void
 
     public init(
-        model: String, maxTokens: Int, minimumScore: Float,
+        model: String, maxTokens: Int, minimumScore: Float, margin: Float = .infinity,
         countTokens: @escaping @Sendable (String) async throws -> Int,
         embedDocuments: @escaping @Sendable ([String]) async throws -> [Result<[Float], any Error>],
         embedQuery: @escaping @Sendable (String) async throws -> [Float],
@@ -20,6 +21,7 @@ public struct TextEmbedder: Sendable {
         self.model = model
         self.maxTokens = maxTokens
         self.minimumScore = minimumScore
+        self.margin = margin
         self.countTokens = countTokens
         self.embedDocuments = embedDocuments
         self.embedQuery = embedQuery
@@ -28,6 +30,11 @@ public struct TextEmbedder: Sendable {
 
     var documentTokens: Int {
         min(Indexer.chunkTokens, maxTokens)
+    }
+
+    func relevant(_ matches: [VectorMatch]) -> [VectorMatch] {
+        guard let best = matches.first?.score else { return [] }
+        return matches.filter { $0.score >= max(minimumScore, best - margin) }
     }
 
     public func fitsOneVector(_ text: String) async throws -> Bool {
@@ -40,7 +47,8 @@ public struct TextEmbedder: Sendable {
         TextEmbedder(
             model: "embeddinggemma-2/\(embedder.dimensions.rawValue)",
             maxTokens: embedder.maxTokens,
-            minimumScore: 0.62,
+            minimumScore: 0.68,
+            margin: 0.05,
             countTokens: { try await embedder.tokenCount(of: .document($0)) },
             embedDocuments: {
                 let inputs = $0.map { Input([.text($0)], prompt: .document(title: nil), truncation: .toLoadedSize) }

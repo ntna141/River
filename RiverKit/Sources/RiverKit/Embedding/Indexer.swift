@@ -152,16 +152,22 @@ actor Indexer {
                         }
                         continue
                     }
+                    let readable = Readable(part.text)
                     let ranges = try await Splitter.split(
-                        part.text, budget: budget, overlap: budget * 15 / 100, count: { try await counts.tokens(in: $0) }
+                        readable.text, budget: budget, overlap: budget * 15 / 100, count: { try await counts.tokens(in: $0) }
                     )
+                    let units = part.text.utf16
                     for range in ranges {
-                        let text = String(part.text[range])
+                        let place = readable.original(range)
+                        let from = units.index(units.startIndex, offsetBy: place.lowerBound)
+                        let text = String(part.text[from..<units.index(from, offsetBy: place.count)])
                         let fingerprint = Chunk.fingerprint(of: text)
+                        if let last = pieces.last, last.filePage == part.filePage, last.start == place.lowerBound {
+                            pieces.removeLast()
+                        }
                         pieces.append(Piece(
-                            filePage: part.filePage, start: range.lowerBound.utf16Offset(in: part.text),
-                            end: range.upperBound.utf16Offset(in: part.text), text: text, fingerprint: fingerprint,
-                            vector: known[fingerprint]
+                            filePage: part.filePage, start: place.lowerBound, end: place.upperBound, text: Readable(text).text,
+                            fingerprint: fingerprint, vector: known[fingerprint]
                         ))
                     }
                 }

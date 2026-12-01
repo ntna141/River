@@ -2,16 +2,42 @@ import Foundation
 import GRDB
 
 enum TextIndex {
-    static func pattern(_ query: String, everyWord: Bool) -> String? {
+    static func terms(_ query: String) -> [String] {
         let words = query.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map { "\"\($0)\"" }
-        guard let last = words.last, everyWord || words.count > 1 else { return nil }
-        return (words.dropLast() + [last + "*"]).joined(separator: everyWord ? " AND " : " OR ")
+        guard let last = words.last else { return [] }
+        return words.dropLast() + [last + "*"]
+    }
+
+    static func uncommon(_ db: Database, _ terms: [String]) throws -> [String] {
+        let items = try Int.fetchOne(try db.cachedStatement(sql: "SELECT count(*) FROM items"))!
+        let holders = try db.cachedStatement(
+            sql: """
+                SELECT count(*) FROM (
+                    SELECT rowid FROM search WHERE search MATCH :term
+                    UNION
+                    SELECT items.row FROM file_search JOIN file_text ON file_text.row = file_search.rowid
+                    JOIN files ON files.id = file_text.file_id JOIN items ON items.id = files.item_id
+                    WHERE file_search MATCH :term
+                )
+                """
+        )
+        return try terms.filter { try Int.fetchOne(holders, arguments: ["term": $0])! <= max(items / 4, 3) }
+    }
+
+    static func atLeastHalf(of terms: [String]) -> String {
+        func groups(from start: Int, of size: Int) -> [[String]] {
+            if size == 0 { return [[]] }
+            guard terms.count - start >= size else { return [] }
+            return groups(from: start + 1, of: size - 1).map { [terms[start]] + $0 } + groups(from: start + 1, of: size)
+        }
+        return groups(from: 0, of: (terms.count + 1) / 2).map { "(" + $0.joined(separator: " AND ") + ")" }.joined(separator: " OR ")
     }
 
     static func matches(
-        _ db: Database, _ query: String, everyWord: Bool, inFiles: Bool, tagged tag: String?, limit: Int
+        _ db: Database, _ terms: [String], everyWord: Bool, inFiles: Bool, tagged tag: String?, limit: Int
     ) throws -> [(item: Item.ID, snippet: String)] {
-        guard limit > 0, let pattern = pattern(query, everyWord: everyWord) else { return [] }
+        guard limit > 0, !terms.isEmpty else { return [] }
+        let pattern = everyWord ? terms.joined(separator: " AND ") : atLeastHalf(of: Array(terms.prefix(8)))
         let index = inFiles ? "file_search" : "search"
         let rows = inFiles
             ? """

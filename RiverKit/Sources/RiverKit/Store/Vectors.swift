@@ -80,11 +80,6 @@ enum Vectors {
         }
     }
 
-    static func model(_ db: Database, item: Item.ID) throws -> String? {
-        let statement = try db.cachedStatement(sql: "SELECT model FROM vectors WHERE item_id = ? LIMIT 1")
-        return try String.fetchOne(statement, arguments: [item.rawValue])
-    }
-
     private static func filePage(_ row: Row) -> FilePage? {
         (row["file_id"] as String?).map { FilePage(file: FileID(rawValue: $0), page: row["page"]) }
     }
@@ -99,11 +94,11 @@ enum Vectors {
             filter += " AND item_id IN (SELECT item_id FROM item_tags WHERE tag = :tag)"
             arguments["tag"] = tag
         }
-        let scan = try db.cachedStatement(sql: "SELECT id, vector FROM vectors WHERE \(filter)")
+        let scan = try db.cachedStatement(sql: "SELECT id, vector, item_id FROM vectors WHERE \(filter)")
 
         let size = query.count * 2
         let trimAt = max(limit * 2, 256)
-        var top: [(id: Int64, score: Float)] = []
+        var best: [String: (id: Int64, score: Float)] = [:]
         var floor = -Float.infinity
         var floats = [Float](repeating: 0, count: query.count)
         let rows = try Row.fetchCursor(scan, arguments: StatementArguments(arguments))
@@ -120,14 +115,17 @@ enum Vectors {
                 return true
             }
             guard compared, score > floor else { continue }
-            top.append((row[0], score))
-            if top.count >= trimAt {
-                top.sort(by: closer)
-                top.removeLast(top.count - limit)
-                floor = top[limit - 1].score
+            let found = (id: row[0] as Int64, score: score)
+            let item: String = row[2]
+            if let held = best[item], !closer(found, held) { continue }
+            best[item] = found
+            if best.count >= trimAt {
+                let kept = best.sorted { closer($0.value, $1.value) }.prefix(limit)
+                floor = kept.last!.value.score
+                best = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
             }
         }
-        top.sort(by: closer)
+        let top = best.values.sorted(by: closer)
 
         let place = try db.cachedStatement(sql: "SELECT item_id, position, file_id, page, start, end FROM vectors WHERE id = ?")
         return try top.prefix(limit).map { hit in

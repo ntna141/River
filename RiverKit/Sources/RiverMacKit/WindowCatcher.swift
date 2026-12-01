@@ -149,7 +149,7 @@ public struct WindowCatcher: Sendable {
         let added = if let cleaned, !cleaned.text.passages.isEmpty {
             try await store(
                 cleaned.text.headed(by: record.header, vector: cleaned.title), as: cleaned.isNote ? .note : .picture, record: record,
-                title: record.title(), titleVector: cleaned.title, picture: picture, page: caught.page
+                title: record.title(), picture: picture, page: caught.page
             )
         } else {
             try await store(
@@ -161,11 +161,11 @@ public struct WindowCatcher: Sendable {
     }
 
     private func store(
-        _ text: EmbeddedText, as kind: Item.Kind, record: CatchRecord, title: String, titleVector: [Float] = [],
+        _ text: EmbeddedText, as kind: Item.Kind, record: CatchRecord, title: String,
         picture: EncodedCatch, page: CaughtPage?
     ) async throws -> (item: Item.ID, file: FileID) {
         let added = try await library.add(
-            text, kind: kind, title: title, titleVector: titleVector, source: record.source, tags: record.tags,
+            text, kind: kind, title: title, source: record.source, tags: record.tags,
             attaching: record.attachment(picture)
         )
         if let page {

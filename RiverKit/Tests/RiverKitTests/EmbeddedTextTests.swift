@@ -23,10 +23,10 @@ import Testing
             let embedded = Embedded()
             await library.startEmbedding(with: fakeEmbedder(recording: embedded), quiet: .seconds(3600))
             let picture = Attachment(name: "Window.png", type: "public.png", contents: try source(in: directory, "pixels"))
-            let added = try await library.add(.unembedded("ideas for the garden"), kind: .picture, title: "Spring", attaching: picture)
-            #expect(try await library.text(of: added.file) == [0: "ideas for the garden"])
+            let added = try await library.add(.unembedded("ideas for the garden"), kind: .note, attaching: picture)
+            #expect(try await library.item(added.item).text == "ideas for the garden")
             await library.flushEmbedding()
-            #expect(Set(await embedded.all) == ["# Spring", "ideas for the garden"])
+            #expect(await embedded.all == ["ideas for the garden"])
         }
     }
 
@@ -63,14 +63,27 @@ import Testing
             #expect(try await library.item(added.item).text == "# Spring")
             #expect(try await library.text(of: added.file) == [0: "ideas for the garden"])
             #expect(try await library.search("spring").map(\.id) == [added.item])
-            await library.startEmbedding(with: fakeEmbedder(recording: Embedded()), quiet: .seconds(3600))
-            let hits = try await library.search("flower soil")
-            #expect(hits.map(\.id) == [added.item])
-            #expect(hits.first?.snippet == "ideas for the garden")
         }
     }
 
-    @Test func aScreenshotBecomesANoteWithItsTextPicturesAndVectorsAndNothingIsEmbeddedAgain() async throws {
+    @Test func aScreenshotIsFoundByItsWordsAndNeverEmbedded() async throws {
+        try await withLibrary { library, directory in
+            let embedded = Embedded()
+            await library.startEmbedding(with: fakeEmbedder(recording: embedded), quiet: .seconds(3600))
+            let picture = Attachment(name: "Window.png", type: "public.png", contents: try source(in: directory, "pixels"))
+            let added = try await library.add(cleaned("ideas for the garden"), kind: .picture, title: "Spring", attaching: picture)
+            try await library.setText("# Spring flowers", of: added.item)
+            await library.flushEmbedding()
+
+            #expect(try await library.waiting() == 0)
+            #expect(await embedded.all.isEmpty)
+            #expect(try await library.chunks(of: added.item, model: "fake").isEmpty)
+            #expect(try await library.search("garden").map(\.id) == [added.item])
+            #expect(try await library.searchMeaning("flower soil").isEmpty)
+        }
+    }
+
+    @Test func aScreenshotBecomesANoteWithItsTextAndPicturesAndIsEmbeddedThen() async throws {
         try await withLibrary { library, directory in
             let embedded = Embedded()
             await library.startEmbedding(with: fakeEmbedder(recording: embedded), quiet: .seconds(3600))
@@ -79,7 +92,7 @@ import Testing
             let screenshot = try await library.add(text, kind: .picture, title: "Spring", attaching: picture)
             try await library.addFile(to: screenshot.item, name: "image-1.png", type: "public.png", contents: try source(in: directory, "figure"))
             await library.flushEmbedding()
-            let before = await embedded.all
+            #expect(await embedded.all.isEmpty)
 
             let note = try await library.note(from: screenshot.file)
             await library.flushEmbedding()
@@ -88,10 +101,8 @@ import Testing
             #expect(item.text == "# Spring\n\n![](Window.png)\n\nideas for the garden")
             #expect(item.kind == .note)
             #expect(try await library.files(of: note).map(\.name) == ["Window.png", "image-1.png"])
-            let pageVectors = try await library.chunks(of: screenshot.item, model: "fake").filter { $0.filePage != nil }.map(\.vector)
-            #expect(try await library.chunks(of: note, model: "fake").map(\.vector) == pageVectors)
-            #expect(await embedded.all == before)
-            #expect(try await library.search("flower soil").map(\.id).contains(note))
+            #expect(await embedded.all == ["# Spring\n\n\n\nideas for the garden"])
+            #expect(try await library.search("flower soil").map(\.id) == [note])
         }
     }
 
@@ -106,12 +117,11 @@ import Testing
         }
     }
 
-    @Test(arguments: [true, false])
-    func aCleanedCatchIsFoundByMeaningAtOnceAndNeverEmbeddedAgain(asNote: Bool) async throws {
+    @Test func aCleanedArticleIsFoundByMeaningAtOnceAndNeverEmbeddedAgain() async throws {
         try await withLibrary { library, directory in
             let embedded = Embedded()
             await library.startEmbedding(with: fakeEmbedder(recording: embedded), quiet: .seconds(3600))
-            let id = try await caught(cleaned("receipt from the airport", "ideas for the garden"), asNote: asNote, by: library, in: directory).item
+            let id = try await caught(cleaned("receipt from the airport", "ideas for the garden"), asNote: true, by: library, in: directory).item
 
             let hits = try await library.search("flower soil")
             #expect(hits.map(\.id) == [id])
@@ -139,8 +149,7 @@ import Testing
         }
     }
 
-    @Test(arguments: [true, false])
-    func aPassageThatCameWithoutAVectorIsEmbeddedByRiver(asNote: Bool) async throws {
+    @Test func aPassageThatCameWithoutAVectorIsEmbeddedByRiver() async throws {
         try await withLibrary { library, directory in
             let embedded = Embedded()
             await library.startEmbedding(with: fakeEmbedder(recording: embedded), quiet: .seconds(3600))
@@ -148,7 +157,7 @@ import Testing
                 EmbeddedText.Passage(text: "receipt from the airport", vector: meaning("receipt from the airport")),
                 EmbeddedText.Passage(text: "ideas for the garden", vector: []),
             ])
-            let id = try await caught(text, asNote: asNote, by: library, in: directory).item
+            let id = try await caught(text, asNote: true, by: library, in: directory).item
 
             await library.flushEmbedding()
             #expect(await embedded.all == ["receipt from the airport\nideas for the garden"])
@@ -168,24 +177,11 @@ import Testing
         }
     }
 
-    @Test func writingANoteOnACaughtPageDoesNotEmbedThePageAgain() async throws {
-        try await withLibrary { library, directory in
-            let embedded = Embedded()
-            await library.startEmbedding(with: fakeEmbedder(recording: embedded), quiet: .seconds(3600))
-            let id = try await caught(cleaned("receipt from the airport"), asNote: false, by: library, in: directory).item
-            try await library.setText("dinner menu", of: id)
-
-            await library.flushEmbedding()
-            #expect(await embedded.all == ["dinner menu"])
-            #expect(try await library.search("ticket flight").map(\.id) == [id])
-        }
-    }
-
     @Test func vectorsFromAnotherModelAreReplaced() async throws {
         try await withLibrary { library, directory in
             let embedded = Embedded()
             await library.startEmbedding(with: fakeEmbedder(recording: embedded), quiet: .seconds(3600))
-            let id = try await caught(cleaned("receipt from the airport", model: "older"), asNote: false, by: library, in: directory).item
+            let id = try await caught(cleaned("receipt from the airport", model: "older"), asNote: true, by: library, in: directory).item
 
             await library.flushEmbedding()
             #expect(await embedded.all == ["receipt from the airport"])

@@ -27,7 +27,7 @@ enum Ranking {
         let units = text.utf16
         let from = units.index(units.startIndex, offsetBy: start, limitedBy: units.endIndex) ?? units.endIndex
         let to = units.index(units.startIndex, offsetBy: end, limitedBy: units.endIndex) ?? units.endIndex
-        let passage = (String(units[from..<to]) ?? text).trimmingCharacters(in: .whitespacesAndNewlines)
+        let passage = Readable(String(units[from..<to]) ?? text).text.trimmingCharacters(in: .whitespacesAndNewlines)
         return passage.count > 200 ? passage.prefix(200) + "…" : passage
     }
 }
