@@ -192,7 +192,7 @@ import UniformTypeIdentifiers
         try await settle([a, b])
 
         #expect(try await a.library.items().isEmpty)
-        #expect(cloud.records.isEmpty)
+        #expect(cloud.records.map(\.recordType) == [Records.tagType])
         #expect(try await a.library.files(of: item).isEmpty)
         for case let .local(url, _) in received.map(\.contents) {
             #expect(!FileManager.default.fileExists(atPath: url.path))
@@ -280,11 +280,35 @@ import UniformTypeIdentifiers
         }
     }
 
-    @Test func transparentThumbnailsKeepPng() async throws {
+    @Test func transparentThumbnailsStayTransparent() async throws {
         try await withLibrary { library, directory in
             let picture = try picture(width: 600, height: 300, as: .png, opaque: false, in: directory)
             let (_, file) = try await library.add(attaching: Attachment(name: "a.png", type: "public.png", contents: picture))
-            #expect(try await library.thumbnailData(of: file, maxSide: 300)?.type == "public.png")
+            let made = try #require(try await library.thumbnailData(of: file, maxSide: 300))
+            #expect(made.type == "public.heic")
+            let shown = try #require(CGImageSourceCreateWithData(made.data as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
+            #expect((shown.width, shown.height) == (300, 150))
+            #expect(![.none, .noneSkipFirst, .noneSkipLast].contains(shown.alphaInfo))
+            #expect(try await library.thumbnailData(of: file, maxSide: 300) == made)
+            let cached = try FileManager.default.contentsOfDirectory(atPath: directory.appendingPathComponent("thumbnails").path)
+            #expect(cached == ["\(file.rawValue)-300-whole.heic"])
+        }
+    }
+
+    @Test func onlySmallThumbnailsAreKept() async throws {
+        try await withLibrary { library, directory in
+            let picture = try picture(width: 4000, height: 2000, in: directory)
+            let (_, file) = try await library.add(attaching: Attachment(name: "a.png", type: "public.png", contents: picture))
+            let folder = directory.appendingPathComponent("thumbnails").path
+
+            let large = try #require(try await library.thumbnailData(of: file, maxSide: 1600))
+            #expect(large.type == "public.jpeg")
+            let shown = try #require(try await library.thumbnail(of: file, maxSide: 2800))
+            #expect((shown.width, shown.height) == (2800, 1400))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder).isEmpty)
+
+            #expect(try await library.thumbnailData(of: file, maxSide: 600)?.type == "public.jpeg")
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder) == ["\(file.rawValue)-600-whole.jpg"])
         }
     }
 

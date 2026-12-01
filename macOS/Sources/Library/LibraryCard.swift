@@ -166,7 +166,7 @@ final class LibraryCardView: NSView {
         }
 
         switch entry.kind {
-        case .doc:
+        case .text:
             cancelImage()
             imageHost.isHidden = true
             titleField.isHidden = false
@@ -237,7 +237,7 @@ final class LibraryCardView: NSView {
 
         let textWidth = max(0, width - Self.horizontalInset * 2)
         switch entry.kind {
-        case .doc:
+        case .text:
             let titleSize = titleField.sizeThatFits(NSSize(width: textWidth, height: 100))
             titleField.frame = NSRect(x: Self.horizontalInset, y: Self.topInset, width: textWidth, height: ceil(titleSize.height))
             let excerptY = titleField.frame.maxY + 10
@@ -436,7 +436,7 @@ final class LibraryCardView: NSView {
                     .foregroundColor: Palette.inkColor,
                 ]
             )
-            if entry.kind == .doc || showsCaption(entry) {
+            if entry.kind == .text || showsCaption(entry) {
                 excerptField.attributedStringValue = Self.excerptString(entry.excerpt, query: query)
             }
         }

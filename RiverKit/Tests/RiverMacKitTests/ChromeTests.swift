@@ -324,7 +324,7 @@ final class FakeChrome: Sendable {
             }
             let item = try await library.item(id)
             #expect(item.text == placed)
-            #expect(item.kind == .note)
+            #expect(item.kind == .doc)
             #expect(item.source == .app(name: "Google Chrome", bundleID: "com.google.Chrome", window: fixture.page.title, url: fixture.page.url))
             let files = try await library.files(of: id)
             #expect(files.map(\.name) == ["Google Chrome.png", "image-1.png"])

@@ -19,14 +19,17 @@ public struct Item: Identifiable, Equatable, Sendable {
     }
 
     public enum Kind: String, Equatable, Sendable {
-        case note, picture
+        case note, doc, picture
     }
+
+    public static let previewLength = 1500
 
     public let id: ID
     public let createdAt: Date
     public let text: String
     public let tags: Set<String>
     public let source: Source?
+    public let origin: String?
     public let kind: Kind?
     public let pin: Double?
 
@@ -70,13 +73,6 @@ extension Date {
     var milliseconds: Int64 {
         Int64((timeIntervalSince1970 * 1000).rounded())
     }
-}
-
-public struct TagCount: Hashable, Identifiable, Sendable {
-    public let tag: String
-    public let count: Int
-
-    public var id: String { tag }
 }
 
 public struct FileID: RawRepresentable, Hashable, Sendable {

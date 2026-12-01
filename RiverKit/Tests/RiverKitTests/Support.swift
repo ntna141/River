@@ -21,7 +21,11 @@ func copy(_ library: Library, _ id: Item.ID) async throws -> ItemDoc {
 }
 
 func saved(_ library: Library, _ id: Item.ID) async throws -> Item {
-    try await copy(library, id).item
+    let item = try await copy(library, id).item
+    return Item(
+        id: item.id, createdAt: item.createdAt, text: item.text, tags: try await library.item(id).tags, source: item.source,
+        origin: item.origin, kind: item.kind, pin: item.pin
+    )
 }
 
 func authors(_ library: Library, _ id: Item.ID) async throws -> Int {
@@ -102,8 +106,8 @@ extension Library {
         try await chunks(of: id, model: model).map { Vectors.unpack($0.vector) }
     }
 
-    func waiting(model: String = "fake") async throws -> Int {
-        try await itemsNeedingVectors(model: model, unchangedSince: .distantFuture, limit: 10_000).count
+    func waiting(model: String = "fake", pictures: Bool = false) async throws -> Int {
+        try await itemsNeedingVectors(model: model, pictures: pictures, unchangedSince: .distantFuture, limit: 10_000).count
     }
 }
 

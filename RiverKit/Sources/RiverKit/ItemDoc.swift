@@ -63,7 +63,7 @@ struct ItemDoc {
         return ItemDoc(id, document: fork)
     }
 
-    func fill(text: String, source: Item.Source?, tags: Set<String>, kind: Item.Kind? = nil, at date: Date) throws {
+    func fill(text: String, source: Item.Source?, kind: Item.Kind? = nil, at date: Date) throws {
         let fields = document.getMap(id: "item")
         try fields.insert(key: "created", v: date.milliseconds)
         let stored = source?.fields
@@ -79,9 +79,6 @@ struct ItemDoc {
             try setKind(kind)
         }
         try setText(text)
-        for tag in tags {
-            try setTag(tag, true)
-        }
     }
 
     func setKind(_ kind: Item.Kind) throws {
@@ -160,19 +157,6 @@ struct ItemDoc {
         return pages
     }
 
-    func setTag(_ tag: String, _ present: Bool) throws {
-        let name = Tags.normalised(tag)
-        guard !name.isEmpty else { return }
-        let tags = document.getMap(id: "tags")
-        if present {
-            try tags.insert(key: name, v: true)
-        } else {
-            for key in tags.keys() where Tags.normalised(key) == name {
-                try tags.delete(key: key)
-            }
-        }
-    }
-
     var item: Item {
         get throws {
             let fields = document.getMap(id: "item")
@@ -183,11 +167,11 @@ struct ItemDoc {
             func string(_ key: String) -> String? {
                 if case let .string(stored)? = fields.get(key: key)?.asValue() { stored } else { nil }
             }
-            let tags = Set(document.getMap(id: "tags").keys().map(Tags.normalised)).subtracting([""])
             let pin: Double? = if case let .double(place)? = fields.get(key: "pin")?.asValue(), place > 0 { place } else { nil }
             return Item(
-                id: id, createdAt: Date(milliseconds: created), text: document.getText(id: "note").description, tags: tags,
+                id: id, createdAt: Date(milliseconds: created), text: document.getText(id: "note").description, tags: [],
                 source: Item.Source(.init(link: string("link"), app: string("app"), bundleID: string("bundleID"), window: string("window"))),
+                origin: Tags.origin(link: string("link"), app: string("app")),
                 kind: string("kind").flatMap(Item.Kind.init(rawValue:)), pin: pin
             )
         }

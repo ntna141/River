@@ -5,11 +5,21 @@ import SwiftUI
 
 struct LibraryView: View {
     private enum Shown: String, CaseIterable, Identifiable {
-        case all = "All"
-        case docs = "Notes"
-        case screens = "Images"
+        case all = "Home"
+        case notes = "Notes"
+        case docs = "Docs"
+        case screens = "Screens"
 
         var id: Self { self }
+
+        var kind: Item.Kind? {
+            switch self {
+            case .all: nil
+            case .notes: .note
+            case .docs: .doc
+            case .screens: .picture
+            }
+        }
     }
 
     private enum Sheet: Identifiable {
@@ -59,7 +69,6 @@ struct LibraryView: View {
     let progress: CatchProgress
     @Environment(\.displayScale) private var displayScale
     @State private var model: LibraryModel
-    @State private var shown = Shown.all
     @State private var toast = Toast()
     @State private var opened: OpenPage?
     @State private var forward: ForwardPage?
@@ -67,8 +76,10 @@ struct LibraryView: View {
     @State private var sheet: Sheet?
     @State private var settings = SettingsRequest()
     @State private var isMatchesExpanded = false
+    @State private var isAddingTag = false
     @State private var stage = EditorStage()
     @State private var opening: Task<Void, Never>?
+    @State private var isSearchOpen = false
     @FocusState private var isSearching: Bool
 
     init(river: River, progress: CatchProgress) {
@@ -110,6 +121,11 @@ struct LibraryView: View {
                 .keyboardShortcut("]", modifiers: .command)
                 .opacity(0)
                 .accessibilityHidden(true)
+            Button("Search", action: startSearch)
+                .keyboardShortcut("f", modifiers: .command)
+                .disabled(opened != nil)
+                .opacity(0)
+                .accessibilityHidden(true)
         }
         .background(Palette.window.ignoresSafeArea())
         .frame(minWidth: 760, minHeight: 520)
@@ -118,8 +134,13 @@ struct LibraryView: View {
             await model.watch(model.request)
         }
         .onChange(of: model.request.query) { isMatchesExpanded = false }
-        .onChange(of: model.request.tag) { isMatchesExpanded = false }
-        .onChange(of: shown) { isMatchesExpanded = false }
+        .onChange(of: model.picked) { isMatchesExpanded = false }
+        .onChange(of: model.request.kind) { isMatchesExpanded = false }
+        .onChange(of: isSearching) {
+            if !isSearching, model.request.query.isEmpty {
+                isSearchOpen = false
+            }
+        }
         .sheet(item: $sheet) { shown in
             content(of: shown)
                 .background(OutsideClick(action: closeSheet))
@@ -131,7 +152,6 @@ struct LibraryView: View {
             sheet = .settings
         }
         .onAppear {
-            isSearching = true
             EditorPool.shared.prepare()
         }
         .onDisappear {
@@ -147,34 +167,51 @@ struct LibraryView: View {
         swipe.isForwarding ? forward.map { .lazy($0.id, $0.entry) } : nil
     }
 
+    private var shown: Shown {
+        Shown.allCases.first { $0.kind == model.request.kind } ?? .all
+    }
+
     private var entries: [LibraryEntry] {
-        filtered(model.entries)
+        model.entries
     }
 
     private var similar: [LibraryEntry] {
-        filtered(model.similar)
-    }
-
-    private func filtered(_ list: [LibraryEntry]) -> [LibraryEntry] {
-        switch shown {
-        case .all: list
-        case .docs: list.filter { $0.kind == .doc }
-        case .screens: list.filter { $0.kind == .screen }
-        }
+        model.similar
     }
 
     private var header: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(Shown.allCases) { tab($0.rawValue, kind: $0, tag: nil) }
-                if !model.tabs.isEmpty {
-                    Rectangle()
-                        .fill(Palette.faint)
-                        .frame(width: 1, height: 14)
-                        .padding(.horizontal, 6)
+                Rectangle()
+                    .fill(Palette.faint)
+                    .frame(width: 1, height: 14)
+                    .padding(.horizontal, 6)
+                ZStack(alignment: .leading) {
+                    if isAddingTag {
+                        NewTagField(isAdding: $isAddingTag, isTab: true, add: model.add)
+                            .frame(width: 150)
+                            .transition(.opacity)
+                    } else {
+                        Button("New tag", systemImage: "plus") { isAddingTag = true }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.tabGlyph)
+                            .help("New tag")
+                            .transition(.opacity)
+                    }
                 }
-                ForEach(model.tabs, id: \.self) { tab(model.isSource($0) ? $0 : "#\($0)", kind: .all, tag: $0) }
+                .frame(width: isAddingTag ? 150 : Control.height, alignment: .leading)
+                .clipped()
+                ForEach(model.tabs, id: \.self) { tag in
+                    tab(model.isSource(tag) ? tag : "#\(tag)", kind: .all, tag: tag)
+                        .contextMenu {
+                            if !model.isSource(tag) {
+                                Button("Delete Tag") { model.remove(tag) }
+                            }
+                        }
+                }
             }
+            .animation(.easeOut(duration: 0.2), value: isAddingTag)
         }
         .padding(.horizontal, Self.margin)
         .padding(.top, 20)
@@ -188,23 +225,10 @@ struct LibraryView: View {
                     .font(Control.symbol)
                     .foregroundStyle(Palette.gray)
                     .frame(width: Control.height, height: Control.height)
-                TextField("", text: Binding(get: { model.request.query }, set: { model.search($0) }))
-                    .textFieldStyle(.plain)
-                    .font(Control.label)
-                    .foregroundStyle(Palette.ink)
-                    .focused($isSearching)
-                    .focusEffectDisabled()
-                    .onExitCommand { model.search("") }
-                    .accessibilityLabel("Search")
+                    .contentShape(.rect)
+                    .onTapGesture(perform: startSearch)
+                searchField
                     .frame(width: 220, height: Control.height)
-                    .overlay(alignment: .leading) {
-                        if model.request.query.isEmpty {
-                            Text("Search")
-                                .font(Control.label)
-                                .foregroundStyle(Palette.gray)
-                                .allowsHitTesting(false)
-                        }
-                    }
                 searchStatus
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.gray)
@@ -222,24 +246,73 @@ struct LibraryView: View {
         .padding(.bottom, 20)
     }
 
+    @ViewBuilder private var searchField: some View {
+        if isSearchOpen {
+            TextField("", text: Binding(get: { model.request.query }, set: { model.search($0) }))
+                .textFieldStyle(.plain)
+                .font(Control.label)
+                .foregroundStyle(Palette.ink)
+                .focused($isSearching)
+                .focusEffectDisabled()
+                .onExitCommand {
+                    if model.request.query.isEmpty {
+                        isSearching = false
+                    } else {
+                        model.search("")
+                    }
+                }
+                .accessibilityLabel("Search")
+                .overlay(alignment: .leading) {
+                    if model.request.query.isEmpty {
+                        searchPrompt
+                            .allowsHitTesting(false)
+                    }
+                }
+                .onAppear {
+                    Task { isSearching = true }
+                }
+        } else {
+            Button(action: startSearch) {
+                searchPrompt
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var searchPrompt: some View {
+        Text("Search")
+            .font(Control.label)
+            .foregroundStyle(Palette.gray)
+    }
+
+    private func startSearch() {
+        if isSearchOpen {
+            isSearching = true
+        } else {
+            isSearchOpen = true
+        }
+    }
+
     private func tab(_ title: String, kind: Shown, tag: String?) -> some View {
         Button(title) {
-            shown = kind
-            if model.request.tag != tag {
+            model.show(kind.kind)
+            if model.picked != tag {
                 model.pick(tag)
             }
         }
-        .buttonStyle(.tab(isOn: shown == kind && model.request.tag == tag))
+        .buttonStyle(.tab(isOn: shown == kind && model.picked == tag))
     }
 
     private var grid: some View {
         LibraryGrid(
             entries: entries, similar: similar, isSimilarLoading: model.isSearchingMeaning,
             isMatchesExpanded: isMatchesExpanded, library: model.library, query: model.request.query,
-            tag: model.request.tag, loading: progress.loading,
+            tag: model.picked, loading: progress.loading,
             open: open,
             pick: {
-                shown = .all
+                model.show(nil)
                 model.pick($0)
             },
             pin: togglePin,
@@ -251,32 +324,16 @@ struct LibraryView: View {
             create: showsNewNote ? { newNote() } as () -> Void : nil
         )
         .overlay(alignment: .topLeading) {
-            if model.failure != nil || (!model.request.isSearch && entries.isEmpty) {
-                empty
+            if let failure = model.failure {
+                notice("Unreadable", Text("River could not read the library. \(failure)"))
                     .padding(.horizontal, Self.margin)
-                    .padding(.top, showsNewNote ? LibraryGridLayout.topInset + LibraryGridLayout.rowHeight + 46 : 70)
+                    .padding(.top, 70)
             }
         }
     }
 
     private var showsNewNote: Bool {
-        model.isLoaded && model.failure == nil && !model.request.isSearch && shown != .screens
-    }
-
-    @ViewBuilder private var empty: some View {
-        if let failure = model.failure {
-            notice("Unreadable", Text("River could not read the library. \(failure)"))
-        } else if !model.isLoaded {
-            EmptyView()
-        } else if model.request.isSearch {
-            if !model.isSearchingMeaning {
-                notice("Nothing", Text("No capture mentions \(Text(model.request.query.trimmingCharacters(in: .whitespaces)).foregroundStyle(.primary))."))
-            }
-        } else if model.request.tag != nil || shown != .all {
-            notice("Nothing", Text("Nothing here yet."))
-        } else {
-            notice("Empty", Text("Press \(Text("⌃⌘").foregroundStyle(.primary)) on any window to capture it."))
-        }
+        model.isLoaded && model.failure == nil && !model.request.isSearch && (shown == .all || shown == .notes)
     }
 
     private func notice(_ title: String, _ message: Text) -> some View {
@@ -314,7 +371,7 @@ struct LibraryView: View {
 
     private func detail(_ page: OpenPage) -> some View {
         ArticleView(
-            library: model.library, entry: page.entry, prepared: page.prepared, tag: model.request.tag, close: goBack,
+            library: model.library, entry: page.entry, prepared: page.prepared, tag: model.picked, close: goBack,
             pick: { tag in
                 show(tagged: tag)
                 goBack()
@@ -324,8 +381,8 @@ struct LibraryView: View {
     }
 
     private func show(tagged tag: String) {
-        shown = .all
-        if model.request.tag != tag {
+        model.show(nil)
+        if model.picked != tag {
             model.pick(tag)
         }
     }
@@ -365,6 +422,7 @@ struct LibraryView: View {
     private func present(_ prepared: PreparedArticle, duration: TimeInterval = 0.26) {
         swipe.settle(open: true)
         forward = nil
+        isSearching = false
         withAnimation(.smooth(duration: duration)) {
             opened = .prepared(prepared)
         }
@@ -407,7 +465,6 @@ struct LibraryView: View {
         withAnimation(.smooth(duration: 0.26)) {
             opened = nil
         }
-        isSearching = true
     }
 
     private func goForward() {
@@ -425,10 +482,10 @@ struct LibraryView: View {
                     forward = ForwardPage(id: UUID(), entry: page.entry)
                 }
                 opened = nil
-                isSearching = true
             case .forward where opened == nil && forward != nil:
                 if let page = forward {
                     opened = .lazy(page.id, page.entry)
+                    isSearching = false
                 }
             default:
                 break
@@ -465,6 +522,7 @@ struct LibraryView: View {
                     return
                 }
                 stage.release(webView)
+                webView.focusesTitle = state != nil
                 let prepared = PreparedArticle(
                     id: UUID(), entry: entry, initial: state, isGone: state == nil, pictures: [:], webView: webView
                 )
@@ -528,7 +586,7 @@ struct LibraryView: View {
             let entry = prepared.entry
             let picture = prepared.picture
             ScreenshotSheet(
-                library: model.library, prepared: prepared, tag: model.request.tag, close: closeSheet,
+                library: model.library, prepared: prepared, tag: model.picked, close: closeSheet,
                 pick: { tag in
                     closeSheet()
                     show(tagged: tag)

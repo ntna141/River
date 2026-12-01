@@ -367,6 +367,7 @@ final class EditorWebView: WKWebView {
     var loaded: Loaded?
     var canUndo = false
     var canRedo = false
+    var focusesTitle = false
     private var readyWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var loadWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
@@ -389,6 +390,17 @@ final class EditorWebView: WKWebView {
 
     required init?(coder: NSCoder) {
         nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard focusesTitle, window != nil else { return }
+        focusesTitle = false
+        Task { @MainActor in
+            guard let window else { return }
+            window.makeFirstResponder(self)
+            call("river.focusTitle()")
+        }
     }
 
     func markReady() {
@@ -591,8 +603,7 @@ final class EditorFiles: NSObject, WKURLSchemeHandler {
 
     @concurrent
     private nonisolated static func load(_ file: FileInfo, from library: Library?) async -> (data: Data, type: String)? {
-        if file.crop == nil, case .local(let url, _) = file.contents, library == nil || !isLarge(file),
-           let data = try? Data(contentsOf: url, options: .mappedIfSafe) {
+        if file.crop == nil, case .local(let url, _) = file.contents, let data = try? Data(contentsOf: url, options: .mappedIfSafe) {
             return (data, UTType(file.type)?.preferredMIMEType ?? "application/octet-stream")
         }
         if let library, let made = try? await library.thumbnailData(of: file.id, maxSide: largestSide) {
@@ -602,11 +613,6 @@ final class EditorFiles: NSObject, WKURLSchemeHandler {
             log.error("could not load the picture \(file.id.rawValue, privacy: .public)")
         }
         return file.preview.map { ($0, "image/jpeg") }
-    }
-
-    private nonisolated static func isLarge(_ file: FileInfo) -> Bool {
-        guard let shape = file.imageShape(), shape.frames == 1 else { return false }
-        return max(shape.size.width, shape.size.height) > Double(largestSide)
     }
 }
 

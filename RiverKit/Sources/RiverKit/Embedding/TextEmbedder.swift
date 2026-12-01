@@ -1,3 +1,4 @@
+public import CoreGraphics
 import Foundation
 public import Gemmbeddings
 
@@ -6,25 +7,30 @@ public struct TextEmbedder: Sendable {
     public let maxTokens: Int
     public let minimumScore: Float
     public let margin: Float
+    public let minimumPictureScore: Float
     let countTokens: @Sendable (String) async throws -> Int
     public let embedDocuments: @Sendable ([String]) async throws -> [Result<[Float], any Error>]
     let embedQuery: @Sendable (String) async throws -> [Float]
+    let embedPictures: (@Sendable ([CGImage]) async throws -> [Result<[Float], any Error>])?
     public let unload: @Sendable () async -> Void
 
     public init(
-        model: String, maxTokens: Int, minimumScore: Float, margin: Float = .infinity,
+        model: String, maxTokens: Int, minimumScore: Float, margin: Float = .infinity, minimumPictureScore: Float? = nil,
         countTokens: @escaping @Sendable (String) async throws -> Int,
         embedDocuments: @escaping @Sendable ([String]) async throws -> [Result<[Float], any Error>],
         embedQuery: @escaping @Sendable (String) async throws -> [Float],
+        embedPictures: (@Sendable ([CGImage]) async throws -> [Result<[Float], any Error>])? = nil,
         unload: @escaping @Sendable () async -> Void = {}
     ) {
         self.model = model
         self.maxTokens = maxTokens
         self.minimumScore = minimumScore
         self.margin = margin
+        self.minimumPictureScore = minimumPictureScore ?? minimumScore
         self.countTokens = countTokens
         self.embedDocuments = embedDocuments
         self.embedQuery = embedQuery
+        self.embedPictures = embedPictures
         self.unload = unload
     }
 
@@ -33,8 +39,9 @@ public struct TextEmbedder: Sendable {
     }
 
     func relevant(_ matches: [VectorMatch]) -> [VectorMatch] {
-        guard let best = matches.first?.score else { return [] }
-        return matches.filter { $0.score >= max(minimumScore, best - margin) }
+        let passing = matches.filter { $0.score >= ($0.isPicture ? minimumPictureScore : minimumScore) }
+        guard let best = passing.first?.score else { return [] }
+        return passing.filter { $0.score >= best - margin }
     }
 
     public func fitsOneVector(_ text: String) async throws -> Bool {
@@ -43,12 +50,19 @@ public struct TextEmbedder: Sendable {
 
     public static let gemmaUses: [Capability] = [.queries, .documentsUpTo(Indexer.chunkTokens)]
 
-    public static func gemma(_ embedder: Embedder) -> TextEmbedder {
-        TextEmbedder(
+    public static func gemma(_ embedder: Embedder, pictures: Bool = false) -> TextEmbedder {
+        var embedPictures: (@Sendable ([CGImage]) async throws -> [Result<[Float], any Error>])?
+        if pictures {
+            embedPictures = { images in
+                try await embedder.embeddings(images.map { Input.image($0, detail: .standard) }).collect()
+            }
+        }
+        return TextEmbedder(
             model: "embeddinggemma-2/\(embedder.dimensions.rawValue)",
             maxTokens: embedder.maxTokens,
             minimumScore: 0.68,
             margin: 0.05,
+            minimumPictureScore: 0.68,
             countTokens: { try await embedder.tokenCount(of: .document($0)) },
             embedDocuments: {
                 let inputs = $0.map { Input([.text($0)], prompt: .document(title: nil), truncation: .toLoadedSize) }
@@ -57,6 +71,7 @@ public struct TextEmbedder: Sendable {
             embedQuery: {
                 try await embedder.embed(.query($0))
             },
+            embedPictures: embedPictures,
             unload: {
                 await embedder.unload()
             }

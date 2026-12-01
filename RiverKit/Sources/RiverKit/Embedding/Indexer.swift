@@ -1,8 +1,11 @@
+import CoreGraphics
 import Foundation
 
 actor Indexer {
     static let batch = 64
     static let chunkTokens = 500
+    static let pictureSide = 1600
+    static let pictureBatch = 8
 
     private struct Piece {
         let filePage: FilePage?
@@ -10,7 +13,8 @@ actor Indexer {
         let end: Int
         let text: String
         let fingerprint: Data
-        let vector: Data?
+        var vector: Data?
+        var isPicture = false
     }
 
     nonisolated let embedder: TextEmbedder
@@ -102,7 +106,8 @@ actor Indexer {
 
     private func wakeWhenTheNextItemSettles() async {
         timer?.cancel()
-        guard !stopped, let library, let pending = try? await library.pendingVectors(model: embedder.model) else { return }
+        guard !stopped, let library, let pending = try? await library.pendingVectors(model: embedder.model, pictures: embedder.embedPictures != nil)
+        else { return }
         let open = await library.openItems()
         guard !stopped else { return }
         let wait = waiting(for: open, quiet: quiet)
@@ -134,17 +139,31 @@ actor Indexer {
             let model = embedder.model
             let wait = waiting(for: await library.openItems(), quiet: quiet)
             let now = Date()
-            let items = try await library.itemsNeedingVectors(model: model, limit: Self.batch) { id, modified in
+            let pictures = embedder.embedPictures != nil
+            let items = try await library.itemsNeedingVectors(model: model, pictures: pictures, limit: Self.batch) { id, modified in
                 modified.milliseconds <= now.addingTimeInterval(-wait(id)).milliseconds
             }
             let counts = self.counts
             let budget = embedder.documentTokens
             var plans: [(id: Item.ID, parts: [Part], pieces: [Piece])] = []
+            var wanted: [(plan: Int, piece: Int, file: FileID, crop: Crop?)] = []
             for item in items {
                 let stored = try await library.chunks(of: item.id, model: model)
                 let known = Dictionary(stored.map { ($0.fingerprint, $0.vector) }, uniquingKeysWith: { first, _ in first })
                 var pieces: [Piece] = []
                 for part in item.parts {
+                    if case .picture(let crop) = part.kind {
+                        guard let page = part.filePage else { continue }
+                        let region = crop.map { "\($0.x) \($0.y) \($0.width) \($0.height)" } ?? "whole"
+                        let fingerprint = Chunk.fingerprint(of: "picture \(page.file.rawValue) \(region) \(Self.pictureSide)")
+                        if known[fingerprint] == nil {
+                            wanted.append((plans.count, pieces.count, page.file, crop))
+                        }
+                        pieces.append(Piece(
+                            filePage: page, start: 0, end: 0, text: "", fingerprint: fingerprint, vector: known[fingerprint], isPicture: true
+                        ))
+                        continue
+                    }
                     let made = stored.filter { $0.filePage == part.filePage }
                     if Chunk.cover(made, part.text) {
                         pieces += made.map {
@@ -174,7 +193,33 @@ actor Indexer {
                 plans.append((item.id, item.parts, pieces))
             }
 
-            let missing = plans.flatMap(\.pieces).filter { $0.vector == nil }.map(\.text)
+            if let embedPictures = embedder.embedPictures {
+                for start in stride(from: 0, to: wanted.count, by: Self.pictureBatch) {
+                    var places: [(plan: Int, piece: Int)] = []
+                    var images: [CGImage] = []
+                    for want in wanted[start..<min(start + Self.pictureBatch, wanted.count)] {
+                        if let image = await library.picture(want.file, crop: want.crop) {
+                            places.append((want.plan, want.piece))
+                            images.append(image)
+                        }
+                    }
+                    guard !images.isEmpty else { continue }
+                    let made = try await embedPictures(images)
+                    guard made.count == images.count else {
+                        log.error("embedder returned \(made.count) results for \(images.count) pictures")
+                        return 0
+                    }
+                    for (place, result) in zip(places, made) {
+                        switch result {
+                        case let .success(values): plans[place.plan].pieces[place.piece].vector = Vectors.pack(values)
+                        case let .failure(error):
+                            log.error("could not embed a picture: \(String(describing: error), privacy: .public)")
+                        }
+                    }
+                }
+            }
+
+            let missing = plans.flatMap(\.pieces).filter { $0.vector == nil && !$0.isPicture }.map(\.text)
             var results = try await (missing.isEmpty ? [] : embedder.embedDocuments(missing))[...]
             guard results.count == missing.count else {
                 log.error("embedder returned \(results.count) results for \(missing.count) texts")
@@ -186,7 +231,7 @@ actor Indexer {
                 var chunks: [Chunk] = []
                 for piece in plan.pieces {
                     var vector = piece.vector
-                    if vector == nil {
+                    if vector == nil, !piece.isPicture {
                         switch results.removeFirst() {
                         case let .success(values): vector = Vectors.pack(values)
                         case let .failure(error):

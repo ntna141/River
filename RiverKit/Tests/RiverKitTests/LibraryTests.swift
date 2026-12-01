@@ -108,7 +108,7 @@ import Testing
                 try await library.untag(id, tag)
             }
             #expect(try await library.item(id).tags.isEmpty)
-            #expect(try await library.tags().isEmpty)
+            #expect(try await library.createdTags().count == 6)
         }
     }
 
@@ -123,24 +123,9 @@ import Testing
             #expect(Array(try await library.item(id).tags.first!.unicodeScalars) == Array(composed.unicodeScalars))
             #expect(Set(try await library.items(tagged: composed).map(\.id)) == [id, other])
             #expect(Set(try await library.items(tagged: decomposed).map(\.id)) == [id, other])
-            #expect(try await library.tags() == [TagCount(tag: composed, count: 2)])
+            #expect(try await library.createdTags() == [composed])
 
             try await library.untag(id, composed)
-            #expect(try await library.item(id).tags.isEmpty)
-            #expect(try await saved(library, id).tags.isEmpty)
-        }
-    }
-
-    @Test func tagsWrittenByAnotherVersionAreReadAndRemovedByTheSameRule() async throws {
-        try await withLibrary { library, _ in
-            let id = try await library.add("n")
-            try await library.change(id) { doc in
-                try doc.document.getMap(id: "tags").insert(key: "Travel ", v: true)
-            }
-            #expect(try await library.item(id).tags == ["travel"])
-            #expect(try await library.items(tagged: "travel").map(\.id) == [id])
-
-            try await library.untag(id, "travel")
             #expect(try await library.item(id).tags.isEmpty)
             #expect(try await saved(library, id).tags.isEmpty)
         }
@@ -181,15 +166,14 @@ import Testing
     @Test func documentsMadeSeparatelyForTheSameItemMerge() throws {
         let id = Item.ID()
         let phone = try ItemDoc(id, author: 1)
-        try phone.fill(text: "phone", source: nil, tags: ["travel"], at: Date())
+        try phone.fill(text: "phone", source: nil, at: Date())
         let mac = try ItemDoc(id, author: 2)
-        try mac.fill(text: "mac", source: nil, tags: ["receipts"], at: Date())
+        try mac.fill(text: "mac", source: nil, at: Date())
         try phone.merge(mac)
         try mac.merge(phone)
 
         let merged = try phone.item
         #expect(merged == (try mac.item))
-        #expect(merged.tags == ["travel", "receipts"])
         #expect(merged.text.contains("phone"))
         #expect(merged.text.contains("mac"))
     }
@@ -197,7 +181,7 @@ import Testing
     @Test func separateEditsInOneSaveLeaveTheTextBetweenThemAlone() throws {
         let id = Item.ID()
         let phone = try ItemDoc(id, author: 1)
-        try phone.fill(text: "alpha beta gamma delta", source: nil, tags: [], at: Date())
+        try phone.fill(text: "alpha beta gamma delta", source: nil, at: Date())
         let mac = try ItemDoc(id, saved: [try phone.snapshot()], author: 2)
 
         try phone.setText("ALPHA beta gamma DELTA")
@@ -214,7 +198,7 @@ import Testing
         let middle = bulk(2000)
         let half = middle.index(middle.startIndex, offsetBy: middle.count / 2)
         let phone = try ItemDoc(id, author: 1)
-        try phone.fill(text: "alpha " + middle + " delta", source: nil, tags: [], at: Date())
+        try phone.fill(text: "alpha " + middle + " delta", source: nil, at: Date())
         let mac = try ItemDoc(id, saved: [try phone.snapshot()], author: 2)
 
         try phone.setText("ALPHA " + middle + " DELTA")
@@ -226,7 +210,7 @@ import Testing
 
     @Test func aLongNoteCanBeReplacedOutrightOrCutDown() throws {
         let doc = try ItemDoc(Item.ID(), author: 1)
-        try doc.fill(text: bulk(1000), source: nil, tags: [], at: Date())
+        try doc.fill(text: bulk(1000), source: nil, at: Date())
         for text in [bulk(1000), "short now", bulk(1000), bulk(300) + "kept"] {
             try doc.setText(text)
             #expect(try doc.item.text == text)
@@ -238,7 +222,7 @@ import Testing
         let family = "\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467} "
         let replacement = bulk(1000)
         let phone = try ItemDoc(id, author: 1)
-        try phone.fill(text: family + "cafe\u{301}\r\n" + bulk(1000) + " the end", source: nil, tags: [], at: Date())
+        try phone.fill(text: family + "cafe\u{301}\r\n" + bulk(1000) + " the end", source: nil, at: Date())
         let mac = try ItemDoc(id, saved: [try phone.snapshot()], author: 2)
 
         try phone.setText(family + "cafe\u{301}\r\n" + replacement + " the end")
@@ -267,7 +251,7 @@ import Testing
     @Test func aNoteRewrittenManyTimesKeepsOnlyTwoOlderVersions() throws {
         let doc = try ItemDoc(Item.ID(), author: 1)
         var texts = [bulk()]
-        try doc.fill(text: texts[0], source: nil, tags: ["kept"], at: Date())
+        try doc.fill(text: texts[0], source: nil, at: Date())
         for _ in 0..<30 {
             texts.append(bulk())
             try doc.setText(texts[texts.count - 1])
@@ -277,7 +261,6 @@ import Testing
         #expect(stored.count < texts[30].utf8.count * 6)
         let reloaded = try ItemDoc(doc.id, saved: [stored], author: 2)
         #expect(try reloaded.item.text == texts[30])
-        #expect(try reloaded.item.tags == ["kept"])
         #expect(reloaded.olderVersions.count == 2)
         #expect(try reloaded.fork(at: reloaded.olderVersions[1])?.item.text == texts[29])
         #expect(try reloaded.fork(at: reloaded.olderVersions[0])?.item.text == texts[28])
@@ -287,7 +270,7 @@ import Testing
     @Test func shortNotesAndSmallEditsNeverCountAsRewrites() throws {
         let id = Item.ID()
         let phone = try ItemDoc(id, author: 1)
-        try phone.fill(text: bulk(10), source: nil, tags: [], at: Date())
+        try phone.fill(text: bulk(10), source: nil, at: Date())
         let mac = try ItemDoc(id, saved: [try phone.snapshot()], author: 2)
         for _ in 0..<5 {
             try mac.setText(bulk(10))
@@ -308,7 +291,7 @@ import Testing
     @Test func aDeviceThatMissedMoreThanTwoRewritesCanNoLongerMerge() throws {
         let id = Item.ID()
         let start = try ItemDoc(id, author: 1)
-        try start.fill(text: bulk(), source: nil, tags: [], at: Date())
+        try start.fill(text: bulk(), source: nil, at: Date())
         let shared = try start.snapshot()
         func offline(_ author: UInt64) throws -> ItemDoc {
             let device = try ItemDoc(id, saved: [shared], author: author)
@@ -343,7 +326,7 @@ import Testing
 
     @Test func textIsStoredExactlyHoweverItChanged() throws {
         let doc = try ItemDoc(Item.ID(), author: 1)
-        try doc.fill(text: "start", source: nil, tags: [], at: Date())
+        try doc.fill(text: "start", source: nil, at: Date())
         let texts = [
             "", "a", "abc", "xabcx", "abc", "a\u{301}bc", "abc", "one two three", "one 2 three", "1 two 3", "",
             "\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467} family", "\u{1F469} family", bulk(80), bulk(80) + "!", "end",
@@ -354,22 +337,19 @@ import Testing
         }
     }
 
-    @Test func tagsAndTextFromTwoDevicesMerge() throws {
+    @Test func textFromTwoDevicesMerges() throws {
         let id = Item.ID()
         let phone = try ItemDoc(id, author: 1)
-        try phone.fill(text: "", source: nil, tags: [], at: Date())
+        try phone.fill(text: "", source: nil, at: Date())
         let mac = try ItemDoc(id, saved: [try phone.snapshot()], author: 2)
 
-        try phone.setTag("travel", true)
         try phone.setText("from the phone. ")
-        try mac.setTag("receipts", true)
         try mac.setText("from the mac. ")
         try phone.merge(mac)
         try mac.merge(phone)
 
         let merged = try phone.item
         #expect(merged == (try mac.item))
-        #expect(merged.tags == ["travel", "receipts"])
         #expect(merged.text.contains("from the phone. "))
         #expect(merged.text.contains("from the mac. "))
     }
@@ -461,23 +441,6 @@ import Testing
 
             let page = try await library.items(limit: 2, tagged: "even")
             #expect(try await library.items(before: page.last, tagged: "even").map(\.id) == [ids[0]])
-        }
-    }
-
-    @Test func tagsAreCountedMostUsedFirst() async throws {
-        try await withLibrary { library, _ in
-            let ids = try await fill(library, 5)
-            #expect(try await library.tags() == [
-                TagCount(tag: "even", count: 3), TagCount(tag: "odd", count: 2), TagCount(tag: "prime", count: 2),
-            ])
-
-            try await library.untag(ids[1], "prime")
-            try await library.tag(ids[0], "prime")
-            try await library.tag(ids[0], "new")
-            #expect(try await library.tags() == [
-                TagCount(tag: "even", count: 3), TagCount(tag: "odd", count: 2), TagCount(tag: "prime", count: 2),
-                TagCount(tag: "new", count: 1),
-            ])
         }
     }
 
@@ -610,6 +573,196 @@ import Testing
         }
     }
 
+    @Test func tagsYouMakeAreKeptNewestFirstWhetherOrNotAnythingHasThem() async throws {
+        try await withLibrary { library, _ in
+            let first = try await library.add("a")
+            #expect(try await library.createdTags().isEmpty)
+
+            try await library.createTag(" Voice AI ", at: Self.start)
+            try await library.tag(first, "Reading", at: Self.start.addingTimeInterval(1))
+            try await library.createTag("reading", at: Self.start.addingTimeInterval(2))
+            try await library.createTag("  ", at: Self.start.addingTimeInterval(3))
+            #expect(try await library.createdTags() == ["reading", "voice ai"])
+
+            try await library.untag(first, "reading")
+            #expect(try await library.createdTags() == ["reading", "voice ai"])
+            #expect(try await library.items(tagged: "reading").isEmpty)
+        }
+    }
+
+    @Test func deletingATagTakesItOffEveryItem() async throws {
+        try await withLibrary { library, directory in
+            let first = try await library.add("a", tags: ["reading", "other"])
+            let second = try await library.add("b", tags: ["reading"])
+            let version = try await library.version(of: first)
+
+            try await library.deleteTag("Reading")
+            #expect(try await library.createdTags() == ["other"])
+            #expect(try await library.item(first).tags == ["other"])
+            #expect(try await library.item(second).tags.isEmpty)
+            #expect(try await library.items(tagged: "reading").isEmpty)
+            #expect(try await library.version(of: first) == version)
+            #expect(try rows(directory, in: "item_tags") == 1)
+
+            try await library.deleteTag("never made")
+            try await library.tag(second, "reading")
+            #expect(try await library.item(second).tags == ["reading"])
+        }
+    }
+
+    @Test func renamingATagKeepsItOnItsItems() async throws {
+        try await withLibrary { library, directory in
+            let first = try await library.add("a", tags: ["reading", "work"])
+            let second = try await library.add("b", tags: ["reading"])
+
+            try await library.renameTag("Reading", to: " To Read ")
+            #expect(try await library.item(first).tags == ["to read", "work"])
+            #expect(try await library.item(second).tags == ["to read"])
+            #expect(Set(try await library.items(tagged: "to read").map(\.id)) == [first, second])
+            #expect(try await library.items(tagged: "reading").isEmpty)
+            #expect(Set(try await library.createdTags()) == ["to read", "work"])
+
+            try await library.renameTag("to read", to: "work")
+            #expect(try await library.createdTags() == ["work"])
+            #expect(try await library.item(first).tags == ["work"])
+            #expect(try await library.item(second).tags == ["work"])
+            #expect(try rows(directory, in: "item_tags") == 2)
+
+            try await library.renameTag("never made", to: "x")
+            try await library.renameTag("work", to: "  ")
+            #expect(try await library.createdTags() == ["work"])
+        }
+    }
+
+    @Test func whereAnItemCameFromIsKeptApartFromItsTags() async throws {
+        try await withLibrary { library, _ in
+            let page = try #require(URL(string: "https://www.X.com/home?tab=1"))
+            let caught = try await library.add(source: .app(name: "Google Chrome", bundleID: nil, window: nil, url: page), tags: ["later"])
+            let linked = try await library.add(source: .link(page))
+            let slack = try await library.add(source: .app(name: " Slack ", bundleID: nil, window: nil, url: nil))
+            let local = try await library.add(
+                source: .app(name: "Safari", bundleID: nil, window: nil, url: URL(string: "file:///Users/me/notes.html"))
+            )
+            let blank = try await library.add(source: .app(name: "  ", bundleID: nil, window: nil, url: nil))
+            let written = try await library.add("mine", tags: ["x.com"])
+
+            #expect(try await library.item(caught).origin == "x.com")
+            #expect(try await library.item(caught).tags == ["later"])
+            #expect(try await library.item(linked).origin == "x.com")
+            #expect(try await library.item(slack).origin == "slack")
+            #expect(try await library.item(local).origin == "safari")
+            #expect(try await library.item(blank).origin == nil)
+            #expect(try await library.item(written).origin == nil)
+            #expect(try await library.item(caught) == (try await saved(library, caught)))
+
+            #expect(Set(try await library.items(origin: "x.com").map(\.id)) == [caught, linked])
+            #expect(try await library.items(tagged: "x.com").map(\.id) == [written])
+            #expect(try await library.items(tagged: "later", origin: "x.com").map(\.id) == [caught])
+            #expect(try await library.items(origin: "slack").map(\.id) == [slack])
+            #expect(try await library.createdTags().sorted() == ["later", "x.com"])
+        }
+    }
+
+    @Test func listsAndSearchesCanBeNarrowedToAKind() async throws {
+        try await withLibrary { library, _ in
+            let note = try await library.add("written thoughts", tags: ["a"], kind: .note, at: Self.start)
+            let doc = try await library.add("caught thoughts", tags: ["a"], kind: .doc, at: Self.start.addingTimeInterval(1))
+            let picture = try await library.add("", tags: ["a"], kind: .picture, at: Self.start.addingTimeInterval(2))
+            let plain = try await library.add("plain thoughts", at: Self.start.addingTimeInterval(3))
+
+            #expect(try await library.items().map(\.id) == [plain, picture, doc, note])
+            #expect(try await library.items(kind: .note).map(\.id) == [note])
+            #expect(try await library.items(kind: .doc).map(\.id) == [doc])
+            #expect(try await library.items(kind: .picture).map(\.id) == [picture])
+            #expect(try await library.items(tagged: "a", kind: .doc).map(\.id) == [doc])
+            #expect(try await library.items(limit: 1, kind: .note).map(\.id) == [note])
+
+            #expect(Set(try await library.searchText("thoughts").map(\.item.id)) == [note, doc, plain])
+            #expect(try await library.searchText("thoughts", kind: .doc).map(\.item.id) == [doc])
+            #expect(try await library.searchText("thoughts", tagged: "a", kind: .note).map(\.item.id) == [note])
+            #expect(try await library.searchText("thoughts", kind: .picture).isEmpty)
+        }
+    }
+
+    @Test func aListCanCarryOnlyTheStartOfEachText() async throws {
+        try await withLibrary { library, directory in
+            let long = "# Title\n\n" + String(repeating: "caf\u{E9} \u{1F30A} ", count: 4000)
+            let start = String(long.unicodeScalars.prefix(Item.previewLength))
+            let short = try await library.add("short", at: Self.start)
+            let id = try await library.add(long, tags: ["a"], kind: .doc, at: Self.start.addingTimeInterval(1))
+
+            let listed = try await library.items(tagged: "a", kind: .doc, previewOnly: true)
+            #expect(listed.map(\.id) == [id])
+            #expect(listed[0].text == start)
+            #expect(listed[0].tags == ["a"])
+            #expect(try await library.items(previewOnly: true).map(\.text) == [start, "short"])
+            #expect(try await library.items().map(\.text) == [long, "short"])
+            #expect(try await library.item(id).text == long)
+
+            try await library.setText("rewritten " + long, of: id)
+            try await library.setText("", of: short)
+            try await library.setKind(.note, of: id)
+            #expect(try await library.items(previewOnly: true).map(\.text) == [String(("rewritten " + long).unicodeScalars.prefix(Item.previewLength)), ""])
+            let stale = try await database(directory).read { db in
+                try Int.fetchOne(db, sql: "SELECT count(*) FROM items WHERE preview IS NOT substr(text, 1, ?)", arguments: [Item.previewLength])
+            }
+            #expect(stale == 0)
+        }
+    }
+
+    @Test func itemsStillToEmbedAreFoundWhateverModelTheyHad() async throws {
+        try await withLibrary { library, directory in
+            var ids: [Item.ID] = []
+            for index in 0..<4 {
+                ids.append(try await library.add("note \(index)", kind: .note, at: Self.start.addingTimeInterval(Double(index))))
+            }
+            let picture = try await library.add("", kind: .picture, at: Self.start.addingTimeInterval(4))
+            for (id, model) in zip(ids + [picture], ["NULL", "'a'", "'m'", "'z'", "NULL"]) {
+                try execute(directory, "UPDATE items SET embedded_model = \(model) WHERE id = '\(id.rawValue)'")
+            }
+
+            #expect(Set(try await library.pendingVectors(model: "m", pictures: false).map(\.id)) == [ids[0], ids[1], ids[3]])
+            #expect(Set(try await library.pendingVectors(model: "m", pictures: true).map(\.id)) == [ids[0], ids[1], ids[3], picture])
+            #expect(try await library.pendingVectors(model: "z", pictures: false).map(\.id).contains(ids[3]) == false)
+
+            let plan = try await database(directory).read { db in
+                try Row.fetchAll(
+                    db, sql: "EXPLAIN QUERY PLAN " + Items.pendingVectorsQuery, arguments: ["model": "m", "pictures": false]
+                ).map { $0["detail"] as String }
+            }
+            #expect(plan.contains { $0.contains("items_by_embedding") })
+            #expect(!plan.contains { $0.hasPrefix("SCAN items") })
+        }
+    }
+
+    @Test func vectorsOfAFileAreFoundWithoutReadingThemAll() async throws {
+        try await withLibrary { _, directory in
+            let plan = try await database(directory).read { db in
+                try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN DELETE FROM vectors WHERE file_id = ?", arguments: ["f"])
+                    .map { $0["detail"] as String }
+            }
+            #expect(plan.contains { $0.contains("vectors_by_file") })
+            #expect(!plan.contains { $0.hasPrefix("SCAN vectors") })
+        }
+    }
+
+    @Test func changingAKindKeepsEverythingElse() async throws {
+        try await withLibrary { library, _ in
+            let page = Item.Source.app(name: "Safari", bundleID: nil, window: "A page", url: URL(string: "https://example.org/a")!)
+            let id = try await library.add("caught thoughts", source: page, tags: ["a"], kind: .note, at: Self.start)
+            let before = try await library.item(id)
+
+            try await library.setKind(.doc, of: id)
+            let after = try await library.item(id)
+            #expect(after.kind == .doc)
+            #expect(after == (try await saved(library, id)))
+            #expect((after.text, after.tags, after.source, after.createdAt) == (before.text, before.tags, before.source, before.createdAt))
+            #expect(try await library.items(kind: .doc).map(\.id) == [id])
+            #expect(try await library.items(kind: .note).isEmpty)
+            #expect(try await library.searchText("thoughts", kind: .doc).map(\.item.id) == [id])
+        }
+    }
+
     @Test func editsAndDeletesShowUpInTheList() async throws {
         try await withLibrary { library, _ in
             let ids = try await fill(library, 3)
@@ -620,9 +773,7 @@ import Testing
             #expect(items.map(\.id) == [ids[1], ids[0]])
             #expect(items.map(\.text) == ["rewritten", "item 0"])
             #expect(try await library.items(tagged: "even").map(\.id) == [ids[0]])
-            #expect(try await library.tags() == [
-                TagCount(tag: "even", count: 1), TagCount(tag: "odd", count: 1), TagCount(tag: "prime", count: 1),
-            ])
+            #expect(try await library.items(tagged: "odd").map(\.id) == [ids[1]])
         }
     }
 }

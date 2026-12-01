@@ -35,16 +35,19 @@ enum Schema {
             bundle_id      TEXT,
             window_title   TEXT,
             kind           TEXT,
-            text           TEXT NOT NULL DEFAULT '',
+            origin         TEXT,
             embedded_model TEXT,
-            generation     INTEGER NOT NULL DEFAULT 0,
-            snapshot       BLOB NOT NULL,
-            pin            REAL
+            pin            REAL,
+            preview        TEXT NOT NULL DEFAULT '',
+            text           TEXT NOT NULL DEFAULT '',
+            snapshot       BLOB NOT NULL
         );
 
         CREATE INDEX items_by_place ON items(pin, created DESC, id DESC);
 
         CREATE INDEX items_by_embedding ON items(embedded_model, modified);
+
+        CREATE INDEX items_by_origin ON items(origin, pin, created DESC, id DESC);
 
         CREATE TABLE item_state (
             item_id  TEXT NOT NULL PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
@@ -70,13 +73,35 @@ enum Schema {
             PRIMARY KEY (item_id, seq)
         ) WITHOUT ROWID;
 
-        CREATE TABLE item_tags (
-            item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
-            tag     TEXT NOT NULL,
-            PRIMARY KEY (item_id, tag)
+        CREATE TABLE tags (
+            id       TEXT NOT NULL PRIMARY KEY,
+            name     TEXT NOT NULL UNIQUE,
+            created  INTEGER NOT NULL,
+            version  INTEGER NOT NULL DEFAULT 1,
+            uploaded INTEGER,
+            cloud    BLOB
         ) WITHOUT ROWID;
 
-        CREATE INDEX item_tags_by_tag ON item_tags(tag, item_id);
+        CREATE TABLE item_tags (
+            item_id  TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+            tag_id   TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+            uploaded INTEGER NOT NULL DEFAULT 0,
+            cloud    BLOB,
+            PRIMARY KEY (item_id, tag_id)
+        ) WITHOUT ROWID;
+
+        CREATE INDEX item_tags_by_tag ON item_tags(tag_id, item_id);
+
+        CREATE TABLE tag_deletes (
+            record TEXT NOT NULL PRIMARY KEY
+        ) WITHOUT ROWID;
+
+        CREATE TABLE waiting_tags (
+            item_id TEXT NOT NULL,
+            tag_id  TEXT NOT NULL,
+            cloud   BLOB NOT NULL,
+            PRIMARY KEY (item_id, tag_id)
+        ) WITHOUT ROWID;
 
         CREATE TABLE files (
             id          TEXT NOT NULL PRIMARY KEY,
@@ -132,6 +157,8 @@ enum Schema {
             page        INTEGER,
             UNIQUE (item_id, position)
         );
+
+        CREATE INDEX vectors_by_file ON vectors(file_id) WHERE file_id IS NOT NULL;
 
         CREATE VIRTUAL TABLE search USING fts5(
             text, app, window_title,

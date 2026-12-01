@@ -29,7 +29,10 @@ extension FileInfo {
 enum Thumbnails {
     static let pngType = UTType.png.identifier
     static let jpegType = UTType.jpeg.identifier
-    private static let jpegQuality = 0.85
+    static let heicType = UTType.heic.identifier
+    static let largestCachedSide = 1200
+    static let cached = [(ending: "jpg", type: jpegType), (ending: "heic", type: heicType), (ending: "png", type: pngType)]
+    private static let quality = 0.85
 
     static func shape(of source: CGImageSource) -> ImageShape? {
         guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -79,18 +82,21 @@ enum Thumbnails {
 
     static func encode(_ image: CGImage) -> EncodedImage? {
         let opaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
-        let type = opaque ? jpegType : pngType
+        return encode(image, as: opaque ? jpegType : heicType) ?? encode(image, as: pngType)
+    }
+
+    private static func encode(_ image: CGImage, as type: String) -> EncodedImage? {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, type as CFString, 1, nil) else {
             return nil
         }
-        let options = opaque ? [kCGImageDestinationLossyCompressionQuality: jpegQuality] as CFDictionary : nil
+        let options = type == pngType ? nil : [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary
         CGImageDestinationAddImage(destination, image, options)
         return CGImageDestinationFinalize(destination) ? EncodedImage(data: data as Data, type: type) : nil
     }
 
     static func fileExtension(for type: String) -> String {
-        type == jpegType ? "jpg" : "png"
+        cached.first { $0.type == type }?.ending ?? "png"
     }
 
     static func image(_ data: Data) -> CGImage? {

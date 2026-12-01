@@ -1178,6 +1178,7 @@ function run(command) {
 
 window.river = {
   load, reset, set, setTitle, wrap, link, prefix, focus, show, painted, view,
+  focusTitle: () => title.focus(),
   undo: () => inTitle("undo") || run(undo),
   redo: () => inTitle("redo") || run(redo),
   selectAll: () => (document.activeElement === title ? title.select() : run(selectAll)),

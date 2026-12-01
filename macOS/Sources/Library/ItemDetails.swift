@@ -93,17 +93,21 @@ struct TagStrip: View {
     private var strip: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 5) {
-                if isAdding {
-                    NewTagField(isAdding: $isAdding, add: tags.add)
-                        .frame(width: 150)
-                        .transition(.move(edge: .leading).combined(with: .opacity))
-                } else {
-                    Button("Add tag", systemImage: "plus") { isAdding = true }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(AddTagStyle())
-                        .help("Add a tag")
-                        .transition(.opacity)
+                ZStack(alignment: .leading) {
+                    if isAdding {
+                        NewTagField(isAdding: $isAdding, add: tags.add)
+                            .frame(width: 150)
+                            .transition(.opacity)
+                    } else {
+                        Button("Add tag", systemImage: "plus") { isAdding = true }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(AddTagStyle())
+                            .help("Add a tag")
+                            .transition(.opacity)
+                    }
                 }
+                .frame(width: isAdding ? 150 : TagPill.height, alignment: .leading)
+                .clipped()
                 ForEach(tags.names, id: \.self) { tag in
                     TagPill(tag: tag, isOn: tag == picked, pick: { pick(tag) }, remove: { tags.remove(tag) })
                 }
@@ -317,16 +321,20 @@ private struct TagEditor: View {
                 .foregroundStyle(Palette.gray)
                 .fixedSize()
             Spacer(minLength: 0)
-            if isAdding {
-                NewTagField(isAdding: $isAdding, add: add)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
-            } else {
-                Button("Add tag", systemImage: "plus") { isAdding = true }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(AddTagStyle())
-                    .help("Add a tag")
-                    .transition(.opacity)
+            ZStack(alignment: .trailing) {
+                if isAdding {
+                    NewTagField(isAdding: $isAdding, add: add)
+                        .transition(.opacity)
+                } else {
+                    Button("Add tag", systemImage: "plus") { isAdding = true }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(AddTagStyle())
+                        .help("Add a tag")
+                        .transition(.opacity)
+                }
             }
+            .frame(maxWidth: isAdding ? .infinity : TagPill.height, alignment: .trailing)
+            .clipped()
         }
         .frame(height: Control.small)
         .clipped()
@@ -334,35 +342,32 @@ private struct TagEditor: View {
     }
 }
 
-private struct NewTagField: View {
+struct NewTagField: View {
     @Binding var isAdding: Bool
+    var isTab = false
     let add: (String) -> Void
     @State private var draft = ""
     @FocusState private var isFocused: Bool
     @State private var clicks = ClickAway()
 
     var body: some View {
-        TextField("", text: $draft)
-            .textFieldStyle(.plain)
-            .focusEffectDisabled()
-            .foregroundStyle(Palette.ink)
-            .focused($isFocused)
-            .accessibilityLabel("New tag")
-            .onSubmit(commit)
-            .onExitCommand(perform: finish)
-            .overlay(alignment: .leading) {
-                if draft.isEmpty {
-                    Text("New tag")
-                        .foregroundStyle(Palette.gray)
-                        .allowsHitTesting(false)
-                }
-            }
-            .font(.system(size: 12))
+        HStack(spacing: 1) {
+            Text("#")
+                .foregroundStyle(Palette.gray)
+            field
+        }
+            .font(isTab ? Control.strong : .system(size: 12))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 8)
-            .frame(height: Control.small)
-            .background(Palette.raised, in: Control.shape)
-            .overlay(Control.shape.strokeBorder(Palette.edge))
+            .padding(.horizontal, isTab ? 11 : 2)
+            .frame(height: isTab ? Control.height : Control.small)
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(Palette.faint)
+                    .frame(height: 1)
+                    .padding(.horizontal, isTab ? 11 : 0)
+                    .padding(.bottom, isTab ? 3 : 1)
+            }
+            .contentShape(.rect)
             .onAppear {
                 Task { isFocused = true }
                 clicks.start {
@@ -379,12 +384,28 @@ private struct NewTagField: View {
             }
     }
 
+    private var field: some View {
+        TextField("", text: $draft)
+            .textFieldStyle(.plain)
+            .focusEffectDisabled()
+            .foregroundStyle(Palette.ink)
+            .focused($isFocused)
+            .accessibilityLabel("New tag")
+            .onSubmit {
+                commit()
+                if isTab {
+                    finish()
+                }
+            }
+            .onExitCommand(perform: finish)
+    }
+
     private func commit() {
         let name = draft.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: "-")
         draft = ""
         guard !name.isEmpty else { return }
         add(name)
-        isFocused = true
+        isFocused = !isTab
     }
 
     private func finish() {

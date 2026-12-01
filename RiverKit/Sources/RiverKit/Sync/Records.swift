@@ -32,6 +32,58 @@ enum Records {
         return FileID(rawValue: String(id.recordName.dropFirst(filePrefix.count)))
     }
 
+    static let tagType = "Tag"
+    static let linkType = "ItemTag"
+    static let types = [type, fileType, tagType, linkType]
+    private static let tagPrefix = "tag-"
+    private static let linkPrefix = "link-"
+    private static let tagLength = 36
+
+    static func tagID(_ tag: String) -> CKRecord.ID {
+        CKRecord.ID(recordName: tagPrefix + tag, zoneID: zone)
+    }
+
+    static func tag(_ id: CKRecord.ID) -> String? {
+        id.recordName.hasPrefix(tagPrefix) ? String(id.recordName.dropFirst(tagPrefix.count)) : nil
+    }
+
+    static func linkID(item: Item.ID, tag: String) -> CKRecord.ID {
+        CKRecord.ID(recordName: linkPrefix + tag + "-" + item.rawValue, zoneID: zone)
+    }
+
+    static func link(_ id: CKRecord.ID) -> (item: Item.ID, tag: String)? {
+        guard id.recordName.hasPrefix(linkPrefix) else { return nil }
+        let rest = id.recordName.dropFirst(linkPrefix.count)
+        guard rest.count > tagLength + 1, rest.dropFirst(tagLength).first == "-" else { return nil }
+        return (Item.ID(rawValue: String(rest.dropFirst(tagLength + 1))), String(rest.prefix(tagLength)))
+    }
+
+    static func named(_ name: String) -> CKRecord.ID {
+        CKRecord.ID(recordName: name, zoneID: zone)
+    }
+
+    static func record(_ tag: StoredTag, cloud: Data?) -> CKRecord {
+        let record = cloud.flatMap(decode) ?? CKRecord(recordType: tagType, recordID: tagID(tag.id))
+        record.encryptedValues["name"] = tag.name
+        record.encryptedValues["created"] = tag.created
+        record.encryptedValues["version"] = tag.version
+        return record
+    }
+
+    static func remoteTag(_ record: CKRecord) -> StoredTag? {
+        guard let id = tag(record.recordID), id.count == tagLength, let name: String = record.encryptedValues["name"],
+              let created: Int64 = record.encryptedValues["created"], let version: Int64 = record.encryptedValues["version"]
+        else { return nil }
+        let normalised = Tags.normalised(name)
+        return normalised.isEmpty ? nil : StoredTag(id: id, name: normalised, created: created, version: version)
+    }
+
+    static func linkRecord(item: Item.ID, tag: String) -> CKRecord {
+        let record = CKRecord(recordType: linkType, recordID: linkID(item: item, tag: tag))
+        record["item"] = CKRecord.Reference(recordID: id(item), action: .deleteSelf)
+        return record
+    }
+
     struct RemoteFile {
         let id: FileID
         let item: Item.ID

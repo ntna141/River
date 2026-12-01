@@ -12,28 +12,15 @@ struct CatchRecordTests {
         )
     }
 
-    @Test func aBrowserCatchIsTaggedWithItsDomain() throws {
+    @Test func aBrowserCatchKeepsItsPageAndWindow() throws {
         let url = try #require(URL(string: "https://www.X.com/home?tab=1"))
         let record = CatchRecord(target: target(app: "Google Chrome", bundleID: "com.google.Chrome", title: "Home / X"), url: url)
-        #expect(record.tags == ["x.com"])
         #expect(record.source == .app(name: "Google Chrome", bundleID: "com.google.Chrome", window: "Home / X", url: url))
     }
 
-    @Test func otherAppsAreTaggedWithTheirName() {
+    @Test func otherAppsKeepTheirName() {
         let record = CatchRecord(target: target(app: "Slack", title: ""), url: nil)
-        #expect(record.tags == ["Slack"])
         #expect(record.source == .app(name: "Slack", bundleID: nil, window: nil, url: nil))
-    }
-
-    @Test func nonWebAddressesFallBackToTheAppName() throws {
-        let url = try #require(URL(string: "file:///Users/me/notes.html"))
-        let record = CatchRecord(target: target(app: "Safari"), url: url)
-        #expect(record.tags == ["Safari"])
-    }
-
-    @Test func aBlankAppNameGivesNoTag() {
-        let record = CatchRecord(target: target(app: "  "), url: nil)
-        #expect(record.tags.isEmpty)
     }
 
     @Test func theScreenshotIsNamedAfterTheApp() {

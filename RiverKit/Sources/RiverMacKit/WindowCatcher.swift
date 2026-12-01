@@ -89,13 +89,13 @@ public struct WindowCatcher: Sendable {
         let record = CatchRecord(target: target, url: page.page.url, window: page.page.title, type: encoded.type)
         let isNote = Declutter.isNote(words: page.words, offScreenWords: page.offScreenWords)
         let added = try await store(
-            .unembedded(record.note(page.markdown)), as: isNote ? .note : .picture, record: record,
+            .unembedded(record.note(page.markdown)), as: isNote ? .doc : .picture, record: record,
             title: record.title(of: page.markdown), picture: encoded, page: page.page
         )
         logger.notice(
             """
             Caught a page from Chrome's extension, \(page.markdown.count) chars, \(page.words) words (\(page.offScreenWords) off screen), \
-            saved as \(isNote ? "a note" : "a screenshot", privacy: .public), \
+            saved as \(isNote ? "a doc" : "a screenshot", privacy: .public), \
             total \((ContinuousClock().now - start).milliseconds) ms
             """
         )
@@ -148,7 +148,7 @@ public struct WindowCatcher: Sendable {
         }
         let added = if let cleaned, !cleaned.text.passages.isEmpty {
             try await store(
-                cleaned.text.headed(by: record.header, vector: cleaned.title), as: cleaned.isNote ? .note : .picture, record: record,
+                cleaned.text.headed(by: record.header, vector: cleaned.title), as: cleaned.isNote ? .doc : .picture, record: record,
                 title: record.title(), picture: picture, page: caught.page
             )
         } else {
@@ -165,7 +165,7 @@ public struct WindowCatcher: Sendable {
         picture: EncodedCatch, page: CaughtPage?
     ) async throws -> (item: Item.ID, file: FileID) {
         let added = try await library.add(
-            text, kind: kind, title: title, source: record.source, tags: record.tags,
+            text, kind: kind, title: title, source: record.source,
             attaching: record.attachment(picture)
         )
         if let page {
@@ -193,7 +193,7 @@ public struct WindowCatcher: Sendable {
         String(
             format: "kept %d of %d chunks, %d words (%d off screen), one thing %.2f, saved as %@",
             cleaned.text.passages.count, cleaned.chunks, cleaned.words, cleaned.offScreenWords, cleaned.oneThing,
-            cleaned.isNote ? "a note" : "a screenshot"
+            cleaned.isNote ? "a doc" : "a screenshot"
         )
     }
 }

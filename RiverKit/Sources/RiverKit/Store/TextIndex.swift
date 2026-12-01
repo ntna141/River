@@ -34,7 +34,8 @@ enum TextIndex {
     }
 
     static func matches(
-        _ db: Database, _ terms: [String], everyWord: Bool, inFiles: Bool, tagged tag: String?, limit: Int
+        _ db: Database, _ terms: [String], everyWord: Bool, inFiles: Bool, tagged tag: String?, kind: Item.Kind? = nil,
+        origin: String? = nil, limit: Int
     ) throws -> [(item: Item.ID, snippet: String)] {
         guard limit > 0, !terms.isEmpty else { return [] }
         let pattern = everyWord ? terms.joined(separator: " AND ") : atLeastHalf(of: Array(terms.prefix(8)))
@@ -48,8 +49,16 @@ enum TextIndex {
         var filter = "\(index) MATCH :pattern"
         var arguments: [String: (any DatabaseValueConvertible)?] = ["pattern": pattern, "limit": limit]
         if let tag {
-            filter += " AND items.id IN (SELECT item_id FROM item_tags WHERE tag = :tag)"
+            filter += " AND items.id IN (SELECT item_id FROM item_tags WHERE tag_id = (SELECT id FROM tags WHERE name = :tag))"
             arguments["tag"] = tag
+        }
+        if let origin {
+            filter += " AND items.origin = :origin"
+            arguments["origin"] = origin
+        }
+        if let kind {
+            filter += " AND items.kind = :kind"
+            arguments["kind"] = kind.rawValue
         }
         let statement = try db.cachedStatement(
             sql: """

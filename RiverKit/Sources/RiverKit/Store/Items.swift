@@ -2,10 +2,16 @@ import Foundation
 import GRDB
 
 enum Items {
-    private static let columns = """
-        id, created, link, app, bundle_id, window_title, kind, text, pin,
-        (SELECT json_group_array(tag) FROM item_tags WHERE item_id = items.id) AS tags
+    private static let columns = columns(text: "text")
+    private static let previewColumns = columns(text: "preview")
+
+    private static func columns(text: String) -> String {
         """
+        id, created, link, app, bundle_id, window_title, kind, origin, \(text) AS text, pin,
+        (SELECT json_group_array(tags.name) FROM item_tags JOIN tags ON tags.id = item_tags.tag_id
+            WHERE item_tags.item_id = items.id) AS tags
+        """
+    }
 
     static func insert(_ db: Database, _ id: Item.ID, snapshot: Data) throws {
         let statement = try db.cachedStatement(sql: "INSERT INTO items (id, snapshot) VALUES (?, ?)")
@@ -16,12 +22,13 @@ enum Items {
         let statement = try db.cachedStatement(
             sql: """
                 UPDATE items SET created = :created, link = :link, app = :app, bundle_id = :bundleID, window_title = :window,
-                    kind = :kind, text = :text, pin = :pin,
+                    kind = :kind, origin = :origin, text = :text, preview = substr(:text, 1, :previewLength), pin = :pin,
                     modified = CASE WHEN text IS NOT :text OR modified = 0 THEN :now ELSE modified END,
                     embedded_model = CASE WHEN text IS NOT :text THEN NULL ELSE embedded_model END
                 WHERE id = :id AND (
                     created IS NOT :created OR link IS NOT :link OR app IS NOT :app OR bundle_id IS NOT :bundleID
-                    OR window_title IS NOT :window OR kind IS NOT :kind OR text IS NOT :text OR pin IS NOT :pin
+                    OR window_title IS NOT :window OR kind IS NOT :kind OR origin IS NOT :origin OR text IS NOT :text
+                    OR pin IS NOT :pin
                     OR modified = 0
                 )
                 """
@@ -30,9 +37,8 @@ enum Items {
         try statement.execute(arguments: [
             "id": item.id.rawValue, "created": item.createdAt.milliseconds, "link": source?.link, "app": source?.app,
             "bundleID": source?.bundleID, "window": source?.window, "kind": item.kind?.rawValue, "text": item.text,
-            "pin": item.pin, "now": now.milliseconds,
+            "pin": item.pin, "now": now.milliseconds, "previewLength": Item.previewLength, "origin": item.origin,
         ])
-        try Tags.set(db, item.id, item.tags)
     }
 
     static func state(_ db: Database, _ id: Item.ID) throws -> (text: String, version: Data)? {
@@ -45,11 +51,15 @@ enum Items {
     static func parts(_ db: Database, _ id: Item.ID) throws -> [Part]? {
         let statement = try db.cachedStatement(sql: "SELECT text, kind FROM items WHERE id = ?")
         guard let row = try Row.fetchOne(statement, arguments: [id.rawValue]) else { return nil }
-        if row["kind"] as String? == Item.Kind.picture.rawValue { return [] }
+        if row["kind"] as String? == Item.Kind.picture.rawValue {
+            return try Files.picture(db, of: id).map {
+                [Part(filePage: FilePage(file: $0.file, page: 0), text: "", kind: .picture($0.crop))]
+            } ?? []
+        }
         return [Part(filePage: nil, text: row["text"])] + (try Files.parts(db, of: id))
     }
 
-    static func fileTextChanged(_ db: Database, _ file: FileID, at now: Date) throws {
+    static func fileChanged(_ db: Database, _ file: FileID, at now: Date) throws {
         let statement = try db.cachedStatement(
             sql: "UPDATE items SET embedded_model = NULL, modified = ? WHERE id = (SELECT item_id FROM files WHERE id = ?)"
         )
@@ -62,30 +72,31 @@ enum Items {
     }
 
     static func needingVectors(
-        _ db: Database, model: String, unchangedSince cutoff: Date, limit: Int
+        _ db: Database, model: String, pictures: Bool, unchangedSince cutoff: Date, limit: Int
     ) throws -> [(id: Item.ID, parts: [Part])] {
-        let statement = try db.cachedStatement(
-            sql: "SELECT id FROM items WHERE embedded_model IS NOT ? AND modified <= ? ORDER BY modified DESC LIMIT ?"
-        )
-        return try String.fetchAll(statement, arguments: [model, cutoff.milliseconds, limit]).map {
-            let id = Item.ID(rawValue: $0)
-            return (id, try parts(db, id) ?? [])
-        }
-    }
-
-    static func needingVectors(
-        _ db: Database, model: String, limit: Int, when ready: (Item.ID, Date) -> Bool
-    ) throws -> [(id: Item.ID, parts: [Part])] {
-        try pendingVectors(db, model: model).filter { ready($0.id, $0.modified) }.prefix(limit).map {
+        try pendingVectors(db, model: model, pictures: pictures).filter { $0.modified <= cutoff }.prefix(limit).map {
             ($0.id, try parts(db, $0.id) ?? [])
         }
     }
 
-    static func pendingVectors(_ db: Database, model: String) throws -> [(id: Item.ID, modified: Date)] {
-        let statement = try db.cachedStatement(
-            sql: "SELECT id, modified FROM items WHERE embedded_model IS NOT ? ORDER BY modified DESC"
-        )
-        return try Row.fetchAll(statement, arguments: [model]).map {
+    static func needingVectors(
+        _ db: Database, model: String, pictures: Bool, limit: Int, when ready: (Item.ID, Date) -> Bool
+    ) throws -> [(id: Item.ID, parts: [Part])] {
+        try pendingVectors(db, model: model, pictures: pictures).filter { ready($0.id, $0.modified) }.prefix(limit).map {
+            ($0.id, try parts(db, $0.id) ?? [])
+        }
+    }
+
+    static let pendingVectorsQuery = """
+        SELECT id, modified FROM items
+        WHERE (embedded_model IS NULL OR embedded_model < :model OR embedded_model > :model)
+            AND (:pictures OR kind IS NOT 'picture')
+        ORDER BY modified DESC
+        """
+
+    static func pendingVectors(_ db: Database, model: String, pictures: Bool) throws -> [(id: Item.ID, modified: Date)] {
+        let statement = try db.cachedStatement(sql: pendingVectorsQuery)
+        return try Row.fetchAll(statement, arguments: ["model": model, "pictures": pictures]).map {
             (Item.ID(rawValue: $0[0]), Date(milliseconds: $0[1]))
         }
     }
@@ -100,11 +111,25 @@ enum Items {
         return try Row.fetchOne(statement, arguments: [id.rawValue]).map(item)
     }
 
-    static func list(_ db: Database, before: Item?, limit: Int, tagged tag: String?) throws -> [Item] {
+    static func list(
+        _ db: Database, before: Item?, limit: Int, tagged tag: String?, kind: Item.Kind? = nil, origin: String? = nil,
+        previewOnly: Bool = false
+    ) throws -> [Item] {
         var conditions: [String] = []
         var arguments: [String: (any DatabaseValueConvertible)?] = ["limit": limit]
+        let shown = previewOnly ? previewColumns : columns
+        if let kind {
+            conditions.append("kind = :kind")
+            arguments["kind"] = kind.rawValue
+        }
+        if let origin {
+            conditions.append("origin = :origin")
+            arguments["origin"] = origin
+        }
         if let tag {
-            conditions.append("EXISTS (SELECT 1 FROM item_tags WHERE item_id = items.id AND tag = :tag)")
+            conditions.append(
+                "EXISTS (SELECT 1 FROM item_tags WHERE item_id = items.id AND tag_id = (SELECT id FROM tags WHERE name = :tag))"
+            )
             arguments["tag"] = tag
         }
         if let before {
@@ -119,7 +144,7 @@ enum Items {
         }
         let filter = conditions.isEmpty ? "" : "WHERE " + conditions.joined(separator: " AND ")
         let statement = try db.cachedStatement(
-            sql: "SELECT \(columns) FROM items \(filter) ORDER BY pin NULLS LAST, created DESC, id DESC LIMIT :limit"
+            sql: "SELECT \(shown) FROM items \(filter) ORDER BY pin NULLS LAST, created DESC, id DESC LIMIT :limit"
         )
         return try Row.fetchAll(statement, arguments: StatementArguments(arguments)).map(item)
     }
@@ -171,7 +196,7 @@ enum Items {
             id: Item.ID(rawValue: row["id"]), createdAt: Date(milliseconds: row["created"]),
             text: row["text"], tags: Set(try JSONDecoder().decode([String].self, from: Data(tags.utf8))),
             source: Item.Source(.init(link: row["link"], app: row["app"], bundleID: row["bundle_id"], window: row["window_title"])),
-            kind: (row["kind"] as String?).flatMap(Item.Kind.init(rawValue:)), pin: row["pin"]
+            origin: row["origin"], kind: (row["kind"] as String?).flatMap(Item.Kind.init(rawValue:)), pin: row["pin"]
         )
     }
 }

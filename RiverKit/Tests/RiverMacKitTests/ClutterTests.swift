@@ -465,7 +465,7 @@ struct ClutterModelTests {
             let isNote = fixture.isNote(page, fixture.expected.asRead)
             if isNote {
                 #expect(item.text == note)
-                #expect(item.kind == .note)
+                #expect(item.kind == .doc)
                 #expect(pageText.isEmpty)
             } else {
                 #expect(item.text == "# A page")

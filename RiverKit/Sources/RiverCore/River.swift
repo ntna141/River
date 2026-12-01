@@ -1,6 +1,9 @@
 import Foundation
 import Observation
+import os
 import RiverKit
+
+private let log = Logger(subsystem: "River", category: "River")
 
 @MainActor @Observable
 public final class River {
@@ -17,6 +20,7 @@ public final class River {
 
     private let source: ModelSource
     private var preparing: Task<Void, Never>?
+    private var addingPictures: Task<Void, Never>?
 
     public init(directory: URL, model source: ModelSource) throws {
         library = try Library(directory: directory)
@@ -58,8 +62,23 @@ public final class River {
             let embedder = try await source.load()
             await library.startEmbedding(with: embedder)
             model = .ready
+            if !source.isSetUpForPictures(), addingPictures == nil {
+                addingPictures = Task { await addPictures(replacing: embedder) }
+            }
         } catch {
             model = .failed(error.localizedDescription)
+        }
+    }
+
+    private func addPictures(replacing old: TextEmbedder) async {
+        defer { addingPictures = nil }
+        do {
+            try await source.setUpPictures()
+            let embedder = try await source.load()
+            await library.startEmbedding(with: embedder)
+            await old.unload()
+        } catch {
+            log.error("could not set up pictures: \(String(describing: error), privacy: .public)")
         }
     }
 

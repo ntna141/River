@@ -47,9 +47,10 @@ public actor Library {
         _ text: String = "", source: Item.Source? = nil, tags: Set<String> = [], kind: Item.Kind? = nil, at date: Date = Date()
     ) throws -> Item.ID {
         let doc = try ItemDoc(Item.ID(), author: author)
-        try doc.fill(text: text, source: source, tags: tags, kind: kind, at: date)
+        try doc.fill(text: text, source: source, kind: kind, at: date)
         try write { db in
             try Docs.save(db, doc, over: nil)
+            try tag(db, doc.id, tags, at: date)
         }
         return doc.id
     }
@@ -76,13 +77,13 @@ public actor Library {
         _ text: EmbeddedText, kind: Item.Kind, title: String = "", source: Item.Source? = nil, tags: Set<String> = [],
         at date: Date = Date(), attaching attachment: Attachment
     ) throws -> (item: Item.ID, file: FileID) {
-        let isNote = kind == .note
-        let file = isNote ? attachment : Attachment(
+        let isText = kind != .picture
+        let file = isText ? attachment : Attachment(
             name: attachment.name, type: attachment.type, contents: attachment.contents, preview: attachment.preview, text: text.text
         )
-        let note = isNote ? text.text : title.isEmpty ? "" : Titled(title: title, body: "").text
+        let note = isText ? text.text : title.isEmpty ? "" : Titled(title: title, body: "").text
         let added = try add(note: note, source: source, tags: tags, kind: kind, at: date, attaching: [file]) { db, item, _ in
-            if isNote, !text.chunks.isEmpty {
+            if isText, !text.chunks.isEmpty {
                 try Vectors.set(db, item: item, model: text.model, chunks: text.chunks)
             }
         }
@@ -119,7 +120,7 @@ public actor Library {
         then finish: (Database, Item.ID, [FileID]) throws -> Void
     ) throws -> (item: Item.ID, files: [FileID]) {
         let doc = try ItemDoc(Item.ID(), author: author)
-        try doc.fill(text: note, source: source, tags: tags, kind: kind, at: date)
+        try doc.fill(text: note, source: source, kind: kind, at: date)
         let files = attachments.map { _ in FileID() }
         for (file, attachment) in zip(files, attachments) where !attachment.text.isEmpty {
             try doc.setFileText(attachment.text, of: file, page: 0)
@@ -127,6 +128,7 @@ public actor Library {
         do {
             try write { db in
                 try Docs.save(db, doc, over: nil)
+                try tag(db, doc.id, tags, at: date)
                 for (file, attachment) in zip(files, attachments) {
                     let size = try attachment.contents.map { try copy($0, to: location(file)) }
                     try Files.insert(
@@ -150,12 +152,63 @@ public actor Library {
         try change(id) { try $0.setText(text) }
     }
 
-    public func tag(_ id: Item.ID, _ tag: String) throws {
-        try change(id) { try $0.setTag(tag, true) }
+    public func tag(_ id: Item.ID, _ tag: String, at date: Date = Date()) throws {
+        try write { db in
+            guard try Items.exists(db, id) else {
+                throw LibraryError.unknownItem(id)
+            }
+            try self.tag(db, id, [tag], at: date)
+        }
+    }
+
+    private func tag(_ db: Database, _ id: Item.ID, _ tags: Set<String>, at date: Date) throws {
+        for name in Set(tags.map(Tags.normalised)).sorted() where !name.isEmpty {
+            try Tags.link(db, id, try Tags.create(db, name, at: date))
+        }
     }
 
     public func untag(_ id: Item.ID, _ tag: String) throws {
-        try change(id) { try $0.setTag(tag, false) }
+        try write { db in
+            guard try Items.exists(db, id) else {
+                throw LibraryError.unknownItem(id)
+            }
+            if let tag = try Tags.id(db, named: Tags.normalised(tag)) {
+                try Tags.unlink(db, id, tag)
+            }
+        }
+    }
+
+    public func createTag(_ tag: String, at date: Date = Date()) throws {
+        let name = Tags.normalised(tag)
+        guard !name.isEmpty else { return }
+        try write { try Tags.create($0, name, at: date) }
+    }
+
+    public func deleteTag(_ tag: String) throws {
+        try write { db in
+            if let id = try Tags.id(db, named: Tags.normalised(tag)) {
+                try Tags.delete(db, id)
+            }
+        }
+    }
+
+    public func renameTag(_ tag: String, to name: String) throws {
+        let name = Tags.normalised(name)
+        guard !name.isEmpty else { return }
+        try write { db in
+            guard let id = try Tags.id(db, named: Tags.normalised(tag)) else { return }
+            if let other = try Tags.id(db, named: name) {
+                if other != id {
+                    try Tags.merge(db, id, into: other)
+                }
+            } else {
+                try Tags.rename(db, id, to: name)
+            }
+        }
+    }
+
+    public func setKind(_ kind: Item.Kind, of id: Item.ID) throws {
+        try change(id) { try $0.setKind(kind) }
     }
 
     static let pinSpacing = 1024.0
@@ -259,16 +312,25 @@ public actor Library {
         return item
     }
 
-    public nonisolated func items(before: Item? = nil, limit: Int = 50, tagged tag: String? = nil) async throws -> [Item] {
+    public nonisolated func items(
+        before: Item? = nil, limit: Int = 50, tagged tag: String? = nil, kind: Item.Kind? = nil, origin: String? = nil,
+        previewOnly: Bool = false
+    ) async throws -> [Item] {
         let tag = tag.map(Tags.normalised).flatMap { $0.isEmpty ? nil : $0 }
-        return try await database.read { try Items.list($0, before: before, limit: max(limit, 0), tagged: tag) }
+        return try await database.read {
+            try Items.list(
+                $0, before: before, limit: max(limit, 0), tagged: tag, kind: kind, origin: origin, previewOnly: previewOnly
+            )
+        }
     }
 
-    public nonisolated func tags() async throws -> [TagCount] {
-        try await database.read { try Tags.counts($0) }
+    public nonisolated func createdTags() async throws -> [String] {
+        try await database.read { try Tags.created($0) }
     }
 
-    public func search(_ query: String, limit: Int = 30, tagged tag: String? = nil) async throws -> [SearchHit] {
+    public func search(
+        _ query: String, limit: Int = 30, tagged tag: String? = nil, kind: Item.Kind? = nil, origin: String? = nil
+    ) async throws -> [SearchHit] {
         let embedder = indexer?.embedder
         var meaning: [Float]?
         if let embedder, !query.allSatisfy(\.isWhitespace) {
@@ -278,14 +340,20 @@ public actor Library {
                 log.error("could not embed the search: \(String(describing: error), privacy: .public)")
             }
         }
-        return try await searchDatabase(query, limit: limit, tagged: tag, embedder: embedder, meaning: meaning)
+        return try await searchDatabase(
+            query, limit: limit, tagged: tag, kind: kind, origin: origin, embedder: embedder, meaning: meaning
+        )
     }
 
-    public nonisolated func searchText(_ query: String, limit: Int = 30, tagged tag: String? = nil) async throws -> [SearchHit] {
-        try await searchDatabase(query, limit: limit, tagged: tag, embedder: nil, meaning: nil)
+    public nonisolated func searchText(
+        _ query: String, limit: Int = 30, tagged tag: String? = nil, kind: Item.Kind? = nil, origin: String? = nil
+    ) async throws -> [SearchHit] {
+        try await searchDatabase(query, limit: limit, tagged: tag, kind: kind, origin: origin, embedder: nil, meaning: nil)
     }
 
-    public func searchMeaning(_ query: String, limit: Int = 30, tagged tag: String? = nil) async throws -> [SearchHit] {
+    public func searchMeaning(
+        _ query: String, limit: Int = 30, tagged tag: String? = nil, kind: Item.Kind? = nil, origin: String? = nil
+    ) async throws -> [SearchHit] {
         let tag = tag.map(Tags.normalised).flatMap { $0.isEmpty ? nil : $0 }
         let limit = max(limit, 0)
         guard limit > 0, !query.allSatisfy(\.isWhitespace), let embedder = indexer?.embedder else { return [] }
@@ -298,7 +366,10 @@ public actor Library {
         }
         return try await database.read { db in
             var hits: [SearchHit] = []
-            for match in embedder.relevant(try Vectors.nearest(db, to: meaning, model: embedder.model, tagged: tag, limit: limit)) {
+            let near = try Vectors.nearest(
+                db, to: meaning, model: embedder.model, tagged: tag, kind: kind, origin: origin, limit: limit
+            )
+            for match in embedder.relevant(near) {
                 guard let item = try Items.get(db, match.item) else { continue }
                 let text = try match.filePage.map { try Files.text(db, of: $0) ?? "" } ?? item.text
                 hits.append(SearchHit(item: item, snippet: Ranking.passage(text, start: match.start, end: match.end)))
@@ -308,14 +379,17 @@ public actor Library {
     }
 
     private nonisolated func searchDatabase(
-        _ query: String, limit: Int, tagged tag: String?, embedder: TextEmbedder?, meaning: [Float]?
+        _ query: String, limit: Int, tagged tag: String?, kind: Item.Kind?, origin: String?, embedder: TextEmbedder?,
+        meaning: [Float]?
     ) async throws -> [SearchHit] {
         let tag = tag.map(Tags.normalised).flatMap { $0.isEmpty ? nil : $0 }
         let limit = max(limit, 0)
         return try await database.read { db in
             func words(_ terms: [String], every: Bool) throws -> [[(item: Item.ID, snippet: String)]] {
                 try [false, true].map {
-                    try TextIndex.matches(db, terms, everyWord: every, inFiles: $0, tagged: tag, limit: limit * 2)
+                    try TextIndex.matches(
+                        db, terms, everyWord: every, inFiles: $0, tagged: tag, kind: kind, origin: origin, limit: limit * 2
+                    )
                 }
             }
             let terms = TextIndex.terms(query)
@@ -324,7 +398,10 @@ public actor Library {
             var passages: [Item.ID: VectorMatch] = [:]
             var similar: [Item.ID] = []
             if let embedder, let meaning {
-                for match in embedder.relevant(try Vectors.nearest(db, to: meaning, model: embedder.model, tagged: tag, limit: limit * 2)) {
+                let near = try Vectors.nearest(
+                    db, to: meaning, model: embedder.model, tagged: tag, kind: kind, origin: origin, limit: limit * 2
+                )
+                for match in embedder.relevant(near) {
                     passages[match.item] = match
                     similar.append(match.item)
                 }
@@ -443,8 +520,15 @@ public actor Library {
             guard try Files.exists(db, file) else {
                 throw LibraryError.unknownFile(file)
             }
-            try Files.setCrop(db, crop, of: file)
+            if try Files.setCrop(db, crop, of: file) {
+                try Items.fileChanged(db, file, at: Date())
+            }
         }
+    }
+
+    @concurrent
+    nonisolated func picture(_ file: FileID, crop: Crop?) async -> CGImage? {
+        Thumbnails.render(location(file), crop: crop, maxSide: Indexer.pictureSide)
     }
 
     @concurrent
@@ -461,9 +545,13 @@ public actor Library {
         let region = crop.map { "\($0.x)-\($0.y)-\($0.width)-\($0.height)" } ?? "whole"
         let prefix = "\(file.rawValue)-\(maxSide)-"
         let stem = thumbnailsDirectory.appendingPathComponent(prefix + region)
-        if let image = Thumbnails.image(at: stem.appendingPathExtension("jpg"))
-            ?? Thumbnails.image(at: stem.appendingPathExtension("png")) {
-            return image
+        let isCached = maxSide <= Thumbnails.largestCachedSide
+        if isCached {
+            for kind in Thumbnails.cached {
+                if let image = Thumbnails.image(at: stem.appendingPathExtension(kind.ending)) {
+                    return image
+                }
+            }
         }
         guard let image = Thumbnails.render(source, crop: crop, maxSide: maxSide) else {
             if FileManager.default.fileExists(atPath: source.path) {
@@ -471,7 +559,7 @@ public actor Library {
             }
             return nil
         }
-        if maxSide <= 1200 {
+        if isCached {
             let directory = thumbnailsDirectory
             Task.detached(priority: .utility) { [weak self] in
                 guard let self else { return }
@@ -505,10 +593,11 @@ public actor Library {
         let region = crop.map { "\($0.x)-\($0.y)-\($0.width)-\($0.height)" } ?? "whole"
         let prefix = "\(file.rawValue)-\(maxSide)-"
         let stem = thumbnailsDirectory.appendingPathComponent(prefix + region)
-        if reusing {
-            for (ending, type) in [("jpg", Thumbnails.jpegType), ("png", Thumbnails.pngType)] {
-                if let data = try? Data(contentsOf: stem.appendingPathExtension(ending)), !data.isEmpty {
-                    return EncodedImage(data: data, type: type)
+        let isCached = maxSide <= Thumbnails.largestCachedSide
+        if reusing, isCached {
+            for kind in Thumbnails.cached {
+                if let data = try? Data(contentsOf: stem.appendingPathExtension(kind.ending)), !data.isEmpty {
+                    return EncodedImage(data: data, type: kind.type)
                 }
             }
         }
@@ -520,6 +609,7 @@ public actor Library {
             }
             return nil
         }
+        guard isCached else { return encoded }
         let cached = stem.appendingPathExtension(Thumbnails.fileExtension(for: encoded.type))
         for name in (try? FileManager.default.contentsOfDirectory(atPath: thumbnailsDirectory.path)) ?? []
         where name.hasPrefix(prefix) && name != cached.lastPathComponent {
@@ -543,19 +633,21 @@ public actor Library {
     }
 
     nonisolated func itemsNeedingVectors(
-        model: String, unchangedSince cutoff: Date, limit: Int
+        model: String, pictures: Bool, unchangedSince cutoff: Date, limit: Int
     ) async throws -> [(id: Item.ID, parts: [Part])] {
-        try await database.read { try Items.needingVectors($0, model: model, unchangedSince: cutoff, limit: limit) }
+        try await database.read {
+            try Items.needingVectors($0, model: model, pictures: pictures, unchangedSince: cutoff, limit: limit)
+        }
     }
 
     nonisolated func itemsNeedingVectors(
-        model: String, limit: Int, when ready: @escaping @Sendable (Item.ID, Date) -> Bool
+        model: String, pictures: Bool, limit: Int, when ready: @escaping @Sendable (Item.ID, Date) -> Bool
     ) async throws -> [(id: Item.ID, parts: [Part])] {
-        try await database.read { try Items.needingVectors($0, model: model, limit: limit, when: ready) }
+        try await database.read { try Items.needingVectors($0, model: model, pictures: pictures, limit: limit, when: ready) }
     }
 
-    nonisolated func pendingVectors(model: String) async throws -> [(id: Item.ID, modified: Date)] {
-        try await database.read { try Items.pendingVectors($0, model: model) }
+    nonisolated func pendingVectors(model: String, pictures: Bool) async throws -> [(id: Item.ID, modified: Date)] {
+        try await database.read { try Items.pendingVectors($0, model: model, pictures: pictures) }
     }
 
     public func beginEditing(_ id: Item.ID) {

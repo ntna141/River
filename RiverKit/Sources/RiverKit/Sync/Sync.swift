@@ -85,7 +85,7 @@ actor SyncDelegate: CKSyncEngineDelegate {
                 do {
                     try await library.cloudReceived(
                         modified: fetched.modifications.map(\.record),
-                        deleted: fetched.deletions.filter { [Records.type, Records.fileType].contains($0.recordType) }.map(\.recordID)
+                        deleted: fetched.deletions.filter { Records.types.contains($0.recordType) }.map(\.recordID)
                     )
                 } catch {
                     fetchFailed = true

@@ -45,7 +45,7 @@ struct LiveCatchTests {
             throw Missed()
         }
         let item = try await library.item(id)
-        #expect(item.tags == [try #require(URL(string: address)?.host())])
+        #expect(item.origin == (try #require(URL(string: address)?.host())))
         let page = try JSONDecoder().decode(Kept.self, from: Data(contentsOf: kept.appendingPathComponent(id.rawValue + ".json"))).page
         let file = try #require(try await library.files(of: id).first)
         return (PageText.text(from: page.root), item.text, try await library.text(of: file.id)[0] ?? "")

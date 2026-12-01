@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import UniformTypeIdentifiers
 
 enum Files {
     static func insert(
@@ -28,6 +29,20 @@ enum Files {
             "id": file.id.rawValue, "item": file.item.rawValue, "name": file.name, "type": file.type, "size": size,
             "x": file.crop?.x, "y": file.crop?.y, "width": file.crop?.width, "height": file.crop?.height, "cloud": cloud,
         ])
+    }
+
+    static func picture(_ db: Database, of item: Item.ID) throws -> (file: FileID, crop: Crop?)? {
+        let statement = try db.cachedStatement(
+            sql: """
+                SELECT id, name, type, crop_x, crop_y, crop_width, crop_height
+                FROM files WHERE item_id = ? AND size IS NOT NULL ORDER BY rowid
+                """
+        )
+        let images = try Row.fetchAll(statement, arguments: [item.rawValue]).filter {
+            UTType($0["type"] as String)?.conforms(to: .image) == true
+        }
+        let shown = images.first { ($0["name"] as String).wholeMatch(of: #/image-\d+\..+/#) == nil } ?? images.first
+        return shown.map { (FileID(rawValue: $0["id"]), crop($0)) }
     }
 
     static func of(_ db: Database, item: Item.ID, location: (FileID) -> URL) throws -> [FileInfo] {

@@ -5,7 +5,6 @@ import UniformTypeIdentifiers
 
 public struct CatchRecord: Equatable, Sendable {
     public let source: Item.Source
-    public let tags: Set<String>
     public let fileName: String
 
     public init(target: CatchTarget, url: URL?, window: String? = nil, type: UTType = .heic) {
@@ -14,7 +13,6 @@ public struct CatchRecord: Equatable, Sendable {
         let ending = type.preferredFilenameExtension ?? "heic"
         fileName = "\(app.isEmpty ? "Window" : app).\(ending)"
         source = .app(name: target.appName, bundleID: target.bundleID, window: window.isEmpty ? nil : window, url: url)
-        tags = Self.tag(appName: target.appName, url: url).map { [$0] } ?? []
     }
 
     public var header: String {
@@ -40,18 +38,6 @@ public struct CatchRecord: Equatable, Sendable {
         let picture = NotePicture.line(of: fileName)
         let words = String(Titled(article).body.drop(while: \.isNewline))
         return Titled(title: title(of: article), body: [picture, words].filter { !$0.isEmpty }.joined(separator: "\n\n")).text
-    }
-
-    static func tag(appName: String, url: URL?) -> String? {
-        if let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-           var host = url.host(percentEncoded: false)?.lowercased(), !host.isEmpty {
-            if host.hasPrefix("www.") {
-                host.removeFirst(4)
-            }
-            return host
-        }
-        let name = appName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty ? nil : name
     }
 }
 #endif

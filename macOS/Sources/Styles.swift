@@ -150,6 +150,7 @@ struct IconButtonStyle: ButtonStyle {
 
 struct TabButtonStyle: ButtonStyle {
     var isOn: Bool
+    var isGlyph = false
 
     func makeBody(configuration: Configuration) -> some View {
         Hovering { isHovered, _ in
@@ -158,9 +159,9 @@ struct TabButtonStyle: ButtonStyle {
                 .foregroundStyle(isOn || isHovered ? Palette.ink : Palette.gray)
                 .lineLimit(1)
                 .fixedSize()
-                .padding(.horizontal, 11)
-                .frame(height: Control.height)
-                .background(isOn ? Palette.chip : .clear, in: Control.shape)
+                .padding(.horizontal, isGlyph ? 0 : 11)
+                .frame(width: isGlyph ? Control.height : nil, height: Control.height)
+                .background(isOn || (isGlyph && isHovered) ? Palette.chip : .clear, in: Control.shape)
                 .opacity(configuration.isPressed ? 0.6 : 1)
                 .contentShape(.rect)
         }
@@ -181,6 +182,8 @@ extension ButtonStyle where Self == IconButtonStyle {
 
 extension ButtonStyle where Self == TabButtonStyle {
     static func tab(isOn: Bool) -> TabButtonStyle { TabButtonStyle(isOn: isOn) }
+
+    static var tabGlyph: TabButtonStyle { TabButtonStyle(isOn: false, isGlyph: true) }
 }
 
 extension View {

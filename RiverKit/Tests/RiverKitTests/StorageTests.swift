@@ -104,15 +104,16 @@ import Testing
             let id = try await library.add(bulk(), tags: ["a"])
             let before = try await library.item(id)
             try execute(directory, """
-                CREATE TRIGGER boom BEFORE INSERT ON item_tags WHEN new.tag = 'boom'
+                CREATE TRIGGER boom BEFORE INSERT ON tags WHEN new.name = 'boom'
                 BEGIN SELECT RAISE(ABORT, 'boom'); END
+                """)
+            try execute(directory, """
+                CREATE TRIGGER bang BEFORE UPDATE ON items WHEN new.text = 'changed'
+                BEGIN SELECT RAISE(ABORT, 'bang'); END
                 """)
 
             await #expect(throws: (any Error).self) {
-                try await library.change(id) { doc in
-                    try doc.setText("changed")
-                    try doc.setTag("boom", true)
-                }
+                try await library.setText("changed", of: id)
             }
             #expect(try await library.item(id) == before)
             #expect(try await saved(library, id) == before)
@@ -132,7 +133,6 @@ import Testing
             await #expect(throws: Oops.self) {
                 try await library.change(id) { doc in
                     try doc.setText("lost")
-                    try doc.setTag("b", true)
                     throw Oops()
                 }
             }
@@ -179,7 +179,6 @@ import Testing
             let id = try await library.add("local", tags: ["here"], at: Date(timeIntervalSince1970: 1_800_000_000))
             let remote = try await copy(library, id)
             try remote.setText("local and remote")
-            try remote.setTag("there", true)
             let fields = remote.document.getMap(id: "item")
             try fields.insert(key: "link", v: "https://example.com/merged")
             try fields.insert(key: "created", v: Date(timeIntervalSince1970: 1_900_000_000).milliseconds)
@@ -191,7 +190,7 @@ import Testing
             let item = try await library.item(id)
             #expect(item == (try await saved(library, id)))
             #expect(item.text == "local and remote")
-            #expect(item.tags == ["here", "there"])
+            #expect(item.tags == ["here"])
             #expect(item.source == .link(try #require(URL(string: "https://example.com/merged"))))
             #expect(item.createdAt == Date(timeIntervalSince1970: 1_900_000_000))
             #expect(try await Library(directory: directory).item(id) == item)
@@ -215,8 +214,10 @@ import Testing
             try await library.addFile(to: gone, name: "a", type: "public.data", contents: try source(in: directory, "x"))
             try await library.setVectors([[1, 0]], model: "m", for: gone)
 
-            let kept = try await library.add(bulk(), tags: ["shared"])
+            let words = bulk()
+            let kept = try await library.add(words, tags: ["shared"])
             try await library.tag(kept, "kept")
+            try await library.setText(words + "!", of: kept)
             let keptFile = try await library.addFile(to: kept, name: "b", type: "public.data", contents: try source(in: directory, "y"))
             try await library.setVectors([[0, 1]], model: "m", for: kept)
             #expect(try pendingEdits(directory, of: kept) == 1)

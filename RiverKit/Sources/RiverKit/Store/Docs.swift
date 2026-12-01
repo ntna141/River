@@ -56,7 +56,7 @@ enum Docs {
         guard !files.isEmpty else { return }
         let text = doc.fileText
         for file in files where try Files.replaceText(db, text[file] ?? [:], of: file) {
-            try Items.fileTextChanged(db, file, at: Date())
+            try Items.fileChanged(db, file, at: Date())
         }
     }
 }

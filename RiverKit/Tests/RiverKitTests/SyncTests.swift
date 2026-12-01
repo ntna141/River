@@ -26,8 +26,8 @@ import Testing
         #expect(item.createdAt == Self.day)
         #expect(try await b.library.items().map(\.id) == [id])
         #expect(try await b.library.search("airp").map(\.id) == [id])
-        #expect(try await b.library.tags() == [TagCount(tag: "travel", count: 1)])
-        #expect(cloud.records.count == 1)
+        #expect(try await b.library.createdTags() == ["travel"])
+        #expect(cloud.records.count == 3)
         #expect(try await a.isIdle())
         #expect(try await b.isIdle())
     }
@@ -541,7 +541,127 @@ import Testing
             }
             #expect(try await device.library.search("airport").count == min(mentioning.count, 30))
         }
-        #expect(cloud.records.count == expected.count)
+        let made = try await devices[0].library.createdTags().sorted()
+        for device in devices {
+            #expect(try await device.library.createdTags().sorted() == made)
+        }
+        let records = Dictionary(grouping: cloud.records, by: \.recordType).mapValues(\.count)
+        #expect(records[Records.type, default: 0] == expected.count)
+        #expect(records[Records.tagType, default: 0] == made.count)
+        #expect(records[Records.linkType, default: 0] == expected.reduce(0) { $0 + $1.tags.count })
+    }
+
+    func count(_ cloud: FakeCloud, _ type: String) -> Int {
+        cloud.records.filter { $0.recordType == type }.count
+    }
+
+    @Test func tagsTravelWhetherOrNotAnythingHasThem() async throws {
+        let (cloud, a, b) = try await pair()
+        let id = try await a.library.add("a", tags: ["reading"])
+        try await a.library.createTag("someday")
+        try await settle([a, b])
+        #expect(try await b.library.createdTags().sorted() == ["reading", "someday"])
+        #expect(try await b.library.item(id).tags == ["reading"])
+        #expect((count(cloud, Records.tagType), count(cloud, Records.linkType)) == (2, 1))
+
+        try await b.library.tag(id, "someday")
+        try await b.library.untag(id, "reading")
+        try await settle([a, b])
+        #expect(try await a.library.item(id).tags == ["someday"])
+        #expect(try await a.library.items(tagged: "reading").isEmpty)
+        #expect((count(cloud, Records.tagType), count(cloud, Records.linkType)) == (2, 1))
+        #expect(try await a.isIdle())
+        #expect(try await b.isIdle())
+    }
+
+    @Test func renamingATagSendsOneRecordAndReachesEveryItem() async throws {
+        let (cloud, a, b) = try await pair()
+        let first = try await a.library.add("a", tags: ["reading"])
+        let second = try await a.library.add("b", tags: ["reading"])
+        try await settle([a, b])
+        let saves = cloud.saves
+
+        try await b.library.renameTag("reading", to: "To Read")
+        try await settle([a, b])
+        #expect(cloud.saves == saves + 1)
+        #expect(try await a.library.item(first).tags == ["to read"])
+        #expect(try await a.library.item(second).tags == ["to read"])
+        #expect(try await a.library.createdTags() == ["to read"])
+        #expect(try await a.library.item(first) == (try await b.library.item(first)))
+    }
+
+    @Test func deletingATagRemovesItEverywhere() async throws {
+        let (cloud, a, b) = try await pair()
+        let first = try await a.library.add("a", tags: ["reading", "work"])
+        let second = try await a.library.add("b", tags: ["reading"])
+        try await settle([a, b])
+
+        try await b.library.deleteTag("reading")
+        try await settle([a, b])
+        #expect(try await a.library.item(first).tags == ["work"])
+        #expect(try await a.library.item(second).tags.isEmpty)
+        #expect(try await a.library.createdTags() == ["work"])
+        #expect((count(cloud, Records.tagType), count(cloud, Records.linkType)) == (1, 1))
+        #expect(try await a.isIdle())
+        #expect(try await b.isIdle())
+    }
+
+    @Test func theSameTagMadeOnTwoDevicesBecomesOne() async throws {
+        let (cloud, a, b) = try await pair()
+        let first = try await a.library.add("a", tags: ["reading"])
+        let second = try await b.library.add("b", tags: ["Reading"])
+        try await a.sync()
+        try await settle([a, b])
+        try await settle([b, a])
+
+        for device in [a, b] {
+            #expect(try await device.library.createdTags() == ["reading"])
+            #expect(try await device.library.item(first).tags == ["reading"])
+            #expect(try await device.library.item(second).tags == ["reading"])
+            #expect(Set(try await device.library.items(tagged: "reading").map(\.id)) == [first, second])
+            #expect(try await device.isIdle())
+        }
+        #expect((count(cloud, Records.tagType), count(cloud, Records.linkType)) == (1, 2))
+    }
+
+    @Test func renamingOntoATagFromAnotherDeviceMergesThem() async throws {
+        let (cloud, a, b) = try await pair()
+        let first = try await a.library.add("a", tags: ["reading"])
+        let second = try await a.library.add("b", tags: ["later"])
+        try await settle([a, b])
+
+        try await b.library.renameTag("later", to: "reading")
+        try await a.library.tag(second, "work")
+        try await settle([a, b])
+        for device in [a, b] {
+            #expect(try await device.library.createdTags().sorted() == ["reading", "work"])
+            #expect(try await device.library.item(first).tags == ["reading"])
+            #expect(try await device.library.item(second).tags == ["reading", "work"])
+        }
+        #expect((count(cloud, Records.tagType), count(cloud, Records.linkType)) == (2, 3))
+    }
+
+    @Test func tagsOfADeletedItemLeaveTheCloudWithIt() async throws {
+        let (cloud, a, b) = try await pair()
+        let id = try await a.library.add("a", tags: ["reading", "work"])
+        try await settle([a, b])
+        try await b.library.delete(id)
+        try await settle([a, b])
+        #expect(try await a.library.items().isEmpty)
+        #expect(try await a.library.createdTags().sorted() == ["reading", "work"])
+        #expect(cloud.records.map(\.recordType) == [Records.tagType, Records.tagType])
+        #expect(try await a.isIdle())
+        #expect(try await b.isIdle())
+    }
+
+    @Test func resettingEncryptedDataUploadsTagsAgain() async throws {
+        let (cloud, a, b) = try await pair()
+        let id = try await a.library.add("a", tags: ["reading"])
+        try await settle([a, b])
+        cloud.resetEncryptedData()
+        try await settle([a, b])
+        #expect(try await b.library.item(id).tags == ["reading"])
+        #expect((count(cloud, Records.tagType), count(cloud, Records.linkType)) == (1, 1))
     }
 }
 
