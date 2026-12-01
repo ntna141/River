@@ -15,6 +15,8 @@ struct LibraryGrid: NSViewControllerRepresentable {
     let open: (LibraryEntry) -> Void
     let pick: (String) -> Void
     let pin: (LibraryEntry) -> Void
+    let move: (_ entry: LibraryEntry, _ previous: LibraryEntry?, _ next: LibraryEntry?) -> Void
+    let dragging: (Bool) -> Void
     let delete: (LibraryEntry) -> Void
     let loadMore: () -> Void
     let toggleMatches: () -> Void
@@ -28,6 +30,8 @@ struct LibraryGrid: NSViewControllerRepresentable {
         controller.open = open
         controller.pick = pick
         controller.pin = pin
+        controller.move = move
+        controller.dragging = dragging
         controller.delete = delete
         controller.loadMore = loadMore
         controller.toggleMatches = toggleMatches
@@ -54,6 +58,8 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
     var open: (LibraryEntry) -> Void = { _ in }
     var pick: (String) -> Void = { _ in }
     var pin: (LibraryEntry) -> Void = { _ in }
+    var move: (_ entry: LibraryEntry, _ previous: LibraryEntry?, _ next: LibraryEntry?) -> Void = { _, _, _ in }
+    var dragging: (Bool) -> Void = { _ in }
     var delete: (LibraryEntry) -> Void = { _ in }
     var loadMore: () -> Void = {}
     var toggleMatches: () -> Void = {}
@@ -78,6 +84,29 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
     private var animationStart: CFTimeInterval = 0
     private var prefetching: [String: Task<Void, Never>] = [:]
     private var scheduledPrefetch: Task<Void, Never>?
+    private var drag: Drag?
+    private var settling: Item.ID?
+    private var escape: Any?
+
+    private struct Drag {
+        let id: Item.ID
+        let cell: Int
+        let first: Int
+        let pinned: [LibraryEntry]
+        let home: CGRect
+        let start: NSPoint
+        let slots: [CGRect]
+        var place: Int
+
+        var origin: Int { cell - first }
+
+        func order(at place: Int, count: Int) -> [Int] {
+            var order = Array(0..<count)
+            order.remove(at: cell)
+            order.insert(cell, at: first + place)
+            return order
+        }
+    }
 
     init(library: Library) {
         self.library = library
@@ -160,6 +189,7 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
     override func viewWillDisappear() {
         super.viewWillDisappear()
         cancelPrefetching()
+        cancelDrag(animated: false)
     }
 
     func update(
@@ -206,6 +236,9 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
         }
         let previous = dataSource?.snapshot().itemIdentifiers ?? []
         let cellsChanged = cells != previous
+        if cellsChanged {
+            cancelDrag(animated: false)
+        }
         let removing =
             cellsChanged && hasColumns && sameContext
             && cells.count < previous.count && Set(cells).isSubset(of: previous)
@@ -227,6 +260,8 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
             layout.invalidateLayout()
         }
         if cellsChanged {
+            layout.order = nil
+            layout.lifted = animate ? settling.flatMap { cells.firstIndex(of: .entry($0)) } : nil
             var snapshot = NSDiffableDataSourceSnapshot<Int, Cell>()
             snapshot.appendSections([0])
             snapshot.appendItems(cells, toSection: 0)
@@ -283,8 +318,117 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
             open: { [weak self] in self?.open(entry) },
             pick: { [weak self] in self?.pick($0) },
             pin: { [weak self] in self?.pin(entry) },
+            drag: canDrag(entry) ? { [weak self] in self?.handle($0, of: id) } : nil,
             delete: { [weak self] in self?.delete(entry) }
         )
+    }
+
+    private var pinned: [LibraryEntry] {
+        Array(entries.prefix { $0.isPinned })
+    }
+
+    private func canDrag(_ entry: LibraryEntry) -> Bool {
+        entry.isPinned && query.allSatisfy(\.isWhitespace) && !loading.contains(entry.id) && pinned.count > 1
+    }
+
+    private func handle(_ event: LibraryCardView.Drag, of id: Item.ID) {
+        switch event {
+        case .began(let point):
+            beginDrag(of: id, at: collectionView.convert(point, from: nil))
+        case .moved(let point):
+            moveDrag(of: id, to: collectionView.convert(point, from: nil))
+        case .ended:
+            endDrag(of: id)
+        }
+    }
+
+    private func beginDrag(of id: Item.ID, at start: NSPoint) {
+        let cells = dataSource?.snapshot().itemIdentifiers ?? []
+        let pinned = pinned
+        guard drag == nil, hasColumns, let cell = cells.firstIndex(of: .entry(id)),
+              let first = pinned.first.flatMap({ cells.firstIndex(of: .entry($0.id)) }),
+              (first..<first + pinned.count).contains(cell), cells.count == layout.spans.count,
+              let home = layout.layoutAttributesForItem(at: IndexPath(item: cell, section: 0))?.frame
+        else { return }
+        var drag = Drag(id: id, cell: cell, first: first, pinned: pinned, home: home, start: start, slots: [], place: cell - first)
+        drag = Drag(
+            id: id, cell: cell, first: first, pinned: pinned, home: home, start: start,
+            slots: pinned.indices.map { layout.frames(in: drag.order(at: $0, count: cells.count))[cell] },
+            place: cell - first
+        )
+        self.drag = drag
+        settling = nil
+        layout.lifted = cell
+        layout.floating = home
+        layout.invalidateLayout()
+        (collectionView.item(at: IndexPath(item: cell, section: 0)) as? LibraryGridItem)?.setLifted(true)
+        dragging(true)
+        escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.keyCode == 53 else { return event }
+            self?.cancelDrag(animated: true)
+            return nil
+        }
+    }
+
+    private func moveDrag(of id: Item.ID, to point: NSPoint) {
+        guard var drag, drag.id == id else { return }
+        let frame = drag.home.offsetBy(dx: point.x - drag.start.x, dy: point.y - drag.start.y)
+        layout.floating = frame
+        let place = drag.slots.indices.min { first, second in
+            hypot(drag.slots[first].midX - frame.midX, drag.slots[first].midY - frame.midY)
+                < hypot(drag.slots[second].midX - frame.midX, drag.slots[second].midY - frame.midY)
+        } ?? drag.place
+        if place != drag.place {
+            drag.place = place
+            self.drag = drag
+            layout.shift(to: drag.order(at: place, count: layout.spans.count))
+            startAnimation()
+        } else {
+            layout.invalidateLayout()
+        }
+    }
+
+    private func endDrag(of id: Item.ID) {
+        guard let drag, drag.id == id else { return }
+        finishDrag()
+        settling = id
+        layout.release()
+        startAnimation()
+        dragging(false)
+        guard drag.place != drag.origin else {
+            layout.shift(to: nil)
+            return
+        }
+        var others = drag.pinned
+        let entry = others.remove(at: drag.origin)
+        move(entry, drag.place > 0 ? others[drag.place - 1] : nil, drag.place < others.count ? others[drag.place] : nil)
+    }
+
+    private func cancelDrag(animated: Bool) {
+        guard drag != nil else { return }
+        finishDrag()
+        layout.release()
+        layout.shift(to: nil)
+        if animated {
+            settling = nil
+            startAnimation()
+        } else {
+            layout.progress = 1
+            layout.lifted = nil
+            layout.invalidateLayout()
+        }
+        dragging(false)
+    }
+
+    private func finishDrag() {
+        if let drag {
+            (collectionView.item(at: IndexPath(item: drag.cell, section: 0)) as? LibraryGridItem)?.setLifted(false)
+        }
+        drag = nil
+        if let escape {
+            NSEvent.removeMonitor(escape)
+        }
+        escape = nil
     }
 
     private func configure(_ item: SimilarHeaderGridItem) {
@@ -321,6 +465,7 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
     private func updateColumnCount() {
         let fitted = LibraryGridLayout.columnCount(for: scrollView.contentSize.width)
         guard fitted != layout.columns || !hasColumns else { return }
+        cancelDrag(animated: false)
         let hadColumns = hasColumns
         layout.transition(to: fitted)
         if !hadColumns {
@@ -351,6 +496,11 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
         if layout.progress >= 1 {
             displayLink?.invalidate()
             displayLink = nil
+            if drag == nil, layout.lifted != nil {
+                settling = nil
+                layout.lifted = nil
+                layout.invalidateLayout()
+            }
             refreshHover()
         }
     }
@@ -483,6 +633,9 @@ final class LibraryGridLayout: NSCollectionViewLayout {
     var spans: [Int] = []
     var headerAt: Int?
     var progress: CGFloat = 1
+    var order: [Int]?
+    var floating: CGRect?
+    var lifted: Int?
     private(set) var columns = 1
     private var fromColumns = 1
     private var source: Origin?
@@ -505,6 +658,26 @@ final class LibraryGridLayout: NSCollectionViewLayout {
         progress = 0
     }
 
+    func shift(to order: [Int]?) {
+        source = Origin(placement)
+        self.order = order
+        progress = 0
+    }
+
+    func release() {
+        source = Origin(placement)
+        floating = nil
+        progress = 0
+    }
+
+    func frames(in order: [Int]) -> [CGRect] {
+        Self.place(spans: spans, in: order, headerAt: headerAt, columns: columns, width: width).frames
+    }
+
+    private var width: CGFloat {
+        collectionView?.enclosingScrollView?.contentSize.width ?? collectionView?.bounds.width ?? 0
+    }
+
     func carry(from origins: [Int?]) {
         let frames = placement.frames
         source = Origin(
@@ -523,11 +696,12 @@ final class LibraryGridLayout: NSCollectionViewLayout {
         }
         let count = collectionView.numberOfItems(inSection: 0)
         let spans = (0..<count).map { $0 < self.spans.count ? self.spans[$0] : 1 }
-        let width = collectionView.enclosingScrollView?.contentSize.width ?? collectionView.bounds.width
+        let width = width
         let scale = collectionView.window?.backingScaleFactor ?? 2
-        let target = Self.place(spans: spans, headerAt: headerAt, columns: columns, width: width)
+        let order = order.flatMap { $0.count == count ? $0 : nil } ?? Array(0..<count)
+        let target = Self.place(spans: spans, in: order, headerAt: headerAt, columns: columns, width: width)
         if progress < 1 {
-            let from = source ?? Origin(Self.place(spans: spans, headerAt: headerAt, columns: fromColumns, width: width))
+            let from = source ?? Origin(Self.place(spans: spans, in: order, headerAt: headerAt, columns: fromColumns, width: width))
             let t = Self.curve.value(at: progress)
             placement = Placement(
                 frames: target.frames.enumerated().map { index, to in
@@ -537,6 +711,9 @@ final class LibraryGridLayout: NSCollectionViewLayout {
             )
         } else {
             placement = Placement(frames: target.frames.map { Self.aligned($0, scale: scale) }, height: target.height)
+        }
+        if let floating, let lifted, placement.frames.indices.contains(lifted) {
+            placement.frames[lifted] = Self.aligned(floating, scale: scale)
         }
         contentSize = NSSize(width: width, height: placement.height)
     }
@@ -563,7 +740,20 @@ final class LibraryGridLayout: NSCollectionViewLayout {
     private func attributes(_ indexPath: IndexPath, frame: CGRect) -> NSCollectionViewLayoutAttributes {
         let attributes = NSCollectionViewLayoutAttributes(forItemWith: indexPath)
         attributes.frame = frame
+        attributes.zIndex = indexPath.item == lifted ? 1 : 0
         return attributes
+    }
+
+    private static func place(spans: [Int], in order: [Int], headerAt: Int?, columns: Int, width: CGFloat) -> Placement {
+        guard order.count == spans.count else {
+            return place(spans: spans, headerAt: headerAt, columns: columns, width: width)
+        }
+        let placed = place(spans: order.map { spans[$0] }, headerAt: headerAt, columns: columns, width: width)
+        var frames = placed.frames
+        for (slot, index) in order.enumerated() {
+            frames[index] = placed.frames[slot]
+        }
+        return Placement(frames: frames, height: placed.height)
     }
 
     private static func place(spans: [Int], headerAt: Int?, columns: Int, width: CGFloat) -> Placement {
@@ -650,12 +840,16 @@ final class LibraryGridItem: NSCollectionViewItem {
     func configure(
         entry: LibraryEntry, library: Library, query: String, tag: String?, isLoading: Bool,
         open: @escaping () -> Void, pick: @escaping (String) -> Void, pin: @escaping () -> Void,
-        delete: @escaping () -> Void
+        drag: ((LibraryCardView.Drag) -> Void)?, delete: @escaping () -> Void
     ) {
         cardView.configure(
             entry: entry, library: library, query: query, tag: tag, isLoading: isLoading,
-            open: open, pick: pick, pin: pin, delete: delete
+            open: open, pick: pick, pin: pin, drag: drag, delete: delete
         )
+    }
+
+    func setLifted(_ isLifted: Bool) {
+        cardView.setLifted(isLifted)
     }
 
     func hover(over pointed: NSView?) {

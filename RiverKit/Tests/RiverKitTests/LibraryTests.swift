@@ -522,6 +522,67 @@ import Testing
         }
     }
 
+    @Test func pinnedItemsCanBeMovedAmongThemselves() async throws {
+        try await withLibrary { library, directory in
+            let ids = try await fill(library, 6)
+            for id in ids.prefix(4) {
+                try await library.pin(id)
+            }
+            #expect(try await library.items().map(\.id) == [ids[0], ids[1], ids[2], ids[3], ids[5], ids[4]])
+
+            try await library.movePin(ids[3], before: ids[0])
+            #expect(try await library.items().map(\.id) == [ids[3], ids[0], ids[1], ids[2], ids[5], ids[4]])
+            try await library.movePin(ids[3], after: ids[1])
+            #expect(try await library.items().map(\.id) == [ids[0], ids[1], ids[3], ids[2], ids[5], ids[4]])
+            try await library.movePin(ids[0])
+            #expect(try await library.items().map(\.id) == [ids[1], ids[3], ids[2], ids[0], ids[5], ids[4]])
+            try await library.movePin(ids[2], after: ids[1], before: ids[3])
+            #expect(try await library.items().map(\.id) == [ids[1], ids[2], ids[3], ids[0], ids[5], ids[4]])
+
+            let versions = try await [library.version(of: ids[2]), library.version(of: ids[0])]
+            try await expect(library, signals: false) {
+                try await library.movePin(ids[2], before: ids[3])
+                try await library.movePin(ids[2], after: ids[1])
+                try await library.movePin(ids[0])
+                try await library.movePin(ids[0], after: ids[3])
+            }
+            #expect(try await [library.version(of: ids[2]), library.version(of: ids[0])] == versions)
+
+            try await library.movePin(ids[4], before: ids[1])
+            #expect(try await library.items().map(\.id) == [ids[4], ids[1], ids[2], ids[3], ids[0], ids[5]])
+            try await library.pin(ids[5])
+            #expect(try await library.items().map(\.id) == [ids[4], ids[1], ids[2], ids[3], ids[0], ids[5]])
+            #expect(try await Library(directory: directory).items().map(\.id) == [ids[4], ids[1], ids[2], ids[3], ids[0], ids[5]])
+            await #expect(throws: LibraryError.unknownItem(Item.ID(rawValue: "missing"))) {
+                try await library.movePin(Item.ID(rawValue: "missing"), before: ids[1])
+            }
+        }
+    }
+
+    @Test func movingIntoTheSameGapManyTimesKeepsEveryPinApart() async throws {
+        try await withLibrary { library, _ in
+            let ids = try await fill(library, 4)
+            for id in ids.prefix(3) {
+                try await library.pin(id)
+            }
+            var order = [ids[0], ids[1], ids[2]]
+            for _ in 0..<120 {
+                try await library.movePin(order[2], after: order[0], before: order[1])
+                order = [order[0], order[2], order[1]]
+                let listed = try await library.items()
+                #expect(listed.map(\.id) == order + [ids[3]])
+                let pins = listed.compactMap(\.pin)
+                #expect(pins == pins.sorted() && Set(pins).count == 3)
+            }
+            for _ in 0..<40 {
+                try await library.movePin(order[2], before: order[0])
+                order = [order[2], order[0], order[1]]
+            }
+            #expect(try await library.items().map(\.id) == order + [ids[3]])
+            #expect(try await library.items().compactMap(\.pin).filter { $0 > 0 }.count == 3)
+        }
+    }
+
     @Test func pagesContinueThroughPinnedItems() async throws {
         try await withLibrary { library, _ in
             let ids = try await fill(library, 7)
@@ -546,25 +607,6 @@ import Testing
                 try Int.fetchOne(db, sql: "SELECT count(*) FROM items WHERE modified = 5 AND embedded_model = 'm' AND pin > 0")
             }
             #expect(untouched == 1)
-        }
-    }
-
-    @Test func aLibraryFromBeforePinsOpensWithThePinsItsItemsCarry() async throws {
-        try await withLibrary { library, directory in
-            let ids = try await fill(library, 3)
-            try await library.pin(ids[0])
-            try execute(directory, "DROP INDEX items_by_place")
-            try execute(directory, "ALTER TABLE items DROP COLUMN pin")
-            try execute(directory, "CREATE INDEX items_by_created ON items(created DESC, id DESC)")
-            try execute(directory, "PRAGMA user_version = 2")
-
-            let reopened = try Library(directory: directory)
-            #expect(try await reopened.items().map(\.id) == [ids[0], ids[2], ids[1]])
-            try await reopened.pin(ids[1])
-            #expect(try await reopened.items().map(\.id) == [ids[0], ids[1], ids[2]])
-            let format = try await database(directory).read { try Int.fetchOne($0, sql: "PRAGMA user_version") }
-            #expect(format == Schema.format)
-            #expect(try await Library(directory: directory).items().map(\.id) == [ids[0], ids[1], ids[2]])
         }
     }
 

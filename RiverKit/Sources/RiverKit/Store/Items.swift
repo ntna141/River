@@ -128,12 +128,11 @@ enum Items {
         return try Double?.fetchOne(statement) ?? nil
     }
 
-    static func ids(_ db: Database) throws -> [Item.ID] {
-        try String.fetchAll(db, sql: "SELECT id FROM items").map(Item.ID.init(rawValue:))
-    }
-
-    static func setPin(_ db: Database, _ id: Item.ID, _ pin: Double) throws {
-        try db.execute(sql: "UPDATE items SET pin = ? WHERE id = ?", arguments: [pin, id.rawValue])
+    static func pins(_ db: Database) throws -> [(id: Item.ID, pin: Double)] {
+        let statement = try db.cachedStatement(
+            sql: "SELECT id, pin FROM items WHERE pin IS NOT NULL ORDER BY pin, created DESC, id DESC"
+        )
+        return try Row.fetchAll(statement).map { (Item.ID(rawValue: $0[0]), $0[1]) }
     }
 
     static func data(_ db: Database, _ id: Item.ID) throws -> (snapshot: Data, edits: [Data])? {

@@ -4,6 +4,13 @@ import SwiftUI
 
 @MainActor
 final class LibraryCardView: NSView {
+    enum Drag {
+        case began(NSPoint)
+        case moved(NSPoint)
+        case ended
+    }
+
+    private static let dragSlack: CGFloat = 4
     private static let cornerRadius: CGFloat = 14
     private static let horizontalInset: CGFloat = 20
     private static let topInset: CGFloat = 20
@@ -44,6 +51,7 @@ final class LibraryCardView: NSView {
     private var onOpen: () -> Void = {}
     private var onPick: (String) -> Void = { _ in }
     private var onPin: () -> Void = {}
+    private var onDrag: ((Drag) -> Void)?
     private var onDelete: () -> Void = {}
     private var loadedKey: String?
     private var loadedImage: CGImage?
@@ -51,6 +59,8 @@ final class LibraryCardView: NSView {
     private var isPressing = false
     private var isPressedIn = false
     private var isHovered = false
+    private var isDragging = false
+    private var pressPoint = NSPoint.zero
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -119,18 +129,21 @@ final class LibraryCardView: NSView {
         isPressing = false
         isPressedIn = false
         isHovered = false
+        isDragging = false
         pressView.show(.idle, animated: false)
+        setLifted(false)
         applyPin()
     }
 
     func configure(
         entry: LibraryEntry, library: Library, query: String, tag: String?, isLoading: Bool,
         open: @escaping () -> Void, pick: @escaping (String) -> Void, pin: @escaping () -> Void,
-        delete: @escaping () -> Void
+        drag: ((Drag) -> Void)?, delete: @escaping () -> Void
     ) {
         onOpen = open
         onPick = pick
         onPin = pin
+        onDrag = drag
         onDelete = delete
 
         let contentChanged = entry != self.entry || query != self.query || tag != self.pickedTag || isLoading != self.isLoading
@@ -297,18 +310,52 @@ final class LibraryCardView: NSView {
         guard !isLoading else { return }
         isPressing = true
         isPressedIn = true
+        pressPoint = event.locationInWindow
         showFace()
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard isPressing else { return }
-        isPressedIn = bounds.contains(convert(event.locationInWindow, from: nil))
+        let point = event.locationInWindow
+        if isDragging {
+            onDrag?(.moved(point))
+            return
+        }
+        if let onDrag, hypot(point.x - pressPoint.x, point.y - pressPoint.y) > Self.dragSlack {
+            isDragging = true
+            isPressedIn = false
+            showFace()
+            onDrag(.began(pressPoint))
+            onDrag(.moved(point))
+            return
+        }
+        isPressedIn = bounds.contains(convert(point, from: nil))
         showFace()
+    }
+
+    func setLifted(_ isLifted: Bool) {
+        guard let layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.shadowColor = NSColor.black.cgColor
+        layer.shadowOpacity = isLifted ? 0.3 : 0
+        layer.shadowRadius = 18
+        layer.shadowOffset = CGSize(width: 0, height: layer.contentsAreFlipped() ? 8 : -8)
+        layer.shadowPath = isLifted
+            ? CGPath(roundedRect: bounds, cornerWidth: Self.cornerRadius, cornerHeight: Self.cornerRadius, transform: nil)
+            : nil
+        CATransaction.commit()
     }
 
     override func mouseUp(with event: NSEvent) {
         isPressedIn = false
         showFace()
+        if isDragging {
+            isDragging = false
+            isPressing = false
+            onDrag?(.ended)
+            return
+        }
         guard isPressing, !isLoading else {
             isPressing = false
             return

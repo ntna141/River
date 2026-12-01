@@ -265,7 +265,7 @@ import Testing
 
     @Test func libraryWrittenByANewerVersionIsRefused() async throws {
         try await withLibrary { _, directory in
-            try execute(directory, "PRAGMA user_version = 99")
+            try execute(directory, "INSERT INTO grdb_migrations (identifier) VALUES ('not written yet')")
             #expect(throws: LibraryError.newerFormat) {
                 try Library(directory: directory)
             }

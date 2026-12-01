@@ -71,6 +71,29 @@ import Testing
         #expect(try await a.library.item(second).isPinned == false)
     }
 
+    @Test func movingAPinTravels() async throws {
+        let (_, a, b) = try await pair()
+        let first = try await a.library.add("first")
+        let second = try await a.library.add("second")
+        let third = try await a.library.add("third")
+        for id in [first, second, third] {
+            try await a.library.pin(id)
+        }
+        try await settle([a, b])
+
+        try await b.library.movePin(third, before: first)
+        try await settle([a, b])
+        #expect(try await a.library.items().map(\.id) == [third, first, second])
+
+        try await a.library.movePin(first, after: second)
+        try await b.library.movePin(third, after: second)
+        try await settle([a, b])
+        let listed = try await a.library.items()
+        #expect(listed == (try await b.library.items()))
+        #expect(listed.first?.id == second)
+        #expect(listed.map(\.isPinned) == [true, true, true])
+    }
+
     @Test func pinsMadeOfflineOnTwoDevicesEndUpInTheSameOrder() async throws {
         let (_, a, b) = try await pair()
         let first = try await a.library.add("first")

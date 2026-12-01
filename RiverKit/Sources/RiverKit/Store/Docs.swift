@@ -51,13 +51,6 @@ enum Docs {
         try ItemState.setVersion(db, doc.id, doc.version)
     }
 
-    static func copyPins(_ db: Database) throws {
-        for id in try Items.ids(db) {
-            guard let pin = try? load(db, id, author: .random(in: 0 ..< .max)).doc.item.pin else { continue }
-            try Items.setPin(db, id, pin)
-        }
-    }
-
     static func copyFileText(_ db: Database, from doc: ItemDoc) throws {
         let files = try Files.ids(db, item: doc.id)
         guard !files.isEmpty else { return }

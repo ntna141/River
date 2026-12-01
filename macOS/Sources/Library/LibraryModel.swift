@@ -212,6 +212,27 @@ final class LibraryModel {
         }
     }
 
+    func movePin(_ entry: LibraryEntry, after previous: LibraryEntry?, before next: LibraryEntry?) async -> Bool {
+        let shown = entries
+        if let from = entries.firstIndex(where: { $0.id == entry.id }) {
+            var moved = entries
+            moved.remove(at: from)
+            let place = next.flatMap { next in moved.firstIndex { $0.id == next.id } }
+                ?? previous.flatMap { previous in moved.firstIndex { $0.id == previous.id }.map { $0 + 1 } }
+                ?? moved.prefix { $0.isPinned }.count
+            moved.insert(entry, at: place)
+            entries = moved
+        }
+        do {
+            try await library.movePin(entry.id, after: previous?.id, before: next?.id)
+            return true
+        } catch {
+            log.error("could not move the pin of \(entry.id.rawValue, privacy: .public): \(String(describing: error), privacy: .public)")
+            entries = shown
+            return false
+        }
+    }
+
     func note(from picture: LibraryEntry.Picture, of entry: LibraryEntry) async throws -> LibraryEntry {
         do {
             let added = try await library.note(from: picture.file)

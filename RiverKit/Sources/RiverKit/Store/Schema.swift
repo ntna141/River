@@ -1,8 +1,6 @@
 import GRDB
 
 enum Schema {
-    static let format = 3
-
     static func open(path: String) throws -> DatabasePool {
         var configuration = Configuration()
         configuration.maximumReaderCount = 2
@@ -10,30 +8,21 @@ enum Schema {
             try db.execute(sql: "PRAGMA cache_size = -1024")
         }
         let pool = try DatabasePool(path: path, configuration: configuration)
-        try pool.write { db in
-            let found = try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0
-            if found > format {
-                throw LibraryError.newerFormat
-            }
-            if found == 0 {
-                try db.execute(sql: tables)
-                try db.execute(sql: "PRAGMA user_version = \(format)")
-            } else if found == 2 {
-                try db.execute(sql: pins)
-                try Docs.copyPins(db)
-                try db.execute(sql: "PRAGMA user_version = \(format)")
-            }
+        let migrator = migrator
+        if try pool.read(migrator.hasBeenSuperseded) {
+            throw LibraryError.newerFormat
         }
+        try migrator.migrate(pool)
         return pool
     }
 
-    private static let pins = """
-        ALTER TABLE items ADD COLUMN pin REAL;
-
-        DROP INDEX items_by_created;
-
-        CREATE INDEX items_by_place ON items(pin, created DESC, id DESC);
-        """
+    private static var migrator: DatabaseMigrator {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("library") { db in
+            try db.execute(sql: tables)
+        }
+        return migrator
+    }
 
     private static let tables = """
         CREATE TABLE items (

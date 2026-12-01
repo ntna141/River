@@ -243,6 +243,8 @@ struct LibraryView: View {
                 model.pick($0)
             },
             pin: togglePin,
+            move: movePin,
+            dragging: { $0 ? model.holdUpdates() : model.releaseUpdates() },
             delete: delete,
             loadMore: model.loadMore,
             toggleMatches: { isMatchesExpanded.toggle() },
@@ -482,6 +484,14 @@ struct LibraryView: View {
                 toast.show(entry.isPinned ? "Unpinned" : "Pinned", symbol: entry.isPinned ? "pin.slash" : "pin")
             } else {
                 toast.show(entry.isPinned ? "Could not unpin" : "Could not pin", symbol: "exclamationmark.triangle")
+            }
+        }
+    }
+
+    private func movePin(_ entry: LibraryEntry, after previous: LibraryEntry?, before next: LibraryEntry?) {
+        Task {
+            if await !model.movePin(entry, after: previous, before: next) {
+                toast.show("Could not move", symbol: "exclamationmark.triangle")
             }
         }
     }

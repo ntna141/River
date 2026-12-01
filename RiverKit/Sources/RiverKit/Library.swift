@@ -177,12 +177,55 @@ public actor Library {
         try change(id) { try $0.setTag(tag, false) }
     }
 
+    static let pinSpacing = 1024.0
+
     public func pin(_ id: Item.ID) throws {
         try write { db in
             let last = try Items.lastPin(db) ?? 0
             try change(db, id) { doc in
                 guard try !doc.item.isPinned else { return }
                 try doc.setPin(max(last + 1, Double(Date().milliseconds)))
+            }
+        }
+    }
+
+    public func movePin(_ id: Item.ID, after previous: Item.ID? = nil, before next: Item.ID? = nil) throws {
+        try write { db in
+            let pins = try Items.pins(db)
+            let others = pins.filter { $0.id != id }
+            let place = others.firstIndex { $0.id == next }
+                ?? others.firstIndex { $0.id == previous }.map { $0 + 1 }
+                ?? others.count
+            let lower = place > 0 ? others[place - 1].pin : nil
+            let upper = place < others.count ? others[place].pin : nil
+            if let current = pins.first(where: { $0.id == id })?.pin,
+               current > lower ?? -.infinity, current < upper ?? .infinity {
+                return
+            }
+            let now = Double(Date().milliseconds)
+            var pin: Double?
+            if let lower, let upper {
+                let middle = lower + (upper - lower) / 2
+                pin = middle > lower && middle < upper ? middle : nil
+            } else if let lower {
+                pin = max(lower + 1, now)
+            } else if let upper {
+                pin = upper - 1 > 0 ? upper - 1 : nil
+            } else {
+                pin = now
+            }
+            if let pin {
+                try change(db, id) { try $0.setPin(pin) }
+                return
+            }
+            guard try Items.exists(db, id) else {
+                throw LibraryError.unknownItem(id)
+            }
+            var ordered = others.map(\.id)
+            ordered.insert(id, at: place)
+            let last = max(others.last?.pin ?? 0, now)
+            for (index, item) in ordered.enumerated() {
+                try change(db, item) { try $0.setPin(last - Double(ordered.count - 1 - index) * Self.pinSpacing) }
             }
         }
     }
