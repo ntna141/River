@@ -16,7 +16,12 @@ struct LibraryEntry: Identifiable, Equatable {
         let aspect: Double?
     }
 
-    let item: Item
+    let id: Item.ID
+    let link: URL?
+    let from: String
+    let day: String
+    let app: String?
+    let appID: String?
     let picture: Picture?
     let kind: Kind
     let title: String
@@ -24,19 +29,26 @@ struct LibraryEntry: Identifiable, Equatable {
     let tags: [String]
     let isSnippet: Bool
     let topics: [String]
+    let isPinned: Bool
 
-    var id: Item.ID { item.id }
     var isTall: Bool { kind == .screen && (picture?.aspect ?? 1.5) < 0.8 }
 
-    var from: String {
+    init(item: Item, snippet: String, picture: Picture?) {
+        id = item.id
+        link = item.link
+        isPinned = item.isPinned
         let day = item.createdAt.formatted(
             Calendar.current.isDateInToday(item.createdAt) ? .dateTime.hour().minute() : .dateTime.day().month()
         )
-        return item.origin.map { "\($0)  ·  \(day)" } ?? day
-    }
-
-    init(item: Item, snippet: String, picture: Picture?) {
-        self.item = item
+        from = item.origin.map { "\($0)  ·  \(day)" } ?? day
+        self.day = day
+        if case .app(let name, let bundleID, _, _) = item.source, !name.isEmpty {
+            app = name
+            appID = bundleID
+        } else {
+            app = nil
+            appID = nil
+        }
         self.picture = picture
         let note = Titled(String(item.text.prefix(1500)))
         kind = switch item.kind {
@@ -56,11 +68,20 @@ struct LibraryEntry: Identifiable, Equatable {
         } else {
             title = "Untitled"
         }
-        excerpt = Plain.text(snippet.isEmpty ? note.body : snippet)
+        excerpt = String(Plain.text(snippet.isEmpty ? note.body : snippet).prefix(400))
 
         let origin = item.origin.map { $0.lowercased() }.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
         tags = item.tags.sorted { ($0 == origin ? 0 : 1, $0) < ($1 == origin ? 0 : 1, $1) }
         topics = tags.filter { $0 != origin }
+    }
+
+    var site: String? {
+        link.flatMap(Self.site(of:))
+    }
+
+    private static func site(of url: URL) -> String? {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
+        return url.host().map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
     }
 }
 
@@ -98,21 +119,63 @@ final class LibraryModel {
     let library: Library
     var request = Request()
     private(set) var entries: [LibraryEntry] = []
+    private(set) var similar: [LibraryEntry] = []
     private(set) var tabs: [String] = []
+    private var sources: Set<String> = []
     private(set) var failure: String?
     private(set) var isLoaded = false
+    private(set) var isSearchingMeaning = false
     private var pictures: [Item.ID: LibraryEntry.Picture] = [:]
+    private var isHoldingUpdates = false
+    private var pendingEntries: [LibraryEntry]?
+    private var pendingTabs: [String]?
+    private var releaseTask: Task<Void, Never>?
 
     init(library: Library) {
         self.library = library
     }
 
+    func holdUpdates() {
+        releaseTask?.cancel()
+        releaseTask = nil
+        isHoldingUpdates = true
+    }
+
+    func releaseUpdates(after delay: Duration = .zero) {
+        releaseTask?.cancel()
+        if delay == .zero {
+            releaseTask = nil
+            flushHeldUpdates()
+            return
+        }
+        releaseTask = Task {
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            releaseTask = nil
+            flushHeldUpdates()
+        }
+    }
+
+    private func flushHeldUpdates() {
+        isHoldingUpdates = false
+        if let pendingEntries {
+            entries = pendingEntries
+            self.pendingEntries = nil
+        }
+        if let pendingTabs {
+            tabs = pendingTabs
+            self.pendingTabs = nil
+        }
+    }
+
     func search(_ query: String) {
+        releaseUpdates()
         request.query = query
         request.limit = Request.page
     }
 
     func pick(_ tag: String?) {
+        releaseUpdates()
         request.tag = request.tag == tag ? nil : tag
         request.limit = Request.page
     }
@@ -127,9 +190,24 @@ final class LibraryModel {
         do {
             try await library.delete(entry.id)
             entries.removeAll { $0.id == entry.id }
+            similar.removeAll { $0.id == entry.id }
             return true
         } catch {
             log.error("could not delete \(entry.id.rawValue, privacy: .public): \(String(describing: error), privacy: .public)")
+            return false
+        }
+    }
+
+    func setPinned(_ isPinned: Bool, _ entry: LibraryEntry) async -> Bool {
+        do {
+            if isPinned {
+                try await library.pin(entry.id)
+            } else {
+                try await library.unpin(entry.id)
+            }
+            return true
+        } catch {
+            log.error("could not change the pin of \(entry.id.rawValue, privacy: .public): \(String(describing: error), privacy: .public)")
             return false
         }
     }
@@ -144,35 +222,108 @@ final class LibraryModel {
         }
     }
 
-    func watch(_ request: Request) async {
-        for await _ in await library.updates() {
-            await load(request)
+    func newNote(tagged tag: String?) async throws -> LibraryEntry {
+        do {
+            let added = try await library.add(tags: tag.map { [$0] } ?? [], kind: .note)
+            return LibraryEntry(item: try await library.item(added), snippet: "", picture: nil)
+        } catch {
+            log.error("could not make a new note: \(String(describing: error), privacy: .public)")
+            throw error
         }
     }
 
-    private func load(_ request: Request) async {
+    private static let meaningDelay = Duration.milliseconds(250)
+    private static let meaningMinimumLength = 2
+
+    func watch(_ request: Request) async {
+        var meaningTask: Task<Void, Never>?
+        defer { meaningTask?.cancel() }
+        if !request.isSearch {
+            similar = []
+            isSearchingMeaning = false
+        }
+        for await _ in await library.updates() {
+            if Task.isCancelled { break }
+            meaningTask?.cancel()
+            guard let base = await load(request) else { continue }
+            guard request.isSearch else {
+                similar = []
+                isSearchingMeaning = false
+                continue
+            }
+            let trimmed = request.query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.count >= Self.meaningMinimumLength, await library.embedder != nil else {
+                similar = []
+                isSearchingMeaning = false
+                continue
+            }
+            similar = []
+            isSearchingMeaning = true
+            meaningTask = Task {
+                defer {
+                    if !Task.isCancelled { isSearchingMeaning = false }
+                }
+                try? await Task.sleep(for: Self.meaningDelay)
+                guard !Task.isCancelled else { return }
+                await loadSimilar(for: request, excluding: Set(base.map(\.0.id)))
+            }
+        }
+    }
+
+    private func load(_ request: Request) async -> [(Item, String)]? {
         do {
             let found = request.isSearch
-                ? try await library.search(request.query, limit: request.limit, tagged: request.tag).map { ($0.item, $0.snippet) }
+                ? try await library.searchText(request.query, limit: request.limit, tagged: request.tag).map { ($0.item, $0.snippet) }
                 : try await library.items(limit: request.limit, tagged: request.tag).map { ($0, "") }
             let fresh = await Self.pictures(of: found.map(\.0.id).filter { pictures[$0]?.aspect == nil }, in: library)
             let counts = try await library.tags()
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return nil }
             pictures.merge(fresh) { _, new in new }
-            entries = found.map { LibraryEntry(item: $0.0, snippet: $0.1, picture: pictures[$0.0.id]) }
+            let nextEntries = found.map { LibraryEntry(item: $0.0, snippet: $0.1, picture: pictures[$0.0.id]) }
+            sources.formUnion(nextEntries.flatMap { entry in entry.tags.filter { !entry.topics.contains($0) } })
             var top = counts.filter { !Self.isWebsite($0.tag) || $0.count > Self.websiteItems }.prefix(8).map(\.tag)
             if let tag = request.tag, !top.contains(tag) {
                 top.append(tag)
             }
-            tabs = top
+            if isHoldingUpdates {
+                pendingEntries = nextEntries
+                pendingTabs = top
+            } else {
+                entries = nextEntries
+                tabs = top
+            }
             failure = nil
             isLoaded = true
+            return found
         } catch {
             failure = error.localizedDescription
+            return nil
+        }
+    }
+
+    private func loadSimilar(for request: Request, excluding seen: Set<Item.ID>) async {
+        do {
+            let hits = try await library.searchMeaning(request.query, limit: request.limit, tagged: request.tag)
+            guard !Task.isCancelled else { return }
+            let extra = hits.filter { !seen.contains($0.id) }.map { ($0.item, $0.snippet) }
+            guard !extra.isEmpty else {
+                similar = []
+                return
+            }
+            let fresh = await Self.pictures(of: extra.map(\.0.id).filter { pictures[$0]?.aspect == nil }, in: library)
+            guard !Task.isCancelled else { return }
+            pictures.merge(fresh) { _, new in new }
+            similar = extra.map { LibraryEntry(item: $0.0, snippet: $0.1, picture: pictures[$0.0.id]) }
+        } catch {
+            log.error("could not search by meaning: \(String(describing: error), privacy: .public)")
         }
     }
 
     private static let websiteItems = 5
+
+    func isSource(_ tag: String) -> Bool {
+        Self.isWebsite(tag) || sources.contains(tag)
+    }
 
     private static func isWebsite(_ tag: String) -> Bool {
         tag.wholeMatch(of: /[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}/) != nil

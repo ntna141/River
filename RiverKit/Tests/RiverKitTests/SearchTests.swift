@@ -536,4 +536,16 @@ import Testing
             #expect(try await library.search("plane").isEmpty)
         }
     }
+
+    @Test func textAndMeaningSearchCanRunSeparately() async throws {
+        try await withLibrary { library, _ in
+            await library.startEmbedding(with: fakeEmbedder(), quiet: .seconds(3600))
+            let word = try await library.add("flight itinerary")
+            let related = try await library.add("receipt from the airport")
+            await library.flushEmbedding()
+
+            #expect(try await library.searchText("flight").map(\.id) == [word])
+            #expect(Set(try await library.searchMeaning("flight").map(\.id)) == [word, related])
+        }
+    }
 }

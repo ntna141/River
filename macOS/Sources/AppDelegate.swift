@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let river = Result { try River() }
     let progress = CatchProgress()
     private var catcher: Catcher?
+    private var idleCleanup: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Appearance.applySaved()
@@ -39,5 +40,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: NSWorkspace.OpenConfiguration())
         }
         self.catcher = catcher
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        idleCleanup?.cancel()
+        idleCleanup = Task {
+            try? await Task.sleep(for: .seconds(60))
+            guard !Task.isCancelled, !NSApp.isActive else { return }
+            EditorPool.shared.clear()
+            if case .success(let river) = river {
+                river.library.releaseMemory()
+            }
+        }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        idleCleanup?.cancel()
+        idleCleanup = nil
+    }
+
+    func applicationDidHide(_ notification: Notification) {
+        idleCleanup?.cancel()
+        idleCleanup = nil
+        ImageCache.clear()
+        EditorPool.shared.clear()
+        if case .success(let river) = river {
+            river.library.releaseMemory()
+        }
+    }
+
+    func applicationDidUnhide(_ notification: Notification) {
+        if NSApp.windows.contains(where: \.isVisible) {
+            EditorPool.shared.prepare()
+        }
     }
 }

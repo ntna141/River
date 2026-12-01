@@ -3,10 +3,10 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from "@codemir
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore, redo, redoDepth, selectAll, undo, undoDepth } from "@codemirror/commands"
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown"
 import { languages } from "./languages.js"
-import { HighlightStyle, indentUnit, syntaxHighlighting, syntaxTree } from "@codemirror/language"
+import { HighlightStyle, forceParsing, indentUnit, syntaxHighlighting, syntaxTree } from "@codemirror/language"
 import { tags as t } from "@lezer/highlight"
 import katex from "katex"
-import { closeTag, drawingSize, inlineTags, readTag } from "./markup.js"
+import { closeTag, drawingSize, inlineTags, parseTable, readTag } from "./markup.js"
 
 const post = (body) => window.webkit?.messageHandlers?.river?.postMessage(body)
 const report = (error) => post({ kind: "error", message: String(error?.stack ?? error) })
@@ -19,6 +19,7 @@ const tallestDrawing = 520
 
 let version = 0
 let titleVersion = 0
+let generation = 0
 let known = new Map()
 
 const setPictures = StateEffect.define()
@@ -112,6 +113,27 @@ const theme = EditorView.theme({
   ".cm-html-mark": { backgroundColor: "rgba(255, 214, 10, 0.35)", color: "inherit", borderRadius: "2px" },
   ".cm-html-code": { fontFamily: "var(--mono)", fontSize: "0.85em" },
   ".cm-svg img": { width: "100%", maxHeight: `${tallestDrawing}px`, objectFit: "contain", objectPosition: "left top" },
+  ".cm-table-wrap": { padding: "8px 0 12px", overflowX: "auto" },
+  ".cm-table": {
+    width: "100%", borderCollapse: "separate", borderSpacing: "0", fontSize: "14px", lineHeight: "1.5",
+    fontVariantNumeric: "tabular-nums", border: "1px solid var(--faint)", borderRadius: "8px", overflow: "hidden",
+  },
+  ".cm-table th, .cm-table td": {
+    padding: "8px 12px", textAlign: "left", verticalAlign: "top",
+    borderBottom: "1px solid var(--faint)", borderRight: "1px solid var(--faint)",
+  },
+  ".cm-table th:last-child, .cm-table td:last-child": { borderRight: "none" },
+  ".cm-table tbody tr:last-child td": { borderBottom: "none" },
+  ".cm-table:not(:has(tbody tr)) thead th": { borderBottom: "none" },
+  ".cm-table th": { fontWeight: "600", color: "var(--ink)", backgroundColor: "var(--code-background)" },
+  ".cm-table td": { color: "var(--body)" },
+  ".cm-table strong": { fontWeight: "650", color: "var(--ink)" },
+  ".cm-table del": { color: "var(--gray)" },
+  ".cm-table-link": {
+    color: "var(--ink)", textDecoration: "underline", textDecorationColor: "var(--faint)",
+    textUnderlineOffset: "3px", cursor: "pointer",
+  },
+  ".cm-table-source": { fontFamily: "var(--mono)", fontSize: "13px", lineHeight: "1.6", color: "var(--code-text)" },
 })
 
 class Bullet extends WidgetType {
@@ -162,7 +184,7 @@ function loadPicture(name) {
     image = new Image()
     image.decoding = "async"
     image.draggable = false
-    image.src = `river://picture/${encodeURIComponent(name)}`
+    image.src = `river://picture/${encodeURIComponent(name)}?v=${generation}`
     image.decode().then(() => view.requestMeasure(), () => {})
     images.set(name, image)
   }
@@ -380,6 +402,7 @@ function livePreview(view) {
             if (!onLine(node.from)) add(node.from, node.to, rule)
             return
           case "Image":
+          case "Table":
             return false
           case "Link": {
             if (touches(node.from, node.to)) return
@@ -592,7 +615,7 @@ function mathDecorations(state) {
         }
         return false
       }
-      if (/^(FencedCode|CodeBlock|InlineCode|HTMLBlock)$/.test(node.name)) return false
+      if (/^(FencedCode|CodeBlock|InlineCode|HTMLBlock|Table)$/.test(node.name)) return false
     },
   })
   return Decoration.set(found, true)
@@ -603,6 +626,257 @@ const math = StateField.define({
   update(value, tr) {
     if (tr.docChanged || tr.selection || isHoldChange(tr) || syntaxTree(tr.startState) !== syntaxTree(tr.state)) {
       return mathDecorations(tr.state)
+    }
+    return value
+  },
+  provide: (field) => EditorView.decorations.from(field),
+})
+
+const inlineParser = markdownLanguage.parser.configure([mathSyntax])
+
+function renderInlineRange(text, parent, from, to, node) {
+  let cursor = from
+  const stack = [{ el: parent, name: null }]
+  const current = () => stack[stack.length - 1].el
+  const appendText = (end) => {
+    if (end > cursor) current().appendChild(document.createTextNode(text.slice(cursor, end)))
+  }
+  const emitChildren = (container, el, skip) => {
+    let at = container.from
+    for (let child = container.firstChild; child; child = child.nextSibling) {
+      if (skip(child)) {
+        if (child.from > at) el.appendChild(document.createTextNode(text.slice(at, child.from)))
+        at = child.to
+      } else {
+        if (child.from > at) el.appendChild(document.createTextNode(text.slice(at, child.from)))
+        renderInlineNode(text, el, child)
+        at = child.to
+      }
+    }
+    if (container.to > at) el.appendChild(document.createTextNode(text.slice(at, container.to)))
+  }
+  const renderInlineNode = (src, target, item) => {
+    switch (item.name) {
+      case "StrongEmphasis": {
+        const el = document.createElement("strong")
+        emitChildren(item, el, (child) => child.name === "EmphasisMark")
+        target.appendChild(el)
+        return
+      }
+      case "Emphasis": {
+        const el = document.createElement("em")
+        emitChildren(item, el, (child) => child.name === "EmphasisMark")
+        target.appendChild(el)
+        return
+      }
+      case "Strikethrough": {
+        const el = document.createElement("del")
+        emitChildren(item, el, (child) => child.name === "StrikethroughMark")
+        target.appendChild(el)
+        return
+      }
+      case "InlineCode": {
+        const marks = item.getChildren("CodeMark")
+        const innerFrom = marks[0] ? marks[0].to : item.from
+        const innerTo = marks.length > 1 ? marks[marks.length - 1].from : item.to
+        const el = document.createElement("code")
+        el.className = "cm-inline-code"
+        el.textContent = src.slice(innerFrom, innerTo)
+        target.appendChild(el)
+        return
+      }
+      case "Link": {
+        const marks = item.getChildren("LinkMark")
+        const urlNode = item.getChild("URL")
+        const el = document.createElement("a")
+        el.className = "cm-table-link"
+        if (urlNode) el.dataset.href = src.slice(urlNode.from, urlNode.to)
+        const closeBracket = marks.length >= 2 ? marks[1].from : item.to
+        const openEnd = marks[0] ? marks[0].to : item.from
+        let at = openEnd
+        for (let child = item.firstChild; child; child = child.nextSibling) {
+          if (child.from < openEnd) continue
+          if (child.from >= closeBracket) break
+          if (child.from > at) el.appendChild(document.createTextNode(src.slice(at, child.from)))
+          renderInlineNode(src, el, child)
+          at = child.to
+        }
+        if (closeBracket > at) el.appendChild(document.createTextNode(src.slice(at, closeBracket)))
+        target.appendChild(el)
+        return
+      }
+      case "Autolink": {
+        const urlNode = item.getChild("URL")
+        const url = urlNode ? src.slice(urlNode.from, urlNode.to) : src.slice(item.from, item.to).replace(/^<|>$/g, "")
+        const el = document.createElement("a")
+        el.className = "cm-table-link"
+        el.dataset.href = url
+        el.textContent = url
+        target.appendChild(el)
+        return
+      }
+      case "InlineMath": {
+        const holder = document.createElement("span")
+        holder.className = "cm-math-inline"
+        holder.innerHTML = rendered(src.slice(item.from + 1, item.to - 1), false)
+        target.appendChild(holder)
+        return
+      }
+      case "Escape": {
+        target.appendChild(document.createTextNode(src.slice(item.from + 1, item.to)))
+        return
+      }
+      default: {
+        target.appendChild(document.createTextNode(src.slice(item.from, item.to)))
+      }
+    }
+  }
+  for (let child = node.firstChild; child; child = child.nextSibling) {
+    if (child.name === "HTMLTag") {
+      const raw = text.slice(child.from, child.to)
+      if (/^<br\s*\/?>$/i.test(raw)) {
+        appendText(child.from)
+        current().appendChild(document.createElement("br"))
+        cursor = child.to
+        continue
+      }
+      const tag = readTag(raw)
+      if (tag && !tag.empty) {
+        appendText(child.from)
+        if (!tag.closes) {
+          const el = document.createElement(tag.name === "a" ? "span" : tag.name)
+          el.className = tag.name === "a" ? "cm-html-link" : `cm-html-${tag.name}`
+          current().appendChild(el)
+          stack.push({ el, name: tag.name })
+        } else {
+          for (let at = stack.length - 1; at > 0; at -= 1) {
+            if (stack[at].name === tag.name) {
+              stack.length = at
+              break
+            }
+          }
+        }
+        cursor = child.to
+        continue
+      }
+    }
+    appendText(child.from)
+    renderInlineNode(text, current(), child)
+    cursor = child.to
+  }
+  appendText(to)
+}
+
+function fillCell(element, text) {
+  if (!text) return
+  const tree = inlineParser.parse(text)
+  const root = tree.topNode
+  const block = root.firstChild
+  if (block && block.from === 0 && block.to === text.length && block.name === "Paragraph") {
+    renderInlineRange(text, element, 0, text.length, block)
+  } else {
+    renderInlineRange(text, element, 0, text.length, root)
+  }
+}
+
+class TableWidget extends WidgetType {
+  constructor(table, source, basePos) {
+    super()
+    this.table = table
+    this.source = source
+    this.basePos = basePos
+  }
+  eq(other) { return other.source === this.source && other.basePos === this.basePos }
+  get estimatedHeight() { return (1 + this.table.rows.length) * 37 + 20 }
+  toDOM(view) {
+    const wrap = document.createElement("div")
+    wrap.className = "cm-table-wrap"
+    const el = document.createElement("table")
+    el.className = "cm-table"
+    const thead = document.createElement("thead")
+    const headRow = document.createElement("tr")
+    this.table.headers.forEach((cell, col) => {
+      const th = document.createElement("th")
+      if (this.table.alignments[col]) th.style.textAlign = this.table.alignments[col]
+      th.dataset.pos = String(this.basePos + cell.offset)
+      fillCell(th, cell.text)
+      headRow.appendChild(th)
+    })
+    thead.appendChild(headRow)
+    el.appendChild(thead)
+    if (this.table.rows.length) {
+      const tbody = document.createElement("tbody")
+      for (const row of this.table.rows) {
+        const tr = document.createElement("tr")
+        row.forEach((cell, col) => {
+          const td = document.createElement("td")
+          if (this.table.alignments[col]) td.style.textAlign = this.table.alignments[col]
+          td.dataset.pos = String(this.basePos + cell.offset)
+          fillCell(td, cell.text)
+          tr.appendChild(td)
+        })
+        tbody.appendChild(tr)
+      }
+      el.appendChild(tbody)
+    }
+    el.addEventListener("mousedown", (event) => {
+      if (!event.metaKey) return
+      const anchor = event.target instanceof Element ? event.target.closest("a[data-href]") : null
+      if (!anchor) return
+      event.preventDefault()
+      event.stopPropagation()
+      post({ kind: "open", url: anchor.dataset.href })
+    })
+    el.addEventListener("click", (event) => {
+      if (event.metaKey || !view.state.selection.main.empty) return
+      const cell = event.target instanceof Element ? event.target.closest("th[data-pos], td[data-pos]") : null
+      if (!cell) return
+      const pos = Math.min(Number(cell.dataset.pos), view.state.doc.length)
+      if (!Number.isNaN(pos)) {
+        view.dispatch({ selection: EditorSelection.cursor(pos) })
+        view.focus()
+      }
+    })
+    wrap.appendChild(el)
+    return wrap
+  }
+  ignoreEvent() { return false }
+}
+
+function tableDecorations(state) {
+  const found = []
+  const { heads } = cursors(state)
+  const touches = (from, to) => heads.some((head) => head >= from && head <= to)
+  syntaxTree(state).iterate({
+    enter: (node) => {
+      if (node.name === "Table") {
+        const first = state.doc.lineAt(node.from)
+        const last = state.doc.lineAt(node.to)
+        const source = state.sliceDoc(first.from, last.to)
+        const parsed = parseTable(source)
+        if (!parsed) return false
+        const widget = new TableWidget(parsed, source, first.from)
+        if (touches(first.from, last.to)) {
+          for (let number = first.number; number <= last.number; number += 1) {
+            found.push(Decoration.line({ class: "cm-table-source" }).range(state.doc.line(number).from))
+          }
+          found.push(Decoration.widget({ widget, block: true, side: 1 }).range(last.to))
+        } else {
+          found.push(Decoration.replace({ widget, block: true }).range(first.from, last.to))
+        }
+        return false
+      }
+      if (/^(FencedCode|CodeBlock|HTMLBlock)$/.test(node.name)) return false
+    },
+  })
+  return Decoration.set(found, true)
+}
+
+const tables = StateField.define({
+  create: tableDecorations,
+  update(value, tr) {
+    if (tr.docChanged || tr.selection || isHoldChange(tr) || syntaxTree(tr.startState) !== syntaxTree(tr.state)) {
+      return tableDecorations(tr.state)
     }
     return value
   },
@@ -690,7 +964,6 @@ function linkAt(pos) {
 }
 
 const title = document.getElementById("title")
-const tags = document.getElementById("tags")
 let shownHistory = ""
 
 function reportHistory() {
@@ -716,49 +989,55 @@ const bridge = EditorView.updateListener.of((update) => {
   if (update.docChanged || update.focusChanged) reportHistory()
 })
 
+const editorExtensions = [
+  history(),
+  EditorView.exceptionSink.of(report),
+  indentUnit.of("    "),
+  EditorView.lineWrapping,
+  EditorView.contentAttributes.of({ spellcheck: "true", autocorrect: "off", autocapitalize: "off" }),
+  keymap.of([
+    { key: "Mod-b", run: () => wrap("**") },
+    { key: "Mod-i", run: () => wrap("*") },
+    { key: "Mod-e", run: () => wrap("`") },
+    { key: "Mod-k", run: link },
+    { key: "Tab", run: indentMore, shift: indentLess },
+    ...historyKeymap,
+    ...defaultKeymap,
+  ]),
+  markdown({ base: markdownLanguage, codeLanguages: languages, extensions: [mathSyntax] }),
+  syntaxHighlighting(style),
+  theme,
+  preview,
+  held,
+  pictures,
+  drawingsAreAtomic,
+  math,
+  tables,
+  bridge,
+  EditorView.scrollMargins.of(() => ({ top: 40, bottom: 120 })),
+  EditorView.domEventHandlers({
+    mousedown(event, view) {
+      if (event.button === 0 && !view.state.field(held)) view.dispatch({ effects: hold.of(cursors(view.state)) })
+      if (!event.metaKey) return false
+      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
+      const url = pos == null ? null : linkAt(pos)
+      if (!url) return false
+      event.preventDefault()
+      post({ kind: "open", url })
+      return true
+    },
+  }),
+]
+
+const createState = (doc = "") => EditorState.create({
+  doc,
+  selection: EditorSelection.cursor(0),
+  extensions: editorExtensions,
+})
+
 const view = new EditorView({
   parent: document.getElementById("editor"),
-  state: EditorState.create({
-    doc: "",
-    extensions: [
-      history(),
-      EditorView.exceptionSink.of(report),
-      indentUnit.of("    "),
-      EditorView.lineWrapping,
-      EditorView.contentAttributes.of({ spellcheck: "true", autocorrect: "off", autocapitalize: "off" }),
-      keymap.of([
-        { key: "Mod-b", run: () => wrap("**") },
-        { key: "Mod-i", run: () => wrap("*") },
-        { key: "Mod-e", run: () => wrap("`") },
-        { key: "Mod-k", run: link },
-        { key: "Tab", run: indentMore, shift: indentLess },
-        ...historyKeymap,
-        ...defaultKeymap,
-      ]),
-      markdown({ base: markdownLanguage, codeLanguages: languages, extensions: [mathSyntax] }),
-      syntaxHighlighting(style),
-      theme,
-      preview,
-      held,
-      pictures,
-      drawingsAreAtomic,
-      math,
-      bridge,
-      EditorView.scrollMargins.of(() => ({ top: 40, bottom: 120 })),
-      EditorView.domEventHandlers({
-        mousedown(event, view) {
-          if (event.button === 0 && !view.state.field(held)) view.dispatch({ effects: hold.of(cursors(view.state)) })
-          if (!event.metaKey) return false
-          const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
-          const url = pos == null ? null : linkAt(pos)
-          if (!url) return false
-          event.preventDefault()
-          post({ kind: "open", url })
-          return true
-        },
-      }),
-    ],
-  }),
+  state: createState(""),
 })
 
 const release = () => {
@@ -823,25 +1102,74 @@ function setTitle(text, basedOn) {
   return true
 }
 
-function header(names, picked) {
-  tags.replaceChildren(...names.map((name) => {
-    const chip = document.createElement("button")
-    chip.className = name === picked ? "tag picked" : "tag"
-    chip.textContent = name
-    chip.addEventListener("mousedown", (event) => event.preventDefault())
-    chip.addEventListener("click", () => post({ kind: "pick", tag: name }))
-    return chip
-  }))
-  tags.hidden = names.length === 0
-}
-
 function inTitle(command) {
   if (document.activeElement !== title) return false
   document.execCommand(command)
   return true
 }
 
-const painted = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+const painted = () => new Promise((resolve) => {
+  const fallback = setTimeout(resolve, 120)
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    clearTimeout(fallback)
+    resolve()
+  }))
+})
+
+function clearResources() {
+  known.clear()
+  images.clear()
+  for (const url of drawings.values()) URL.revokeObjectURL(url)
+  drawings.clear()
+  drawingSizes.clear()
+  typeset.clear()
+}
+
+function reset() {
+  generation += 1
+  version = 0
+  titleVersion = 0
+  shownHistory = ""
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  clearResources()
+  title.value = ""
+  fitTitle()
+  view.setState(createState(""))
+  window.scrollTo(0, 0)
+  reportHistory()
+}
+
+async function load({ pictures: picSizes, title: titleText, text }) {
+  const token = ++generation
+  version = 0
+  titleVersion = 0
+  shownHistory = ""
+  clearResources()
+  known = new Map(Object.entries(picSizes))
+  for (const name of known.keys()) loadPicture(name)
+  title.value = titleText
+  fitTitle()
+  view.setState(createState(text))
+  forceParsing(view, view.viewport.to, 50)
+  window.scrollTo(0, 0)
+  const visible = [...view.contentDOM.querySelectorAll("img")]
+  const waits = visible.map((image) => image.decode().catch(() => {}))
+  if (document.fonts) waits.push(document.fonts.ready.catch(() => {}))
+  if (waits.length) {
+    await Promise.race([
+      Promise.all(waits),
+      new Promise((resolve) => setTimeout(resolve, 350)),
+    ])
+  }
+  if (token !== generation) return false
+  forceParsing(view, view.viewport.to, 50)
+  view.requestMeasure()
+  fitTitle()
+  await painted()
+  if (token !== generation) return false
+  reportHistory()
+  return true
+}
 
 function run(command) {
   view.focus()
@@ -849,7 +1177,7 @@ function run(command) {
 }
 
 window.river = {
-  set, setTitle, header, wrap, link, prefix, focus, show, painted, view,
+  load, reset, set, setTitle, wrap, link, prefix, focus, show, painted, view,
   undo: () => inTitle("undo") || run(undo),
   redo: () => inTitle("redo") || run(redo),
   selectAll: () => (document.activeElement === title ? title.select() : run(selectAll)),

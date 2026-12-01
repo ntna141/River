@@ -3,7 +3,7 @@ import GRDB
 
 enum Items {
     private static let columns = """
-        id, created, link, app, bundle_id, window_title, kind, text,
+        id, created, link, app, bundle_id, window_title, kind, text, pin,
         (SELECT json_group_array(tag) FROM item_tags WHERE item_id = items.id) AS tags
         """
 
@@ -16,12 +16,13 @@ enum Items {
         let statement = try db.cachedStatement(
             sql: """
                 UPDATE items SET created = :created, link = :link, app = :app, bundle_id = :bundleID, window_title = :window,
-                    kind = :kind, text = :text,
+                    kind = :kind, text = :text, pin = :pin,
                     modified = CASE WHEN text IS NOT :text OR modified = 0 THEN :now ELSE modified END,
                     embedded_model = CASE WHEN text IS NOT :text THEN NULL ELSE embedded_model END
                 WHERE id = :id AND (
                     created IS NOT :created OR link IS NOT :link OR app IS NOT :app OR bundle_id IS NOT :bundleID
-                    OR window_title IS NOT :window OR kind IS NOT :kind OR text IS NOT :text OR modified = 0
+                    OR window_title IS NOT :window OR kind IS NOT :kind OR text IS NOT :text OR pin IS NOT :pin
+                    OR modified = 0
                 )
                 """
         )
@@ -29,7 +30,7 @@ enum Items {
         try statement.execute(arguments: [
             "id": item.id.rawValue, "created": item.createdAt.milliseconds, "link": source?.link, "app": source?.app,
             "bundleID": source?.bundleID, "window": source?.window, "kind": item.kind?.rawValue, "text": item.text,
-            "now": now.milliseconds,
+            "pin": item.pin, "now": now.milliseconds,
         ])
         try Tags.set(db, item.id, item.tags)
     }
@@ -106,15 +107,33 @@ enum Items {
             arguments["tag"] = tag
         }
         if let before {
-            conditions.append("(created, id) < (:created, :id)")
+            if let pin = before.pin {
+                conditions.append("(pin IS NULL OR pin > :pin OR (pin = :pin AND (created, id) < (:created, :id)))")
+                arguments["pin"] = pin
+            } else {
+                conditions.append("pin IS NULL AND (created, id) < (:created, :id)")
+            }
             arguments["created"] = before.createdAt.milliseconds
             arguments["id"] = before.id.rawValue
         }
         let filter = conditions.isEmpty ? "" : "WHERE " + conditions.joined(separator: " AND ")
         let statement = try db.cachedStatement(
-            sql: "SELECT \(columns) FROM items \(filter) ORDER BY created DESC, id DESC LIMIT :limit"
+            sql: "SELECT \(columns) FROM items \(filter) ORDER BY pin NULLS LAST, created DESC, id DESC LIMIT :limit"
         )
         return try Row.fetchAll(statement, arguments: StatementArguments(arguments)).map(item)
+    }
+
+    static func lastPin(_ db: Database) throws -> Double? {
+        let statement = try db.cachedStatement(sql: "SELECT max(pin) FROM items")
+        return try Double?.fetchOne(statement) ?? nil
+    }
+
+    static func ids(_ db: Database) throws -> [Item.ID] {
+        try String.fetchAll(db, sql: "SELECT id FROM items").map(Item.ID.init(rawValue:))
+    }
+
+    static func setPin(_ db: Database, _ id: Item.ID, _ pin: Double) throws {
+        try db.execute(sql: "UPDATE items SET pin = ? WHERE id = ?", arguments: [pin, id.rawValue])
     }
 
     static func data(_ db: Database, _ id: Item.ID) throws -> (snapshot: Data, edits: [Data])? {
@@ -152,7 +171,7 @@ enum Items {
             id: Item.ID(rawValue: row["id"]), createdAt: Date(milliseconds: row["created"]),
             text: row["text"], tags: Set(try JSONDecoder().decode([String].self, from: Data(tags.utf8))),
             source: Item.Source(.init(link: row["link"], app: row["app"], bundleID: row["bundle_id"], window: row["window_title"])),
-            kind: (row["kind"] as String?).flatMap(Item.Kind.init(rawValue:))
+            kind: (row["kind"] as String?).flatMap(Item.Kind.init(rawValue:)), pin: row["pin"]
         )
     }
 }

@@ -13,7 +13,7 @@ public struct CatchChord: Sendable {
         public static let option = Keys(rawValue: 8)
     }
 
-    private static let chord: Keys = [.shift, .command]
+    private static let chord: Keys = [.control, .command]
     private var isHeld = false
 
     public init() {}

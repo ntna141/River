@@ -3,11 +3,12 @@ import SwiftUI
 
 struct CloseButton: View {
     let action: () -> Void
+    var isEscapeOn = true
 
     var body: some View {
         Button("Close", systemImage: "xmark", action: action)
             .buttonStyle(.icon)
-            .keyboardShortcut(.cancelAction)
+            .keyboardShortcut(isEscapeOn ? .cancelAction : nil)
             .help("Close (esc)")
     }
 }

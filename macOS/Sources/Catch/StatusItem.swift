@@ -8,7 +8,11 @@ final class StatusItem: NSObject {
     init(onCatch: @escaping @MainActor () -> Void) {
         self.onCatch = onCatch
         super.init()
-        item.button?.image = NSImage(systemSymbolName: "viewfinder", accessibilityDescription: "Capture")
+        let image = NSImage(resource: .menuBarIcon)
+        image.size = NSSize(width: 18, height: 18)
+        image.isTemplate = true
+        image.accessibilityDescription = "River"
+        item.button?.image = image
         let menu = NSMenu()
         let catchItem = NSMenuItem(title: "Capture Window", action: #selector(catchWindow), keyEquivalent: "")
         catchItem.target = self

@@ -184,26 +184,44 @@ function leadImage(heading) {
   });
 }
 
+function wordCount(text) {
+  const plain = (text ?? "")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/https?:\/\/\S+/g, " ")
+    .trim();
+  return plain === "" ? 0 : plain.split(/\s+/).length;
+}
+
 function article() {
   const stamp = `riverheading${Date.now()}x`;
   const headings = [...document.querySelectorAll("h1, h2")]
     .filter((heading) => isSeen(heading) && words(heading.textContent) !== "")
     .map((element, place) => ({ element, text: words(element.textContent), mark: `${stamp}${place}x`, marker: document.createElement("p") }));
   const offStamp = `riveroff${Date.now()}x`;
-  const offScreen = [...document.querySelectorAll("p, li, h1, h2, h3, h4, h5, h6, pre, blockquote, figure, td")]
+  const offCandidates = [...document.querySelectorAll("p, li, h1, h2, h3, h4, h5, h6, pre, blockquote, figure, td")]
     .filter((element) => isSeen(element) && words(element.textContent) !== "" && !isOnScreen(element));
+  const offSet = new Set(offCandidates);
+  const offScreen = offCandidates
+    .filter((element) => {
+      for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+        if (offSet.has(parent)) return false;
+      }
+      return true;
+    })
+    .map((element, place) => ({
+      element, mark: `${offStamp}${place}x`, words: wordCount(element.textContent), marker: document.createElement("span"),
+    }));
   const videos = [...document.querySelectorAll("video[poster]")]
     .filter((video) => isSeen(video) && /^https?:/.test(video.poster));
   for (const heading of headings) {
     heading.marker.textContent = heading.mark;
     heading.element.after(heading.marker);
   }
-  const off = offScreen.map((element) => {
-    const marker = document.createElement("span");
-    marker.textContent = offStamp;
-    element.prepend(marker);
-    return marker;
-  });
+  for (const item of offScreen) {
+    item.marker.textContent = item.mark;
+    item.element.prepend(item.marker);
+  }
   const posters = videos.map((video) => {
     const poster = document.createElement("img");
     poster.src = video.poster;
@@ -219,18 +237,25 @@ function article() {
     found = new Defuddle(document, { markdown: true, url: location.href }).parse();
   } finally {
     for (const heading of headings) heading.marker.remove();
-    for (const marker of off) marker.remove();
+    for (const item of offScreen) item.marker.remove();
     for (const poster of posters) poster.remove();
   }
+  const offPattern = new RegExp(`${offStamp}\\d+x`, "g");
   found.content = found.content.replace(/<video\b[\s\S]*?<\/video>/gi, "").replace(/\n{3,}/g, "\n\n");
-  found.title = (found.title ?? "").replaceAll(offStamp, "");
+  found.title = (found.title ?? "").replace(offPattern, "");
   const titles = [words(found.title), words(document.title)].filter((title) => title !== "");
   const heading = mainHeading(headings, titles.map((title) => title.toLowerCase()));
   const at = heading ? found.content.indexOf(heading.mark) : -1;
   let body = (at < 0 ? found.content : found.content.slice(at + heading.mark.length))
     .replace(new RegExp(`\\n*${stamp}\\d+x\\n*`, "g"), "\n\n").trim();
-  const spills = body.includes(offStamp);
-  body = body.replaceAll(offStamp, "");
+  let offScreenWords = 0;
+  for (const item of offScreen) {
+    if (body.includes(item.mark)) offScreenWords += item.words;
+  }
+  body = body.replace(offPattern, "");
+  const bodyWords = wordCount(body);
+  offScreenWords = Math.min(offScreenWords, bodyWords);
+  const spills = offScreenWords > 0;
   const title = heading
     ? titles.find((title) => heading.text.toLowerCase().includes(title.toLowerCase())) ?? heading.text
     : titles[0] ?? "";
@@ -242,12 +267,15 @@ function article() {
     const picture = `![${words(image.alt).replace(/[\[\]]/g, "")}](${address})`;
     body = (/^# /.test(first) ? [first, "", picture, ...rest] : [picture, "", first, ...rest]).join("\n");
   }
-  return { ...found, content: body.trim(), spills };
+  return { ...found, content: body.trim(), words: bodyWords, offScreenWords, spills };
 }
 
 function isOnScreen(element) {
   const box = element.getBoundingClientRect();
-  return box.top >= 0 && box.left >= 0 && box.bottom <= innerHeight && box.right <= innerWidth;
+  if (box.width <= 0 || box.height <= 0) return false;
+  const width = Math.max(0, Math.min(box.right, innerWidth) - Math.max(box.left, 0));
+  const height = Math.max(0, Math.min(box.bottom, innerHeight) - Math.max(box.top, 0));
+  return width * height * 2 >= box.width * box.height;
 }
 
 globalThis.riverPage = () => {
@@ -257,6 +285,7 @@ globalThis.riverPage = () => {
     .filter((url) => /^https?:/.test(url));
   return {
     url: location.href, title: document.title, view: [0, 0, innerWidth, innerHeight], root,
-    markdown: found.content, spills: found.spills, author: found.author, published: found.published, site: found.site, images,
+    markdown: found.content, words: found.words, offScreenWords: found.offScreenWords, spills: found.spills,
+    author: found.author, published: found.published, site: found.site, images,
   };
 };

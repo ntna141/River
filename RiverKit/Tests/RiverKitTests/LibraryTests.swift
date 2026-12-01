@@ -1,5 +1,6 @@
 import Loro
 import Foundation
+import GRDB
 import Testing
 @testable import RiverKit
 
@@ -477,6 +478,93 @@ import Testing
                 TagCount(tag: "even", count: 3), TagCount(tag: "odd", count: 2), TagCount(tag: "prime", count: 2),
                 TagCount(tag: "new", count: 1),
             ])
+        }
+    }
+
+    @Test func pinnedItemsComeFirstInTheOrderTheyWerePinned() async throws {
+        try await withLibrary { library, directory in
+            let ids = try await fill(library, 5)
+            try await library.pin(ids[1])
+            try await library.pin(ids[3])
+            try await library.pin(ids[0])
+            #expect(try await library.items().map(\.id) == [ids[1], ids[3], ids[0], ids[4], ids[2]])
+            #expect(try await library.items().map(\.isPinned) == [true, true, true, false, false])
+            #expect(try await library.item(ids[3]).isPinned)
+            #expect(try await library.items(tagged: "even").map(\.id) == [ids[0], ids[4], ids[2]])
+
+            try await library.unpin(ids[3])
+            #expect(try await library.items().map(\.id) == [ids[1], ids[0], ids[4], ids[3], ids[2]])
+            #expect(try await library.item(ids[3]).pin == nil)
+
+            try await library.pin(ids[3])
+            #expect(try await library.items().map(\.id) == [ids[1], ids[0], ids[3], ids[4], ids[2]])
+
+            let reopened = try Library(directory: directory)
+            #expect(try await reopened.items().map(\.id) == [ids[1], ids[0], ids[3], ids[4], ids[2]])
+        }
+    }
+
+    @Test func pinningAgainKeepsAnItemsPlace() async throws {
+        try await withLibrary { library, _ in
+            let ids = try await fill(library, 3)
+            try await library.pin(ids[0])
+            try await library.pin(ids[1])
+            let version = try await library.version(of: ids[0])
+            try await expect(library, signals: false) {
+                try await library.pin(ids[0])
+                try await library.unpin(ids[2])
+            }
+            #expect(try await library.version(of: ids[0]) == version)
+            #expect(try await library.items().map(\.id) == [ids[0], ids[1], ids[2]])
+            await #expect(throws: LibraryError.unknownItem(Item.ID(rawValue: "missing"))) {
+                try await library.pin(Item.ID(rawValue: "missing"))
+            }
+        }
+    }
+
+    @Test func pagesContinueThroughPinnedItems() async throws {
+        try await withLibrary { library, _ in
+            let ids = try await fill(library, 7)
+            try await library.pin(ids[2])
+            try await library.pin(ids[5])
+            var listed: [Item] = []
+            while true {
+                let page = try await library.items(before: listed.last, limit: 3)
+                if page.isEmpty { break }
+                listed += page
+            }
+            #expect(listed.map(\.id) == [ids[2], ids[5], ids[6], ids[4], ids[3], ids[1], ids[0]])
+        }
+    }
+
+    @Test func aPinDoesNotCountAsAnEditToTheText() async throws {
+        try await withLibrary { library, directory in
+            let id = try await library.add("steady")
+            try execute(directory, "UPDATE items SET modified = 5, embedded_model = 'm'")
+            try await library.pin(id)
+            let untouched = try await database(directory).read { db in
+                try Int.fetchOne(db, sql: "SELECT count(*) FROM items WHERE modified = 5 AND embedded_model = 'm' AND pin > 0")
+            }
+            #expect(untouched == 1)
+        }
+    }
+
+    @Test func aLibraryFromBeforePinsOpensWithThePinsItsItemsCarry() async throws {
+        try await withLibrary { library, directory in
+            let ids = try await fill(library, 3)
+            try await library.pin(ids[0])
+            try execute(directory, "DROP INDEX items_by_place")
+            try execute(directory, "ALTER TABLE items DROP COLUMN pin")
+            try execute(directory, "CREATE INDEX items_by_created ON items(created DESC, id DESC)")
+            try execute(directory, "PRAGMA user_version = 2")
+
+            let reopened = try Library(directory: directory)
+            #expect(try await reopened.items().map(\.id) == [ids[0], ids[2], ids[1]])
+            try await reopened.pin(ids[1])
+            #expect(try await reopened.items().map(\.id) == [ids[0], ids[1], ids[2]])
+            let format = try await database(directory).read { try Int.fetchOne($0, sql: "PRAGMA user_version") }
+            #expect(format == Schema.format)
+            #expect(try await Library(directory: directory).items().map(\.id) == [ids[0], ids[1], ids[2]])
         }
     }
 

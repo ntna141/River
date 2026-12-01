@@ -92,9 +92,19 @@ struct Fixture: Sendable, CustomTestStringConvertible {
         return node
     }
 
-    func spills(_ page: CaughtPage, _ judged: Judged) -> Bool {
-        let below = PageChunks.chunks(of: PageBlocks.blocks(in: page.root, view: page.view)).filter { !$0.onScreen }.map(\.text)
-        return !Set(below).isDisjoint(with: judged.saved)
+    func isNote(_ page: CaughtPage, _ judged: Judged) -> Bool {
+        let chunks = PageChunks.chunks(of: PageBlocks.blocks(in: page.root, view: page.view))
+        let offScreen = Set(chunks.filter { !$0.onScreen }.map(\.text))
+        var words = 0
+        var offScreenWords = 0
+        for saved in judged.saved {
+            let count = Declutter.wordCount(saved)
+            words += count
+            if offScreen.contains(saved) {
+                offScreenWords += count
+            }
+        }
+        return Declutter.isNote(words: words, offScreenWords: offScreenWords)
     }
 
     func embedder(recording asked: Asked = Asked(), knowingAnyText: Bool = false) -> TextEmbedder {
@@ -323,7 +333,7 @@ struct ClutterModelTests {
             let cleaned = try await Declutter(embedder: fixture.embedder()).cleaned(page)
             #expect(cleaned.chunks == expected.chunks.count)
             #expect(abs(cleaned.oneThing - expected.oneThing) < 1e-4)
-            #expect(cleaned.spills == fixture.spills(page, expected))
+            #expect(cleaned.isNote == fixture.isNote(page, expected))
             #expect(cleaned.title == fixture.vectors[page.title])
             #expect(cleaned.text.passages.map(\.text) == expected.saved)
             #expect(cleaned.text.passages.map(\.vector) == expected.saved.map { fixture.vectors[$0] })
@@ -345,11 +355,15 @@ struct ClutterModelTests {
         #expect(!Set(below).isDisjoint(with: fixture.expected.whole.saved))
     }
 
-    @Test func onlyAPageAboutOneThingThatRunsPastTheScreenBecomesANote() async throws {
-        for (name, spills) in [("arxiv", false), ("issue", true), ("profile", false)] {
+    @Test func onlyALongPageThatRunsPastTheScreenBecomesANote() async throws {
+        for (name, isNote) in [("arxiv", false), ("issue", true), ("profile", false)] {
             let fixture = try Fixture(name)
-            #expect(try await Declutter(embedder: fixture.embedder()).cleaned(fixture.asRead).spills == spills)
+            #expect(try await Declutter(embedder: fixture.embedder()).cleaned(fixture.asRead).isNote == isNote)
         }
+        #expect(!Declutter.isNote(words: 120, offScreenWords: 120))
+        #expect(!Declutter.isNote(words: 500, offScreenWords: 40))
+        #expect(!Declutter.isNote(words: 349, offScreenWords: 200))
+        #expect(Declutter.isNote(words: 350, offScreenWords: 150))
     }
 
     @Test func aChunkTooLongForOneVectorGoesWithoutOne() async throws {
@@ -400,7 +414,7 @@ struct ClutterModelTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("river-catching-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let library = try Library(directory: directory.appendingPathComponent("library"))
-        let picture = directory.appendingPathComponent("picture.png")
+        let picture = directory.appendingPathComponent("picture.heic")
         try Data("pixels".utf8).write(to: picture)
         let kept = directory.appendingPathComponent("caught")
         let pages = CaughtPages(directory: kept, library: library)
@@ -447,9 +461,9 @@ struct ClutterModelTests {
             let page = fixture.asRead
             let (item, pageText) = try await saved(catching, read(page))
 
-            let note = "# A page\n\n![](Google%20Chrome.png)\n\n" + fixture.expected.asRead.saved.joined(separator: "\n")
-            let spills = fixture.spills(page, fixture.expected.asRead)
-            if spills {
+            let note = "# A page\n\n![](Google%20Chrome.heic)\n\n" + fixture.expected.asRead.saved.joined(separator: "\n")
+            let isNote = fixture.isNote(page, fixture.expected.asRead)
+            if isNote {
                 #expect(item.text == note)
                 #expect(item.kind == .note)
                 #expect(pageText.isEmpty)
@@ -498,7 +512,7 @@ struct ClutterModelTests {
         try await withCatcher { catching in
             let (item, pageText) = try await saved(catching, CaughtText(text: "words in a window", url: nil, method: .walk))
             #expect(item.text == "# A page")
-            #expect(pageText == [0: "# A page\n\n![](Google%20Chrome.png)\n\nwords in a window"])
+            #expect(pageText == [0: "# A page\n\n![](Google%20Chrome.heic)\n\nwords in a window"])
             #expect(try kept(in: catching.kept).isEmpty)
         }
     }
@@ -510,7 +524,7 @@ struct ClutterModelTests {
             let empty = CaughtPage(root: PageNode(role: "AXWebArea"), view: fixture.view, title: "A page", url: nil)
             let (item, pageText) = try await saved(catching, CaughtText(text: "words on a canvas", url: nil, method: .recognition, page: empty))
             #expect(item.text == "# A page")
-            #expect(pageText == [0: "# A page\n\n![](Google%20Chrome.png)\n\nwords on a canvas"])
+            #expect(pageText == [0: "# A page\n\n![](Google%20Chrome.heic)\n\nwords on a canvas"])
             #expect(try kept(in: catching.kept) == [Kept(item: item.id, page: empty)])
         }
     }

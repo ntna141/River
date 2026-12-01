@@ -28,6 +28,8 @@ extension FileInfo {
 
 enum Thumbnails {
     static let pngType = UTType.png.identifier
+    static let jpegType = UTType.jpeg.identifier
+    private static let jpegQuality = 0.85
 
     static func shape(of source: CGImageSource) -> ImageShape? {
         guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -49,6 +51,7 @@ enum Thumbnails {
         let options = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: max(1, Int((max(whole.width, whole.height) * scale).rounded(.up))),
         ] as CFDictionary
         guard let scaled = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
@@ -59,6 +62,13 @@ enum Thumbnails {
         return scaled.cropping(to: rect)
     }
 
+    static func fitsOriginal(_ url: URL, maxSide: Int) -> Bool {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let shape = shape(of: source) else {
+            return false
+        }
+        return shape.frames == 1 && shape.isUpright && max(shape.size.width, shape.size.height) <= Double(maxSide)
+    }
+
     static func original(_ url: URL, fitting maxSide: Int) -> EncodedImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let shape = shape(of: source),
               shape.frames == 1, shape.isUpright, max(shape.size.width, shape.size.height) <= Double(maxSide),
@@ -67,17 +77,29 @@ enum Thumbnails {
         return EncodedImage(data: data, type: type as String)
     }
 
-    static func png(_ image: CGImage) -> Data? {
+    static func encode(_ image: CGImage) -> EncodedImage? {
+        let opaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+        let type = opaque ? jpegType : pngType
         let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, pngType as CFString, 1, nil) else {
+        guard let destination = CGImageDestinationCreateWithData(data, type as CFString, 1, nil) else {
             return nil
         }
-        CGImageDestinationAddImage(destination, image, nil)
-        return CGImageDestinationFinalize(destination) ? data as Data : nil
+        let options = opaque ? [kCGImageDestinationLossyCompressionQuality: jpegQuality] as CFDictionary : nil
+        CGImageDestinationAddImage(destination, image, options)
+        return CGImageDestinationFinalize(destination) ? EncodedImage(data: data as Data, type: type) : nil
+    }
+
+    static func fileExtension(for type: String) -> String {
+        type == jpegType ? "jpg" : "png"
     }
 
     static func image(_ data: Data) -> CGImage? {
         let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
         return CGImageSourceCreateWithData(data as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, options) }
+    }
+
+    static func image(at url: URL) -> CGImage? {
+        let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        return CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, options) }
     }
 }

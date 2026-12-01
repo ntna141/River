@@ -1,10 +1,15 @@
 import GRDB
 
 enum Schema {
-    static let format = 2
+    static let format = 3
 
     static func open(path: String) throws -> DatabasePool {
-        let pool = try DatabasePool(path: path)
+        var configuration = Configuration()
+        configuration.maximumReaderCount = 2
+        configuration.prepareDatabase { db in
+            try db.execute(sql: "PRAGMA cache_size = -1024")
+        }
+        let pool = try DatabasePool(path: path, configuration: configuration)
         try pool.write { db in
             let found = try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0
             if found > format {
@@ -13,10 +18,22 @@ enum Schema {
             if found == 0 {
                 try db.execute(sql: tables)
                 try db.execute(sql: "PRAGMA user_version = \(format)")
+            } else if found == 2 {
+                try db.execute(sql: pins)
+                try Docs.copyPins(db)
+                try db.execute(sql: "PRAGMA user_version = \(format)")
             }
         }
         return pool
     }
+
+    private static let pins = """
+        ALTER TABLE items ADD COLUMN pin REAL;
+
+        DROP INDEX items_by_created;
+
+        CREATE INDEX items_by_place ON items(pin, created DESC, id DESC);
+        """
 
     private static let tables = """
         CREATE TABLE items (
@@ -32,10 +49,11 @@ enum Schema {
             text           TEXT NOT NULL DEFAULT '',
             embedded_model TEXT,
             generation     INTEGER NOT NULL DEFAULT 0,
-            snapshot       BLOB NOT NULL
+            snapshot       BLOB NOT NULL,
+            pin            REAL
         );
 
-        CREATE INDEX items_by_created ON items(created DESC, id DESC);
+        CREATE INDEX items_by_place ON items(pin, created DESC, id DESC);
 
         CREATE INDEX items_by_embedding ON items(embedded_model, modified);
 

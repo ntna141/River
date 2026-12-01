@@ -41,9 +41,9 @@ struct MarkdownEditor: NSViewRepresentable {
         var editor: MarkdownEditor
         weak var view: EditorWebView?
         private var isShown = false
+        private var isLoadingInitial = false
         private var shownText: String?
         private var shownTitle: String?
-        private var shownHeader: [String]?
         private var shownPictures: [String: EditorPicture]?
         private var textVersion = 0
         private var titleVersion = 0
@@ -56,7 +56,16 @@ struct MarkdownEditor: NSViewRepresentable {
             self.view = view
             view.messages.target = self
             view.navigationDelegate = self
-            if view.isReady {
+            if let loaded = view.loaded {
+                shownPictures = loaded.pictures
+                shownTitle = loaded.title
+                shownText = loaded.text
+                textVersion = 0
+                titleVersion = 0
+                isShown = true
+                isLoadingInitial = false
+                update()
+            } else if view.isReady {
                 restart()
             }
         }
@@ -65,7 +74,7 @@ struct MarkdownEditor: NSViewRepresentable {
             guard let body = message.body as? [String: Any], let kind = body["kind"] as? String, let view else { return }
             switch kind {
             case "ready":
-                view.isReady = true
+                view.markReady()
                 restart()
             case "text":
                 guard let typed = (body["text"] as? String).map(Self.native), let version = body["version"] as? Int else { return }
@@ -84,10 +93,6 @@ struct MarkdownEditor: NSViewRepresentable {
             case "history":
                 view.canUndo = body["canUndo"] as? Bool ?? false
                 view.canRedo = body["canRedo"] as? Bool ?? false
-            case "pick":
-                if let tag = body["tag"] as? String {
-                    editor.pick(tag)
-                }
             case "open":
                 if let link = (body["url"] as? String).flatMap(URL.init(string:)),
                    ["http", "https", "mailto"].contains(link.scheme?.lowercased()) {
@@ -106,6 +111,9 @@ struct MarkdownEditor: NSViewRepresentable {
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             view?.isReady = false
+            view?.loaded = nil
+            isLoadingInitial = false
+            isShown = false
             webView.load(URLRequest(url: EditorFiles.page))
         }
 
@@ -114,10 +122,28 @@ struct MarkdownEditor: NSViewRepresentable {
             view.files.library = editor.library
             view.files.pictures = editor.pictures
             guard view.isReady else { return }
-            let header = editor.tags + [editor.picked ?? ""]
-            if header != shownHeader {
-                shownHeader = header
-                view.call("river.header(tags, picked)", ["tags": editor.tags, "picked": editor.picked ?? NSNull()])
+            if !isShown {
+                guard editor.isLoaded, editor.arePicturesLoaded, !isLoadingInitial else { return }
+                isLoadingInitial = true
+                let pictures = editor.pictures
+                let title = editor.title
+                let text = editor.text
+                let library = editor.library
+                Task { @MainActor [weak self, weak view] in
+                    guard let self, let view, self.view === view else { return }
+                    await view.load(pictures: pictures, title: title, text: text, library: library)
+                    guard self.view === view, view.isReady else { return }
+                    self.shownPictures = pictures
+                    self.shownTitle = title
+                    self.shownText = text
+                    self.textVersion = 0
+                    self.titleVersion = 0
+                    self.isLoadingInitial = false
+                    self.isShown = true
+                    self.editor.shown()
+                    self.update()
+                }
+                return
             }
             if editor.pictures != shownPictures {
                 shownPictures = editor.pictures
@@ -133,22 +159,17 @@ struct MarkdownEditor: NSViewRepresentable {
                 shownText = editor.text
                 view.call("river.set(text, basedOn)", ["text": editor.text, "basedOn": textVersion])
             }
-            if !isShown {
-                isShown = true
-                view.callAsyncJavaScript("await river.painted()", in: nil, in: .page) { [weak self] _ in
-                    self?.editor.shown()
-                }
-            }
         }
 
         private func restart() {
             shownText = nil
             shownTitle = nil
-            shownHeader = nil
             shownPictures = nil
             textVersion = 0
             titleVersion = 0
             isShown = false
+            isLoadingInitial = false
+            view?.loaded = nil
             view?.canUndo = false
             view?.canRedo = false
             update()
@@ -164,12 +185,11 @@ struct MarkdownEditor: NSViewRepresentable {
     @Binding var text: String
     @Binding var title: String
     let isLoaded: Bool
-    let tags: [String]
-    let picked: String?
+    let arePicturesLoaded: Bool
     let pictures: [String: EditorPicture]
     let library: Library
     let controller: Controller
-    let pick: (String) -> Void
+    let prepared: EditorWebView?
     let shown: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -177,7 +197,7 @@ struct MarkdownEditor: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> EditorWebView {
-        let view = EditorPool.shared.take()
+        let view = prepared ?? EditorPool.shared.take()
         controller.view = view
         context.coordinator.attach(view)
         return view
@@ -190,58 +210,165 @@ struct MarkdownEditor: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ view: EditorWebView, coordinator: Coordinator) {
-        view.configuration.userContentController.removeScriptMessageHandler(forName: "river")
-        view.stopLoading()
+        if coordinator.editor.controller.view === view {
+            coordinator.editor.controller.view = nil
+        }
+        if coordinator.view === view {
+            coordinator.view = nil
+        }
+        EditorPool.shared.recycle(view)
+    }
+}
+
+@MainActor
+final class EditorStage {
+    fileprivate weak var container: NSView?
+    private var staged: EditorWebView?
+
+    func stage(_ webView: EditorWebView) {
+        if let previous = staged, previous !== webView {
+            EditorPool.shared.recycle(previous)
+        }
+        staged = webView
+        guard let container else { return }
+        webView.frame = container.bounds
+        webView.autoresizingMask = [.width, .height]
+        container.addSubview(webView)
+    }
+
+    func release(_ webView: EditorWebView) {
+        if staged === webView {
+            staged = nil
+        }
+        webView.removeFromSuperview()
+    }
+
+    func discard(_ webView: EditorWebView) {
+        if staged === webView {
+            staged = nil
+        }
+        EditorPool.shared.recycle(webView)
+    }
+}
+
+struct StageHost: NSViewRepresentable {
+    let stage: EditorStage
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        view.wantsLayer = true
+        stage.container = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        stage.container = view
     }
 }
 
 @MainActor
 final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     static let shared = EditorPool()
+    private static let idleTimeout: Duration = .seconds(60)
 
     private var spare: EditorWebView?
-    private var preparing: Task<Void, Never>?
+    private var idleTask: Task<Void, Never>?
 
     func prepare() {
-        guard spare == nil else { return }
+        guard spare == nil else {
+            scheduleIdleTeardown()
+            return
+        }
         let view = EditorWebView()
         view.messages.target = self
         view.navigationDelegate = self
         view.load(URLRequest(url: EditorFiles.page))
         spare = view
+        scheduleIdleTeardown()
     }
 
     func take() -> EditorWebView {
-        prepare()
-        let view = spare!
-        spare = nil
-        preparing?.cancel()
-        preparing = Task {
-            try? await Task.sleep(for: .seconds(2.5))
-            if !Task.isCancelled {
-                prepare()
-            }
+        idleTask?.cancel()
+        idleTask = nil
+        if let view = spare {
+            spare = nil
+            return view
         }
+        let view = EditorWebView()
+        view.messages.target = self
+        view.navigationDelegate = self
+        view.load(URLRequest(url: EditorFiles.page))
         return view
     }
 
+    func recycle(_ view: EditorWebView) {
+        guard view.isReady, spare == nil, !NSApp.isHidden, NSApp.windows.contains(where: \.isVisible) else {
+            view.teardown()
+            return
+        }
+        view.resetForReuse()
+        view.messages.target = self
+        view.navigationDelegate = self
+        spare = view
+        scheduleIdleTeardown()
+    }
+
+    func clear() {
+        idleTask?.cancel()
+        idleTask = nil
+        spare?.teardown()
+        spare = nil
+    }
+
+    private func scheduleIdleTeardown() {
+        idleTask?.cancel()
+        idleTask = Task {
+            try? await Task.sleep(for: Self.idleTimeout)
+            guard !Task.isCancelled else { return }
+            clear()
+        }
+    }
+
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any], body["kind"] as? String == "ready" else { return }
-        (message.webView as? EditorWebView)?.isReady = true
+        guard let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return }
+        switch kind {
+        case "ready":
+            (message.webView as? EditorWebView)?.markReady()
+        case "error":
+            log.error("the editor page failed: \(body["message"] as? String ?? "", privacy: .public)")
+        default:
+            break
+        }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        (webView as? EditorWebView)?.isReady = false
+        if let view = webView as? EditorWebView {
+            if view === spare {
+                clear()
+                return
+            }
+            view.isReady = false
+            view.loaded = nil
+        }
         webView.load(URLRequest(url: EditorFiles.page))
     }
 }
 
 final class EditorWebView: WKWebView {
+    struct Loaded: Equatable {
+        let pictures: [String: EditorPicture]
+        let title: String
+        let text: String
+    }
+
     let files: EditorFiles
     let messages: MessageRelay
     var isReady = false
+    var loaded: Loaded?
     var canUndo = false
     var canRedo = false
+    private var readyWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+    private var loadWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
     init() {
         let files = EditorFiles()
@@ -262,6 +389,101 @@ final class EditorWebView: WKWebView {
 
     required init?(coder: NSCoder) {
         nil
+    }
+
+    func markReady() {
+        isReady = true
+        let waiters = Array(readyWaiters.values)
+        readyWaiters.removeAll()
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+
+    func waitUntilReady() async {
+        guard !isReady else { return }
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if isReady || Task.isCancelled {
+                    continuation.resume()
+                } else {
+                    readyWaiters[id] = continuation
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.readyWaiters.removeValue(forKey: id)?.resume()
+            }
+        }
+    }
+
+    func load(
+        pictures: [String: EditorPicture], title: String, text: String, library: Library
+    ) async {
+        files.library = library
+        files.pictures = pictures
+        let sizes = pictures.mapValues { $0.size.map { [$0.width, $0.height] as Any } ?? NSNull() }
+        let state: [String: Any] = [
+            "pictures": sizes,
+            "title": title,
+            "text": text,
+        ]
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume()
+                    return
+                }
+                loadWaiters[id] = continuation
+                callAsyncJavaScript("return await river.load(state)", arguments: ["state": state], in: nil, in: .page) { [weak self] result in
+                    if case .failure(let error) = result {
+                        log.error("river.load failed: \(String(describing: error), privacy: .public)")
+                    }
+                    self?.loadWaiters.removeValue(forKey: id)?.resume()
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.loadWaiters.removeValue(forKey: id)?.resume()
+            }
+        }
+        guard !Task.isCancelled else { return }
+        loaded = Loaded(pictures: pictures, title: title, text: text)
+    }
+
+    func resetForReuse() {
+        let loads = Array(loadWaiters.values)
+        loadWaiters.removeAll()
+        for waiter in loads {
+            waiter.resume()
+        }
+        files.reset()
+        loaded = nil
+        canUndo = false
+        canRedo = false
+        removeFromSuperview()
+        call("river.reset()")
+    }
+
+    func teardown() {
+        let ready = Array(readyWaiters.values)
+        readyWaiters.removeAll()
+        for waiter in ready {
+            waiter.resume()
+        }
+        let loads = Array(loadWaiters.values)
+        loadWaiters.removeAll()
+        for waiter in loads {
+            waiter.resume()
+        }
+        files.reset()
+        messages.target = nil
+        navigationDelegate = nil
+        configuration.userContentController.removeScriptMessageHandler(forName: "river")
+        stopLoading()
+        removeFromSuperview()
     }
 
     @objc func undo(_ sender: Any?) {
@@ -336,6 +558,15 @@ final class EditorFiles: NSObject, WKURLSchemeHandler {
 
     func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
         loading.removeValue(forKey: ObjectIdentifier(task))?.cancel()
+    }
+
+    func reset() {
+        for task in loading.values {
+            task.cancel()
+        }
+        loading.removeAll()
+        pictures = [:]
+        library = nil
     }
 
     private func respond(to task: any WKURLSchemeTask, with found: (data: Data, type: String)?) {

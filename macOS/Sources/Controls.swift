@@ -40,39 +40,37 @@ struct Segments<Value: Hashable>: View {
     }
 }
 
-struct IconSwitch<Value: Hashable>: View {
-    let options: [(value: Value, symbol: String, title: String)]
-    @Binding var selection: Value
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(options, id: \.value) { option in
-                Button(option.title, systemImage: option.symbol) { selection = option.value }
-                    .buttonStyle(Item(isOn: selection == option.value))
-                    .help(option.title)
-                    .accessibilityAddTraits(selection == option.value ? .isSelected : [])
-            }
+struct SoftButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Hovering { isHovered, _ in
+            configuration.label
+                .labelStyle(CompactLabelStyle())
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(isHovered ? Palette.ink : Palette.body)
+                .padding(.horizontal, 11)
+                .frame(height: Control.height)
+                .background(isHovered ? Palette.chip : .clear, in: Control.shape)
+                .surface(Control.shape, line: Palette.edge, shadow: Palette.lift, radius: 3, y: 1)
+                .opacity(configuration.isPressed ? 0.6 : 1)
+                .contentShape(Control.shape)
         }
-        .padding(3)
-        .surface(RoundedRectangle(cornerRadius: 9, style: .continuous), line: Palette.edge, shadow: Palette.lift, radius: 3, y: 1)
     }
 
-    private struct Item: ButtonStyle {
-        let isOn: Bool
-
+    private struct CompactLabelStyle: LabelStyle {
         func makeBody(configuration: Configuration) -> some View {
-            Hovering { isHovered, _ in
-                configuration.label
-                    .labelStyle(.iconOnly)
-                    .font(Control.symbol)
-                    .foregroundStyle(isOn || isHovered ? Palette.ink : Palette.gray)
-                    .frame(width: 34, height: Control.small)
-                    .background(isOn ? Palette.chip : .clear, in: Control.chip)
-                    .opacity(configuration.isPressed ? 0.6 : 1)
-                    .contentShape(.rect)
+            HStack(spacing: 5) {
+                configuration.icon
+                    .font(.system(size: 11, weight: .medium))
+                configuration.title
+                    .lineLimit(1)
+                    .fixedSize()
             }
         }
     }
+}
+
+extension ButtonStyle where Self == SoftButtonStyle {
+    static var soft: SoftButtonStyle { SoftButtonStyle() }
 }
 
 struct Chip: View {

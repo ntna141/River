@@ -13,7 +13,8 @@ public struct ChromePage: Sendable {
 
     public let page: CaughtPage
     public let markdown: String
-    public let spills: Bool
+    public let words: Int
+    public let offScreenWords: Int
     public let picture: Data
     public let images: AsyncStream<Image>
 }
@@ -36,7 +37,7 @@ public actor ChromeLink {
         let images: AsyncStream<ChromePage.Image>
         let arriving: AsyncStream<ChromePage.Image>.Continuation
         let watchdog: Task<Void, Never>
-        var page: (CaughtPage, markdown: String, spills: Bool)?
+        var page: (CaughtPage, markdown: String, words: Int, offScreenWords: Int)?
         var picture: Data?
         var isAnswered = false
     }
@@ -140,8 +141,8 @@ public actor ChromeLink {
         }
         guard var asked = waiting[message.id] else { return }
         switch message.body {
-        case let .page(page, markdown, spills):
-            asked.page = (page, markdown, spills)
+        case let .page(page, markdown, words, offScreenWords):
+            asked.page = (page, markdown, words, offScreenWords)
         case let .image(image):
             asked.arriving.yield(image)
         case let .picture(picture):
@@ -151,10 +152,12 @@ public actor ChromeLink {
         case let .failed(reason):
             return end(message.id, Failure.refused(reason))
         }
-        if !asked.isAnswered, let (page, markdown, spills) = asked.page, let picture = asked.picture {
+        if !asked.isAnswered, let (page, markdown, words, offScreenWords) = asked.page, let picture = asked.picture {
             asked.isAnswered = true
             asked.answer.resume(
-                returning: ChromePage(page: page, markdown: markdown, spills: spills, picture: picture, images: asked.images)
+                returning: ChromePage(
+                    page: page, markdown: markdown, words: words, offScreenWords: offScreenWords, picture: picture, images: asked.images
+                )
             )
         }
         waiting[message.id] = asked
@@ -191,7 +194,7 @@ public actor ChromeLink {
 
 struct ChromeMessage: Decodable {
     enum Body {
-        case page(CaughtPage, markdown: String, spills: Bool)
+        case page(CaughtPage, markdown: String, words: Int, offScreenWords: Int)
         case image(ChromePage.Image)
         case picture(Data)
         case done
@@ -215,7 +218,7 @@ struct ChromeMessage: Decodable {
     }
 
     private enum Key: String, CodingKey {
-        case type, id, url, title, view, root, markdown, spills, mime, data, reason
+        case type, id, url, title, view, root, markdown, words, offScreenWords, spills, mime, data, reason
     }
 
     let id: String
@@ -234,10 +237,16 @@ struct ChromeMessage: Decodable {
                 root: try values.decode(Tree.self, forKey: .root).node, view: CGRect(x: view[0], y: view[1], width: view[2], height: view[3]),
                 title: try values.decode(String.self, forKey: .title), url: URL(string: try values.decode(String.self, forKey: .url))
             )
-            body = .page(
-                page, markdown: try values.decode(String.self, forKey: .markdown),
-                spills: try values.decodeIfPresent(Bool.self, forKey: .spills) ?? true
-            )
+            let markdown = try values.decode(String.self, forKey: .markdown)
+            let words = try values.decodeIfPresent(Int.self, forKey: .words) ?? Declutter.wordCount(markdown)
+            let offScreenWords: Int
+            if let counted = try values.decodeIfPresent(Int.self, forKey: .offScreenWords) {
+                offScreenWords = counted
+            } else {
+                let spills = try values.decodeIfPresent(Bool.self, forKey: .spills) ?? false
+                offScreenWords = spills ? words : 0
+            }
+            body = .page(page, markdown: markdown, words: words, offScreenWords: offScreenWords)
         case "image":
             body = .image(ChromePage.Image(
                 url: try values.decode(String.self, forKey: .url), type: try values.decode(String.self, forKey: .mime),

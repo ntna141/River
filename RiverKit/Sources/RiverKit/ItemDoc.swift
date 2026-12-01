@@ -90,6 +90,17 @@ struct ItemDoc {
         try fields.insert(key: "kind", v: kind.rawValue)
     }
 
+    func setPin(_ pin: Double?) throws {
+        let fields = document.getMap(id: "item")
+        let stored = fields.get(key: "pin")?.asValue()
+        if let pin {
+            if case .double(pin)? = stored { return }
+            try fields.insert(key: "pin", v: pin)
+        } else if stored != nil {
+            try fields.delete(key: "pin")
+        }
+    }
+
     func setText(_ text: String) throws {
         let text = Item.noteText(text)
         let note = document.getText(id: "note")
@@ -173,10 +184,11 @@ struct ItemDoc {
                 if case let .string(stored)? = fields.get(key: key)?.asValue() { stored } else { nil }
             }
             let tags = Set(document.getMap(id: "tags").keys().map(Tags.normalised)).subtracting([""])
+            let pin: Double? = if case let .double(place)? = fields.get(key: "pin")?.asValue(), place > 0 { place } else { nil }
             return Item(
                 id: id, createdAt: Date(milliseconds: created), text: document.getText(id: "note").description, tags: tags,
                 source: Item.Source(.init(link: string("link"), app: string("app"), bundleID: string("bundleID"), window: string("window"))),
-                kind: string("kind").flatMap(Item.Kind.init(rawValue:))
+                kind: string("kind").flatMap(Item.Kind.init(rawValue:)), pin: pin
             )
         }
     }

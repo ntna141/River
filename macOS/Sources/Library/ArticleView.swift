@@ -4,56 +4,78 @@ import RiverKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+@MainActor
+struct PreparedArticle {
+    let id: UUID
+    let entry: LibraryEntry
+    let initial: (text: String, version: Data)?
+    let isGone: Bool
+    let pictures: [String: EditorPicture]
+    let webView: EditorWebView?
+}
+
 struct ArticleView: View {
     let library: Library
     let entry: LibraryEntry
     let tag: String?
     let close: () -> Void
     let pick: (String) -> Void
-    let showPicture: (() -> Void)?
+    private let preparedWebView: EditorWebView?
     @Environment(Toast.self) private var toast
     @State private var draft: Draft
     @State private var controller = MarkdownEditor.Controller()
-    @State private var pictures: [String: EditorPicture] = [:]
-    @State private var isEditorShown = false
+    @State private var pictures: [String: EditorPicture]
+    @State private var arePicturesLoaded: Bool
+    @State private var isEditorShown: Bool
+    @State private var isAddingTag = false
+
+    private static let column: CGFloat = 660
 
     init(
-        library: Library, entry: LibraryEntry, tag: String?, close: @escaping () -> Void, pick: @escaping (String) -> Void,
-        showPicture: (() -> Void)?
+        library: Library, entry: LibraryEntry, prepared: PreparedArticle? = nil, tag: String?,
+        close: @escaping () -> Void, pick: @escaping (String) -> Void
     ) {
         self.library = library
         self.entry = entry
         self.tag = tag
         self.close = close
         self.pick = pick
-        self.showPicture = showPicture
-        _draft = State(initialValue: Draft(library: library, id: entry.id))
+        preparedWebView = prepared?.webView
+        if let prepared {
+            _draft = State(initialValue: Draft(library: library, id: entry.id, initial: prepared.initial, isGone: prepared.isGone))
+            _pictures = State(initialValue: prepared.pictures)
+            _arePicturesLoaded = State(initialValue: true)
+            _isEditorShown = State(initialValue: prepared.webView != nil)
+        } else {
+            _draft = State(initialValue: Draft(library: library, id: entry.id))
+            _pictures = State(initialValue: [:])
+            _arePicturesLoaded = State(initialValue: false)
+            _isEditorShown = State(initialValue: false)
+        }
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            DetailBar(from: entry.from, close: close) {
-                if let showPicture {
-                    Button("Screenshot", systemImage: "photo", action: showPicture)
-                        .buttonStyle(.quiet)
-                }
-                if let link = entry.item.link {
-                    Button("Copy link", systemImage: "link") { copy(link.absoluteString, saying: "Link copied") }
-                        .buttonStyle(.quiet)
-                }
-                Button("Copy text", systemImage: "square.on.square") { copy(draft.text, saying: "Text copied") }
-                    .buttonStyle(.raised)
+            DetailBar(close: close, isEscapeOn: !isAddingTag) {
+                trail
+            } actions: {
+                EmptyView()
             }
             if draft.isGone {
                 ContentUnavailableView("This note is gone", systemImage: "trash")
                     .frame(maxHeight: .infinity)
             } else {
+                TagStrip(library: library, entry: entry, picked: tag, isAdding: $isAddingTag, pick: pick)
+                    .frame(maxWidth: Self.column, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 32)
+                    .padding(.top, 6)
                 page
             }
         }
         .background(Palette.page.ignoresSafeArea())
         .overlay(alignment: .bottom) {
-            if draft.isLoaded {
+            if draft.isLoaded && !draft.isGone {
                 tools
             }
         }
@@ -67,33 +89,46 @@ struct ArticleView: View {
         }
     }
 
+    private var trail: some View {
+        HStack(spacing: 8) {
+            if let app = entry.app {
+                SourceApp(name: app, bundleID: entry.appID, link: entry.link)
+            }
+            Text(entry.day)
+            if let link = entry.link, let site = entry.site {
+                Text("·")
+                LinkValue(link: link, site: site)
+            }
+        }
+    }
+
     private var page: some View {
         ZStack(alignment: .top) {
             MarkdownEditor(
-                text: Bindable(draft).body, title: Bindable(draft).title, isLoaded: draft.isLoaded, tags: entry.tags,
-                picked: tag, pictures: pictures, library: library, controller: controller, pick: pick
+                text: Bindable(draft).body, title: Bindable(draft).title, isLoaded: draft.isLoaded,
+                arePicturesLoaded: arePicturesLoaded, pictures: pictures,
+                library: library, controller: controller, prepared: preparedWebView
             ) {
                 isEditorShown = true
             }
             if !isEditorShown {
-                VStack(alignment: .leading, spacing: 0) {
-                    TagChips(tags: entry.tags, picked: tag, pick: pick)
-                        .padding(.bottom, 26)
-                    Text(entry.title.isEmpty ? "Untitled" : entry.title)
-                        .font(.system(size: 28, weight: .bold))
-                        .kerning(-0.8)
-                        .foregroundStyle(entry.title.isEmpty ? Palette.gray : Palette.ink)
-                }
-                .frame(maxWidth: 660, alignment: .leading)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .padding(EdgeInsets(top: 30, leading: 32, bottom: 0, trailing: 32))
-                .background(Palette.page)
-                .contentShape(.rect)
+                Palette.page
             }
         }
     }
 
     private var tools: some View {
+        HStack(spacing: 8) {
+            formatting
+            ToolButton(symbol: "square.on.square", help: "Copy text") { copy(draft.text, saying: "Text copied") }
+                .padding(5)
+                .floating()
+        }
+        .confirming(toast)
+        .padding(.bottom, 20)
+    }
+
+    private var formatting: some View {
         HStack(spacing: 2) {
             ToolButton(symbol: "bold", help: "Bold", weight: .regular) { controller.wrap("**") }
             ToolButton(symbol: "italic", help: "Italic") { controller.wrap("*") }
@@ -106,8 +141,6 @@ struct ArticleView: View {
         }
         .padding(5)
         .floating()
-        .confirming(toast)
-        .padding(.bottom, 20)
     }
 
     private func loadPictures() async {
@@ -115,10 +148,11 @@ struct ArticleView: View {
         if found != pictures {
             pictures = found
         }
+        arePicturesLoaded = true
     }
 
     @concurrent
-    private static func pictures(of item: Item.ID, in library: Library) async -> [String: EditorPicture] {
+    static func pictures(of item: Item.ID, in library: Library) async -> [String: EditorPicture] {
         let files = (try? await library.files(of: item)) ?? []
         return Dictionary(
             files.filter { UTType($0.type)?.conforms(to: .image) == true }

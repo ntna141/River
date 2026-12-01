@@ -43,13 +43,25 @@ public final class Draft {
     private var active: Task<Void, Never>?
     private var isShowing = false
 
-    public init(library: Library, id: Item.ID, quiet: Duration = .milliseconds(600)) {
+    public init(
+        library: Library, id: Item.ID, initial: (text: String, version: Data)? = nil, isGone: Bool = false,
+        quiet: Duration = .milliseconds(600)
+    ) {
         self.library = library
         self.id = id
         self.quiet = quiet
+        if let initial {
+            text = initial.text
+            version = initial.version
+            isLoaded = true
+        } else if isGone {
+            self.isGone = true
+            isLoaded = true
+        }
     }
 
     public func follow() async {
+        guard !isGone else { return }
         await library.beginEditing(id)
         let updates = await library.updates()
         await serialize { await self.pull() }

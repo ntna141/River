@@ -32,3 +32,69 @@ export function drawingSize(source) {
   const size = width && height ? [parseFloat(width[1]), parseFloat(height[1])] : box ? [parseFloat(box[1]), parseFloat(box[2])] : null
   return size && size[0] > 0 && size[1] > 0 ? size : null
 }
+
+function splitTableRow(line, lineStart) {
+  let start = 0
+  let end = line.length
+  while (start < end && (line[start] === " " || line[start] === "\t")) start += 1
+  while (end > start && (line[end - 1] === " " || line[end - 1] === "\t")) end -= 1
+  if (start < end && line[start] === "|") start += 1
+  if (end > start && line[end - 1] === "|") {
+    let slashes = 0
+    for (let at = end - 2; at >= start && line[at] === "\\"; at -= 1) slashes += 1
+    if (slashes % 2 === 0) end -= 1
+  }
+  const cells = []
+  let cellStart = start
+  let escaped = false
+  const push = (cellEnd) => {
+    let left = cellStart
+    let right = cellEnd
+    while (left < right && (line[left] === " " || line[left] === "\t")) left += 1
+    while (right > left && (line[right - 1] === " " || line[right - 1] === "\t")) right -= 1
+    cells.push({ text: line.slice(left, right).replace(/\\\|/g, "|"), offset: lineStart + left })
+  }
+  for (let at = start; at < end; at += 1) {
+    const ch = line[at]
+    if (escaped) {
+      escaped = false
+    } else if (ch === "\\") {
+      escaped = true
+    } else if (ch === "|") {
+      push(at)
+      cellStart = at + 1
+    }
+  }
+  push(end)
+  return cells
+}
+
+export function parseTable(source) {
+  const rawLines = source.split("\n")
+  if (rawLines.length < 2) return null
+  const lines = []
+  let offset = 0
+  for (const text of rawLines) {
+    lines.push({ text, offset })
+    offset += text.length + 1
+  }
+  const headers = splitTableRow(lines[0].text, lines[0].offset)
+  const delimiters = splitTableRow(lines[1].text, lines[1].offset)
+  if (!headers.length || delimiters.length !== headers.length) return null
+  const alignments = []
+  for (const cell of delimiters) {
+    if (!/^:?-+:?$/.test(cell.text)) return null
+    const left = cell.text.startsWith(":")
+    const right = cell.text.endsWith(":")
+    alignments.push(left && right ? "center" : right ? "right" : left ? "left" : null)
+  }
+  const rows = []
+  for (let index = 2; index < lines.length; index += 1) {
+    const line = lines[index]
+    if (!line.text.trim()) continue
+    const cells = splitTableRow(line.text, line.offset).slice(0, headers.length)
+    while (cells.length < headers.length) cells.push({ text: "", offset: line.offset + line.text.length })
+    rows.push(cells)
+  }
+  return { headers, alignments, rows }
+}

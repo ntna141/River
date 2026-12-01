@@ -13,23 +13,27 @@ import Testing
         }
     }
 
-    @Test func pressingAndReleasingShiftCommandFiresOnce() {
-        #expect(fires([[.shift], [.shift, .command], [.command], []]) == [false, false, true, false])
+    @Test func pressingAndReleasingControlCommandFiresOnce() {
+        #expect(fires([[.control], [.control, .command], [.command], []]) == [false, false, true, false])
     }
 
-    @Test func theKeysCanGoDownInEitherOrder() {
-        #expect(fires([[.command], [.shift, .command], []]) == [false, false, true])
+    @Test func commandCanGoDownFirst() {
+        #expect(fires([[.command], [.control, .command], [.control], []]) == [false, false, true, false])
+    }
+
+    @Test func shiftCommandNoLongerFires() {
+        #expect(fires([[.shift], [.shift, .command], [.command], []]) == [false, false, false, false])
     }
 
     @Test func anotherKeyWhileHeldCancelsIt() {
-        #expect(fires([[.shift, .command], nil, [.shift], []]) == [false, false, false, false])
+        #expect(fires([[.control, .command], nil, [.control], []]) == [false, false, false, false])
     }
 
     @Test func addingAnotherModifierCancelsIt() {
-        #expect(fires([[.shift, .command], [.shift, .command, .option], [.shift, .command], [.shift]]) == [false, false, false, true])
+        #expect(fires([[.control, .command], [.control, .command, .shift], [.control, .command], [.control]]) == [false, false, false, true])
     }
 
     @Test func oneModifierAloneDoesNothing() {
-        #expect(fires([[.shift], [], [.command], []]) == [false, false, false, false])
+        #expect(fires([[.control], [], [.command], []]) == [false, false, false, false])
     }
 }

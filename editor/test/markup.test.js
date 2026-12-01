@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { closeTag, drawingSize, readTag } from "../src/markup.js"
+import { closeTag, drawingSize, parseTable, readTag } from "../src/markup.js"
 
 test("reads the inline tags it renders", () => {
   assert.deepEqual(readTag("<b>"), { name: "b", closes: false, empty: false })
@@ -47,4 +47,27 @@ test("has no size for a drawing that does not state one", () => {
   assert.equal(drawingSize("<svg><path/></svg>"), null)
   assert.equal(drawingSize('<svg width="100%" height="100%"></svg>'), null)
   assert.equal(drawingSize('<svg viewBox="0 0 0 40"></svg>'), null)
+})
+
+test("parses a GFM table with alignments, escaped pipes, and cell offsets", () => {
+  const source = "| Name | Score | Note |\n| :--- | :---: | ---: |\n| **Ada** | 10 | a \\| b |\n| Bob |"
+  const table = parseTable(source)
+  assert.deepEqual(table.alignments, ["left", "center", "right"])
+  assert.deepEqual(table.headers.map((cell) => cell.text), ["Name", "Score", "Note"])
+  assert.deepEqual(table.rows.map((row) => row.map((cell) => cell.text)), [
+    ["**Ada**", "10", "a | b"],
+    ["Bob", "", ""],
+  ])
+  assert.equal(source.slice(table.headers[0].offset, table.headers[0].offset + 4), "Name")
+  assert.equal(source.slice(table.rows[0][0].offset, table.rows[0][0].offset + 7), "**Ada**")
+})
+
+test("parses outer-pipe-free tables and rejects invalid delimiters", () => {
+  const table = parseTable("a | b\n---|---:\n1 | 2 | extra")
+  assert.deepEqual(table.alignments, [null, "right"])
+  assert.deepEqual(table.headers.map((cell) => cell.text), ["a", "b"])
+  assert.deepEqual(table.rows.map((row) => row.map((cell) => cell.text)), [["1", "2"]])
+  assert.equal(parseTable("| a | b |\n| --- |"), null)
+  assert.equal(parseTable("| a | b |\n| nope | --- |"), null)
+  assert.equal(parseTable("just one line"), null)
 })

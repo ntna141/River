@@ -8,10 +8,11 @@ public struct CatchRecord: Equatable, Sendable {
     public let tags: Set<String>
     public let fileName: String
 
-    public init(target: CatchTarget, url: URL?, window: String? = nil) {
+    public init(target: CatchTarget, url: URL?, window: String? = nil, type: UTType = .heic) {
         let app = target.appName.trimmingCharacters(in: .whitespacesAndNewlines)
         let window = window ?? target.title
-        fileName = "\(app.isEmpty ? "Window" : app).png"
+        let ending = type.preferredFilenameExtension ?? "heic"
+        fileName = "\(app.isEmpty ? "Window" : app).\(ending)"
         source = .app(name: target.appName, bundleID: target.bundleID, window: window.isEmpty ? nil : window, url: url)
         tags = Self.tag(appName: target.appName, url: url).map { [$0] } ?? []
     }
@@ -21,7 +22,7 @@ public struct CatchRecord: Equatable, Sendable {
     }
 
     public func attachment(_ encoded: EncodedCatch) -> Attachment {
-        Attachment(name: fileName, type: UTType.png.identifier, contents: encoded.file)
+        Attachment(name: fileName, type: encoded.type.identifier, contents: encoded.file)
     }
 
     public func title(of article: String? = nil) -> String {

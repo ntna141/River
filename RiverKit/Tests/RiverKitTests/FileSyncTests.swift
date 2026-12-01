@@ -223,12 +223,15 @@ import UniformTypeIdentifiers
 }
 
 @Suite struct ThumbnailTests {
-    func picture(width: Int, height: Int, as type: UTType = .png, turned orientation: Int = 1, in directory: URL) throws -> URL {
+    func picture(
+        width: Int, height: Int, as type: UTType = .png, turned orientation: Int = 1, opaque: Bool = true, in directory: URL
+    ) throws -> URL {
+        let alpha: CGImageAlphaInfo = opaque ? .noneSkipLast : .premultipliedLast
         let context = try #require(CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: alpha.rawValue
         ))
-        context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        context.setFillColor(red: 1, green: 0, blue: 0, alpha: opaque ? 1 : 0.5)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         let image = try #require(context.makeImage())
         let url = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(for: type)
@@ -266,14 +269,22 @@ import UniformTypeIdentifiers
             #expect(served.data == (try Data(contentsOf: picture)))
             #expect(served.type == "public.jpeg")
 
-            #expect(try await library.thumbnailData(of: file, maxSide: 300)?.type == "public.png")
+            #expect(try await library.thumbnailData(of: file, maxSide: 300)?.type == "public.jpeg")
             let smaller = try #require(try await library.thumbnail(of: file, maxSide: 300))
             #expect((smaller.width, smaller.height) == (300, 150))
 
             try await library.setCrop(Crop(x: 0, y: 0, width: 0.5, height: 1), of: file)
-            #expect(try await library.thumbnailData(of: file, maxSide: 800)?.type == "public.png")
+            #expect(try await library.thumbnailData(of: file, maxSide: 800)?.type == "public.jpeg")
             let cropped = try #require(try await library.thumbnail(of: file, maxSide: 800))
             #expect((cropped.width, cropped.height) == (300, 300))
+        }
+    }
+
+    @Test func transparentThumbnailsKeepPng() async throws {
+        try await withLibrary { library, directory in
+            let picture = try picture(width: 600, height: 300, as: .png, opaque: false, in: directory)
+            let (_, file) = try await library.add(attaching: Attachment(name: "a.png", type: "public.png", contents: picture))
+            #expect(try await library.thumbnailData(of: file, maxSide: 300)?.type == "public.png")
         }
     }
 
@@ -286,7 +297,7 @@ import UniformTypeIdentifiers
             #expect(shape.size == CGSize(width: 300, height: 600))
             #expect(shape.frames == 1)
 
-            #expect(try await library.thumbnailData(of: file, maxSide: 800)?.type == "public.png")
+            #expect(try await library.thumbnailData(of: file, maxSide: 800)?.type == "public.jpeg")
             let upright = try #require(try await library.thumbnail(of: file, maxSide: 800))
             #expect((upright.width, upright.height) == (300, 600))
         }

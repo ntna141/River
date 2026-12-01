@@ -84,25 +84,24 @@ public struct WindowCatcher: Sendable {
     }
 
     func catchPage(_ page: ChromePage, in target: CatchTarget, since start: ContinuousClock.Instant) async throws -> Outcome {
-        let record = CatchRecord(target: target, url: page.page.url, window: page.page.title)
-        let added = try await temporaryFolder { folder in
-            let picture = folder.appendingPathComponent("picture.png")
-            try page.picture.write(to: picture)
-            return try await store(
-                .unembedded(record.note(page.markdown)), as: page.spills ? .note : .picture, record: record,
-                title: record.title(of: page.markdown), picture: EncodedCatch(file: picture), page: page.page
-            )
-        }
+        let encoded = try await CatchEncoder.encode(data: page.picture)
+        defer { try? FileManager.default.removeItem(at: encoded.file) }
+        let record = CatchRecord(target: target, url: page.page.url, window: page.page.title, type: encoded.type)
+        let isNote = Declutter.isNote(words: page.words, offScreenWords: page.offScreenWords)
+        let added = try await store(
+            .unembedded(record.note(page.markdown)), as: isNote ? .note : .picture, record: record,
+            title: record.title(of: page.markdown), picture: encoded, page: page.page
+        )
         logger.notice(
             """
-            Caught a page from Chrome's extension, \(page.markdown.count) chars, \
-            saved as \(page.spills ? "a note" : "a screenshot", privacy: .public), \
+            Caught a page from Chrome's extension, \(page.markdown.count) chars, \(page.words) words (\(page.offScreenWords) off screen), \
+            saved as \(isNote ? "a note" : "a screenshot", privacy: .public), \
             total \((ContinuousClock().now - start).milliseconds) ms
             """
         )
         await progress?.began(added.item)
         Task {
-            await attach(page.images, to: added.item, writtenIn: page.spills ? nil : added.file)
+            await attach(page.images, to: added.item, writtenIn: isNote ? nil : added.file)
             await progress?.ended(added.item)
         }
         return .caught(added.item)
@@ -141,7 +140,7 @@ public struct WindowCatcher: Sendable {
     }
 
     func save(_ caught: CaughtText, from target: CatchTarget, picture: EncodedCatch) async throws -> (outcome: Outcome, cleaned: Declutter.Cleaned?) {
-        let record = CatchRecord(target: target, url: caught.url)
+        let record = CatchRecord(target: target, url: caught.url, type: picture.type)
         var cleaned: Declutter.Cleaned?
         if let page = caught.page {
             guard let embedder = await library.embedder else { return (.modelNotReady, nil) }
@@ -149,7 +148,7 @@ public struct WindowCatcher: Sendable {
         }
         let added = if let cleaned, !cleaned.text.passages.isEmpty {
             try await store(
-                cleaned.text.headed(by: record.header, vector: cleaned.title), as: cleaned.spills ? .note : .picture, record: record,
+                cleaned.text.headed(by: record.header, vector: cleaned.title), as: cleaned.isNote ? .note : .picture, record: record,
                 title: record.title(), titleVector: cleaned.title, picture: picture, page: caught.page
             )
         } else {
@@ -192,9 +191,9 @@ public struct WindowCatcher: Sendable {
 
     private static func described(_ cleaned: Declutter.Cleaned) -> String {
         String(
-            format: "kept %d of %d chunks, %d chars, one thing %.2f, saved as %@",
-            cleaned.text.passages.count, cleaned.chunks, cleaned.text.text.count, cleaned.oneThing,
-            cleaned.spills ? "a note" : "a screenshot"
+            format: "kept %d of %d chunks, %d words (%d off screen), one thing %.2f, saved as %@",
+            cleaned.text.passages.count, cleaned.chunks, cleaned.words, cleaned.offScreenWords, cleaned.oneThing,
+            cleaned.isNote ? "a note" : "a screenshot"
         )
     }
 }

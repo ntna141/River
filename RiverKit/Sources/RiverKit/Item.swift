@@ -28,6 +28,9 @@ public struct Item: Identifiable, Equatable, Sendable {
     public let tags: Set<String>
     public let source: Source?
     public let kind: Kind?
+    public let pin: Double?
+
+    public var isPinned: Bool { pin != nil }
 }
 
 extension Item.Source {

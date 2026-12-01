@@ -99,7 +99,7 @@ struct CatchOnboarding: View {
         }
     }
 
-    private var key: Text { bold("⇧⌘") }
+    private var key: Text { bold("⌃⌘") }
 
     private func bold(_ text: String) -> Text {
         Text(text).foregroundStyle(.primary)
@@ -168,7 +168,7 @@ private struct CatchVisual: View {
                         view.opacity(opacity)
                     } animation: { _ in .easeInOut(duration: 1.2) }
             default:
-                Text("⇧ ⌘")
+                Text("⌃ ⌘")
                     .font(.system(size: 32, weight: .semibold))
                     .phaseAnimator([1, 0.3]) { view, opacity in
                         view.opacity(opacity)

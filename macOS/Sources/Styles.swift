@@ -7,16 +7,22 @@ enum Palette {
     static let grayColor = dynamic(light: rgb(0x6E, 0x6E, 0x73), dark: rgb(0x98, 0x98, 0x9D))
     static let bodyColor = dynamic(light: rgb(0x2C, 0x2C, 0x2E), dark: rgb(0xD6, 0xD6, 0xD8))
     static let chipColor = dynamic(light: gray(0x00, 0.055), dark: gray(0xFF, 0.07))
+    static let cardColor = dynamic(light: gray(0xFF), dark: rgb(0x1B, 0x1B, 0x1D))
+    static let lineColor = dynamic(light: gray(0x00, 0.07), dark: gray(0xFF, 0.09))
+    static let rimColor = dynamic(light: gray(0x00, 0.17), dark: gray(0xFF, 0.22))
+    static let badgeColor = dynamic(light: gray(0xFF), dark: rgb(0x2A, 0x2A, 0x2D))
+    static let dimColor = dynamic(light: .clear, dark: gray(0x00, 0.1))
+    static let pageColor = dynamic(light: gray(0xFF), dark: rgb(0x0B, 0x0B, 0x0C))
 
     static let window = Color(nsColor: dynamic(light: rgb(0xF1, 0xF1, 0xF2), dark: rgb(0x09, 0x09, 0x0A)))
-    static let card = Color(nsColor: dynamic(light: gray(0xFF), dark: rgb(0x1B, 0x1B, 0x1D)))
-    static let page = Color(nsColor: dynamic(light: gray(0xFF), dark: rgb(0x0B, 0x0B, 0x0C)))
+    static let card = Color(nsColor: cardColor)
+    static let page = Color(nsColor: pageColor)
     static let raised = Color(nsColor: dynamic(light: gray(0xFF), dark: rgb(0x1C, 0x1C, 0x1E)))
     static let faint = Color(nsColor: dynamic(light: rgb(0xD1, 0xD1, 0xD6), dark: rgb(0x33, 0x33, 0x36)))
-    static let line = Color(nsColor: dynamic(light: gray(0x00, 0.07), dark: gray(0xFF, 0.09)))
+    static let line = Color(nsColor: lineColor)
     static let lift = Color(nsColor: dynamic(light: gray(0x00, 0.07), dark: .clear))
     static let float = Color(nsColor: dynamic(light: gray(0x00, 0.12), dark: gray(0x00, 0.6)))
-    static let dim = Color(nsColor: dynamic(light: .clear, dark: gray(0x00, 0.1)))
+    static let dim = Color(nsColor: dimColor)
     static let ink = Color(nsColor: inkColor)
     static let gray = Color(nsColor: grayColor)
     static let body = Color(nsColor: bodyColor)
@@ -161,25 +167,6 @@ struct TabButtonStyle: ButtonStyle {
     }
 }
 
-struct ChipButtonStyle: ButtonStyle {
-    var isOn: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        Hovering { isHovered, _ in
-            configuration.label
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(isOn ? Palette.page : isHovered ? Palette.ink : Palette.gray)
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, 9)
-                .frame(height: Control.small)
-                .background(isOn ? Palette.ink : isHovered ? Palette.hover : Palette.chip, in: Control.chip)
-                .opacity(configuration.isPressed ? 0.6 : 1)
-                .contentShape(.rect)
-        }
-    }
-}
-
 extension ButtonStyle where Self == ActionButtonStyle {
     static var raised: ActionButtonStyle { ActionButtonStyle(tone: .raised) }
 
@@ -194,10 +181,6 @@ extension ButtonStyle where Self == IconButtonStyle {
 
 extension ButtonStyle where Self == TabButtonStyle {
     static func tab(isOn: Bool) -> TabButtonStyle { TabButtonStyle(isOn: isOn) }
-}
-
-extension ButtonStyle where Self == ChipButtonStyle {
-    static func chip(isOn: Bool) -> ChipButtonStyle { ChipButtonStyle(isOn: isOn) }
 }
 
 extension View {

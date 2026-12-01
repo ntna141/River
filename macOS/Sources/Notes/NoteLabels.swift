@@ -18,7 +18,7 @@ extension Item {
     }
 
     var origin: String? {
-        if let host = link?.host() {
+        if let link, let scheme = link.scheme?.lowercased(), scheme == "http" || scheme == "https", let host = link.host() {
             return host
         }
         if case .app(let name, _, _, _) = source {

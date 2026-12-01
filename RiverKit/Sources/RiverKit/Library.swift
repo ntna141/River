@@ -177,6 +177,20 @@ public actor Library {
         try change(id) { try $0.setTag(tag, false) }
     }
 
+    public func pin(_ id: Item.ID) throws {
+        try write { db in
+            let last = try Items.lastPin(db) ?? 0
+            try change(db, id) { doc in
+                guard try !doc.item.isPinned else { return }
+                try doc.setPin(max(last + 1, Double(Date().milliseconds)))
+            }
+        }
+    }
+
+    public func unpin(_ id: Item.ID) throws {
+        try change(id) { try $0.setPin(nil) }
+    }
+
     public func delete(_ id: Item.ID) throws {
         let files = try write { db in
             let files = try Files.stored(db, item: id)
@@ -231,8 +245,6 @@ public actor Library {
     }
 
     public func search(_ query: String, limit: Int = 30, tagged tag: String? = nil) async throws -> [SearchHit] {
-        let tag = tag.map(Tags.normalised).flatMap { $0.isEmpty ? nil : $0 }
-        let limit = max(limit, 0)
         let embedder = indexer?.embedder
         var meaning: [Float]?
         if let embedder, !query.allSatisfy(\.isWhitespace) {
@@ -242,7 +254,44 @@ public actor Library {
                 log.error("could not embed the search: \(String(describing: error), privacy: .public)")
             }
         }
-        return try await database.read { [meaning] db in
+        return try await searchDatabase(query, limit: limit, tagged: tag, embedder: embedder, meaning: meaning)
+    }
+
+    public nonisolated func searchText(_ query: String, limit: Int = 30, tagged tag: String? = nil) async throws -> [SearchHit] {
+        try await searchDatabase(query, limit: limit, tagged: tag, embedder: nil, meaning: nil)
+    }
+
+    public func searchMeaning(_ query: String, limit: Int = 30, tagged tag: String? = nil) async throws -> [SearchHit] {
+        let tag = tag.map(Tags.normalised).flatMap { $0.isEmpty ? nil : $0 }
+        let limit = max(limit, 0)
+        guard limit > 0, !query.allSatisfy(\.isWhitespace), let embedder = indexer?.embedder else { return [] }
+        let meaning: [Float]
+        do {
+            meaning = try await embedder.embedQuery(query)
+        } catch {
+            log.error("could not embed the search: \(String(describing: error), privacy: .public)")
+            return []
+        }
+        return try await database.read { db in
+            var seen = Set<Item.ID>()
+            var hits: [SearchHit] = []
+            for match in try Vectors.nearest(db, to: meaning, model: embedder.model, tagged: tag, limit: limit * 2)
+            where match.score >= embedder.minimumScore && seen.insert(match.item).inserted {
+                guard let item = try Items.get(db, match.item) else { continue }
+                let text = try match.filePage.map { try Files.text(db, of: $0) ?? "" } ?? item.text
+                hits.append(SearchHit(item: item, snippet: Ranking.passage(text, start: match.start, end: match.end)))
+                if hits.count == limit { break }
+            }
+            return hits
+        }
+    }
+
+    private nonisolated func searchDatabase(
+        _ query: String, limit: Int, tagged tag: String?, embedder: TextEmbedder?, meaning: [Float]?
+    ) async throws -> [SearchHit] {
+        let tag = tag.map(Tags.normalised).flatMap { $0.isEmpty ? nil : $0 }
+        let limit = max(limit, 0)
+        return try await database.read { db in
             func words(every: Bool) throws -> [[(item: Item.ID, snippet: String)]] {
                 try [false, true].map {
                     try TextIndex.matches(db, query, everyWord: every, inFiles: $0, tagged: tag, limit: limit * 2)
@@ -291,6 +340,10 @@ public actor Library {
             return
         }
         await next.start(listeningTo: updates())
+    }
+
+    public nonisolated func releaseMemory() {
+        database.releaseMemory()
     }
 
     public func flushEmbedding() async {
@@ -375,10 +428,47 @@ public actor Library {
 
     @concurrent
     public nonisolated func thumbnail(of file: FileID, maxSide: Int) async throws -> CGImage? {
-        if let made = try await thumbnailData(of: file, maxSide: maxSide), let image = Thumbnails.image(made.data) {
+        guard maxSide > 0 else { return nil }
+        let (exists, crop) = try await database.read { db in (try Files.exists(db, file), try Files.crop(db, of: file)) }
+        guard exists else {
+            throw LibraryError.unknownFile(file)
+        }
+        let source = location(file)
+        if crop == nil, Thumbnails.fitsOriginal(source, maxSide: maxSide), let image = Thumbnails.image(at: source) {
             return image
         }
-        return try await thumbnailData(of: file, maxSide: maxSide, reusing: false).flatMap { Thumbnails.image($0.data) }
+        let region = crop.map { "\($0.x)-\($0.y)-\($0.width)-\($0.height)" } ?? "whole"
+        let prefix = "\(file.rawValue)-\(maxSide)-"
+        let stem = thumbnailsDirectory.appendingPathComponent(prefix + region)
+        if let image = Thumbnails.image(at: stem.appendingPathExtension("jpg"))
+            ?? Thumbnails.image(at: stem.appendingPathExtension("png")) {
+            return image
+        }
+        guard let image = Thumbnails.render(source, crop: crop, maxSide: maxSide) else {
+            if FileManager.default.fileExists(atPath: source.path) {
+                log.error("could not make a thumbnail of \(file.rawValue, privacy: .public)")
+            }
+            return nil
+        }
+        if maxSide <= 1200 {
+            let directory = thumbnailsDirectory
+            Task.detached(priority: .utility) { [weak self] in
+                guard let self else { return }
+                let stillMatches = (try? await self.database.read { db in
+                    try Files.exists(db, file) && Files.crop(db, of: file) == crop
+                }) == true
+                guard stillMatches, FileManager.default.fileExists(atPath: source.path),
+                      let encoded = Thumbnails.encode(image)
+                else { return }
+                let cached = stem.appendingPathExtension(Thumbnails.fileExtension(for: encoded.type))
+                for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+                where name.hasPrefix(prefix) && name != cached.lastPathComponent {
+                    try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+                }
+                try? encoded.data.write(to: cached, options: .atomic)
+            }
+        }
+        return image
     }
 
     @concurrent
@@ -393,22 +483,29 @@ public actor Library {
         }
         let region = crop.map { "\($0.x)-\($0.y)-\($0.width)-\($0.height)" } ?? "whole"
         let prefix = "\(file.rawValue)-\(maxSide)-"
-        let cached = thumbnailsDirectory.appendingPathComponent(prefix + region + ".png")
-        if reusing, let data = try? Data(contentsOf: cached), !data.isEmpty {
-            return EncodedImage(data: data, type: Thumbnails.pngType)
+        let stem = thumbnailsDirectory.appendingPathComponent(prefix + region)
+        if reusing {
+            for (ending, type) in [("jpg", Thumbnails.jpegType), ("png", Thumbnails.pngType)] {
+                if let data = try? Data(contentsOf: stem.appendingPathExtension(ending)), !data.isEmpty {
+                    return EncodedImage(data: data, type: type)
+                }
+            }
         }
-        guard let image = Thumbnails.render(location(file), crop: crop, maxSide: maxSide), let data = Thumbnails.png(image) else {
+        guard let image = Thumbnails.render(location(file), crop: crop, maxSide: maxSide),
+              let encoded = Thumbnails.encode(image)
+        else {
             if FileManager.default.fileExists(atPath: location(file).path) {
                 log.error("could not make a thumbnail of \(file.rawValue, privacy: .public)")
             }
             return nil
         }
+        let cached = stem.appendingPathExtension(Thumbnails.fileExtension(for: encoded.type))
         for name in (try? FileManager.default.contentsOfDirectory(atPath: thumbnailsDirectory.path)) ?? []
         where name.hasPrefix(prefix) && name != cached.lastPathComponent {
             try? FileManager.default.removeItem(at: thumbnailsDirectory.appendingPathComponent(name))
         }
-        try? data.write(to: cached, options: .atomic)
-        return EncodedImage(data: data, type: Thumbnails.pngType)
+        try? encoded.data.write(to: cached, options: .atomic)
+        return encoded
     }
 
     func setChunks(_ chunks: [Chunk], model: String, for item: Item.ID, ifPartsAre parts: [Part]) throws -> Bool {

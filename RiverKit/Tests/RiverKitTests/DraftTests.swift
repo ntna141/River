@@ -134,4 +134,35 @@ import Testing
             #expect(try await library.item(id).text == "buy milk")
         }
     }
+
+    @Test func preloadedDraftIsReadyImmediatelyAndFollowsChanges() async throws {
+        try await withLibrary { library, _ in
+            let id = try await library.add("# Title\n\nhello")
+            let state = try #require(try await library.state(of: id))
+            let draft = await Draft(library: library, id: id, initial: state, quiet: .milliseconds(50))
+            #expect(await draft.isLoaded)
+            #expect(await !draft.isGone)
+            #expect(await draft.title == "Title")
+            #expect(await draft.body == "hello")
+
+            await MainActor.run { draft.body = "hello world" }
+            let following = Task { await draft.follow() }
+            defer { following.cancel() }
+            #expect(try await eventually { await draft.isSettled })
+            #expect(try await library.item(id).text == "# Title\n\nhello world")
+
+            try await library.setText("# Title\n\nupdated elsewhere", of: id)
+            #expect(try await eventually { await draft.body == "updated elsewhere" })
+        }
+    }
+
+    @Test func preloadedGoneDraftReportsGoneImmediately() async throws {
+        try await withLibrary { library, _ in
+            let draft = await Draft(library: library, id: Item.ID(), initial: nil, isGone: true)
+            #expect(await draft.isLoaded)
+            #expect(await draft.isGone)
+            await draft.follow()
+            #expect(await draft.isGone)
+        }
+    }
 }

@@ -43,13 +43,16 @@ final class FakeChrome: Sendable {
         close(toRelay)
     }
 
-    static func page(_ fixture: String, id: String, markdown: String, spills: Bool = true) -> [String: any Sendable] {
+    static func page(
+        _ fixture: String, id: String, markdown: String, words: Int = 500, offScreenWords: Int = 250
+    ) -> [String: any Sendable] {
         let file = Bundle.module.url(forResource: "Fixtures/\(fixture).page.json", withExtension: nil)!
         var message = try! JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: any Sendable]
         message["type"] = "page"
         message["id"] = id
         message["markdown"] = markdown
-        message["spills"] = spills
+        message["words"] = words
+        message["offScreenWords"] = offScreenWords
         return message
     }
 }
@@ -88,10 +91,12 @@ final class FakeChrome: Sendable {
         return false
     }
 
-    static func whole(_ fixture: String, markdown: String, spills: Bool = true) -> @Sendable (String) -> [[String: any Sendable]] {
+    static func whole(
+        _ fixture: String, markdown: String, words: Int = 500, offScreenWords: Int = 250
+    ) -> @Sendable (String) -> [[String: any Sendable]] {
         { id in
             [
-                FakeChrome.page(fixture, id: id, markdown: markdown, spills: spills),
+                FakeChrome.page(fixture, id: id, markdown: markdown, words: words, offScreenWords: offScreenWords),
                 ["type": "image", "id": id, "url": "https://example.com/figure.png?size=2", "mime": "image/png", "data": figure.base64EncodedString()],
                 ["type": "image", "id": "another catch", "url": "https://example.com/stray.png", "mime": "image/png", "data": ""],
                 ["type": "picture", "id": id, "data": pixels.base64EncodedString()],
@@ -356,7 +361,7 @@ final class FakeChrome: Sendable {
 
     @Test func aPageThatFitsOnTheScreenIsAScreenshotHoldingTheSameNote() async throws {
         let fixture = try Fixture("issue")
-        let answer = ChromeLinkTests.whole("issue", markdown: Self.markdown, spills: false)
+        let answer = ChromeLinkTests.whole("issue", markdown: Self.markdown, words: 500, offScreenWords: 0)
         try await withCatcher(fixture, answering: answer) { catcher, library, _, progress in
             guard case .caught(let id) = try await catcher.catchWindow(chrome) else {
                 Issue.record("not caught")
@@ -383,6 +388,21 @@ final class FakeChrome: Sendable {
                 try await Task.sleep(for: .milliseconds(25))
             }
             #expect(await progress.loading.isEmpty)
+        }
+    }
+
+    @Test func aShortPageThatSpillsPastTheScreenStaysAScreenshot() async throws {
+        let fixture = try Fixture("issue")
+        let answer = ChromeLinkTests.whole("issue", markdown: Self.markdown, words: 180, offScreenWords: 120)
+        try await withCatcher(fixture, answering: answer) { catcher, library, _, progress in
+            guard case .caught(let id) = try await catcher.catchWindow(chrome) else {
+                Issue.record("not caught")
+                return
+            }
+            #expect(try await library.item(id).kind == .picture)
+            for _ in 0..<200 where await !progress.loading.isEmpty {
+                try await Task.sleep(for: .milliseconds(25))
+            }
         }
     }
 
@@ -455,5 +475,26 @@ struct NoteBlocksTests {
         #expect(NoteBlock.blocks(of: "milk\neggs\n\n#hashtag and 3 * 4").map(\.text) == ["milk", "eggs", "#hashtag and 3 * 4"])
         #expect(kinds("milk\neggs\n\n#hashtag and 3 * 4") == [.paragraph, .paragraph, .paragraph])
         #expect(NoteBlock.blocks(of: "").isEmpty)
+    }
+
+    @Test func markdownTablesBecomeTableBlocks() {
+        let blocks = NoteBlock.blocks(of: """
+            Summary
+            | Name | Score | Note |
+            | :--- | :---: | ---: |
+            | **Ada** | 10 | a \\| b |
+            | Bob |
+
+            After
+            """)
+        #expect(blocks.count == 3)
+        #expect(blocks[0].kind == .paragraph)
+        #expect(blocks[2].kind == .paragraph)
+        #expect(blocks[1].kind == .table(NoteTable(
+            headers: ["Name", "Score", "Note"],
+            alignments: [.leading, .center, .trailing],
+            rows: [["**Ada**", "10", "a | b"], ["Bob", "", ""]]
+        )))
+        #expect(blocks[1].text == "Name Score Note **Ada** 10 a | b Bob")
     }
 }

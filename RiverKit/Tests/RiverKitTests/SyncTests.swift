@@ -51,6 +51,46 @@ import Testing
         #expect(try await a.library.item(id) == (try await b.library.item(id)))
     }
 
+    @Test func pinsTravelAndKeepTheirOrder() async throws {
+        let (_, a, b) = try await pair()
+        let first = try await a.library.add("first")
+        let second = try await a.library.add("second")
+        let third = try await a.library.add("third")
+        try await settle([a, b])
+
+        try await a.library.pin(first)
+        try await a.library.pin(second)
+        try await settle([a, b])
+        #expect(try await b.library.items().map(\.id) == [first, second, third])
+        #expect(try await b.library.item(second) == (try await a.library.item(second)))
+
+        try await b.library.unpin(second)
+        try await b.library.pin(third)
+        try await settle([a, b])
+        #expect(try await a.library.items().map(\.id) == [first, third, second])
+        #expect(try await a.library.item(second).isPinned == false)
+    }
+
+    @Test func pinsMadeOfflineOnTwoDevicesEndUpInTheSameOrder() async throws {
+        let (_, a, b) = try await pair()
+        let first = try await a.library.add("first")
+        let second = try await a.library.add("second")
+        let both = try await a.library.add("both")
+        try await settle([a, b])
+
+        try await a.library.pin(first)
+        try await a.library.pin(both)
+        try await a.library.setText("edited while pinned elsewhere", of: second)
+        try await b.library.pin(second)
+        try await b.library.pin(both)
+        try await settle([a, b])
+
+        let listed = try await a.library.items()
+        #expect(listed == (try await b.library.items()))
+        #expect(Set(listed.filter(\.isPinned).map(\.id)) == [first, second, both])
+        #expect(try await b.library.item(second).text == "edited while pinned elsewhere")
+    }
+
     @Test func laterEditsTravelInBothDirections() async throws {
         let (_, a, b) = try await pair()
         let id = try await a.library.add("first", tags: ["one"])

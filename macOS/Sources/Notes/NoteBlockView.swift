@@ -68,16 +68,85 @@ struct NoteBlockView: View {
         case .rule:
             Divider()
                 .padding(.vertical, 8)
+        case .table(let table):
+            NoteTableView(table: table)
+                .padding(.bottom, 10)
         }
     }
 
     private var inline: AttributedString {
-        (try? AttributedString(markdown: block.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(block.text)
+        Self.inline(block.text)
+    }
+
+    static func inline(_ text: String) -> AttributedString {
+        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
+    }
+}
+
+private struct NoteTableView: View {
+    let table: NoteTable
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                GridRow {
+                    ForEach(Array(table.headers.enumerated()), id: \.offset) { col, text in
+                        cell(text, alignment: alignment(for: col), isHeader: true, isLastColumn: col == table.headers.count - 1)
+                    }
+                }
+                .background(Palette.chip)
+                ForEach(Array(table.rows.enumerated()), id: \.offset) { rowIndex, row in
+                    Divider().gridCellUnsizedAxes(.horizontal)
+                    GridRow {
+                        ForEach(Array(row.enumerated()), id: \.offset) { col, text in
+                            cell(text, alignment: alignment(for: col), isHeader: false, isLastColumn: col == row.count - 1)
+                        }
+                    }
+                }
+            }
+            .clipShape(.rect(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line))
+        }
+    }
+
+    private func cell(_ text: String, alignment: HorizontalAlignment, isHeader: Bool, isLastColumn: Bool) -> some View {
+        Text(NoteBlockView.inline(text))
+            .font(.system(size: 13, weight: isHeader ? .semibold : .regular))
+            .foregroundStyle(isHeader ? Palette.ink : Palette.body)
+            .multilineTextAlignment(textAlignment(for: alignment))
+            .textSelection(.enabled)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .top))
+            .overlay(alignment: .trailing) {
+                if !isLastColumn {
+                    Palette.line.frame(width: 1)
+                }
+            }
+    }
+
+    private func alignment(for column: Int) -> HorizontalAlignment {
+        guard table.alignments.indices.contains(column) else { return .leading }
+        return switch table.alignments[column] {
+        case .leading: .leading
+        case .center: .center
+        case .trailing: .trailing
+        }
+    }
+
+    private func textAlignment(for alignment: HorizontalAlignment) -> TextAlignment {
+        switch alignment {
+        case .center: .center
+        case .trailing: .trailing
+        default: .leading
+        }
     }
 }
 
 private struct NoteImage: View {
+    private static let maxSide = 1600
+
     let library: Library
     let file: FileInfo
     @State private var image: CGImage?
@@ -86,7 +155,7 @@ private struct NoteImage: View {
         Group {
             if UTType(file.type)?.conforms(to: .gif) == true, case .local(let url, _) = file.contents {
                 MovingImage(url: url)
-            } else if let image {
+            } else if let image = image ?? ImageCache.image(for: file.id, maxSide: Self.maxSide) {
                 Image(decorative: image, scale: 2)
                     .resizable()
                     .scaledToFit()
@@ -95,8 +164,8 @@ private struct NoteImage: View {
             }
         }
         .frame(maxWidth: 640, maxHeight: 480, alignment: .leading)
-        .task {
-            image = try? await library.thumbnail(of: file.id, maxSide: 1600)
+        .task(id: file.id) {
+            image = await ImageCache.load(file: file.id, maxSide: Self.maxSide, from: library)
         }
     }
 }
