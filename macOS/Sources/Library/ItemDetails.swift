@@ -345,6 +345,7 @@ private struct TagEditor: View {
 struct NewTagField: View {
     @Binding var isAdding: Bool
     var isTab = false
+    var initial = ""
     let add: (String) -> Void
     @State private var draft = ""
     @FocusState private var isFocused: Bool
@@ -369,6 +370,7 @@ struct NewTagField: View {
             }
             .contentShape(.rect)
             .onAppear {
+                draft = initial
                 Task { isFocused = true }
                 clicks.start {
                     commit()

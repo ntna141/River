@@ -1,5 +1,6 @@
 import CloudKit
 import Foundation
+import Synchronization
 import Testing
 @testable import RiverKit
 
@@ -138,9 +139,11 @@ final class FakeCloud {
         for entry in log[cursor...] {
             switch entry {
             case .saved(let id):
+                deleted.removeAll { $0 == id }
                 if !ids.contains(id) { ids.append(id) }
             case .deleted(let id):
-                deleted.append(id)
+                ids.removeAll { $0 == id }
+                if !deleted.contains(id) { deleted.append(id) }
             case .zoneDeleted(let isReset):
                 ids = []
                 deleted = []
@@ -157,15 +160,17 @@ final class FakeCloud {
     }
 }
 
-final class Device {
+final class Device: @unchecked Sendable {
     var cloud: FakeCloud
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("river-tests-\(UUID().uuidString)")
     private(set) var library: Library
     private var cursor = 0
+    private let queued = Mutex<CloudChanges>(CloudChanges())
 
     init(_ cloud: FakeCloud) async throws {
         self.cloud = cloud
         library = try Library(directory: directory)
+        await attachObserver()
         try await library.cloudSignedIn(cloud.user)
     }
 
@@ -173,8 +178,38 @@ final class Device {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    private func attachObserver() async {
+        await library.observeSync { [weak self] changes in
+            self?.enqueue(changes)
+        }
+    }
+
+    private func enqueue(_ changes: CloudChanges) {
+        queued.withLock { pending in
+            for zone in changes.saveZones where !pending.saveZones.contains(zone) {
+                pending.saveZones.append(zone)
+            }
+            for id in changes.saveRecords where !pending.saveRecords.contains(id) {
+                pending.saveRecords.append(id)
+            }
+            for id in changes.deleteRecords where !pending.deleteRecords.contains(id) {
+                pending.deleteRecords.append(id)
+            }
+        }
+    }
+
+    private func takeQueued() -> CloudChanges {
+        queued.withLock { pending in
+            let current = pending
+            pending = CloudChanges()
+            return current
+        }
+    }
+
     func isIdle() async throws -> Bool {
-        try await library.cloudPending() == CloudChanges()
+        let queueEmpty = queued.withLock { $0 == CloudChanges() }
+        let pending = try await library.cloudPending()
+        return queueEmpty && pending == CloudChanges()
     }
 
     func items() async throws -> [Item] {
@@ -199,11 +234,10 @@ final class Device {
     }
 
     func send() async throws {
-        var zones: [CKRecordZone.ID] = []
         for _ in 0..<20 {
-            let work = try await library.cloudPending()
-            guard work != CloudChanges() || !zones.isEmpty else { return }
-            for zone in zones {
+            let work = takeQueued()
+            guard work != CloudChanges() else { return }
+            for zone in work.saveZones {
                 cloud.saveZone(zone)
             }
             let deletes = cloud.delete(work.deleteRecords)
@@ -214,15 +248,17 @@ final class Device {
                 }
             }
             let saves = cloud.save(records)
-            zones = try await library.cloudSent(
+            try await library.cloudSent(
                 saved: saves.saved, failedSaves: saves.failures, deleted: deletes.deleted, failedDeletes: deletes.failures
-            ).saveZones
+            )
         }
         Issue.record("send never settled")
     }
 
-    func relaunch() throws {
+    func relaunch() async throws {
         library = try Library(directory: directory)
+        await attachObserver()
+        enqueue(try await library.cloudPending())
     }
 
     func signIn(to cloud: FakeCloud) async throws {
@@ -234,6 +270,7 @@ final class Device {
     func switchAccount(to cloud: FakeCloud) async throws {
         self.cloud = cloud
         cursor = 0
+        _ = takeQueued()
         try await library.cloudSwitched(to: cloud.user)
     }
 }

@@ -49,6 +49,7 @@ public struct TextEmbedder: Sendable {
     }
 
     public static let gemmaUses: [Capability] = [.queries, .documentsUpTo(Indexer.chunkTokens)]
+    public static let gemmaPictureUses: [Capability] = gemmaUses + [.imagesUpTo(.standard)]
 
     public static func gemma(_ embedder: Embedder, pictures: Bool = false) -> TextEmbedder {
         var embedPictures: (@Sendable ([CGImage]) async throws -> [Result<[Float], any Error>])?
@@ -59,7 +60,7 @@ public struct TextEmbedder: Sendable {
         }
         return TextEmbedder(
             model: "embeddinggemma-2/\(embedder.dimensions.rawValue)",
-            maxTokens: embedder.maxTokens,
+            maxTokens: embedder.installedMaxTokens ?? embedder.maxTokens,
             minimumScore: 0.68,
             margin: 0.05,
             minimumPictureScore: 0.68,

@@ -42,8 +42,8 @@ public struct ModelSource: Sendable {
                 let embedder = try await Embedder.load(from: directory, idleUnload: .seconds(300))
                 return .gemma(embedder, pictures: embedsPictures && ModelStore.isInstalled(.vision, in: directory))
             },
-            isSetUpForPictures: { !embedsPictures || ModelStore.isInstalled(.vision, in: directory) },
-            setUpPictures: { try await ModelStore.download(.vision, from: address, to: directory) }
+            isSetUpForPictures: { !embedsPictures || ModelStore.isSetUp(TextEmbedder.gemmaPictureUses, in: directory) },
+            setUpPictures: { try await ModelStore.setUp(TextEmbedder.gemmaPictureUses, from: address, to: directory) }
         )
     }
 }

@@ -12,9 +12,12 @@ public actor Library {
     private let filesDirectory: URL
     private let thumbnailsDirectory: URL
     private var listeners: [AsyncStream<Void>.Continuation] = []
+    var embeddingModel: String? { indexer?.embedder.model }
+
     private var indexer: Indexer?
     private var editors: [Item.ID: Int] = [:]
     private var sync: Sync?
+    private var syncObserver: (@Sendable (CloudChanges) -> Void)?
 
     public init(directory: URL) throws {
         filesDirectory = directory.appendingPathComponent("files")
@@ -50,6 +53,7 @@ public actor Library {
         try doc.fill(text: text, source: source, kind: kind, at: date)
         try write { db in
             try Docs.save(db, doc, over: nil)
+            try CloudStore.markDirty(db, .item(doc.id))
             try tag(db, doc.id, tags, at: date)
         }
         return doc.id
@@ -84,7 +88,11 @@ public actor Library {
         let note = isText ? text.text : title.isEmpty ? "" : Titled(title: title, body: "").text
         let added = try add(note: note, source: source, tags: tags, kind: kind, at: date, attaching: [file]) { db, item, _ in
             if isText, !text.chunks.isEmpty {
-                try Vectors.set(db, item: item, model: text.model, chunks: text.chunks)
+                let chunks = text.chunks
+                _ = try Vectors.set(db, item: item, model: text.model, chunks: chunks)
+                if let parts = try Items.parts(db, item), Vectors.covers(chunks, parts: parts) {
+                    try CloudStore.markDirty(db, .vectors(item))
+                }
             }
         }
         return (added.item, added.files[0])
@@ -94,7 +102,7 @@ public actor Library {
     public func note(from file: FileID) throws -> Item.ID {
         typealias Found = (item: Item, file: FileInfo, files: [FileInfo], text: String)
         let found = try database.read { db -> Found? in
-            guard let stored = try FileState.file(db, file), let item = try Items.get(db, stored.item) else { return nil }
+            guard let stored = try Files.file(db, file), let item = try Items.get(db, stored.item) else { return nil }
             let files = try Files.of(db, item: stored.item, location: self.location)
             guard let info = files.first(where: { $0.id == file }) else { return nil }
             let text = try Files.text(db, of: file).sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n")
@@ -128,6 +136,7 @@ public actor Library {
         do {
             try write { db in
                 try Docs.save(db, doc, over: nil)
+                try CloudStore.markDirty(db, .item(doc.id))
                 try tag(db, doc.id, tags, at: date)
                 for (file, attachment) in zip(files, attachments) {
                     let size = try attachment.contents.map { try copy($0, to: location(file)) }
@@ -135,6 +144,7 @@ public actor Library {
                         db, file, item: doc.id, name: attachment.name, type: attachment.type, size: size,
                         preview: attachment.preview
                     )
+                    try CloudStore.markDirty(db, .file(file), parent: .item(doc.id))
                 }
                 try Docs.copyFileText(db, from: doc)
                 try finish(db, doc.id, files)
@@ -163,7 +173,13 @@ public actor Library {
 
     private func tag(_ db: Database, _ id: Item.ID, _ tags: Set<String>, at date: Date) throws {
         for name in Set(tags.map(Tags.normalised)).sorted() where !name.isEmpty {
-            try Tags.link(db, id, try Tags.create(db, name, at: date))
+            let made = try Tags.create(db, name, at: date)
+            if made.created {
+                try CloudStore.markDirty(db, .tag(made.id))
+            }
+            if try Tags.link(db, id, made.id) {
+                try CloudStore.markDirty(db, .link(item: id, tag: made.id))
+            }
         }
     }
 
@@ -172,8 +188,8 @@ public actor Library {
             guard try Items.exists(db, id) else {
                 throw LibraryError.unknownItem(id)
             }
-            if let tag = try Tags.id(db, named: Tags.normalised(tag)) {
-                try Tags.unlink(db, id, tag)
+            if let tag = try Tags.id(db, named: Tags.normalised(tag)), try Tags.unlink(db, id, tag) {
+                try CloudStore.markDeleted(db, .link(item: id, tag: tag))
             }
         }
     }
@@ -181,13 +197,19 @@ public actor Library {
     public func createTag(_ tag: String, at date: Date = Date()) throws {
         let name = Tags.normalised(tag)
         guard !name.isEmpty else { return }
-        try write { try Tags.create($0, name, at: date) }
+        try write { db in
+            let made = try Tags.create(db, name, at: date)
+            if made.created {
+                try CloudStore.markDirty(db, .tag(made.id))
+            }
+        }
     }
 
     public func deleteTag(_ tag: String) throws {
         try write { db in
             if let id = try Tags.id(db, named: Tags.normalised(tag)) {
-                try Tags.delete(db, id)
+                try CloudStore.markDeleted(db, .tag(id))
+                _ = try Tags.delete(db, id)
             }
         }
     }
@@ -199,10 +221,14 @@ public actor Library {
             guard let id = try Tags.id(db, named: Tags.normalised(tag)) else { return }
             if let other = try Tags.id(db, named: name) {
                 if other != id {
-                    try Tags.merge(db, id, into: other)
+                    for item in try Tags.items(db, tagged: id) where try Tags.link(db, item, other) {
+                        try CloudStore.markDirty(db, .link(item: item, tag: other))
+                    }
+                    try CloudStore.markDeleted(db, .tag(id))
+                    _ = try Tags.delete(db, id)
                 }
-            } else {
-                try Tags.rename(db, id, to: name)
+            } else if try Tags.update(db, id, name: name) {
+                try CloudStore.markDirty(db, .tag(id))
             }
         }
     }
@@ -271,9 +297,7 @@ public actor Library {
     public func delete(_ id: Item.ID) throws {
         let files = try write { db in
             let files = try Files.stored(db, item: id)
-            if try ItemState.cloud(db, id) != nil {
-                try CloudDeletes.add(db, id)
-            }
+            try CloudStore.markDeleted(db, .item(id))
             try Items.delete(db, id)
             return files
         }
@@ -296,13 +320,14 @@ public actor Library {
             }
             if doc.version != stored.version {
                 try Docs.save(db, doc, over: stored)
+                try CloudStore.markDirty(db, .item(id))
             }
             return (try doc.item.text, doc.version)
         }
     }
 
     public nonisolated func version(of id: Item.ID) async throws -> Data? {
-        try await read { try ItemState.version($0, id) }
+        try await read { try Items.version($0, id) }
     }
 
     public nonisolated func item(_ id: Item.ID) async throws -> Item {
@@ -475,6 +500,7 @@ public actor Library {
                 }
                 let size = try contents.map { try copy($0, to: location(id)) }
                 try Files.insert(db, id, item: item, name: name, type: type, size: size, preview: preview)
+                try CloudStore.markDirty(db, .file(id), parent: .item(item))
             }
         } catch {
             remove(location(id))
@@ -489,7 +515,7 @@ public actor Library {
 
     public func setText(_ text: String, of file: FileID, page: Int = 0) throws {
         try write { db in
-            guard let stored = try FileState.file(db, file) else {
+            guard let stored = try Files.file(db, file) else {
                 throw LibraryError.unknownFile(file)
             }
             try change(db, stored.item) { try $0.setFileText(text, of: file, page: page) }
@@ -502,11 +528,8 @@ public actor Library {
 
     func removeFile(_ file: FileID) throws {
         let removed = try write { db in
-            let uploaded = try FileState.cloud(db, file) != nil
-            guard let stored = try FileState.file(db, file), try Files.delete(db, file) else { return false }
-            if uploaded {
-                try FileDeletes.add(db, file)
-            }
+            guard let stored = try Files.file(db, file), try Files.delete(db, file) else { return false }
+            try CloudStore.markDeleted(db, .file(file))
             try change(db, stored.item) { try $0.removeFileText(of: file) }
             return true
         }
@@ -517,10 +540,11 @@ public actor Library {
 
     public func setCrop(_ crop: Crop?, of file: FileID) throws {
         try write { db in
-            guard try Files.exists(db, file) else {
+            guard let stored = try Files.file(db, file) else {
                 throw LibraryError.unknownFile(file)
             }
             if try Files.setCrop(db, crop, of: file) {
+                try CloudStore.markDirty(db, .file(file), parent: .item(stored.item))
                 try Items.fileChanged(db, file, at: Date())
             }
         }
@@ -622,7 +646,13 @@ public actor Library {
     func setChunks(_ chunks: [Chunk], model: String, for item: Item.ID, ifPartsAre parts: [Part]) throws -> Bool {
         try write(announcing: false) { db in
             guard try Items.parts(db, item) == parts else { return false }
-            try Vectors.set(db, item: item, model: model, chunks: chunks)
+            if try Vectors.set(db, item: item, model: model, chunks: chunks), Vectors.covers(chunks, parts: parts) {
+                if chunks.isEmpty {
+                    try CloudStore.markDeleted(db, .vectors(item))
+                } else {
+                    try CloudStore.markDirty(db, .vectors(item))
+                }
+            }
             try Items.setEmbedded(db, item, model: model)
             return true
         }
@@ -688,13 +718,18 @@ public actor Library {
         try body(doc)
         if doc.version != stored.version {
             try Docs.save(db, doc, over: stored)
+            try CloudStore.markDirty(db, .item(id))
         }
     }
 
+    func observeSync(_ observer: (@Sendable (CloudChanges) -> Void)?) {
+        syncObserver = observer
+    }
+
     func applyFromCloud(_ body: (Database) throws -> Cloud.Outcome) throws -> CloudChanges {
-        let outcome = try write(announcing: false, body)
+        let outcome = try write(announcing: false, syncing: false, body)
         removeFiles(outcome.removedFiles)
-        sync?.add(outcome.changes)
+        enqueueSync(outcome.changes)
         if outcome.touched {
             announce()
         }
@@ -705,20 +740,26 @@ public actor Library {
         try await database.read(body)
     }
 
-    func write<T>(announcing: Bool = true, _ body: (Database) throws -> T) throws -> T {
+    func write<T>(announcing: Bool = true, syncing: Bool = true, _ body: (Database) throws -> T) throws -> T {
+        let tracksSync = syncing && (sync != nil || syncObserver != nil)
         let (result, changed, pending) = try database.write { db in
             let before = db.totalChangesCount
             let result = try body(db)
             let changed = db.totalChangesCount != before
-            return (result, changed, changed && announcing && sync != nil ? try Cloud.pending(db) : nil)
+            return (result, changed, changed && tracksSync ? try Cloud.pending(db) : nil)
         }
         if let pending {
-            sync?.add(pending)
+            enqueueSync(pending)
         }
         if changed && announcing {
             announce()
         }
         return result
+    }
+
+    private func enqueueSync(_ changes: CloudChanges) {
+        sync?.add(changes)
+        syncObserver?(changes)
     }
 
     private func announce() {

@@ -154,8 +154,7 @@ actor Indexer {
                 for part in item.parts {
                     if case .picture(let crop) = part.kind {
                         guard let page = part.filePage else { continue }
-                        let region = crop.map { "\($0.x) \($0.y) \($0.width) \($0.height)" } ?? "whole"
-                        let fingerprint = Chunk.fingerprint(of: "picture \(page.file.rawValue) \(region) \(Self.pictureSide)")
+                        let fingerprint = Vectors.pictureFingerprint(file: page.file, crop: crop)
                         if known[fingerprint] == nil {
                             wanted.append((plans.count, pieces.count, page.file, crop))
                         }

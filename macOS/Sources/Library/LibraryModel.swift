@@ -216,6 +216,32 @@ final class LibraryModel {
         }
     }
 
+    func rename(_ tag: String, to name: String) {
+        let name = name.precomposedStringWithCanonicalMapping
+        guard !name.isEmpty, name != tag else { return }
+        releaseUpdates()
+        if let place = tabs.firstIndex(of: tag) {
+            if tabs.contains(name) {
+                tabs.remove(at: place)
+            } else {
+                tabs[place] = name
+            }
+        }
+        created.remove(tag)
+        created.insert(name)
+        Task {
+            do {
+                try await library.renameTag(tag, to: name)
+            } catch {
+                log.error("could not rename the tag \(tag, privacy: .public): \(String(describing: error), privacy: .public)")
+            }
+            if request.tag == tag {
+                request.tag = name
+                request.limit = Request.page
+            }
+        }
+    }
+
     func remove(_ tag: String) {
         releaseUpdates()
         tabs.removeAll { $0 == tag }

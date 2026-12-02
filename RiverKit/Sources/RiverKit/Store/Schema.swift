@@ -40,7 +40,8 @@ enum Schema {
             pin            REAL,
             preview        TEXT NOT NULL DEFAULT '',
             text           TEXT NOT NULL DEFAULT '',
-            snapshot       BLOB NOT NULL
+            snapshot       BLOB NOT NULL,
+            version        BLOB NOT NULL
         );
 
         CREATE INDEX items_by_place ON items(pin, created DESC, id DESC);
@@ -49,15 +50,33 @@ enum Schema {
 
         CREATE INDEX items_by_origin ON items(origin, pin, created DESC, id DESC);
 
-        CREATE TABLE item_state (
-            item_id  TEXT NOT NULL PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
-            version  BLOB NOT NULL,
-            uploaded BLOB,
+        CREATE TABLE cloud_records (
+            record   TEXT NOT NULL PRIMARY KEY,
+            kind     TEXT NOT NULL,
+            parent   TEXT,
+            parent2  TEXT,
+            revision INTEGER NOT NULL DEFAULT 1,
+            uploaded INTEGER,
+            deleted  INTEGER NOT NULL DEFAULT 0,
             cloud    BLOB
         ) WITHOUT ROWID;
 
-        CREATE TABLE cloud_deletes (
-            item_id TEXT NOT NULL PRIMARY KEY
+        CREATE INDEX cloud_records_pending ON cloud_records(record)
+            WHERE deleted = 1 OR uploaded IS NOT revision;
+
+        CREATE INDEX cloud_records_by_parent ON cloud_records(parent)
+            WHERE parent IS NOT NULL;
+
+        CREATE INDEX cloud_records_by_parent2 ON cloud_records(parent2)
+            WHERE parent2 IS NOT NULL;
+
+        CREATE TABLE cloud_waiting (
+            record  TEXT NOT NULL PRIMARY KEY,
+            kind    TEXT NOT NULL,
+            parent  TEXT NOT NULL,
+            parent2 TEXT,
+            payload BLOB NOT NULL,
+            cloud   BLOB NOT NULL
         ) WITHOUT ROWID;
 
         CREATE TABLE sync_state (
@@ -74,34 +93,18 @@ enum Schema {
         ) WITHOUT ROWID;
 
         CREATE TABLE tags (
-            id       TEXT NOT NULL PRIMARY KEY,
-            name     TEXT NOT NULL UNIQUE,
-            created  INTEGER NOT NULL,
-            version  INTEGER NOT NULL DEFAULT 1,
-            uploaded INTEGER,
-            cloud    BLOB
+            id      TEXT NOT NULL PRIMARY KEY,
+            name    TEXT NOT NULL UNIQUE,
+            created INTEGER NOT NULL
         ) WITHOUT ROWID;
 
         CREATE TABLE item_tags (
-            item_id  TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
-            tag_id   TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
-            uploaded INTEGER NOT NULL DEFAULT 0,
-            cloud    BLOB,
+            item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+            tag_id  TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
             PRIMARY KEY (item_id, tag_id)
         ) WITHOUT ROWID;
 
         CREATE INDEX item_tags_by_tag ON item_tags(tag_id, item_id);
-
-        CREATE TABLE tag_deletes (
-            record TEXT NOT NULL PRIMARY KEY
-        ) WITHOUT ROWID;
-
-        CREATE TABLE waiting_tags (
-            item_id TEXT NOT NULL,
-            tag_id  TEXT NOT NULL,
-            cloud   BLOB NOT NULL,
-            PRIMARY KEY (item_id, tag_id)
-        ) WITHOUT ROWID;
 
         CREATE TABLE files (
             id          TEXT NOT NULL PRIMARY KEY,
@@ -113,32 +116,8 @@ enum Schema {
             crop_x      REAL,
             crop_y      REAL,
             crop_width  REAL,
-            crop_height REAL,
-            version     INTEGER NOT NULL DEFAULT 1,
-            uploaded    INTEGER,
-            cloud       BLOB
+            crop_height REAL
         );
-
-        CREATE INDEX files_needing_upload ON files(id) WHERE uploaded IS NOT version;
-
-        CREATE TABLE file_deletes (
-            file_id TEXT NOT NULL PRIMARY KEY
-        ) WITHOUT ROWID;
-
-        CREATE TABLE waiting_files (
-            id          TEXT NOT NULL PRIMARY KEY,
-            item_id     TEXT NOT NULL,
-            name        TEXT NOT NULL,
-            type        TEXT NOT NULL,
-            size        INTEGER NOT NULL,
-            crop_x      REAL,
-            crop_y      REAL,
-            crop_width  REAL,
-            crop_height REAL,
-            cloud       BLOB NOT NULL
-        );
-
-        CREATE INDEX waiting_files_by_item ON waiting_files(item_id);
 
         CREATE INDEX files_by_item ON files(item_id);
 

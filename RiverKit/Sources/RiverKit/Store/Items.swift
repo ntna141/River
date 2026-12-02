@@ -13,9 +13,19 @@ enum Items {
         """
     }
 
-    static func insert(_ db: Database, _ id: Item.ID, snapshot: Data) throws {
-        let statement = try db.cachedStatement(sql: "INSERT INTO items (id, snapshot) VALUES (?, ?)")
-        try statement.execute(arguments: [id.rawValue, snapshot])
+    static func insert(_ db: Database, _ id: Item.ID, snapshot: Data, version: Data) throws {
+        let statement = try db.cachedStatement(sql: "INSERT INTO items (id, snapshot, version) VALUES (?, ?, ?)")
+        try statement.execute(arguments: [id.rawValue, snapshot, version])
+    }
+
+    static func setVersion(_ db: Database, _ id: Item.ID, _ version: Data) throws {
+        let statement = try db.cachedStatement(sql: "UPDATE items SET version = ? WHERE id = ?")
+        try statement.execute(arguments: [version, id.rawValue])
+    }
+
+    static func version(_ db: Database, _ id: Item.ID) throws -> Data? {
+        let statement = try db.cachedStatement(sql: "SELECT version FROM items WHERE id = ?")
+        return try Data.fetchOne(statement, arguments: [id.rawValue])
     }
 
     static func update(_ db: Database, _ item: Item, at now: Date) throws {
@@ -42,9 +52,7 @@ enum Items {
     }
 
     static func state(_ db: Database, _ id: Item.ID) throws -> (text: String, version: Data)? {
-        let statement = try db.cachedStatement(
-            sql: "SELECT text, version FROM items JOIN item_state ON item_id = id WHERE id = ?"
-        )
+        let statement = try db.cachedStatement(sql: "SELECT text, version FROM items WHERE id = ?")
         return try Row.fetchOne(statement, arguments: [id.rawValue]).map { ($0["text"], $0["version"]) }
     }
 
@@ -66,7 +74,7 @@ enum Items {
         try statement.execute(arguments: [now.milliseconds, file.rawValue])
     }
 
-    static func setEmbedded(_ db: Database, _ id: Item.ID, model: String) throws {
+    static func setEmbedded(_ db: Database, _ id: Item.ID, model: String?) throws {
         let statement = try db.cachedStatement(sql: "UPDATE items SET embedded_model = ? WHERE id = ?")
         try statement.execute(arguments: [model, id.rawValue])
     }

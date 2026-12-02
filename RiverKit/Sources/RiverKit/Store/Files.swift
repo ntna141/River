@@ -2,32 +2,56 @@ import Foundation
 import GRDB
 import UniformTypeIdentifiers
 
+struct StoredFile: Equatable {
+    let id: FileID
+    let item: Item.ID
+    let name: String
+    let type: String
+    let size: Int64?
+    let crop: Crop?
+}
+
 enum Files {
+    static func file(_ db: Database, _ id: FileID) throws -> StoredFile? {
+        let statement = try db.cachedStatement(
+            sql: "SELECT id, item_id, name, type, size, crop_x, crop_y, crop_width, crop_height FROM files WHERE id = ?"
+        )
+        return try Row.fetchOne(statement, arguments: [id.rawValue]).map {
+            StoredFile(
+                id: FileID(rawValue: $0["id"]), item: Item.ID(rawValue: $0["item_id"]), name: $0["name"], type: $0["type"],
+                size: $0["size"], crop: crop($0)
+            )
+        }
+    }
+
     static func insert(
-        _ db: Database, _ id: FileID, item: Item.ID, name: String, type: String, size: Int64?, preview: Data?
+        _ db: Database, _ id: FileID, item: Item.ID, name: String, type: String, size: Int64?,
+        preview: Data? = nil, crop: Crop? = nil
     ) throws {
         let statement = try db.cachedStatement(
             sql: """
-                INSERT INTO files (id, item_id, name, type, size, preview)
-                VALUES (:id, :item, :name, :type, :size, :preview)
+                INSERT OR IGNORE INTO files
+                    (id, item_id, name, type, size, preview, crop_x, crop_y, crop_width, crop_height)
+                VALUES (:id, :item, :name, :type, :size, :preview, :x, :y, :width, :height)
                 """
         )
         try statement.execute(arguments: [
             "id": id.rawValue, "item": item.rawValue, "name": name, "type": type, "size": size, "preview": preview,
+            "x": crop?.x, "y": crop?.y, "width": crop?.width, "height": crop?.height,
         ])
     }
 
-    static func insertReceived(_ db: Database, _ file: Records.RemoteFile, size: Int64, cloud: Data) throws {
+    static func update(_ db: Database, _ id: FileID, name: String, type: String, crop: Crop?) throws {
         let statement = try db.cachedStatement(
             sql: """
-                INSERT INTO files
-                    (id, item_id, name, type, size, crop_x, crop_y, crop_width, crop_height, version, uploaded, cloud)
-                VALUES (:id, :item, :name, :type, :size, :x, :y, :width, :height, 1, 1, :cloud)
+                UPDATE files SET name = :name, type = :type, crop_x = :x, crop_y = :y, crop_width = :width,
+                    crop_height = :height
+                WHERE id = :id
                 """
         )
         try statement.execute(arguments: [
-            "id": file.id.rawValue, "item": file.item.rawValue, "name": file.name, "type": file.type, "size": size,
-            "x": file.crop?.x, "y": file.crop?.y, "width": file.crop?.width, "height": file.crop?.height, "cloud": cloud,
+            "id": id.rawValue, "name": name, "type": type, "x": crop?.x, "y": crop?.y, "width": crop?.width,
+            "height": crop?.height,
         ])
     }
 
@@ -78,7 +102,7 @@ enum Files {
     static func setCrop(_ db: Database, _ crop: Crop?, of id: FileID) throws -> Bool {
         let statement = try db.cachedStatement(
             sql: """
-                UPDATE files SET crop_x = :x, crop_y = :y, crop_width = :width, crop_height = :height, version = version + 1
+                UPDATE files SET crop_x = :x, crop_y = :y, crop_width = :width, crop_height = :height
                 WHERE id = :id AND (crop_x IS NOT :x OR crop_y IS NOT :y OR crop_width IS NOT :width OR crop_height IS NOT :height)
                 """
         )
@@ -89,10 +113,12 @@ enum Files {
     }
 
     static func stored(_ db: Database) throws -> [FileID] {
-        let statement = try db.cachedStatement(
-            sql: "SELECT id FROM files WHERE size IS NOT NULL UNION SELECT id FROM waiting_files"
-        )
-        return try String.fetchAll(statement).map(FileID.init(rawValue:))
+        let statement = try db.cachedStatement(sql: "SELECT id FROM files WHERE size IS NOT NULL")
+        let local = try String.fetchAll(statement).map(FileID.init(rawValue:))
+        let waiting = try CloudStore.waitingKeys(db, kind: .file).compactMap { key -> FileID? in
+            if case .file(let id) = key { id } else { nil }
+        }
+        return Array(Set(local + waiting))
     }
 
     static func stored(_ db: Database, item: Item.ID) throws -> [FileID] {

@@ -6,7 +6,7 @@ import GRDB
 #error("River stores half-precision vectors, which needs Apple Silicon")
 #endif
 
-struct FilePage: Equatable, Sendable {
+struct FilePage: Equatable, Hashable, Sendable {
     let file: FileID
     let page: Int
 }
@@ -61,7 +61,53 @@ enum Vectors {
         }
     }
 
-    static func set(_ db: Database, item: Item.ID, model: String, chunks: [Chunk]) throws {
+    static func pictureFingerprint(file: FileID, crop: Crop?) -> Data {
+        let region = crop.map { "\($0.x) \($0.y) \($0.width) \($0.height)" } ?? "whole"
+        return Chunk.fingerprint(of: "picture \(file.rawValue) \(region) \(Indexer.pictureSide)")
+    }
+
+    static func covers(_ chunks: [Chunk], parts: [Part]) -> Bool {
+        let allowed = Set(parts.map(\.filePage))
+        guard chunks.allSatisfy({ allowed.contains($0.filePage) }) else { return false }
+        for part in parts {
+            switch part.kind {
+            case .picture(let crop):
+                guard let page = part.filePage else { continue }
+                let wanted = pictureFingerprint(file: page.file, crop: crop)
+                guard chunks.contains(where: { $0.filePage == page && $0.fingerprint == wanted }) else { return false }
+            case .text:
+                if part.text.allSatisfy(\.isWhitespace) { continue }
+                guard Chunk.cover(chunks.filter { $0.filePage == part.filePage }, part.text) else { return false }
+            }
+        }
+        return true
+    }
+
+    static func stored(_ db: Database, item: Item.ID) throws -> (model: String, chunks: [Chunk])? {
+        let statement = try db.cachedStatement(
+            sql: """
+                SELECT model, file_id, page, start, end, fingerprint, vector FROM vectors WHERE item_id = ?
+                ORDER BY position
+                """
+        )
+        let rows = try Row.fetchAll(statement, arguments: [item.rawValue])
+        guard let first = rows.first else { return nil }
+        let model: String = first["model"]
+        let chunks = rows.map {
+            Chunk(filePage: filePage($0), start: $0["start"], end: $0["end"], fingerprint: $0["fingerprint"], vector: $0["vector"])
+        }
+        return (model, chunks)
+    }
+
+    @discardableResult
+    static func set(_ db: Database, item: Item.ID, model: String, chunks: [Chunk]) throws -> Bool {
+        let existing = try stored(db, item: item)
+        if let existing, existing.model == model, existing.chunks == chunks {
+            return false
+        }
+        if existing == nil, chunks.isEmpty {
+            return false
+        }
         let clear = try db.cachedStatement(sql: "DELETE FROM vectors WHERE item_id = ?")
         try clear.execute(arguments: [item.rawValue])
         let insert = try db.cachedStatement(
@@ -76,18 +122,12 @@ enum Vectors {
                 chunk.fingerprint, chunk.vector,
             ])
         }
+        return true
     }
 
     static func of(_ db: Database, item: Item.ID, model: String) throws -> [Chunk] {
-        let statement = try db.cachedStatement(
-            sql: """
-                SELECT file_id, page, start, end, fingerprint, vector FROM vectors WHERE item_id = ? AND model = ?
-                ORDER BY position
-                """
-        )
-        return try Row.fetchAll(statement, arguments: [item.rawValue, model]).map {
-            Chunk(filePage: filePage($0), start: $0["start"], end: $0["end"], fingerprint: $0["fingerprint"], vector: $0["vector"])
-        }
+        guard let stored = try stored(db, item: item), stored.model == model else { return [] }
+        return stored.chunks
     }
 
     private static func filePage(_ row: Row) -> FilePage? {

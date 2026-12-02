@@ -47,7 +47,7 @@ import UniformTypeIdentifiers
         let (_, a, b) = try await pair()
         let (item, _) = try await catchOn(a)
         try await settle([a, b])
-        try b.relaunch()
+        try await b.relaunch()
         #expect(try await contents(b, item) == ["pixels"])
     }
 
@@ -75,11 +75,11 @@ import UniformTypeIdentifiers
         let (item, file) = try await catchOn(a)
         try await settle([a])
         let records = cloud.records
-        let fileRecord = try #require(records.first { $0.recordType == Records.fileType })
-        let itemRecord = try #require(records.first { $0.recordType == Records.type })
+        let fileRecord = try #require(records.first { $0.recordType == RecordKind.file.rawValue })
+        let itemRecord = try #require(records.first { $0.recordType == RecordKind.item.rawValue })
 
         try await b.library.cloudReceived(modified: [fileRecord], deleted: [])
-        try b.relaunch()
+        try await b.relaunch()
         #expect(try await b.library.items().isEmpty)
 
         try await b.library.cloudReceived(modified: [itemRecord], deleted: [])
@@ -104,6 +104,7 @@ import UniformTypeIdentifiers
         #expect(try await b.library.search("train").map(\.id) == [item])
         await b.library.flushEmbedding()
         #expect(await embedded.all == ["ticket for the train"])
+        try await settle([a, b])
         #expect(cloud.uploads == 1)
         #expect(try await a.isIdle())
         #expect(try await b.isIdle())
@@ -133,11 +134,11 @@ import UniformTypeIdentifiers
         let (cloud, a, b) = try await pair()
         let (item, file) = try await catchPage(on: a, saying: "ticket for the train")
         try await settle([a])
-        let fileRecord = try #require(cloud.records.first { $0.recordType == Records.fileType })
-        let itemRecord = try #require(cloud.records.first { $0.recordType == Records.type })
+        let fileRecord = try #require(cloud.records.first { $0.recordType == RecordKind.file.rawValue })
+        let itemRecord = try #require(cloud.records.first { $0.recordType == RecordKind.item.rawValue })
 
         try await b.library.cloudReceived(modified: [fileRecord], deleted: [])
-        try b.relaunch()
+        try await b.relaunch()
         try await b.library.cloudReceived(modified: [itemRecord], deleted: [])
         #expect(try await b.library.text(of: file) == [0: "ticket for the train"])
         #expect(try await b.library.search("train").map(\.id) == [item])
@@ -147,11 +148,11 @@ import UniformTypeIdentifiers
         let (cloud, a, b) = try await pair()
         let (item, file) = try await catchPage(on: a, saying: "ticket for the train")
         try await settle([a])
-        let fileRecord = try #require(cloud.records.first { $0.recordType == Records.fileType })
-        let itemRecord = try #require(cloud.records.first { $0.recordType == Records.type })
+        let fileRecord = try #require(cloud.records.first { $0.recordType == RecordKind.file.rawValue })
+        let itemRecord = try #require(cloud.records.first { $0.recordType == RecordKind.item.rawValue })
 
         try await b.library.cloudReceived(modified: [itemRecord], deleted: [])
-        try b.relaunch()
+        try await b.relaunch()
         #expect(try await b.library.search("train").isEmpty)
         try await b.library.cloudReceived(modified: [fileRecord], deleted: [])
         #expect(try await b.library.text(of: file) == [0: "ticket for the train"])
@@ -192,7 +193,7 @@ import UniformTypeIdentifiers
         try await settle([a, b])
 
         #expect(try await a.library.items().isEmpty)
-        #expect(cloud.records.map(\.recordType) == [Records.tagType])
+        #expect(cloud.records.map(\.recordType) == [RecordKind.tag.rawValue])
         #expect(try await a.library.files(of: item).isEmpty)
         for case let .local(url, _) in received.map(\.contents) {
             #expect(!FileManager.default.fileExists(atPath: url.path))
@@ -208,7 +209,7 @@ import UniformTypeIdentifiers
         try await a.library.removeFile(file)
         try await settle([a, b])
 
-        #expect(!cloud.records.contains { $0.recordType == Records.fileType })
+        #expect(!cloud.records.contains { $0.recordType == RecordKind.file.rawValue })
         #expect(try await b.library.files(of: item).isEmpty)
         #expect(try await b.library.item(item).text == "page text")
     }
@@ -216,9 +217,9 @@ import UniformTypeIdentifiers
     @Test func filesOfUnsyncedItemsWaitForTheirItem() async throws {
         let (cloud, a, _) = try await pair()
         _ = try await catchOn(a)
-        #expect(try await a.library.cloudPending().saveRecords.allSatisfy { Records.file($0) == nil })
+        #expect(try await a.library.cloudPending().saveRecords.allSatisfy { CloudKey($0)?.kind != .file })
         try await settle([a])
-        #expect(cloud.records.filter { $0.recordType == Records.fileType }.count == 1)
+        #expect(cloud.records.filter { $0.recordType == RecordKind.file.rawValue }.count == 1)
     }
 }
 

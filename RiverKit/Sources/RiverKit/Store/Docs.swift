@@ -35,20 +35,20 @@ enum Docs {
             } else {
                 try Items.append(db, doc.id, edit)
             }
+            try Items.setVersion(db, doc.id, doc.version)
         } else {
-            try Items.insert(db, doc.id, snapshot: doc.snapshot())
+            try Items.insert(db, doc.id, snapshot: doc.snapshot(), version: doc.version)
         }
         try Items.update(db, item, at: Date())
         try copyFileText(db, from: doc)
-        try ItemState.setVersion(db, doc.id, doc.version)
     }
 
     static func replace(_ db: Database, with doc: ItemDoc) throws {
         let item = try doc.item
         try Items.compact(db, doc.id, snapshot: doc.snapshot())
+        try Items.setVersion(db, doc.id, doc.version)
         try Items.update(db, item, at: Date())
         try copyFileText(db, from: doc)
-        try ItemState.setVersion(db, doc.id, doc.version)
     }
 
     static func copyFileText(_ db: Database, from doc: ItemDoc) throws {

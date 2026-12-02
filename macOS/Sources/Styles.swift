@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 
-@MainActor
 enum Palette {
     static let inkColor = dynamic(light: gray(0x11), dark: gray(0xFF))
     static let grayColor = dynamic(light: rgb(0x6E, 0x6E, 0x73), dark: rgb(0x98, 0x98, 0x9D))

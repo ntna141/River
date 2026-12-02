@@ -160,7 +160,7 @@ import Testing
         try await settle([a, b])
         #expect(try await a.library.items().map(\.id) == [kept])
         #expect(cloud.records.map(\.recordID.recordName) == [kept.rawValue])
-        #expect(try rows(b.directory, in: "cloud_deletes") == 0)
+        #expect(try await database(b.directory).read { try CloudStore.pendingDeletes($0).count } == 0)
     }
 
     @Test func aDeleteBeatsAnEditMadeAtTheSameTime() async throws {
@@ -193,13 +193,13 @@ import Testing
     @Test func anEditMadeWhileAnUploadIsInFlightIsUploadedToo() async throws {
         let (cloud, a, b) = try await pair()
         let id = try await a.library.add("first")
-        let inFlight = try #require(await a.library.cloudRecord(Records.id(id)))
+        let inFlight = try #require(await a.library.cloudRecord(CloudKey.item(id).recordID))
 
         try await a.library.setText("second", of: id)
         cloud.saveZone(Records.zone)
         let result = cloud.save([inFlight])
         let again = try await a.library.cloudSent(saved: result.saved, failedSaves: result.failures, deleted: [], failedDeletes: [])
-        #expect(again.saveRecords == [Records.id(id)])
+        #expect(again.saveRecords == [CloudKey.item(id).recordID])
         #expect(try await a.isIdle() == false)
 
         try await settle([a, b])
@@ -210,7 +210,7 @@ import Testing
     @Test func anItemDeletedDuringItsFirstUploadIsRemovedFromTheCloud() async throws {
         let (cloud, a, _) = try await pair()
         let id = try await a.library.add("short lived")
-        let inFlight = try #require(await a.library.cloudRecord(Records.id(id)))
+        let inFlight = try #require(await a.library.cloudRecord(CloudKey.item(id).recordID))
         try await a.library.delete(id)
 
         cloud.saveZone(Records.zone)
@@ -221,6 +221,31 @@ import Testing
         #expect(try await a.isIdle())
     }
 
+    @Test func aLocallyDeletedItemDoesNotComeBackOnASaveConflict() async throws {
+        let (cloud, a, b) = try await pair()
+        let id = try await a.library.add("original")
+        try await settle([a, b])
+
+        try await a.library.setText("edited on a", of: id)
+        let inFlight = try #require(await a.library.cloudRecord(CloudKey.item(id).recordID))
+        try await a.library.delete(id)
+
+        try await b.library.setText("edited on b", of: id)
+        try await b.sync()
+
+        let result = cloud.save([inFlight])
+        #expect(result.failures.count == 1)
+        try await a.library.cloudSent(saved: result.saved, failedSaves: result.failures, deleted: [], failedDeletes: [])
+        #expect(try await a.library.items().isEmpty)
+
+        try await settle([a, b])
+        #expect(try await a.library.items().isEmpty)
+        #expect(try await b.library.items().isEmpty)
+        #expect(cloud.records.isEmpty)
+        #expect(try await a.isIdle())
+        #expect(try await b.isIdle())
+    }
+
     @Test func workThatWasNotSentSurvivesARelaunch() async throws {
         let (cloud, a, b) = try await pair()
         let synced = try await a.library.add("synced")
@@ -228,7 +253,7 @@ import Testing
         let added = try await a.library.add("added before quitting")
         try await a.library.delete(synced)
 
-        try a.relaunch()
+        try await a.relaunch()
         try await settle([a, b])
         #expect(try await b.library.items().map(\.id) == [added])
         #expect(cloud.records.count == 1)
@@ -237,7 +262,7 @@ import Testing
     @Test func otherRecordsInTheDatabaseAreLeftAlone() async throws {
         let (cloud, a, b) = try await pair()
         cloud.plant(CKRecord(recordType: "Other", recordID: CKRecord.ID(recordName: "x", zoneID: Records.zone)))
-        cloud.plant(CKRecord(recordType: Records.type, recordID: CKRecord.ID(recordName: "y", zoneID: CKRecordZone.ID(zoneName: "Else"))))
+        cloud.plant(CKRecord(recordType: RecordKind.item.rawValue, recordID: CKRecord.ID(recordName: "y", zoneID: CKRecordZone.ID(zoneName: "Else"))))
         let id = try await a.library.add("mine")
         try await settle([a, b])
         #expect(try await b.library.items().map(\.id) == [id])
@@ -246,10 +271,10 @@ import Testing
 
     @Test func anUnreadableRecordIsSkippedAndTheRestStillArrive() async throws {
         let (cloud, a, b) = try await pair()
-        let garbage = CKRecord(recordType: Records.type, recordID: Records.id(Item.ID()))
+        let garbage = CKRecord(recordType: RecordKind.item.rawValue, recordID: CloudKey.item(Item.ID()).recordID)
         garbage.encryptedValues["doc"] = Data("not a document".utf8)
         cloud.plant(garbage)
-        let shapeless = CKRecord(recordType: Records.type, recordID: Records.id(Item.ID()))
+        let shapeless = CKRecord(recordType: RecordKind.item.rawValue, recordID: CloudKey.item(Item.ID()).recordID)
         shapeless.encryptedValues["doc"] = try LoroDoc().export(mode: .snapshot)
         cloud.plant(shapeless)
 
@@ -546,9 +571,9 @@ import Testing
             #expect(try await device.library.createdTags().sorted() == made)
         }
         let records = Dictionary(grouping: cloud.records, by: \.recordType).mapValues(\.count)
-        #expect(records[Records.type, default: 0] == expected.count)
-        #expect(records[Records.tagType, default: 0] == made.count)
-        #expect(records[Records.linkType, default: 0] == expected.reduce(0) { $0 + $1.tags.count })
+        #expect(records[RecordKind.item.rawValue, default: 0] == expected.count)
+        #expect(records[RecordKind.tag.rawValue, default: 0] == made.count)
+        #expect(records[RecordKind.link.rawValue, default: 0] == expected.reduce(0) { $0 + $1.tags.count })
     }
 
     func count(_ cloud: FakeCloud, _ type: String) -> Int {
@@ -562,14 +587,14 @@ import Testing
         try await settle([a, b])
         #expect(try await b.library.createdTags().sorted() == ["reading", "someday"])
         #expect(try await b.library.item(id).tags == ["reading"])
-        #expect((count(cloud, Records.tagType), count(cloud, Records.linkType)) == (2, 1))
+        #expect((count(cloud, RecordKind.tag.rawValue), count(cloud, RecordKind.link.rawValue)) == (2, 1))
 
         try await b.library.tag(id, "someday")
         try await b.library.untag(id, "reading")
         try await settle([a, b])
         #expect(try await a.library.item(id).tags == ["someday"])
         #expect(try await a.library.items(tagged: "reading").isEmpty)
-        #expect((count(cloud, Records.tagType), count(cloud, Records.linkType)) == (2, 1))
+        #expect((count(cloud, RecordKind.tag.rawValue), count(cloud, RecordKind.link.rawValue)) == (2, 1))
         #expect(try await a.isIdle())
         #expect(try await b.isIdle())
     }
@@ -601,7 +626,7 @@ import Testing
         #expect(try await a.library.item(first).tags == ["work"])
         #expect(try await a.library.item(second).tags.isEmpty)
         #expect(try await a.library.createdTags() == ["work"])
-        #expect((count(cloud, Records.tagType), count(cloud, Records.linkType)) == (1, 1))
+        #expect((count(cloud, RecordKind.tag.rawValue), count(cloud, RecordKind.link.rawValue)) == (1, 1))
         #expect(try await a.isIdle())
         #expect(try await b.isIdle())
     }
@@ -621,7 +646,7 @@ import Testing
             #expect(Set(try await device.library.items(tagged: "reading").map(\.id)) == [first, second])
             #expect(try await device.isIdle())
         }
-        #expect((count(cloud, Records.tagType), count(cloud, Records.linkType)) == (1, 2))
+        #expect((count(cloud, RecordKind.tag.rawValue), count(cloud, RecordKind.link.rawValue)) == (1, 2))
     }
 
     @Test func renamingOntoATagFromAnotherDeviceMergesThem() async throws {
@@ -638,7 +663,7 @@ import Testing
             #expect(try await device.library.item(first).tags == ["reading"])
             #expect(try await device.library.item(second).tags == ["reading", "work"])
         }
-        #expect((count(cloud, Records.tagType), count(cloud, Records.linkType)) == (2, 3))
+        #expect((count(cloud, RecordKind.tag.rawValue), count(cloud, RecordKind.link.rawValue)) == (2, 3))
     }
 
     @Test func tagsOfADeletedItemLeaveTheCloudWithIt() async throws {
@@ -649,7 +674,7 @@ import Testing
         try await settle([a, b])
         #expect(try await a.library.items().isEmpty)
         #expect(try await a.library.createdTags().sorted() == ["reading", "work"])
-        #expect(cloud.records.map(\.recordType) == [Records.tagType, Records.tagType])
+        #expect(cloud.records.map(\.recordType) == [RecordKind.tag.rawValue, RecordKind.tag.rawValue])
         #expect(try await a.isIdle())
         #expect(try await b.isIdle())
     }
@@ -661,7 +686,7 @@ import Testing
         cloud.resetEncryptedData()
         try await settle([a, b])
         #expect(try await b.library.item(id).tags == ["reading"])
-        #expect((count(cloud, Records.tagType), count(cloud, Records.linkType)) == (1, 1))
+        #expect((count(cloud, RecordKind.tag.rawValue), count(cloud, RecordKind.link.rawValue)) == (1, 1))
     }
 }
 

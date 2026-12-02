@@ -77,6 +77,7 @@ struct LibraryView: View {
     @State private var settings = SettingsRequest()
     @State private var isMatchesExpanded = false
     @State private var isAddingTag = false
+    @State private var renaming: String?
     @State private var stage = EditorStage()
     @State private var opening: Task<Void, Never>?
     @State private var isSearchOpen = false
@@ -203,12 +204,21 @@ struct LibraryView: View {
                 .frame(width: isAddingTag ? 150 : Control.height, alignment: .leading)
                 .clipped()
                 ForEach(model.tabs, id: \.self) { tag in
-                    tab(model.isSource(tag) ? tag : "#\(tag)", kind: .all, tag: tag)
-                        .contextMenu {
-                            if !model.isSource(tag) {
+                    if renaming == tag {
+                        NewTagField(
+                            isAdding: Binding(get: { renaming == tag }, set: { if !$0 { renaming = nil } }), isTab: true,
+                            initial: tag
+                        ) { model.rename(tag, to: $0) }
+                        .frame(width: 150)
+                    } else if model.isSource(tag) {
+                        tab(tag, kind: .all, tag: tag)
+                    } else {
+                        tab("#\(tag)", kind: .all, tag: tag)
+                            .contextMenu {
+                                Button("Rename") { renaming = tag }
                                 Button("Delete Tag") { model.remove(tag) }
                             }
-                        }
+                    }
                 }
             }
             .animation(.easeOut(duration: 0.2), value: isAddingTag)
@@ -297,6 +307,10 @@ struct LibraryView: View {
 
     private func tab(_ title: String, kind: Shown, tag: String?) -> some View {
         Button(title) {
+            if let tag, !model.isSource(tag), NSApp.currentEvent?.clickCount == 2 {
+                renaming = tag
+                return
+            }
             model.show(kind.kind)
             if model.picked != tag {
                 model.pick(tag)
