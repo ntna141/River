@@ -45,16 +45,19 @@ public struct EmbeddedText: Sendable {
 }
 
 extension Chunk {
-    static func fingerprint(of text: String) -> Data {
-        Data(SHA256.hash(data: Data(text.utf8)))
+    static func fingerprint(of text: String, title: String? = nil) -> Data {
+        if let title, !title.isEmpty {
+            return Data(SHA256.hash(data: Data("\(title)\u{0}\(text)".utf8)))
+        }
+        return Data(SHA256.hash(data: Data(text.utf8)))
     }
 
-    static func cover(_ chunks: [Chunk], _ text: String) -> Bool {
+    static func cover(_ chunks: [Chunk], _ text: String, title: String? = nil) -> Bool {
         let units = Array(text.utf16)
         var reached = 0
         for chunk in chunks {
             guard chunk.start <= reached, chunk.start < chunk.end, chunk.end <= units.count,
-                  fingerprint(of: String(decoding: units[chunk.start..<chunk.end], as: UTF16.self)) == chunk.fingerprint
+                  fingerprint(of: String(decoding: units[chunk.start..<chunk.end], as: UTF16.self), title: title) == chunk.fingerprint
             else { return false }
             reached = max(reached, chunk.end)
         }

@@ -776,4 +776,25 @@ import Testing
             #expect(try await library.items(tagged: "odd").map(\.id) == [ids[1]])
         }
     }
+
+    @Test func batchTaggingAndDeletingUpdatesAllChosenItems() async throws {
+        try await withLibrary { library, _ in
+            let first = try await library.add("one")
+            let second = try await library.add("two", tags: ["keep"])
+            let third = try await library.add("three")
+            let missing = Item.ID()
+
+            try await library.tag([first, second, first, missing], "  Trip ")
+            #expect(try await library.item(first).tags == ["trip"])
+            #expect(try await library.item(second).tags == ["keep", "trip"])
+            #expect(try await library.item(third).tags.isEmpty)
+
+            try await library.untag([first, second, missing], "TRIP")
+            #expect(try await library.item(first).tags.isEmpty)
+            #expect(try await library.item(second).tags == ["keep"])
+
+            try await library.delete([first, third, first])
+            #expect(try await library.items().map(\.id) == [second])
+        }
+    }
 }

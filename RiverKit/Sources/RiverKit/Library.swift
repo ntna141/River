@@ -171,6 +171,24 @@ public actor Library {
         }
     }
 
+    public func tag(_ ids: [Item.ID], _ tag: String, at date: Date = Date()) throws {
+        let name = Tags.normalised(tag)
+        guard !ids.isEmpty, !name.isEmpty else { return }
+        var seen = Set<Item.ID>()
+        let unique = ids.filter { seen.insert($0).inserted }
+        try write { db in
+            let existing = try unique.filter { try Items.exists(db, $0) }
+            guard !existing.isEmpty else { return }
+            let made = try Tags.create(db, name, at: date)
+            if made.created {
+                try CloudStore.markDirty(db, .tag(made.id))
+            }
+            for id in existing where try Tags.link(db, id, made.id) {
+                try CloudStore.markDirty(db, .link(item: id, tag: made.id))
+            }
+        }
+    }
+
     private func tag(_ db: Database, _ id: Item.ID, _ tags: Set<String>, at date: Date) throws {
         for name in Set(tags.map(Tags.normalised)).sorted() where !name.isEmpty {
             let made = try Tags.create(db, name, at: date)
@@ -190,6 +208,21 @@ public actor Library {
             }
             if let tag = try Tags.id(db, named: Tags.normalised(tag)), try Tags.unlink(db, id, tag) {
                 try CloudStore.markDeleted(db, .link(item: id, tag: tag))
+            }
+        }
+    }
+
+    public func untag(_ ids: [Item.ID], _ tag: String) throws {
+        let name = Tags.normalised(tag)
+        guard !ids.isEmpty, !name.isEmpty else { return }
+        var seen = Set<Item.ID>()
+        let unique = ids.filter { seen.insert($0).inserted }
+        try write { db in
+            guard let tag = try Tags.id(db, named: name) else { return }
+            for id in unique where try Items.exists(db, id) {
+                if try Tags.unlink(db, id, tag) {
+                    try CloudStore.markDeleted(db, .link(item: id, tag: tag))
+                }
             }
         }
     }
@@ -300,6 +333,22 @@ public actor Library {
             try CloudStore.markDeleted(db, .item(id))
             try Items.delete(db, id)
             return files
+        }
+        removeFiles(files)
+    }
+
+    public func delete(_ ids: [Item.ID]) throws {
+        guard !ids.isEmpty else { return }
+        var seen = Set<Item.ID>()
+        let unique = ids.filter { seen.insert($0).inserted }
+        let files = try write { db in
+            var stored: [FileID] = []
+            for id in unique {
+                stored.append(contentsOf: try Files.stored(db, item: id))
+                try CloudStore.markDeleted(db, .item(id))
+                try Items.delete(db, id)
+            }
+            return stored
         }
         removeFiles(files)
     }

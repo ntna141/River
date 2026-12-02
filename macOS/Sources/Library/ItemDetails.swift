@@ -417,7 +417,7 @@ struct NewTagField: View {
 }
 
 @MainActor
-private final class ClickAway {
+final class ClickAway {
     private var monitor: Any?
 
     func start(_ action: @escaping @MainActor () -> Void) {

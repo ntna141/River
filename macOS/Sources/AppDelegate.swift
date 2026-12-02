@@ -1,17 +1,39 @@
 import AppKit
 import OSLog
 import RiverCore
+import RiverHelperKit
 import RiverMacKit
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let river = Result { try River() }
     let progress = CatchProgress()
+    let settings = SettingsRequest()
+    let shortcuts = ShortcutStore()
+    let helper = HelperBridge()
+    weak var mainWindow: NSWindow?
+    var openMainWindow: (@MainActor () -> Void)?
+
     private var catcher: Catcher?
     private var idleCleanup: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Appearance.onApply = { [weak self] appearance in
+            self?.helper.setAppearance(appearance)
+        }
         Appearance.applySaved()
+
+        shortcuts.onOpenChange = { [weak self] hotKey in
+            self?.helper.setOpenHotKey(hotKey)
+        }
+        shortcuts.onRecordingChange = { [weak self] paused in
+            self?.helper.setShortcutPaused(paused)
+        }
+
+        helper.start { [weak self] event in
+            self?.handle(event)
+        }
+
         guard case .success(let river) = river else { return }
         let pages = CaughtPages(
             directory: URL.applicationSupportDirectory.appendingPathComponent("River/caught"), library: river.library
@@ -28,18 +50,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     .error("Could not open the link to Chrome: \(String(describing: error), privacy: .public)")
             }
         }
-        let catcher = Catcher(library: river.library, pages: pages, chrome: chrome, progress: progress)
+        let catcher = Catcher(library: river.library, pages: pages, chrome: chrome, progress: progress, helper: helper)
         Task {
             await river.prepareModel()
         }
         Task {
             await pages.forgetDeleted()
         }
-        catcher.needsSetup = {
+        catcher.needsSetup = { [weak self] in
             UserDefaults.standard.set(CatchStage.capture.rawValue, forKey: PreferenceKey.catchOnboarding)
-            NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: NSWorkspace.OpenConfiguration())
+            self?.showWindow()
         }
         self.catcher = catcher
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        helper.stop()
+    }
+
+    func registerMainWindow(_ window: NSWindow) {
+        mainWindow = window
+    }
+
+    func showWindow() {
+        if NSApp.isHidden {
+            NSApp.unhide(nil)
+        }
+        if let window = mainWindow {
+            if window.isMiniaturized {
+                window.deminiaturize(nil)
+            }
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            NSApp.activate()
+            openMainWindow?()
+        }
+    }
+
+    func toggleWindow() {
+        catcher?.interruptShortcut()
+        if let window = mainWindow, window.isVisible, NSApp.isActive, window.isOnActiveSpace {
+            if window.styleMask.contains(.fullScreen) {
+                NSApp.deactivate()
+            } else {
+                NSApp.hide(nil)
+            }
+            return
+        }
+        showWindow()
+    }
+
+    func openSettings() {
+        settings.open()
+        showWindow()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow()
+        return true
     }
 
     func applicationDidResignActive(_ notification: Notification) {
@@ -72,6 +141,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidUnhide(_ notification: Notification) {
         if NSApp.windows.contains(where: \.isVisible) {
             EditorPool.shared.prepare()
+        }
+    }
+
+    private func handle(_ event: HelperEvent) {
+        switch event {
+        case .toggleRiver:
+            toggleWindow()
+        case .openRiver:
+            showWindow()
+        case .catchWindow:
+            catcher?.catchNow()
+        case .openSettings:
+            openSettings()
+        case .quitRiver:
+            NSApp.terminate(nil)
         }
     }
 }

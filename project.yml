@@ -30,6 +30,22 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+  RiverHelper:
+    type: application
+    platform: macOS
+    sources:
+      - macOS/Helper
+      - macOS/Sources/Styles.swift
+      - macOS/Resources/Assets.xcassets
+    dependencies:
+      - package: RiverKit
+        product: RiverHelperKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.river.mac.helper
+        PRODUCT_NAME: RiverHelper
+        ENABLE_HARDENED_RUNTIME: YES
+        INFOPLIST_KEY_LSUIElement: YES
   RiverMac:
     type: application
     platform: macOS
@@ -44,6 +60,14 @@ targets:
         product: RiverCore
       - package: RiverKit
         product: RiverMacKit
+      - package: RiverKit
+        product: RiverHelperKit
+      - target: RiverHelper
+        embed: true
+        codeSign: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.river.mac

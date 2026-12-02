@@ -22,6 +22,10 @@ final class CatchShortcut {
         }
     }
 
+    func interrupt() {
+        chord.interrupted()
+    }
+
     private nonisolated static func keys(_ flags: NSEvent.ModifierFlags) -> CatchChord.Keys {
         var keys: CatchChord.Keys = []
         if flags.contains(.shift) { keys.insert(.shift) }

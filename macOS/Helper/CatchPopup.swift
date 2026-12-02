@@ -1,57 +1,61 @@
 import AppKit
 import Observation
+import RiverHelperKit
 import SwiftUI
 
 @MainActor
 final class CatchPopup {
-    enum Message {
-        case caught
-        case pageNotRead
-        case modelNotReady
-
-        var size: CGSize {
-            switch self {
-            case .caught: CGSize(width: 220, height: 90)
-            case .pageNotRead, .modelNotReady: CGSize(width: 560, height: 90)
-            }
-        }
-
-        var seconds: Double {
-            switch self {
-            case .caught: 1.6
-            case .pageNotRead, .modelNotReady: 4
-            }
-        }
-    }
-
     private var panel: NSPanel?
     private var hiding: Task<Void, Never>?
 
-    func show(over window: CGRect, _ message: Message = .caught) {
+    func show(over window: CGRect, _ message: HelperPopupMessage = .caught) {
         hiding?.cancel()
         panel?.orderOut(nil)
 
         let state = PopupState()
-        let panel = CatchOverlay.panel(frame(over: window, size: message.size), showing: CatchPopupView(state: state, message: message))
+        let panel = CatchOverlay.panel(
+            frame(over: window, size: size(for: message)),
+            level: .popUpMenu,
+            showing: CatchPopupView(state: state, message: message)
+        )
         self.panel = panel
 
         hiding = Task {
-            try? await Task.sleep(for: .seconds(message.seconds))
+            try? await Task.sleep(for: .milliseconds(16))
+            guard !Task.isCancelled else { return }
+            state.shown = true
+            try? await Task.sleep(for: .seconds(seconds(for: message)))
             guard !Task.isCancelled else { return }
             state.shown = false
             try? await Task.sleep(for: .seconds(0.4))
             guard !Task.isCancelled else { return }
             panel.orderOut(nil)
+            if self.panel === panel {
+                self.panel = nil
+            }
+        }
+    }
+
+    private func size(for message: HelperPopupMessage) -> CGSize {
+        switch message {
+        case .caught: CGSize(width: 220, height: 96)
+        case .pageNotRead, .modelNotReady: CGSize(width: 560, height: 96)
+        }
+    }
+
+    private func seconds(for message: HelperPopupMessage) -> Double {
+        switch message {
+        case .caught: 1.6
+        case .pageNotRead, .modelNotReady: 4
         }
     }
 
     private func frame(over window: CGRect, size: CGSize) -> NSRect {
         let caught = CatchOverlay.rect(of: window)
-        let screen = NSScreen.screens.first { $0.frame.contains(CGPoint(x: caught.midX, y: caught.midY)) } ?? NSScreen.main
-        guard let area = screen?.visibleFrame else {
-            return NSRect(x: caught.midX - size.width / 2, y: caught.minY + 6, width: size.width, height: size.height)
+        guard let area = CatchOverlay.screen(for: caught)?.frame else {
+            return NSRect(x: (caught.midX - size.width / 2).rounded(), y: caught.minY.rounded(), width: size.width, height: size.height)
         }
-        return NSRect(x: area.midX - size.width / 2, y: area.minY, width: size.width, height: size.height)
+        return NSRect(x: (area.midX - size.width / 2).rounded(), y: area.minY.rounded(), width: size.width, height: size.height)
     }
 }
 
@@ -62,7 +66,7 @@ private final class PopupState {
 
 private struct CatchPopupView: View {
     let state: PopupState
-    let message: CatchPopup.Message
+    let message: HelperPopupMessage
 
     var body: some View {
         Group {
@@ -78,9 +82,8 @@ private struct CatchPopupView: View {
         .scaleEffect(state.shown ? 1 : 0.92, anchor: .bottom)
         .opacity(state.shown ? 1 : 0)
         .animation(.spring(duration: 0.35, bounce: 0.2), value: state.shown)
-        .padding(.bottom, 12)
+        .padding(.bottom, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .onAppear { state.shown = true }
     }
 
     private func pill(symbol: String, title: String, hint: String? = nil) -> some View {

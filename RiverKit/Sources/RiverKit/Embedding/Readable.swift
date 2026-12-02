@@ -90,7 +90,62 @@ struct Readable {
                 found.append((match.range, ""))
             }
         }
+        if text.contains("|") {
+            found += numericTableRuns(in: text)
+        }
         return found
+    }
+
+    private static func numericTableRuns(in text: Substring) -> [Swap] {
+        var found: [Swap] = []
+        var runStart: String.Index?
+        var runEnd: String.Index?
+        var count = 0
+        func flush() {
+            if count >= 3, let start = runStart, let end = runEnd {
+                found.append((start..<end, ""))
+            }
+            runStart = nil
+            runEnd = nil
+            count = 0
+        }
+        var cursor = text.startIndex
+        while cursor < text.endIndex {
+            let newline = text[cursor...].firstIndex(of: "\n")
+            let lineEnd = newline ?? text.endIndex
+            let next = newline.map { text.index(after: $0) } ?? text.endIndex
+            let line = text[cursor..<lineEnd]
+            if isNumericTableRow(line) {
+                if runStart == nil { runStart = cursor }
+                runEnd = next
+                count += 1
+            } else {
+                flush()
+            }
+            cursor = next
+        }
+        flush()
+        return found
+    }
+
+    private static func isNumericTableRow(_ line: Substring) -> Bool {
+        guard line.filter({ $0 == "|" }).count >= 2 else { return false }
+        let stripped = String(line.replacing(#/<[^>]*>/#, with: " "))
+        let cells = stripped.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard cells.count >= 2 else { return false }
+        var digits = 0
+        var letters = 0
+        for cell in cells {
+            for scalar in cell.unicodeScalars {
+                if CharacterSet.decimalDigits.contains(scalar) {
+                    digits += 1
+                } else if CharacterSet.letters.contains(scalar) {
+                    letters += 1
+                }
+            }
+        }
+        let total = digits + letters
+        return total > 0 && digits * 5 >= total * 2
     }
 
     func original(_ range: Range<String.Index>) -> Range<Int> {

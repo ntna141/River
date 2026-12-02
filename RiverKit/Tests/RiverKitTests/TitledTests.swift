@@ -43,4 +43,21 @@ struct TitledTests {
     func whatIsTypedComesBackUnchanged(note: Titled) {
         #expect(Titled(note.text) == note)
     }
+
+    @Test func cleanTitleStripsSiteSuffixesAndTrailingLinks() {
+        #expect(Titled.cleanTitle("How we built Duo · duplexio") == "How we built Duo")
+        #expect(Titled.cleanTitle("AI is Now Smarter than Me | the singularity is nearer") == "AI is Now Smarter than Me")
+        #expect(Titled.cleanTitle("Spark – Figma") == "Spark")
+        #expect(Titled.cleanTitle("Cinema Scene on X: \"When Oldboy\" https://t.co/abc / X") == "Cinema Scene on X: \"When Oldboy\"")
+        #expect(Titled.cleanTitle("Agents window: OAuth fails · Issue #350627 · microsoft/vscode") == "Agents window: OAuth fails")
+    }
+
+    @Test func embeddingTitlePrefersMeaningfulAndRicherTitles() {
+        #expect(Titled.embeddingTitle(text: "# Conversation\n\nbody", windowTitle: "Anemll on X: \"Hybrid ANE\" / X") == "Anemll on X: \"Hybrid ANE\"")
+        #expect(Titled.embeddingTitle(
+            text: "# ane-native\n\nbody", windowTitle: "paoloanzn/ane-native: Inference library for the Apple Neural Engine"
+        ) == "paoloanzn/ane-native: Inference library for the Apple Neural Engine")
+        #expect(Titled.embeddingTitle(text: "# River updates list\n\n- item", windowTitle: nil) == "River updates list")
+        #expect(Titled.embeddingTitle(text: "Boarding pass for Lisbon", windowTitle: nil) == nil)
+    }
 }

@@ -25,6 +25,23 @@ import Testing
         #expect(Readable("[![logo](logo.png)](https://example.com) home").text == "logo home")
         #expect(Readable("| Size | Time |\n| --- | :---: |\n| <br>96K | 3<sup>2</sup> <a href=\"/x\">ms</a> |").text
             == "| Size | Time |\n\n|  96K | 32 ms |")
+        let table = """
+            Intro
+
+            | Context | Prompt | Throughput |
+            | --- | --- | --- |
+            | 2K | 1,529 | 481 / 599 (+24%) |
+            | 8K | 7,673 | 489 / 685 (+40%) |
+            | 16K | 15,865 | 464 / 650 (+40%) |
+
+            Summary
+            """
+        let readable = Readable(table)
+        #expect(readable.text.contains("Intro"))
+        #expect(readable.text.contains("| Context | Prompt | Throughput |"))
+        #expect(!readable.text.contains("15,865"))
+        #expect(readable.text.contains("Summary"))
+        #expect(readable.original(readable.text.startIndex..<readable.text.endIndex) == 0..<table.utf16.count)
     }
 
     @Test func codeAndPlainPunctuationAreLeftAsTheyAre() {

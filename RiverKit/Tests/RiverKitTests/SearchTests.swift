@@ -490,6 +490,35 @@ import Testing
             #expect(try await eventually { try await library.waiting() == 0 })
         }
     }
+
+    @Test func chunksReceiveTheItemsTitleAndReembedWhenTheTitleChanges() async throws {
+        try await withLibrary { library, _ in
+            let seen = Embedded()
+            let fake = fakeEmbedder()
+            let embedder = TextEmbedder(
+                model: "fake", maxTokens: 500, minimumScore: 0.25,
+                countTokens: fake.countTokens,
+                embedDocuments: fake.embedDocuments,
+                embedTitledDocuments: { items in
+                    await seen.add(items.map { "\($0.title ?? "none")|\($0.text)" })
+                    return try await fake.embedDocuments(items.map(\.text))
+                },
+                embedQuery: fake.embedQuery
+            )
+            let worker = indexer(library, embedder)
+            let id = try await library.add(
+                "# Conversation\n\nreceipt from the airport",
+                source: .app(name: "Google Chrome", bundleID: nil, window: "Lisbon Trip · Blog", url: nil)
+            )
+            #expect(await worker.embedPending(quiet: 0) == 1)
+            #expect(await seen.all == ["Lisbon Trip|# Conversation\n\nreceipt from the airport"])
+
+            await seen.clear()
+            try await library.setText("# Lisbon Flights\n\nreceipt from the airport", of: id)
+            #expect(await worker.embedPending(quiet: 0) == 1)
+            #expect(await seen.all == ["Lisbon Flights|# Lisbon Flights\n\nreceipt from the airport"])
+        }
+    }
 }
 
 @Suite(.timeLimit(.minutes(1))) struct MeaningSearchTests {

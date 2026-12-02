@@ -1,0 +1,67 @@
+import CoreGraphics
+import Foundation
+import RiverHelperKit
+import Testing
+
+@Suite struct HelperLinkTests {
+    @Test func frameRoundTripsSplitChunks() throws {
+        let first = try HelperFrame.encode(HelperCommand.showFrame(HelperRect(CGRect(x: 10, y: 20, width: 300, height: 400))))
+        let second = try HelperFrame.encode(HelperCommand.finishFrame)
+        var combined = Data()
+        combined.append(first)
+        combined.append(second)
+
+        var buffer = Data()
+        var decoded: [HelperCommand] = []
+        for byte in combined {
+            buffer.append(byte)
+            if let payload = HelperFrame.take(from: &buffer) {
+                decoded.append(try JSONDecoder().decode(HelperCommand.self, from: payload))
+            }
+        }
+        #expect(decoded == [
+            .showFrame(HelperRect(CGRect(x: 10, y: 20, width: 300, height: 400))),
+            .finishFrame,
+        ])
+        #expect(buffer.isEmpty)
+    }
+
+    @Test func serverAndClientExchangeCommandsAndEventsOverUnixSocket() async throws {
+        let socket = FileManager.default.temporaryDirectory.appendingPathComponent("river-helper-\(UUID().uuidString.prefix(8)).sock")
+        let (connectedStream, connected) = AsyncStream.makeStream(of: Void.self)
+        let (eventStream, events) = AsyncStream.makeStream(of: HelperEvent.self)
+        let (commandStream, commands) = AsyncStream.makeStream(of: HelperCommand.self)
+
+        let server = HelperServer(
+            socket: socket,
+            onConnect: { connected.yield(()) },
+            onEvent: { events.yield($0) }
+        )
+        try await server.start()
+
+        let client = HelperClient(
+            socket: socket,
+            onCommand: { commands.yield($0) }
+        )
+        await client.connect()
+
+        var connectedIterator = connectedStream.makeAsyncIterator()
+        _ = await connectedIterator.next()
+
+        let expectedCommand = HelperCommand.showPopup(HelperRect(CGRect(x: 5, y: 15, width: 800, height: 600)), .caught)
+        await server.send(expectedCommand)
+
+        var commandIterator = commandStream.makeAsyncIterator()
+        let receivedCommand = await commandIterator.next()
+        #expect(receivedCommand == expectedCommand)
+
+        await client.send(.toggleRiver)
+
+        var eventIterator = eventStream.makeAsyncIterator()
+        let receivedEvent = await eventIterator.next()
+        #expect(receivedEvent == .toggleRiver)
+
+        await client.disconnect()
+        await server.stop()
+    }
+}

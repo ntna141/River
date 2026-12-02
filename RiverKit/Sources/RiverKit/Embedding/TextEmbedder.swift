@@ -10,6 +10,7 @@ public struct TextEmbedder: Sendable {
     public let minimumPictureScore: Float
     let countTokens: @Sendable (String) async throws -> Int
     public let embedDocuments: @Sendable ([String]) async throws -> [Result<[Float], any Error>]
+    let embedTitledDocuments: @Sendable ([(title: String?, text: String)]) async throws -> [Result<[Float], any Error>]
     let embedQuery: @Sendable (String) async throws -> [Float]
     let embedPictures: (@Sendable ([CGImage]) async throws -> [Result<[Float], any Error>])?
     public let unload: @Sendable () async -> Void
@@ -18,6 +19,7 @@ public struct TextEmbedder: Sendable {
         model: String, maxTokens: Int, minimumScore: Float, margin: Float = .infinity, minimumPictureScore: Float? = nil,
         countTokens: @escaping @Sendable (String) async throws -> Int,
         embedDocuments: @escaping @Sendable ([String]) async throws -> [Result<[Float], any Error>],
+        embedTitledDocuments: (@Sendable ([(title: String?, text: String)]) async throws -> [Result<[Float], any Error>])? = nil,
         embedQuery: @escaping @Sendable (String) async throws -> [Float],
         embedPictures: (@Sendable ([CGImage]) async throws -> [Result<[Float], any Error>])? = nil,
         unload: @escaping @Sendable () async -> Void = {}
@@ -29,6 +31,7 @@ public struct TextEmbedder: Sendable {
         self.minimumPictureScore = minimumPictureScore ?? minimumScore
         self.countTokens = countTokens
         self.embedDocuments = embedDocuments
+        self.embedTitledDocuments = embedTitledDocuments ?? { try await embedDocuments($0.map(\.text)) }
         self.embedQuery = embedQuery
         self.embedPictures = embedPictures
         self.unload = unload
@@ -63,10 +66,14 @@ public struct TextEmbedder: Sendable {
             maxTokens: embedder.installedMaxTokens ?? embedder.maxTokens,
             minimumScore: 0.68,
             margin: 0.05,
-            minimumPictureScore: 0.68,
+            minimumPictureScore: 0.64,
             countTokens: { try await embedder.tokenCount(of: .document($0)) },
             embedDocuments: {
                 let inputs = $0.map { Input([.text($0)], prompt: .document(title: nil), truncation: .toLoadedSize) }
+                return try await embedder.embeddings(inputs).collect()
+            },
+            embedTitledDocuments: {
+                let inputs = $0.map { Input([.text($0.text)], prompt: .document(title: $0.title), truncation: .toLoadedSize) }
                 return try await embedder.embeddings(inputs).collect()
             },
             embedQuery: {

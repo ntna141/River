@@ -10,6 +10,17 @@ final class LibraryCardView: NSView {
         case ended
     }
 
+    struct MenuTag {
+        let name: String
+        let state: NSControl.StateValue
+    }
+
+    struct MenuState {
+        let isBatch: Bool
+        let deleteTitle: String
+        let tags: [MenuTag]
+    }
+
     private static let dragSlack: CGFloat = 4
     private static let cornerRadius: CGFloat = 14
     private static let horizontalInset: CGFloat = 20
@@ -42,17 +53,27 @@ final class LibraryCardView: NSView {
     private let originIcon = NSImageView()
     private let spinner = NSProgressIndicator()
     private let pinButton = PinButton()
+    private let selectionBadge = SelectionBadge()
+    private let selectionRing = CALayer()
     private let pressView = PressView()
 
     private var entry: LibraryEntry?
     private var query = ""
     private var pickedTag: String?
     private var isLoading = false
+    private var isSelected = false
+    private var hasSelection = false
     private var onOpen: () -> Void = {}
+    private var onSelect: () -> Void = {}
+    private var onClearSelection: () -> Void = {}
     private var onPick: (String) -> Void = { _ in }
     private var onPin: () -> Void = {}
     private var onDrag: ((Drag) -> Void)?
     private var onDelete: () -> Void = {}
+    private var onToggleTag: (String, Bool) -> Void = { _, _ in }
+    private var onCopyText: () -> Void = {}
+    private var onCopyLink: () -> Void = {}
+    private var menuState: () -> MenuState = { MenuState(isBatch: false, deleteTitle: "Delete", tags: []) }
     private var loadedKey: String?
     private var loadedImage: CGImage?
     private var imageTask: Task<Void, Never>?
@@ -60,6 +81,7 @@ final class LibraryCardView: NSView {
     private var isPressedIn = false
     private var isHovered = false
     private var isDragging = false
+    private var pressSelects = false
     private var pressPoint = NSPoint.zero
 
     override init(frame frameRect: NSRect) {
@@ -105,10 +127,20 @@ final class LibraryCardView: NSView {
 
         bodyView.addSubview(pressView)
 
+        selectionRing.borderWidth = 2
+        selectionRing.cornerRadius = Self.cornerRadius
+        selectionRing.cornerCurve = .continuous
+        selectionRing.isHidden = true
+        selectionRing.actions = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "borderColor": NSNull(), "hidden": NSNull()]
+        bodyView.layer?.addSublayer(selectionRing)
+
         pinButton.target = self
         pinButton.action = #selector(togglePin)
         pinButton.isHidden = true
         addSubview(pinButton)
+
+        selectionBadge.isHidden = true
+        addSubview(selectionBadge)
 
         applyAppearance()
     }
@@ -130,21 +162,44 @@ final class LibraryCardView: NSView {
         isPressedIn = false
         isHovered = false
         isDragging = false
+        pressSelects = false
+        isSelected = false
+        hasSelection = false
         pressView.show(.idle, animated: false)
         setLifted(false)
+        applySelection()
         applyPin()
     }
 
     func configure(
         entry: LibraryEntry, library: Library, query: String, tag: String?, isLoading: Bool,
-        open: @escaping () -> Void, pick: @escaping (String) -> Void, pin: @escaping () -> Void,
-        drag: ((Drag) -> Void)?, delete: @escaping () -> Void
+        isSelected: Bool, hasSelection: Bool,
+        open: @escaping () -> Void, select: @escaping () -> Void, clearSelection: @escaping () -> Void,
+        pick: @escaping (String) -> Void, pin: @escaping () -> Void,
+        drag: ((Drag) -> Void)?, delete: @escaping () -> Void,
+        toggleTag: @escaping (String, Bool) -> Void,
+        copyText: @escaping () -> Void, copyLink: @escaping () -> Void,
+        menuState: @escaping () -> MenuState
     ) {
         onOpen = open
+        onSelect = select
+        onClearSelection = clearSelection
         onPick = pick
         onPin = pin
         onDrag = drag
         onDelete = delete
+        onToggleTag = toggleTag
+        onCopyText = copyText
+        onCopyLink = copyLink
+        self.menuState = menuState
+
+        let selectionChanged = isSelected != self.isSelected || hasSelection != self.hasSelection
+        self.isSelected = isSelected
+        self.hasSelection = hasSelection
+        if selectionChanged {
+            applySelection()
+            applyPin()
+        }
 
         let contentChanged = entry != self.entry || query != self.query || tag != self.pickedTag || isLoading != self.isLoading
         self.entry = entry
@@ -213,6 +268,7 @@ final class LibraryCardView: NSView {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
 
+        selectionRing.frame = bodyView.bounds
         let width = bounds.width
         let height = bounds.height
         let tagY = height - Self.bottomInset - Self.tagBarHeight
@@ -222,6 +278,10 @@ final class LibraryCardView: NSView {
         pinButton.frame = NSRect(
             x: width - Self.pinReach - PinButton.side / 2, y: Self.pinReach - PinButton.side / 2,
             width: PinButton.side, height: PinButton.side
+        )
+        selectionBadge.frame = NSRect(
+            x: Self.pinReach - SelectionBadge.side / 2, y: Self.pinReach - SelectionBadge.side / 2,
+            width: SelectionBadge.side, height: SelectionBadge.side
         )
         if isLoading {
             spinner.frame = NSRect(
@@ -269,11 +329,19 @@ final class LibraryCardView: NSView {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        if !pinButton.isHidden, pinButton.covers(superview.map { convert(point, from: $0) } ?? point) {
+        let selecting = Self.isSelectModifier(NSEvent.modifierFlags)
+        if !selecting, !pinButton.isHidden, pinButton.covers(superview.map { convert(point, from: $0) } ?? point) {
             return pinButton
         }
         guard let hit = super.hitTest(point) else { return nil }
+        if selecting || hasSelection {
+            return self
+        }
         return hit is TagButton ? hit : self
+    }
+
+    private static func isSelectModifier(_ flags: NSEvent.ModifierFlags) -> Bool {
+        flags.contains(.shift) || flags.contains(.command)
     }
 
     static func viewUnderPointer(in window: NSWindow?) -> NSView? {
@@ -310,6 +378,7 @@ final class LibraryCardView: NSView {
         guard !isLoading else { return }
         isPressing = true
         isPressedIn = true
+        pressSelects = Self.isSelectModifier(event.modifierFlags)
         pressPoint = event.locationInWindow
         showFace()
     }
@@ -321,7 +390,7 @@ final class LibraryCardView: NSView {
             onDrag?(.moved(point))
             return
         }
-        if let onDrag, hypot(point.x - pressPoint.x, point.y - pressPoint.y) > Self.dragSlack {
+        if !pressSelects, let onDrag, hypot(point.x - pressPoint.x, point.y - pressPoint.y) > Self.dragSlack {
             isDragging = true
             isPressedIn = false
             showFace()
@@ -348,6 +417,8 @@ final class LibraryCardView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        let shouldSelect = pressSelects || Self.isSelectModifier(event.modifierFlags)
+        pressSelects = false
         isPressedIn = false
         showFace()
         if isDragging {
@@ -363,23 +434,76 @@ final class LibraryCardView: NSView {
         isPressing = false
         let point = convert(event.locationInWindow, from: nil)
         if bounds.contains(point) {
-            onOpen()
+            if shouldSelect {
+                onSelect()
+            } else if hasSelection {
+                onClearSelection()
+            } else {
+                onOpen()
+            }
         }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         guard !isLoading else { return nil }
+        let state = menuState()
         let menu = NSMenu()
-        let isPinned = entry?.isPinned == true
-        let pinItem = NSMenuItem(title: isPinned ? "Unpin" : "Pin", action: #selector(togglePin), keyEquivalent: "")
-        pinItem.target = self
-        pinItem.image = NSImage(systemSymbolName: isPinned ? "pin.slash" : "pin", accessibilityDescription: nil)
-        menu.addItem(pinItem)
-        let deleteItem = NSMenuItem(title: "Delete", action: #selector(deleteCard), keyEquivalent: "")
+        if !state.tags.isEmpty {
+            let tagItem = NSMenuItem(title: "Tag", action: nil, keyEquivalent: "")
+            tagItem.image = NSImage(systemSymbolName: "number", accessibilityDescription: nil)
+            let submenu = NSMenu()
+            for tag in state.tags {
+                let item = NSMenuItem(title: "#\(tag.name)", action: #selector(toggleMenuTag(_:)), keyEquivalent: "")
+                item.target = self
+                item.state = tag.state
+                item.representedObject = tag.name
+                submenu.addItem(item)
+            }
+            tagItem.submenu = submenu
+            menu.addItem(tagItem)
+        }
+        if !state.isBatch {
+            let copyTextItem = NSMenuItem(title: "Copy Text", action: #selector(copyText), keyEquivalent: "")
+            copyTextItem.target = self
+            copyTextItem.image = NSImage(systemSymbolName: "square.on.square", accessibilityDescription: nil)
+            menu.addItem(copyTextItem)
+
+            if entry?.link != nil {
+                let copyLinkItem = NSMenuItem(title: "Copy Link", action: #selector(copyLink), keyEquivalent: "")
+                copyLinkItem.target = self
+                copyLinkItem.image = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
+                menu.addItem(copyLinkItem)
+            }
+
+            let isPinned = entry?.isPinned == true
+            let pinItem = NSMenuItem(title: isPinned ? "Unpin" : "Pin", action: #selector(togglePin), keyEquivalent: "")
+            pinItem.target = self
+            pinItem.image = NSImage(systemSymbolName: isPinned ? "pin.slash" : "pin", accessibilityDescription: nil)
+            menu.addItem(pinItem)
+        }
+        if !menu.items.isEmpty {
+            menu.addItem(.separator())
+        }
+        let deleteItem = NSMenuItem(title: state.deleteTitle, action: #selector(deleteCard), keyEquivalent: "")
         deleteItem.target = self
         deleteItem.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
         menu.addItem(deleteItem)
         return menu
+    }
+
+    @objc private func toggleMenuTag(_ sender: NSMenuItem) {
+        guard !isLoading, let tag = sender.representedObject as? String else { return }
+        onToggleTag(tag, sender.state != .on)
+    }
+
+    @objc private func copyText() {
+        guard !isLoading else { return }
+        onCopyText()
+    }
+
+    @objc private func copyLink() {
+        guard !isLoading else { return }
+        onCopyLink()
     }
 
     @objc private func deleteCard() {
@@ -391,9 +515,15 @@ final class LibraryCardView: NSView {
         onPin()
     }
 
+    private func applySelection() {
+        selectionRing.isHidden = !isSelected
+        selectionBadge.isHidden = !isSelected
+        selectionBadge.needsDisplay = true
+    }
+
     private func applyPin() {
         let isPinned = entry?.isPinned == true
-        pinButton.isHidden = isLoading || !(isPinned || isHovered)
+        pinButton.isHidden = isLoading || hasSelection || !(isPinned || isHovered)
         pinButton.isPinned = isPinned
     }
 
@@ -417,6 +547,8 @@ final class LibraryCardView: NSView {
             dividerLayer.backgroundColor = Palette.lineColor.cgColor
             pressView.fill.backgroundColor = Palette.chipColor.cgColor
             pressView.rim.borderColor = Palette.rimColor.cgColor
+            selectionRing.borderColor = Palette.inkColor.cgColor
+            selectionBadge.needsDisplay = true
             CATransaction.commit()
         }
     }
@@ -725,6 +857,52 @@ private final class PinButton: NSButton {
         let title = isPinned ? "Unpin" : "Pin"
         toolTip = title
         setAccessibilityLabel(title)
+    }
+}
+
+private final class SelectionBadge: NSView {
+    static let side: CGFloat = 34
+    static let badge: CGFloat = 22
+
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func animation(forKey key: NSAnimatablePropertyKey) -> Any? {
+        nil
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        let circle = NSRect(
+            x: bounds.midX - Self.badge / 2, y: bounds.midY - Self.badge / 2, width: Self.badge, height: Self.badge
+        )
+
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: -1), blur: 4, color: NSColor.black.withAlphaComponent(0.24).cgColor)
+        Palette.inkColor.setFill()
+        NSBezierPath(ovalIn: circle).fill()
+        context.restoreGState()
+
+        Palette.pageColor.setStroke()
+        let border = NSBezierPath(ovalIn: circle.insetBy(dx: 0.75, dy: 0.75))
+        border.lineWidth = 1.5
+        border.stroke()
+
+        let look = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .bold)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [Palette.pageColor]))
+        guard let glyph = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
+            .withSymbolConfiguration(look)
+        else { return }
+        glyph.draw(
+            in: NSRect(
+                x: circle.midX - glyph.size.width / 2, y: circle.midY - glyph.size.height / 2,
+                width: glyph.size.width, height: glyph.size.height
+            ),
+            from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil
+        )
     }
 }
 

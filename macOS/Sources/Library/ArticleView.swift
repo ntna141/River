@@ -18,6 +18,7 @@ struct ArticleView: View {
     let library: Library
     let entry: LibraryEntry
     let tag: String?
+    let isEscapeOn: Bool
     let close: () -> Void
     let pick: (String) -> Void
     private let preparedWebView: EditorWebView?
@@ -33,11 +34,12 @@ struct ArticleView: View {
 
     init(
         library: Library, entry: LibraryEntry, prepared: PreparedArticle? = nil, tag: String?,
-        close: @escaping () -> Void, pick: @escaping (String) -> Void
+        isEscapeOn: Bool = true, close: @escaping () -> Void, pick: @escaping (String) -> Void
     ) {
         self.library = library
         self.entry = entry
         self.tag = tag
+        self.isEscapeOn = isEscapeOn
         self.close = close
         self.pick = pick
         preparedWebView = prepared?.webView
@@ -74,6 +76,7 @@ struct ArticleView: View {
             }
         }
         .background(Palette.page.ignoresSafeArea())
+        .background(EscapeKey(isEnabled: isEscapeOn && !isAddingTag, action: close))
         .overlay(alignment: .bottom) {
             if draft.isLoaded && !draft.isGone {
                 tools

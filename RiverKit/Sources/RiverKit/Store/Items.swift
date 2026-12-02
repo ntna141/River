@@ -34,7 +34,7 @@ enum Items {
                 UPDATE items SET created = :created, link = :link, app = :app, bundle_id = :bundleID, window_title = :window,
                     kind = :kind, origin = :origin, text = :text, preview = substr(:text, 1, :previewLength), pin = :pin,
                     modified = CASE WHEN text IS NOT :text OR modified = 0 THEN :now ELSE modified END,
-                    embedded_model = CASE WHEN text IS NOT :text THEN NULL ELSE embedded_model END
+                    embedded_model = CASE WHEN text IS NOT :text OR window_title IS NOT :window THEN NULL ELSE embedded_model END
                 WHERE id = :id AND (
                     created IS NOT :created OR link IS NOT :link OR app IS NOT :app OR bundle_id IS NOT :bundleID
                     OR window_title IS NOT :window OR kind IS NOT :kind OR origin IS NOT :origin OR text IS NOT :text
@@ -57,14 +57,18 @@ enum Items {
     }
 
     static func parts(_ db: Database, _ id: Item.ID) throws -> [Part]? {
-        let statement = try db.cachedStatement(sql: "SELECT text, kind FROM items WHERE id = ?")
+        let statement = try db.cachedStatement(sql: "SELECT text, kind, window_title, origin FROM items WHERE id = ?")
         guard let row = try Row.fetchOne(statement, arguments: [id.rawValue]) else { return nil }
         if row["kind"] as String? == Item.Kind.picture.rawValue {
             return try Files.picture(db, of: id).map {
                 [Part(filePage: FilePage(file: $0.file, page: 0), text: "", kind: .picture($0.crop))]
             } ?? []
         }
-        return [Part(filePage: nil, text: row["text"])] + (try Files.parts(db, of: id))
+        let text: String = row["text"]
+        let title = Titled.embeddingTitle(text: text, windowTitle: row["window_title"], origin: row["origin"])
+        return [Part(filePage: nil, text: text, title: title)] + (try Files.parts(db, of: id)).map {
+            Part(filePage: $0.filePage, text: $0.text, kind: $0.kind, title: title)
+        }
     }
 
     static func fileChanged(_ db: Database, _ file: FileID, at now: Date) throws {

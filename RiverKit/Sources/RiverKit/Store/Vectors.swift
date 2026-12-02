@@ -20,6 +20,7 @@ struct Part: Equatable, Sendable {
     let filePage: FilePage?
     let text: String
     var kind = Kind.text
+    var title: String? = nil
 }
 
 struct Chunk: Equatable, Sendable {
@@ -77,7 +78,7 @@ enum Vectors {
                 guard chunks.contains(where: { $0.filePage == page && $0.fingerprint == wanted }) else { return false }
             case .text:
                 if part.text.allSatisfy(\.isWhitespace) { continue }
-                guard Chunk.cover(chunks.filter { $0.filePage == part.filePage }, part.text) else { return false }
+                guard Chunk.cover(chunks.filter { $0.filePage == part.filePage }, part.text, title: part.title) else { return false }
             }
         }
         return true

@@ -148,7 +148,7 @@ public struct WindowCatcher: Sendable {
         }
         let added = if let cleaned, !cleaned.text.passages.isEmpty {
             try await store(
-                cleaned.text.headed(by: record.header, vector: cleaned.title), as: cleaned.isNote ? .doc : .picture, record: record,
+                .unembedded(record.note(cleaned.text.text)), as: cleaned.isNote ? .doc : .picture, record: record,
                 title: record.title(), picture: picture, page: caught.page
             )
         } else {

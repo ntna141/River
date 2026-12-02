@@ -102,19 +102,22 @@ struct ToolButton: View {
     private let glyph: Glyph
     private let help: String
     private let weight: Font.Weight
+    private let isActive: Bool
     private let action: () -> Void
 
-    init(symbol: String, help: String, weight: Font.Weight = .medium, action: @escaping () -> Void) {
+    init(symbol: String, help: String, weight: Font.Weight = .medium, isActive: Bool = false, action: @escaping () -> Void) {
         glyph = .symbol(symbol)
         self.help = help
         self.weight = weight
+        self.isActive = isActive
         self.action = action
     }
 
-    init(letter: String, help: String, weight: Font.Weight = .medium, action: @escaping () -> Void) {
+    init(letter: String, help: String, weight: Font.Weight = .medium, isActive: Bool = false, action: @escaping () -> Void) {
         glyph = .letter(letter)
         self.help = help
         self.weight = weight
+        self.isActive = isActive
         self.action = action
     }
 
@@ -128,7 +131,7 @@ struct ToolButton: View {
             }
             .fontWeight(weight)
         }
-        .buttonStyle(.icon(isFilled: false))
+        .buttonStyle(.icon(isFilled: isActive))
         .help(help)
         .accessibilityLabel(help)
     }

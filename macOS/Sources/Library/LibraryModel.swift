@@ -277,6 +277,49 @@ final class LibraryModel {
         }
     }
 
+    func delete(_ ids: Set<Item.ID>) async -> Bool {
+        guard !ids.isEmpty else { return true }
+        do {
+            try await library.delete(Array(ids))
+            entries.removeAll { ids.contains($0.id) }
+            similar.removeAll { ids.contains($0.id) }
+            return true
+        } catch {
+            log.error("could not delete \(ids.count) items: \(String(describing: error), privacy: .public)")
+            return false
+        }
+    }
+
+    func tag(_ ids: Set<Item.ID>, with tag: String) async -> Bool {
+        let name = tag.precomposedStringWithCanonicalMapping
+        guard !ids.isEmpty, !name.isEmpty else { return false }
+        do {
+            try await library.tag(Array(ids), name)
+            if !created.contains(name) {
+                created.insert(name)
+                if !tabs.contains(name) {
+                    tabs.insert(name, at: 0)
+                }
+            }
+            return true
+        } catch {
+            log.error("could not tag \(ids.count) items with \(name, privacy: .public): \(String(describing: error), privacy: .public)")
+            return false
+        }
+    }
+
+    func untag(_ ids: Set<Item.ID>, from tag: String) async -> Bool {
+        let name = tag.precomposedStringWithCanonicalMapping
+        guard !ids.isEmpty, !name.isEmpty else { return false }
+        do {
+            try await library.untag(Array(ids), name)
+            return true
+        } catch {
+            log.error("could not untag \(ids.count) items from \(name, privacy: .public): \(String(describing: error), privacy: .public)")
+            return false
+        }
+    }
+
     func setPinned(_ isPinned: Bool, _ entry: LibraryEntry) async -> Bool {
         do {
             if isPinned {
@@ -423,6 +466,10 @@ final class LibraryModel {
         } catch {
             log.error("could not search by meaning: \(String(describing: error), privacy: .public)")
         }
+    }
+
+    var userTags: [String] {
+        tabs.filter { created.contains($0) }
     }
 
     func isSource(_ tag: String) -> Bool {

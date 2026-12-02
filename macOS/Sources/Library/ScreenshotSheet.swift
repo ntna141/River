@@ -83,6 +83,13 @@ struct ScreenshotSheet: View {
     }
 
     @concurrent
+    static func capturedText(
+        for entryID: Item.ID, picture: LibraryEntry.Picture, library: Library
+    ) async -> String {
+        await parse(entryID: entryID, picture: picture, library: library).plain
+    }
+
+    @concurrent
     private static func parse(
         entryID: Item.ID, picture: LibraryEntry.Picture, library: Library
     ) async -> (captured: [NoteBlock], files: [String: FileInfo], plain: String) {
@@ -147,6 +154,7 @@ struct ScreenshotSheet: View {
                 .background(Palette.raised)
         }
         .frame(width: size.width, height: size.height)
+        .background(EscapeKey(isEnabled: !isAddingTag, action: close))
         .task {
             if hasNotes {
                 await draft.follow()
@@ -326,7 +334,7 @@ struct ScreenshotSheet: View {
     }
 
     private static func fitting(_ aspect: Double, margin: CGFloat) -> CGSize {
-        let window = NSApp.mainWindow
+        let window = NSApp.keyWindow ?? NSApp.mainWindow
         guard let screen = (window?.screen ?? NSScreen.main)?.visibleFrame else {
             return CGSize(width: 1100, height: 640)
         }

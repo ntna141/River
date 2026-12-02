@@ -11,6 +11,7 @@ actor Indexer {
         let filePage: FilePage?
         let start: Int
         let end: Int
+        let title: String?
         let text: String
         let fingerprint: Data
         var vector: Data?
@@ -159,14 +160,17 @@ actor Indexer {
                             wanted.append((plans.count, pieces.count, page.file, crop))
                         }
                         pieces.append(Piece(
-                            filePage: page, start: 0, end: 0, text: "", fingerprint: fingerprint, vector: known[fingerprint], isPicture: true
+                            filePage: page, start: 0, end: 0, title: nil, text: "", fingerprint: fingerprint, vector: known[fingerprint], isPicture: true
                         ))
                         continue
                     }
                     let made = stored.filter { $0.filePage == part.filePage }
-                    if Chunk.cover(made, part.text) {
+                    if Chunk.cover(made, part.text, title: part.title) {
                         pieces += made.map {
-                            Piece(filePage: $0.filePage, start: $0.start, end: $0.end, text: "", fingerprint: $0.fingerprint, vector: $0.vector)
+                            Piece(
+                                filePage: $0.filePage, start: $0.start, end: $0.end, title: part.title, text: "",
+                                fingerprint: $0.fingerprint, vector: $0.vector
+                            )
                         }
                         continue
                     }
@@ -179,13 +183,13 @@ actor Indexer {
                         let place = readable.original(range)
                         let from = units.index(units.startIndex, offsetBy: place.lowerBound)
                         let text = String(part.text[from..<units.index(from, offsetBy: place.count)])
-                        let fingerprint = Chunk.fingerprint(of: text)
+                        let fingerprint = Chunk.fingerprint(of: text, title: part.title)
                         if let last = pieces.last, last.filePage == part.filePage, last.start == place.lowerBound {
                             pieces.removeLast()
                         }
                         pieces.append(Piece(
-                            filePage: part.filePage, start: place.lowerBound, end: place.upperBound, text: Readable(text).text,
-                            fingerprint: fingerprint, vector: known[fingerprint]
+                            filePage: part.filePage, start: place.lowerBound, end: place.upperBound, title: part.title,
+                            text: Readable(text).text, fingerprint: fingerprint, vector: known[fingerprint]
                         ))
                     }
                 }
@@ -218,8 +222,8 @@ actor Indexer {
                 }
             }
 
-            let missing = plans.flatMap(\.pieces).filter { $0.vector == nil && !$0.isPicture }.map(\.text)
-            var results = try await (missing.isEmpty ? [] : embedder.embedDocuments(missing))[...]
+            let missing = plans.flatMap(\.pieces).filter { $0.vector == nil && !$0.isPicture }.map { (title: $0.title, text: $0.text) }
+            var results = try await (missing.isEmpty ? [] : embedder.embedTitledDocuments(missing))[...]
             guard results.count == missing.count else {
                 log.error("embedder returned \(results.count) results for \(missing.count) texts")
                 return 0

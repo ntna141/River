@@ -452,7 +452,7 @@ struct ClutterModelTests {
     }
 
     @Test(arguments: Fixture.all)
-    func aCaughtPageIsSavedAsOneNoteWithTheVectorsMadeWhileCleaningIt(_ fixture: Fixture) async throws {
+    func aCaughtPageIsSavedCleanedAndDocsAreEmbeddedByIndexer(_ fixture: Fixture) async throws {
         try await withCatcher { catching in
             let asked = Asked()
             await catching.library.startEmbedding(
@@ -477,7 +477,8 @@ struct ClutterModelTests {
             let askedForThePage = await asked.texts.count
             #expect(askedForThePage == fixture.expected.asRead.chunks.count + 1)
             await catching.library.flushEmbedding()
-            #expect(await asked.texts.dropFirst(askedForThePage).isEmpty)
+            let afterFlush = await asked.texts.count
+            #expect(isNote ? afterFlush > askedForThePage : afterFlush == askedForThePage)
         }
     }
 

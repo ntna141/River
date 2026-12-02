@@ -12,12 +12,20 @@ struct LibraryGrid: NSViewControllerRepresentable {
     let query: String
     let tag: String?
     let loading: Set<Item.ID>
+    let selected: Set<Item.ID>
+    let userTags: [String]
     let open: (LibraryEntry) -> Void
+    let toggleSelect: (Item.ID) -> Void
+    let clearSelection: () -> Void
     let pick: (String) -> Void
     let pin: (LibraryEntry) -> Void
     let move: (_ entry: LibraryEntry, _ previous: LibraryEntry?, _ next: LibraryEntry?) -> Void
     let dragging: (Bool) -> Void
     let delete: (LibraryEntry) -> Void
+    let deleteSelected: (Set<Item.ID>) -> Void
+    let toggleTag: (Set<Item.ID>, String, Bool) -> Void
+    let copyText: (LibraryEntry) -> Void
+    let copyLink: (LibraryEntry) -> Void
     let loadMore: () -> Void
     let toggleMatches: () -> Void
     let create: (() -> Void)?
@@ -28,17 +36,24 @@ struct LibraryGrid: NSViewControllerRepresentable {
 
     func updateNSViewController(_ controller: LibraryGridController, context: Context) {
         controller.open = open
+        controller.toggleSelect = toggleSelect
+        controller.clearSelection = clearSelection
         controller.pick = pick
         controller.pin = pin
         controller.move = move
         controller.dragging = dragging
         controller.delete = delete
+        controller.deleteSelected = deleteSelected
+        controller.toggleTag = toggleTag
+        controller.copyText = copyText
+        controller.copyLink = copyLink
         controller.loadMore = loadMore
         controller.toggleMatches = toggleMatches
         controller.create = create ?? {}
         controller.update(
             entries: entries, similar: similar, isSimilarLoading: isSimilarLoading,
-            isMatchesExpanded: isMatchesExpanded, query: query, tag: tag, loading: loading, showsCreate: create != nil
+            isMatchesExpanded: isMatchesExpanded, query: query, tag: tag, loading: loading,
+            selected: selected, userTags: userTags, showsCreate: create != nil
         )
     }
 }
@@ -56,11 +71,17 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
     }
 
     var open: (LibraryEntry) -> Void = { _ in }
+    var toggleSelect: (Item.ID) -> Void = { _ in }
+    var clearSelection: () -> Void = {}
     var pick: (String) -> Void = { _ in }
     var pin: (LibraryEntry) -> Void = { _ in }
     var move: (_ entry: LibraryEntry, _ previous: LibraryEntry?, _ next: LibraryEntry?) -> Void = { _, _, _ in }
     var dragging: (Bool) -> Void = { _ in }
     var delete: (LibraryEntry) -> Void = { _ in }
+    var deleteSelected: (Set<Item.ID>) -> Void = { _ in }
+    var toggleTag: (Set<Item.ID>, String, Bool) -> Void = { _, _, _ in }
+    var copyText: (LibraryEntry) -> Void = { _ in }
+    var copyLink: (LibraryEntry) -> Void = { _ in }
     var loadMore: () -> Void = {}
     var toggleMatches: () -> Void = {}
     var create: () -> Void = {}
@@ -76,6 +97,8 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
     private var query = ""
     private var tag: String?
     private var loading: Set<Item.ID> = []
+    private var selected: Set<Item.ID> = []
+    private var userTags: [String] = []
     private var showsCreate = false
     private var isSimilarLoading = false
     private var isMatchesExpanded = false
@@ -132,6 +155,10 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
         collectionView.register(NoMatchesGridItem.self, forItemWithIdentifier: NoMatchesGridItem.identifier)
         collectionView.register(SimilarHeaderGridItem.self, forItemWithIdentifier: SimilarHeaderGridItem.identifier)
         collectionView.delegate = self
+        collectionView.onBackgroundClick = { [weak self] in
+            guard let self, !self.selected.isEmpty else { return }
+            self.clearSelection()
+        }
 
         scrollView.documentView = collectionView
         scrollView.drawsBackground = false
@@ -194,15 +221,23 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
 
     func update(
         entries newEntries: [LibraryEntry], similar newSimilar: [LibraryEntry], isSimilarLoading: Bool,
-        isMatchesExpanded: Bool, query: String, tag: String?, loading: Set<Item.ID>, showsCreate: Bool
+        isMatchesExpanded: Bool, query: String, tag: String?, loading: Set<Item.ID>,
+        selected: Set<Item.ID>, userTags: [String], showsCreate: Bool
     ) {
         var seen = Set<Item.ID>()
         let uniqueEntries = newEntries.filter { seen.insert($0.id).inserted }
         let uniqueSimilar = newSimilar.filter { seen.insert($0.id).inserted }
-        guard uniqueEntries != entries || uniqueSimilar != similar || isSimilarLoading != self.isSimilarLoading
+        let gridChanged = uniqueEntries != entries || uniqueSimilar != similar || isSimilarLoading != self.isSimilarLoading
             || isMatchesExpanded != self.isMatchesExpanded || query != self.query || tag != self.tag
             || loading != self.loading || showsCreate != self.showsCreate
-        else { return }
+        let selectionChanged = selected != self.selected || userTags != self.userTags
+        guard gridChanged || selectionChanged else { return }
+        self.selected = selected
+        self.userTags = userTags
+        if !gridChanged {
+            reconfigureVisibleItems()
+            return
+        }
         let expandedChanged = isMatchesExpanded != self.isMatchesExpanded
         let sameContext = query == self.query && tag == self.tag
         entries = uniqueEntries
@@ -315,12 +350,44 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
         guard let entry = byID[id] else { return }
         item.configure(
             entry: entry, library: library, query: query, tag: tag, isLoading: loading.contains(id),
+            isSelected: selected.contains(id), hasSelection: !selected.isEmpty,
             open: { [weak self] in self?.open(entry) },
+            select: { [weak self] in self?.toggleSelect(id) },
+            clearSelection: { [weak self] in self?.clearSelection() },
             pick: { [weak self] in self?.pick($0) },
             pin: { [weak self] in self?.pin(entry) },
             drag: canDrag(entry) ? { [weak self] in self?.handle($0, of: id) } : nil,
-            delete: { [weak self] in self?.delete(entry) }
+            delete: { [weak self] in
+                guard let self else { return }
+                if self.selected.contains(id), self.selected.count > 1 {
+                    self.deleteSelected(self.selected)
+                } else {
+                    self.delete(entry)
+                }
+            },
+            toggleTag: { [weak self] name, add in
+                guard let self else { return }
+                let ids: Set<Item.ID> = self.selected.contains(id) && self.selected.count > 1 ? self.selected : [id]
+                self.toggleTag(ids, name, add)
+            },
+            copyText: { [weak self] in self?.copyText(entry) },
+            copyLink: { [weak self] in self?.copyLink(entry) },
+            menuState: { [weak self] in
+                self?.menuState(for: entry) ?? LibraryCardView.MenuState(isBatch: false, deleteTitle: "Delete", tags: [])
+            }
         )
+    }
+
+    private func menuState(for entry: LibraryEntry) -> LibraryCardView.MenuState {
+        let isBatch = selected.contains(entry.id) && selected.count > 1
+        let targets = isBatch ? selected.compactMap { byID[$0] } : [entry]
+        let tags = userTags.map { name -> LibraryCardView.MenuTag in
+            let count = targets.filter { $0.topics.contains(name) }.count
+            let state: NSControl.StateValue = count == 0 ? .off : count == targets.count ? .on : .mixed
+            return LibraryCardView.MenuTag(name: name, state: state)
+        }
+        let deleteTitle = isBatch ? "Delete \(selected.count) Items" : "Delete"
+        return LibraryCardView.MenuState(isBatch: isBatch, deleteTitle: deleteTitle, tags: tags)
     }
 
     private var pinned: [LibraryEntry] {
@@ -328,7 +395,7 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
     }
 
     private func canDrag(_ entry: LibraryEntry) -> Bool {
-        entry.isPinned && query.allSatisfy(\.isWhitespace) && !loading.contains(entry.id) && pinned.count > 1
+        selected.isEmpty && entry.isPinned && query.allSatisfy(\.isWhitespace) && !loading.contains(entry.id) && pinned.count > 1
     }
 
     private func handle(_ event: LibraryCardView.Drag, of id: Item.ID) {
@@ -520,6 +587,13 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
 
     override func mouseExited(with event: NSEvent) {
         refreshHover()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+        if !selected.isEmpty {
+            clearSelection()
+        }
     }
 
     private func refreshHover() {
@@ -839,12 +913,20 @@ final class LibraryGridItem: NSCollectionViewItem {
 
     func configure(
         entry: LibraryEntry, library: Library, query: String, tag: String?, isLoading: Bool,
-        open: @escaping () -> Void, pick: @escaping (String) -> Void, pin: @escaping () -> Void,
-        drag: ((LibraryCardView.Drag) -> Void)?, delete: @escaping () -> Void
+        isSelected: Bool, hasSelection: Bool,
+        open: @escaping () -> Void, select: @escaping () -> Void, clearSelection: @escaping () -> Void,
+        pick: @escaping (String) -> Void, pin: @escaping () -> Void,
+        drag: ((LibraryCardView.Drag) -> Void)?, delete: @escaping () -> Void,
+        toggleTag: @escaping (String, Bool) -> Void,
+        copyText: @escaping () -> Void, copyLink: @escaping () -> Void,
+        menuState: @escaping () -> LibraryCardView.MenuState
     ) {
         cardView.configure(
             entry: entry, library: library, query: query, tag: tag, isLoading: isLoading,
-            open: open, pick: pick, pin: pin, drag: drag, delete: delete
+            isSelected: isSelected, hasSelection: hasSelection,
+            open: open, select: select, clearSelection: clearSelection,
+            pick: pick, pin: pin, drag: drag, delete: delete,
+            toggleTag: toggleTag, copyText: copyText, copyLink: copyLink, menuState: menuState
         )
     }
 
@@ -990,7 +1072,14 @@ final class SimilarHeaderGridItem: NSCollectionViewItem {
 }
 
 private final class LibraryCollectionView: NSCollectionView {
+    var onBackgroundClick: () -> Void = {}
+
     override var acceptsFirstResponder: Bool { false }
+
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+        onBackgroundClick()
+    }
 }
 
 private final class StillView: NSView {

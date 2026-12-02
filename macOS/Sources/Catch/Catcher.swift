@@ -1,5 +1,6 @@
 import AppKit
 import OSLog
+import RiverHelperKit
 import RiverKit
 import RiverMacKit
 
@@ -8,21 +9,21 @@ final class Catcher {
     var needsSetup: @MainActor () -> Void = {}
 
     private let catcher: WindowCatcher
-    private let popup = CatchPopup()
-    private let frame = CatchFrame()
+    private let helper: HelperBridge
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "River", category: "Catch")
-    private var statusItem: StatusItem?
     private var shortcut: CatchShortcut?
     private var catching: Task<Void, Never>?
 
-    init(library: Library, pages: CaughtPages, chrome: ChromeLink, progress: CatchProgress) {
+    init(library: Library, pages: CaughtPages, chrome: ChromeLink, progress: CatchProgress, helper: HelperBridge) {
         catcher = WindowCatcher(library: library, pages: pages, chrome: chrome, progress: progress)
-        statusItem = StatusItem { [weak self] in
-            self?.catchNow()
-        }
+        self.helper = helper
         shortcut = CatchShortcut { [weak self] in
             self?.catchNow()
         }
+    }
+
+    func interruptShortcut() {
+        shortcut?.interrupt()
     }
 
     func catchNow() {
@@ -34,17 +35,17 @@ final class Catcher {
     }
 
     private func catchFrontWindow() async {
-        defer { frame.finish() }
+        defer { helper.finishFrame() }
         do {
             let target = try WindowCapture.frontTarget()
-            frame.show(around: target.frame)
+            helper.showFrame(around: target.frame)
             switch try await catcher.catchWindow(target) {
             case .caught:
-                popup.show(over: target.frame)
+                helper.showPopup(over: target.frame, .caught)
             case .pageNotRead:
-                popup.show(over: target.frame, .pageNotRead)
+                helper.showPopup(over: target.frame, .pageNotRead)
             case .modelNotReady:
-                popup.show(over: target.frame, .modelNotReady)
+                helper.showPopup(over: target.frame, .modelNotReady)
             }
         } catch WindowCapture.Failure.notAllowed {
             logger.notice("Catch needs Screen Recording")

@@ -1,3 +1,4 @@
+import AppKit
 import RiverCore
 import RiverMacKit
 import SwiftUI
@@ -18,32 +19,53 @@ struct RiverMacApp: App {
     @AppStorage(PreferenceKey.catchOnboarding) private var catchStage = CatchStage.intro
 
     var body: some Scene {
-        WindowGroup(id: "main") {
-            Group {
-                switch appDelegate.river {
-                case .success(let river):
-                    LibraryView(river: river, progress: appDelegate.progress)
-                case .failure(let error):
-                    ContentUnavailableView(
-                        "River could not open its library", systemImage: "exclamationmark.triangle",
-                        description: Text(error.localizedDescription)
-                    )
-                }
-            }
-            .sheet(isPresented: showsCatchOnboarding) {
-                CatchOnboarding(stage: $catchStage)
-            }
+        Window("River", id: "main") {
+            MainHost(appDelegate: appDelegate, catchStage: $catchStage)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 760)
         .commands {
             CommandGroup(replacing: .appSettings) {
-                SettingsCommand()
+                Button("Settings…") {
+                    appDelegate.openSettings()
+                }
+                .keyboardShortcut(",", modifiers: .command)
             }
         }
 
         Settings {
             SettingsView()
+                .environment(appDelegate.shortcuts)
+        }
+    }
+}
+
+private struct MainHost: View {
+    let appDelegate: AppDelegate
+    @Binding var catchStage: CatchStage
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Group {
+            switch appDelegate.river {
+            case .success(let river):
+                LibraryView(river: river, progress: appDelegate.progress, settings: appDelegate.settings)
+            case .failure(let error):
+                ContentUnavailableView(
+                    "River could not open its library", systemImage: "exclamationmark.triangle",
+                    description: Text(error.localizedDescription)
+                )
+            }
+        }
+        .environment(appDelegate.shortcuts)
+        .background(WindowBinder { window in
+            appDelegate.registerMainWindow(window)
+        })
+        .onAppear {
+            appDelegate.openMainWindow = { openWindow(id: "main") }
+        }
+        .sheet(isPresented: showsCatchOnboarding) {
+            CatchOnboarding(stage: $catchStage)
         }
     }
 
@@ -52,5 +74,33 @@ struct RiverMacApp: App {
             get: { catchStage.isOpen },
             set: { if !$0, catchStage.isOpen { catchStage = catchStage == .ready ? .finished : .skipped } }
         )
+    }
+}
+
+private struct WindowBinder: NSViewRepresentable {
+    let onWindow: (NSWindow) -> Void
+
+    final class Probe: NSView {
+        var onWindow: (NSWindow) -> Void = { _ in }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window {
+                onWindow(window)
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.onWindow = onWindow
+        return probe
+    }
+
+    func updateNSView(_ probe: Probe, context: Context) {
+        probe.onWindow = onWindow
+        if let window = probe.window {
+            onWindow(window)
+        }
     }
 }

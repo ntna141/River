@@ -1,45 +1,44 @@
+import AppKit
+import RiverHelperKit
 import RiverMacKit
 import SwiftUI
 
 @MainActor @Observable
 final class SettingsRequest {
     private(set) var opens = 0
+    private var isPending = false
 
     func open() {
+        isPending = true
         opens += 1
     }
-}
 
-struct SettingsCommand: View {
-    @FocusedValue(SettingsRequest.self) private var request
-    @Environment(\.openSettings) private var openSettings
-
-    var body: some View {
-        Button("Settings…") {
-            if let request {
-                request.open()
-            } else {
-                openSettings()
-            }
-        }
-        .keyboardShortcut(",", modifiers: .command)
+    func consume() -> Bool {
+        guard isPending else { return false }
+        isPending = false
+        return true
     }
 }
 
 struct SettingsView: View {
     var close: (() -> Void)?
+    @Environment(ShortcutStore.self) private var shortcuts
     @AppStorage(PreferenceKey.appearance) private var appearance = Appearance.system
     @State private var permissions = Permissions()
 
     var body: some View {
         VStack(spacing: 0) {
             if let close {
-                SheetHeader(title: "Settings", close: close)
+                SheetHeader(title: "Settings", close: close, isEscapeOn: !shortcuts.isRecording)
             }
             rows
         }
         .frame(width: 520)
         .background(Palette.raised)
+        .background(EscapeKey(isEnabled: close != nil && !shortcuts.isRecording) { close?() })
+        .onDisappear {
+            shortcuts.isRecording = false
+        }
     }
 
     private var rows: some View {
@@ -47,6 +46,10 @@ struct SettingsView: View {
             row("Appearance", "Light, dark, or match macOS.", symbol: "circle.lefthalf.filled", tint: .indigo) {
                 Segments(options: Appearance.allCases.map { ($0, $0.title) }, selection: $appearance)
                     .frame(width: 204)
+            }
+            line
+            row("Open River", "Global shortcut to show or hide River.", symbol: "command", tint: .purple) {
+                ShortcutRecorder(shortcuts: shortcuts)
             }
             line
             row("Accessibility", "Reads the text of the window you capture.", symbol: "text.alignleft", tint: .blue) {
@@ -114,6 +117,123 @@ struct SettingsView: View {
         } else {
             Button("Allow") { permissions.request(kind) }.buttonStyle(.raised)
         }
+    }
+}
+
+private struct ShortcutRecorder: View {
+    let shortcuts: ShortcutStore
+    @State private var monitor = ShortcutMonitor()
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if shortcuts.open != .defaultOpen && !shortcuts.isRecording {
+                Button("Reset", systemImage: "arrow.counterclockwise") {
+                    shortcuts.resetOpen()
+                }
+                .buttonStyle(.icon(isFilled: false))
+                .help("Reset to \(HotKey.defaultOpen.label)")
+            }
+            if shortcuts.isRecording {
+                Text("Press shortcut…")
+                    .font(Control.strong)
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 12)
+                    .frame(minWidth: 92)
+                    .frame(height: Control.height)
+                    .background {
+                        Control.shape
+                            .fill(Palette.chip)
+                            .overlay(Control.shape.strokeBorder(Palette.ink.opacity(0.35)))
+                    }
+                    .help("Press a shortcut, or Esc to cancel")
+            } else {
+                Button(action: start) {
+                    Text(shortcuts.open.label)
+                        .font(Control.strong)
+                        .foregroundStyle(Palette.body)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 12)
+                        .frame(minWidth: 92)
+                        .frame(height: Control.height)
+                        .background {
+                            Control.shape
+                                .fill(Palette.raised)
+                                .shadow(color: Palette.lift, radius: 3, y: 1)
+                                .overlay(Control.shape.strokeBorder(Palette.edge))
+                        }
+                        .contentShape(Control.shape)
+                }
+                .buttonStyle(.plain)
+                .help("Click to change shortcut")
+            }
+        }
+        .onDisappear(perform: stop)
+    }
+
+    private func start() {
+        shortcuts.isRecording = true
+        monitor.start(
+            onKey: { key in
+                shortcuts.updateOpen(key)
+                stop()
+            },
+            onCancel: {
+                stop()
+            }
+        )
+    }
+
+    private func stop() {
+        monitor.stop()
+        shortcuts.isRecording = false
+    }
+}
+
+@MainActor
+private final class ShortcutMonitor {
+    private var keyMonitor: Any?
+    private var clickMonitor: Any?
+
+    func start(onKey: @escaping @MainActor (HotKey) -> Void, onCancel: @escaping @MainActor () -> Void) {
+        stop()
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            nonisolated(unsafe) let event = event
+            let handled = MainActor.assumeIsolated { () -> Bool in
+                if event.keyCode == 53 {
+                    onCancel()
+                    return true
+                }
+                let modifiers = HotKey.Modifiers(eventFlags: event.modifierFlags)
+                let candidate = HotKey(keyCode: UInt32(event.keyCode), modifiers: modifiers)
+                if candidate.isValid {
+                    onKey(candidate)
+                    return true
+                }
+                NSSound.beep()
+                return true
+            }
+            return handled ? nil : event
+        }
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+            MainActor.assumeIsolated {
+                onCancel()
+            }
+            return event
+        }
+    }
+
+    func stop() {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+        }
+        if let clickMonitor {
+            NSEvent.removeMonitor(clickMonitor)
+        }
+        keyMonitor = nil
+        clickMonitor = nil
     }
 }
 

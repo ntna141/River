@@ -29,6 +29,7 @@ enum Palette {
     static let well = Color(nsColor: dynamic(light: rgb(0xF1, 0xF1, 0xF2), dark: rgb(0x0F, 0x0F, 0x10)))
     static let edge = Color(nsColor: dynamic(light: gray(0x00, 0.1), dark: gray(0xFF, 0.1)))
     static let good = Color(nsColor: dynamic(light: rgb(0x30, 0xA4, 0x6C), dark: rgb(0x3D, 0xD6, 0x8C)))
+    static let danger = Color(nsColor: dynamic(light: rgb(0xDC, 0x3E, 0x42), dark: rgb(0xE5, 0x48, 0x4D)))
     static let knob = Color(nsColor: dynamic(light: gray(0xFF), dark: gray(0xFF, 0.16)))
     static let hover = Color(nsColor: dynamic(light: gray(0x00, 0.1), dark: gray(0xFF, 0.13)))
 
@@ -167,10 +168,31 @@ struct TabButtonStyle: ButtonStyle {
     }
 }
 
+struct DestructiveButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Hovering { isHovered, _ in
+            configuration.label
+                .font(Control.strong)
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .frame(height: Control.height)
+                .background(Palette.danger.opacity(isHovered ? 0.9 : 1), in: Control.shape)
+                .opacity(configuration.isPressed ? 0.7 : 1)
+                .contentShape(Control.shape)
+        }
+    }
+}
+
 extension ButtonStyle where Self == ActionButtonStyle {
     static var raised: ActionButtonStyle { ActionButtonStyle(tone: .raised) }
 
     static var quiet: ActionButtonStyle { ActionButtonStyle(tone: .quiet) }
+}
+
+extension ButtonStyle where Self == DestructiveButtonStyle {
+    static var destructive: DestructiveButtonStyle { DestructiveButtonStyle() }
 }
 
 extension ButtonStyle where Self == IconButtonStyle {
