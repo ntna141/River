@@ -178,13 +178,22 @@ class Rule extends WidgetType {
 
 const images = new Map()
 
+function readPicture(value) {
+  if (Array.isArray(value)) return { id: String(generation), size: value }
+  if (value && typeof value === "object") return { id: value.id ?? String(generation), size: value.size ?? null }
+  return { id: String(generation), size: null }
+}
+
 function loadPicture(name) {
+  const info = known.get(name)
+  const key = info?.id ?? String(generation)
   let image = images.get(name)
-  if (!image) {
+  if (!image || image.dataset.key !== key) {
     image = new Image()
     image.decoding = "async"
     image.draggable = false
-    image.src = `river://picture/${encodeURIComponent(name)}?v=${generation}`
+    image.dataset.key = key
+    image.src = `river://picture/${encodeURIComponent(name)}?k=${encodeURIComponent(key)}`
     image.decode().then(() => view.requestMeasure(), () => {})
     images.set(name, image)
   }
@@ -204,10 +213,13 @@ function shownWidth([width, height]) {
 }
 
 class Picture extends WidgetType {
-  constructor(name, size) { super(); this.name = name; this.size = size }
-  eq(other) { return other.name === this.name && other.size?.[0] === this.size?.[0] && other.size?.[1] === this.size?.[1] }
+  constructor(name, info) { super(); this.name = name; this.info = info }
+  eq(other) {
+    return other.name === this.name && other.info?.id === this.info?.id
+      && other.info?.size?.[0] === this.info?.size?.[0] && other.info?.size?.[1] === this.info?.size?.[1]
+  }
   get estimatedHeight() {
-    const size = pictureSize(this.name, this.size)
+    const size = pictureSize(this.name, this.info?.size ?? null)
     if (!size) return 240
     return (shownWidth(size) * size[1]) / size[0] + 18
   }
@@ -216,8 +228,9 @@ class Picture extends WidgetType {
     frame.className = "cm-picture"
     let image = loadPicture(this.name)
     if (image.isConnected) image = image.cloneNode()
-    if (this.size) {
-      const [width, height] = this.size
+    const size = this.info?.size
+    if (size) {
+      const [width, height] = size
       image.width = Math.round(width)
       image.height = Math.round(height)
       image.style.width = `min(100%, ${width}px, ${(tallestPicture * width) / height}px)`
@@ -1087,9 +1100,11 @@ function focus(atStart) {
 }
 
 function show(pictures) {
-  known = new Map(Object.entries(pictures))
-  for (const name of images.keys()) if (!known.has(name)) images.delete(name)
-  for (const name of known.keys()) loadPicture(name)
+  known = new Map(Object.entries(pictures).map(([name, value]) => [name, readPicture(value)]))
+  for (const [name, image] of images) {
+    const info = known.get(name)
+    if (!info || image.dataset.key !== info.id) images.delete(name)
+  }
   view.dispatch({ effects: setPictures.of(null) })
 }
 
@@ -1116,6 +1131,14 @@ const painted = () => new Promise((resolve) => {
   }))
 })
 
+const nextFrame = () => new Promise((resolve) => {
+  const fallback = setTimeout(resolve, 60)
+  requestAnimationFrame(() => {
+    clearTimeout(fallback)
+    resolve()
+  })
+})
+
 function clearResources() {
   known.clear()
   images.clear()
@@ -1139,22 +1162,22 @@ function reset() {
   reportHistory()
 }
 
-async function load({ pictures: picSizes, title: titleText, text }) {
+async function load({ pictures: picData, title: titleText, text }) {
   const token = ++generation
   version = 0
   titleVersion = 0
   shownHistory = ""
   clearResources()
-  known = new Map(Object.entries(picSizes))
-  for (const name of known.keys()) loadPicture(name)
+  for (const [name, value] of Object.entries(picData)) known.set(name, readPicture(value))
   title.value = titleText
   fitTitle()
   view.setState(createState(text))
-  forceParsing(view, view.viewport.to, 50)
+  const parsedTo = view.viewport.to
+  forceParsing(view, parsedTo, 50)
   window.scrollTo(0, 0)
-  const visible = [...view.contentDOM.querySelectorAll("img")]
+  const visible = [...view.contentDOM.querySelectorAll(".cm-picture img")]
   const waits = visible.map((image) => image.decode().catch(() => {}))
-  if (document.fonts) waits.push(document.fonts.ready.catch(() => {}))
+  if (document.fonts && document.fonts.status !== "loaded") waits.push(document.fonts.ready.catch(() => {}))
   if (waits.length) {
     await Promise.race([
       Promise.all(waits),
@@ -1162,10 +1185,9 @@ async function load({ pictures: picSizes, title: titleText, text }) {
     ])
   }
   if (token !== generation) return false
-  forceParsing(view, view.viewport.to, 50)
-  view.requestMeasure()
-  fitTitle()
-  await painted()
+  if (view.viewport.to > parsedTo) forceParsing(view, view.viewport.to, 50)
+  if (waits.length) view.requestMeasure()
+  await nextFrame()
   if (token !== generation) return false
   reportHistory()
   return true

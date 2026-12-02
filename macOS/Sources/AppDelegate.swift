@@ -126,6 +126,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidBecomeActive(_ notification: Notification) {
         idleCleanup?.cancel()
         idleCleanup = nil
+        if NSApp.windows.contains(where: \.isVisible) {
+            EditorPool.shared.prepareDeferred()
+        }
     }
 
     func applicationDidHide(_ notification: Notification) {
@@ -140,7 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidUnhide(_ notification: Notification) {
         if NSApp.windows.contains(where: \.isVisible) {
-            EditorPool.shared.prepare()
+            EditorPool.shared.prepareDeferred()
         }
     }
 

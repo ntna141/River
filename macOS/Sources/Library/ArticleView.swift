@@ -86,7 +86,12 @@ struct ArticleView: View {
             await draft.follow()
         }
         .task {
+            var isFirst = arePicturesLoaded
             for await _ in await library.updates() {
+                if isFirst {
+                    isFirst = false
+                    continue
+                }
                 await loadPictures()
             }
         }

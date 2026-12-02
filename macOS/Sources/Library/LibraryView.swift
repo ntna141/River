@@ -230,7 +230,7 @@ struct LibraryView: View {
             openSettingsIfPending()
         }
         .onAppear {
-            EditorPool.shared.prepare()
+            EditorPool.shared.prepareDeferred()
             openSettingsIfPending()
         }
         .onDisappear {
@@ -593,19 +593,19 @@ struct LibraryView: View {
 
     private func prepareArticle(for entry: LibraryEntry) async -> PreparedArticle? {
         let library = model.library
-        async let stateTask = try? await library.state(of: entry.id)
-        async let picturesTask = ArticleView.pictures(of: entry.id, in: library)
-        let (state, pictures) = await (stateTask, picturesTask)
-        guard !Task.isCancelled else { return nil }
-        guard let state else {
-            return PreparedArticle(id: UUID(), entry: entry, initial: nil, isGone: true, pictures: pictures, webView: nil)
-        }
         let webView = EditorPool.shared.take()
         stage.stage(webView)
-        await webView.waitUntilReady()
+        async let stateTask = try? await library.state(of: entry.id)
+        async let picturesTask = ArticleView.pictures(of: entry.id, in: library)
+        async let readyTask: Void = webView.waitUntilReady()
+        let (state, pictures, _) = await (stateTask, picturesTask, readyTask)
         guard !Task.isCancelled else {
             stage.discard(webView)
             return nil
+        }
+        guard let state else {
+            stage.discard(webView)
+            return PreparedArticle(id: UUID(), entry: entry, initial: nil, isGone: true, pictures: pictures, webView: nil)
         }
         let titled = Titled(state.text)
         await webView.load(

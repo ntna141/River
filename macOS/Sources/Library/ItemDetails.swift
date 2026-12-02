@@ -172,7 +172,7 @@ struct SourceApp: View {
         .fixedSize()
         .animation(.easeOut(duration: 0.12), value: isHovered)
         .task(id: bundleID) {
-            appURL = bundleID.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+            appURL = bundleID.flatMap(AppIcons.url(for:))
             icon = bundleID.flatMap(AppIcons.icon(for:))
         }
     }
@@ -213,15 +213,27 @@ struct SourceApp: View {
 
 @MainActor
 enum AppIcons {
+    private static var urls: [String: URL] = [:]
     private static var icons: [String: NSImage] = [:]
     private static var missing: Set<String> = []
+
+    static func url(for bundleID: String) -> URL? {
+        if let url = urls[bundleID] {
+            return url
+        }
+        guard !missing.contains(bundleID), let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            missing.insert(bundleID)
+            return nil
+        }
+        urls[bundleID] = url
+        return url
+    }
 
     static func icon(for bundleID: String) -> NSImage? {
         if let icon = icons[bundleID] {
             return icon
         }
-        guard !missing.contains(bundleID), let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
-            missing.insert(bundleID)
+        guard let url = url(for: bundleID) else {
             return nil
         }
         let icon = NSWorkspace.shared.icon(forFile: url.path)

@@ -10,6 +10,13 @@ private let log = Logger(subsystem: "River", category: "Editor")
 struct EditorPicture: Equatable, Sendable {
     let file: FileInfo
     let size: CGSize?
+
+    var cacheKey: String {
+        if let crop = file.crop {
+            return "\(file.id.rawValue)-\(crop.x)-\(crop.y)-\(crop.width)-\(crop.height)"
+        }
+        return file.id.rawValue
+    }
 }
 
 struct MarkdownEditor: NSViewRepresentable {
@@ -111,6 +118,7 @@ struct MarkdownEditor: NSViewRepresentable {
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             view?.isReady = false
+            view?.isWarmed = false
             view?.loaded = nil
             isLoadingInitial = false
             isShown = false
@@ -147,8 +155,7 @@ struct MarkdownEditor: NSViewRepresentable {
             }
             if editor.pictures != shownPictures {
                 shownPictures = editor.pictures
-                let sizes = editor.pictures.mapValues { $0.size.map { [$0.width, $0.height] as Any } ?? NSNull() }
-                view.call("river.show(pictures)", ["pictures": sizes])
+                view.call("river.show(pictures)", ["pictures": EditorWebView.picturePayload(editor.pictures)])
             }
             guard editor.isLoaded else { return }
             if editor.title != shownTitle {
@@ -225,15 +232,41 @@ final class EditorStage {
     fileprivate weak var container: NSView?
     private var staged: EditorWebView?
 
+    func attach(_ view: NSView) {
+        guard container !== view else { return }
+        container = view
+        if let staged, staged.superview !== view {
+            mount(staged, in: view)
+        }
+        EditorPool.shared.attach(self)
+    }
+
+    func detach(_ view: NSView) {
+        guard container === view else { return }
+        container = nil
+        EditorPool.shared.detach(self)
+    }
+
     func stage(_ webView: EditorWebView) {
         if let previous = staged, previous !== webView {
             EditorPool.shared.recycle(previous)
         }
         staged = webView
         guard let container else { return }
-        webView.frame = container.bounds
-        webView.autoresizingMask = [.width, .height]
-        container.addSubview(webView)
+        if webView.superview !== container {
+            mount(webView, in: container)
+        } else if webView.frame != container.bounds {
+            webView.frame = container.bounds
+        }
+    }
+
+    func holdSpare(_ webView: EditorWebView) {
+        guard staged == nil, let container else { return }
+        if webView.superview !== container {
+            mount(webView, in: container)
+        } else if webView.frame != container.bounds {
+            webView.frame = container.bounds
+        }
     }
 
     func release(_ webView: EditorWebView) {
@@ -249,59 +282,121 @@ final class EditorStage {
         }
         EditorPool.shared.recycle(webView)
     }
+
+    private func mount(_ webView: EditorWebView, in container: NSView) {
+        webView.frame = container.bounds
+        webView.autoresizingMask = [.width, .height]
+        container.addSubview(webView)
+    }
 }
 
 struct StageHost: NSViewRepresentable {
+    final class Container: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
+        }
+
+        override func layout() {
+            super.layout()
+            if bounds.width > 0, bounds.height > 0 {
+                EditorPool.shared.warmIfNeeded()
+            }
+        }
+    }
+
     let stage: EditorStage
 
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
+    func makeCoordinator() -> EditorStage {
+        stage
+    }
+
+    func makeNSView(context: Context) -> Container {
+        let view = Container()
         view.wantsLayer = true
-        stage.container = view
+        stage.attach(view)
         return view
     }
 
-    func updateNSView(_ view: NSView, context: Context) {
-        stage.container = view
+    func updateNSView(_ view: Container, context: Context) {
+        stage.attach(view)
+    }
+
+    static func dismantleNSView(_ view: Container, coordinator: EditorStage) {
+        coordinator.detach(view)
+        for subview in view.subviews {
+            subview.removeFromSuperview()
+        }
     }
 }
 
 @MainActor
 final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     static let shared = EditorPool()
-    private static let idleTimeout: Duration = .seconds(60)
 
+    private weak var hostStage: EditorStage?
+    private weak var active: EditorWebView?
     private var spare: EditorWebView?
-    private var idleTask: Task<Void, Never>?
+    private var prepareTask: Task<Void, Never>?
+
+    func attach(_ stage: EditorStage) {
+        hostStage = stage
+        if let spare {
+            stage.holdSpare(spare)
+            warmIfNeeded()
+        }
+    }
+
+    func detach(_ stage: EditorStage) {
+        if hostStage === stage {
+            hostStage = nil
+        }
+    }
+
+    func prepareDeferred() {
+        guard spare == nil, active == nil, prepareTask == nil else { return }
+        prepareTask = Task { @MainActor in
+            await Task.yield()
+            prepareTask = nil
+            guard !Task.isCancelled else { return }
+            prepare()
+        }
+    }
 
     func prepare() {
-        guard spare == nil else {
-            scheduleIdleTeardown()
-            return
-        }
+        prepareTask?.cancel()
+        prepareTask = nil
+        guard spare == nil, active == nil, !NSApp.isHidden,
+              hostStage?.container?.window != nil || NSApp.windows.contains(where: \.isVisible)
+        else { return }
         let view = EditorWebView()
         view.messages.target = self
         view.navigationDelegate = self
+        hostStage?.holdSpare(view)
         view.load(URLRequest(url: EditorFiles.page))
         spare = view
-        scheduleIdleTeardown()
     }
 
     func take() -> EditorWebView {
-        idleTask?.cancel()
-        idleTask = nil
+        prepareTask?.cancel()
+        prepareTask = nil
         if let view = spare {
             spare = nil
+            active = view
             return view
         }
         let view = EditorWebView()
         view.messages.target = self
         view.navigationDelegate = self
         view.load(URLRequest(url: EditorFiles.page))
+        active = view
         return view
     }
 
     func recycle(_ view: EditorWebView) {
+        if active === view {
+            active = nil
+        }
+        guard view !== spare else { return }
         guard view.isReady, spare == nil, !NSApp.isHidden, NSApp.windows.contains(where: \.isVisible) else {
             view.teardown()
             return
@@ -310,30 +405,35 @@ final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         view.messages.target = self
         view.navigationDelegate = self
         spare = view
-        scheduleIdleTeardown()
+        hostStage?.holdSpare(view)
+        warmIfNeeded()
     }
 
     func clear() {
-        idleTask?.cancel()
-        idleTask = nil
+        prepareTask?.cancel()
+        prepareTask = nil
         spare?.teardown()
         spare = nil
     }
 
-    private func scheduleIdleTeardown() {
-        idleTask?.cancel()
-        idleTask = Task {
-            try? await Task.sleep(for: Self.idleTimeout)
-            guard !Task.isCancelled else { return }
-            clear()
-        }
+    func warmIfNeeded() {
+        guard let view = spare, view.isReady, !view.isWarmed,
+              view.window != nil, view.bounds.width > 0, view.bounds.height > 0
+        else { return }
+        view.isWarmed = true
+        view.call("return await river.painted()")
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return }
         switch kind {
         case "ready":
-            (message.webView as? EditorWebView)?.markReady()
+            if let view = message.webView as? EditorWebView {
+                view.markReady()
+                if view === spare {
+                    warmIfNeeded()
+                }
+            }
         case "error":
             log.error("the editor page failed: \(body["message"] as? String ?? "", privacy: .public)")
         default:
@@ -348,6 +448,7 @@ final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
                 return
             }
             view.isReady = false
+            view.isWarmed = false
             view.loaded = nil
         }
         webView.load(URLRequest(url: EditorFiles.page))
@@ -364,6 +465,7 @@ final class EditorWebView: WKWebView {
     let files: EditorFiles
     let messages: MessageRelay
     var isReady = false
+    var isWarmed = false
     var loaded: Loaded?
     var canUndo = false
     var canRedo = false
@@ -430,14 +532,23 @@ final class EditorWebView: WKWebView {
         }
     }
 
+    static func picturePayload(_ pictures: [String: EditorPicture]) -> [String: Any] {
+        pictures.mapValues { picture in
+            var entry: [String: Any] = ["id": picture.cacheKey]
+            if let size = picture.size {
+                entry["size"] = [size.width, size.height]
+            }
+            return entry
+        }
+    }
+
     func load(
         pictures: [String: EditorPicture], title: String, text: String, library: Library
     ) async {
         files.library = library
         files.pictures = pictures
-        let sizes = pictures.mapValues { $0.size.map { [$0.width, $0.height] as Any } ?? NSNull() }
         let state: [String: Any] = [
-            "pictures": sizes,
+            "pictures": Self.picturePayload(pictures),
             "title": title,
             "text": text,
         ]
@@ -462,6 +573,9 @@ final class EditorWebView: WKWebView {
             }
         }
         guard !Task.isCancelled else { return }
+        if window != nil {
+            isWarmed = true
+        }
         loaded = Loaded(pictures: pictures, title: title, text: text)
     }
 

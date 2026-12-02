@@ -16,6 +16,10 @@ struct PreparedScreenshot {
 }
 
 struct ScreenshotSheet: View {
+    private enum Focus: Hashable {
+        case sheet, title, notes
+    }
+
     private static let side: CGFloat = 320
     private static let inset: CGFloat = 28
     private static let gap: CGFloat = 14
@@ -41,6 +45,7 @@ struct ScreenshotSheet: View {
     @State private var failure: String?
     @State private var size: CGSize
     @State private var isAddingTag = false
+    @FocusState private var focus: Focus?
 
     init(
         library: Library, prepared: PreparedScreenshot, tag: String?, close: @escaping () -> Void,
@@ -154,6 +159,13 @@ struct ScreenshotSheet: View {
                 .background(Palette.raised)
         }
         .frame(width: size.width, height: size.height)
+        .background {
+            Color.clear
+                .focusable()
+                .focusEffectDisabled()
+                .focused($focus, equals: .sheet)
+        }
+        .defaultFocus($focus, .sheet)
         .background(EscapeKey(isEnabled: !isAddingTag, action: close))
         .task {
             if hasNotes {
@@ -276,6 +288,7 @@ struct ScreenshotSheet: View {
         if hasNotes && draft.isLoaded && !draft.isGone {
             TextField("Title", text: titleText, prompt: Text(entry.title).foregroundStyle(Palette.gray), axis: .vertical)
                 .textFieldStyle(.plain)
+                .focused($focus, equals: .title)
                 .focusEffectDisabled()
                 .lineLimit(1...3)
                 .disabled(!canEdit)
@@ -312,6 +325,7 @@ struct ScreenshotSheet: View {
             .font(.system(size: 14))
             .lineSpacing(5)
             .foregroundStyle(Palette.body)
+            .focused($focus, equals: .notes)
             .scrollContentBackground(.hidden)
             .scrollIndicators(.never)
             .disabled(!canEdit)
