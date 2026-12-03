@@ -1,0 +1,205 @@
+import SwiftUI
+
+public struct CloseButton: View {
+    public let action: () -> Void
+    public var isEscapeOn = true
+
+    public init(action: @escaping () -> Void, isEscapeOn: Bool = true) {
+        self.action = action
+        self.isEscapeOn = isEscapeOn
+    }
+
+    public var body: some View {
+        Button("Close", systemImage: "xmark", action: action)
+            .buttonStyle(.icon)
+            #if os(macOS)
+            .keyboardShortcut(isEscapeOn ? .cancelAction : nil)
+            .help("Close (esc)")
+            #endif
+    }
+}
+
+public struct SheetHeader: View {
+    public let title: String
+    public let close: () -> Void
+    public var isEscapeOn = true
+
+    public init(title: String, close: @escaping () -> Void, isEscapeOn: Bool = true) {
+        self.title = title
+        self.close = close
+        self.isEscapeOn = isEscapeOn
+    }
+
+    public var body: some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.system(size: 18, weight: .semibold))
+                .kerning(-0.3)
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+            Spacer(minLength: 12)
+            CloseButton(action: close, isEscapeOn: isEscapeOn)
+        }
+        .padding(EdgeInsets(top: 20, leading: 24, bottom: 12, trailing: 24))
+    }
+}
+
+public struct IconTile: View {
+    public let symbol: String
+    public let tint: Color
+
+    public init(symbol: String, tint: Color) {
+        self.symbol = symbol
+        self.tint = tint
+    }
+
+    public var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(tint)
+            .frame(width: Control.height, height: Control.height)
+            .background(tint.opacity(0.14), in: Control.shape)
+            .accessibilityHidden(true)
+    }
+}
+
+public struct SettingsRow<Accessory: View>: View {
+    public let title: String
+    public let detail: String
+    public let symbol: String
+    public let tint: Color
+    @ViewBuilder public let control: () -> Accessory
+
+    public init(
+        _ title: String, _ detail: String, symbol: String, tint: Color, @ViewBuilder control: @escaping () -> Accessory
+    ) {
+        self.title = title
+        self.detail = detail
+        self.symbol = symbol
+        self.tint = tint
+        self.control = control
+    }
+
+    public var body: some View {
+        HStack(spacing: 12) {
+            IconTile(symbol: symbol, tint: tint)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Palette.ink)
+                Text(detail)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.gray)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .layoutPriority(1)
+            Spacer(minLength: 8)
+            control()
+        }
+    }
+}
+
+public struct SettingsDivider: View {
+    public init() {}
+
+    public var body: some View {
+        Rectangle()
+            .fill(Palette.line)
+            .frame(height: 1)
+            .padding(.vertical, 16)
+    }
+}
+
+public struct DetailBar<Info: View, Actions: View>: View {
+    public let close: () -> Void
+    public var isEscapeOn = true
+    public var horizontalPadding: CGFloat = 32
+    @ViewBuilder public let info: Info
+    @ViewBuilder public let actions: Actions
+
+    public init(
+        close: @escaping () -> Void,
+        isEscapeOn: Bool = true,
+        horizontalPadding: CGFloat = 32,
+        @ViewBuilder info: () -> Info,
+        @ViewBuilder actions: () -> Actions
+    ) {
+        self.close = close
+        self.isEscapeOn = isEscapeOn
+        self.horizontalPadding = horizontalPadding
+        self.info = info()
+        self.actions = actions()
+    }
+
+    public var body: some View {
+        HStack(spacing: 8) {
+            Button("Library", systemImage: "arrow.left", action: close)
+                .buttonStyle(.soft)
+                #if os(macOS)
+                .keyboardShortcut(isEscapeOn ? .cancelAction : nil)
+                .help("Back to the library (esc)")
+                #endif
+            info
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.gray)
+                .lineLimit(1)
+                .padding(.leading, 5)
+            Spacer(minLength: 12)
+            actions
+        }
+        .padding(EdgeInsets(top: 16, leading: horizontalPadding, bottom: 12, trailing: horizontalPadding))
+        #if os(macOS)
+        .background {
+            Button("Back", action: close)
+                .keyboardShortcut("[", modifiers: .command)
+                .opacity(0)
+                .accessibilityHidden(true)
+        }
+        #endif
+    }
+}
+
+public struct DeleteConfirmDialog: View {
+    public let count: Int
+    public let cancel: () -> Void
+    public let confirm: () -> Void
+
+    public init(count: Int, cancel: @escaping () -> Void, confirm: @escaping () -> Void) {
+        self.count = count
+        self.cancel = cancel
+        self.confirm = confirm
+    }
+
+    public var body: some View {
+        ZStack {
+            Color.black.opacity(0.28)
+                .ignoresSafeArea()
+                .onTapGesture(perform: cancel)
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(count == 1 ? "Delete item?" : "Delete \(count) items?")
+                        .font(.system(size: 15, weight: .semibold))
+                        .kerning(-0.2)
+                        .foregroundStyle(Palette.ink)
+                    Text("This permanently removes them from your library.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.gray)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    Button("Cancel", action: cancel)
+                        .buttonStyle(.quiet)
+                        #if os(macOS)
+                        .keyboardShortcut(.cancelAction)
+                        #endif
+                    Button("Delete", action: confirm)
+                        .buttonStyle(.destructive)
+                }
+            }
+            .padding(20)
+            .frame(width: 320)
+            .surface(RoundedRectangle(cornerRadius: 14, style: .continuous), radius: 24, y: 10)
+        }
+    }
+}

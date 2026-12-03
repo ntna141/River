@@ -1,18 +1,6 @@
-import AppKit
 import RiverCore
 import RiverKit
 import SwiftUI
-import UniformTypeIdentifiers
-
-@MainActor
-struct PreparedArticle {
-    let id: UUID
-    let entry: LibraryEntry
-    let initial: (text: String, version: Data)?
-    let isGone: Bool
-    let pictures: [String: EditorPicture]
-    let webView: EditorWebView?
-}
 
 struct ArticleView: View {
     let library: Library
@@ -126,64 +114,26 @@ struct ArticleView: View {
     }
 
     private var tools: some View {
-        HStack(spacing: 8) {
-            formatting
+        HStack(spacing: Toolbar.gap) {
+            FormattingToolbar(controller: controller)
             ToolButton(symbol: "square.on.square", help: "Copy text") { copy(draft.text, saying: "Text copied") }
-                .padding(5)
+                .padding(Toolbar.padding)
                 .floating()
         }
         .confirming(toast)
         .padding(.bottom, 20)
     }
 
-    private var formatting: some View {
-        HStack(spacing: 2) {
-            ToolButton(symbol: "bold", help: "Bold", weight: .regular) { controller.wrap("**") }
-            ToolButton(symbol: "italic", help: "Italic") { controller.wrap("*") }
-            ToolButton(symbol: "chevron.left.forwardslash.chevron.right", help: "Code") { controller.wrap("`") }
-            ToolButton(symbol: "link", help: "Link") { controller.link() }
-            BarDivider()
-            ToolButton(letter: "H", help: "Heading", weight: .regular) { controller.prefix("## ") }
-            ToolButton(symbol: "quote.bubble", help: "Quote") { controller.prefix("> ") }
-            ToolButton(symbol: "list.bullet", help: "List") { controller.prefix("- ") }
-        }
-        .padding(5)
-        .floating()
-    }
-
     private func loadPictures() async {
-        let found = await Self.pictures(of: entry.id, in: library)
+        let found = await EditorPicture.pictures(of: entry.id, in: library)
         if found != pictures {
             pictures = found
         }
         arePicturesLoaded = true
     }
 
-    @concurrent
-    static func pictures(of item: Item.ID, in library: Library) async -> [String: EditorPicture] {
-        let files = (try? await library.files(of: item)) ?? []
-        return Dictionary(
-            files.filter { UTType($0.type)?.conforms(to: .image) == true }
-                .map { ($0.name, EditorPicture(file: $0, size: $0.imageShape()?.size)) },
-            uniquingKeysWith: { first, _ in first }
-        )
-    }
-
     private func copy(_ string: String, saying message: String) {
         Clipboard.copy(string)
         toast.show(message)
-    }
-}
-
-@MainActor
-enum Clipboard {
-    static func copy(_ string: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(string, forType: .string)
-    }
-
-    static func copy(_ image: NSImage) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.writeObjects([image])
     }
 }

@@ -37,7 +37,7 @@ let package = Package(
                 .product(name: "Loro", package: "loro-swift"),
             ]
         ),
-        .testTarget(name: "RiverMacKitTests", dependencies: ["RiverMacKit", "RiverKit", "RiverHelperKit"], resources: [.copy("Fixtures")]),
+        .testTarget(name: "RiverMacKitTests", dependencies: ["RiverMacKit", "RiverCore", "RiverKit", "RiverHelperKit"], resources: [.copy("Fixtures")]),
     ],
     swiftLanguageModes: [.v6]
 )

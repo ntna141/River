@@ -1,19 +1,7 @@
 import AppKit
 import RiverCore
 import RiverKit
-import RiverMacKit
 import SwiftUI
-
-struct PreparedScreenshot {
-    let entry: LibraryEntry
-    let picture: LibraryEntry.Picture
-    let image: CGImage?
-    let captured: [NoteBlock]
-    let files: [String: FileInfo]
-    let capturedText: String
-    let initial: (text: String, version: Data)?
-    let isGone: Bool
-}
 
 struct ScreenshotSheet: View {
     private enum Focus: Hashable {
@@ -23,9 +11,6 @@ struct ScreenshotSheet: View {
     private static let side: CGFloat = 320
     private static let inset: CGFloat = 28
     private static let gap: CGFloat = 14
-    private static let column: CGFloat = 620
-    private static let displaySide = 2800
-    private static let longestSide = 8192
 
     let library: Library
     let entry: LibraryEntry
@@ -70,68 +55,18 @@ struct ScreenshotSheet: View {
         _size = State(initialValue: Self.fitting(prepared.picture.aspect ?? 1.5, margin: Self.margin(hasToggle: !prepared.captured.isEmpty)))
     }
 
-    @MainActor
-    static func prepare(
-        entry: LibraryEntry, picture: LibraryEntry.Picture, scale: CGFloat, library: Library
-    ) async -> PreparedScreenshot {
-        let side = pixels(showing: picture.aspect, scale: scale)
-        let entryID = entry.id
-        let hasNotes = entry.kind == .screen
-        async let loadedImage = try? await library.thumbnail(of: picture.file, maxSide: side)
-        async let parsed = parse(entryID: entryID, picture: picture, library: library)
-        async let loadedState = hasNotes ? (try? await library.state(of: entryID)) : nil
-        let (image, text, state) = await (loadedImage, parsed, loadedState)
-        return PreparedScreenshot(
-            entry: entry, picture: picture, image: image, captured: text.captured, files: text.files,
-            capturedText: text.plain, initial: state, isGone: hasNotes && state == nil
-        )
-    }
-
-    @concurrent
-    static func capturedText(
-        for entryID: Item.ID, picture: LibraryEntry.Picture, library: Library
-    ) async -> String {
-        await parse(entryID: entryID, picture: picture, library: library).plain
-    }
-
-    @concurrent
-    private static func parse(
-        entryID: Item.ID, picture: LibraryEntry.Picture, library: Library
-    ) async -> (captured: [NoteBlock], files: [String: FileInfo], plain: String) {
-        let attached = (try? await library.files(of: entryID)) ?? []
-        let files = Dictionary(attached.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
-        let text = ((try? await library.text(of: picture.file)) ?? [:]).sorted { $0.key < $1.key }.map(\.value)
-            .joined(separator: "\n")
-        let shown = attached.first { $0.id == picture.file }.map { NotePicture.address(of: $0.name) }
-        let captured = NoteBlock.blocks(of: Titled(text).body).filter { block in
-            guard case .image(let file) = block.kind else { return true }
-            return file != shown
-        }
-        let plain = captured.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
-        return (captured, files, plain)
-    }
-
-    static func isLong(_ aspect: Double) -> Bool {
-        aspect < 0.4
-    }
-
     private static func margin(hasToggle: Bool) -> CGFloat {
         hasToggle ? Control.height + gap * 2 : inset
     }
 
     static func size(showing aspect: Double, within limit: CGSize, margin: CGFloat) -> CGSize {
         let room = CGSize(width: limit.width - side - margin * 2, height: limit.height - margin * 2)
-        if isLong(aspect) {
-            return CGSize(width: (min(room.width, column) + margin * 2 + side).rounded(), height: limit.height.rounded())
+        if PreparedScreenshot.isLong(aspect) {
+            return CGSize(width: (min(room.width, PreparedScreenshot.column) + margin * 2 + side).rounded(), height: limit.height.rounded())
         }
         let shown = min(room.width, room.height * aspect)
         let stage = CGSize(width: max(shown, 300) + margin * 2, height: max(shown / aspect, 480) + margin * 2)
         return CGSize(width: (stage.width + side).rounded(), height: stage.height.rounded())
-    }
-
-    static func pixels(showing aspect: Double?, scale: CGFloat) -> Int {
-        guard let aspect, isLong(aspect) else { return displaySide }
-        return min(max(Int((column * scale / aspect).rounded(.up)), displaySide), longestSide)
     }
 
     var body: some View {
@@ -179,7 +114,7 @@ struct ScreenshotSheet: View {
     }
 
     private var isLong: Bool {
-        Self.isLong(picture.aspect ?? 1.5)
+        PreparedScreenshot.isLong(picture.aspect ?? 1.5)
     }
 
     @ViewBuilder private var stage: some View {
@@ -287,9 +222,8 @@ struct ScreenshotSheet: View {
     @ViewBuilder private var title: some View {
         if hasNotes && draft.isLoaded && !draft.isGone {
             TextField("Title", text: titleText, prompt: Text(entry.title).foregroundStyle(Palette.gray), axis: .vertical)
-                .textFieldStyle(.plain)
+                .plainTextInput(autocorrection: true)
                 .focused($focus, equals: .title)
-                .focusEffectDisabled()
                 .lineLimit(1...3)
                 .disabled(!canEdit)
                 .accessibilityLabel("Title")
@@ -390,25 +324,5 @@ private extension View {
         clipShape(.rect(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.edge))
             .shadow(color: Palette.float.opacity(0.6), radius: 12, y: 3)
-    }
-}
-
-struct CapturedNote: View {
-    static let column: CGFloat = 560
-
-    let library: Library
-    let blocks: [NoteBlock]
-    let files: [String: FileInfo]
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                NoteBlockList(library: library, blocks: blocks, files: files)
-            }
-            .frame(maxWidth: Self.column, alignment: .leading)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 24)
-        }
-        .scrollIndicators(.automatic)
     }
 }

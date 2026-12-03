@@ -1,4 +1,3 @@
-#if os(macOS)
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -64,4 +63,3 @@ public enum CatchEncoder {
         return data as Data
     }
 }
-#endif

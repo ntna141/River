@@ -1,5 +1,5 @@
+import RiverCore
 import RiverKit
-import RiverMacKit
 import SwiftUI
 import UniformTypeIdentifiers
 

@@ -1,3 +1,4 @@
+import RiverCore
 import RiverMacKit
 import SwiftUI
 

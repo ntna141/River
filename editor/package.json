@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "build": "esbuild src/editor.js --bundle --minify --format=iife --target=safari17 --outfile=../macOS/Editor/editor.js && rm -rf ../macOS/Editor/katex && mkdir -p ../macOS/Editor/katex/fonts && cp node_modules/katex/dist/katex.min.css ../macOS/Editor/katex/ && cp node_modules/katex/dist/fonts/*.woff2 ../macOS/Editor/katex/fonts/"
+    "build": "esbuild src/editor.js --bundle --minify --format=iife --target=safari17 --outfile=../Shared/Editor/editor.js && rm -rf ../Shared/Editor/katex && mkdir -p ../Shared/Editor/katex/fonts && cp node_modules/katex/dist/katex.min.css ../Shared/Editor/katex/ && cp node_modules/katex/dist/fonts/*.woff2 ../Shared/Editor/katex/fonts/"
   },
   "dependencies": {
     "@codemirror/commands": "^6.8.0",

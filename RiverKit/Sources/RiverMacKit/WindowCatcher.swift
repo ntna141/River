@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import OSLog
+import RiverCore
 import RiverKit
 import UniformTypeIdentifiers
 

@@ -1,14 +1,16 @@
 import SwiftUI
 
 @MainActor @Observable
-final class Toast {
-    private(set) var text = ""
-    private(set) var symbol = "checkmark"
-    private(set) var isShown = false
-    private(set) var shows = 0
+public final class Toast {
+    public private(set) var text = ""
+    public private(set) var symbol = "checkmark"
+    public private(set) var isShown = false
+    public private(set) var shows = 0
     private var hiding: Task<Void, Never>?
 
-    func show(_ text: String, symbol: String = "checkmark") {
+    public init() {}
+
+    public func show(_ text: String, symbol: String = "checkmark") {
         self.text = text
         self.symbol = symbol
         isShown = true
@@ -23,16 +25,20 @@ final class Toast {
     }
 }
 
-struct ConfirmationBadge: View {
-    let toast: Toast
+public struct ConfirmationBadge: View {
+    public let toast: Toast
 
-    var body: some View {
+    public init(toast: Toast) {
+        self.toast = toast
+    }
+
+    public var body: some View {
         Image(systemName: toast.symbol)
-            .font(.system(size: 14, weight: .semibold))
+            .font(Toolbar.badgeSymbol)
             .foregroundStyle(Palette.ink)
             .contentTransition(.symbolEffect(.replace))
             .symbolEffect(.bounce, value: toast.shows)
-            .frame(width: 38, height: 38)
+            .frame(width: Toolbar.badgeSize, height: Toolbar.badgeSize)
             .surface(Circle(), radius: 15, y: 10)
             .scaleEffect(toast.isShown ? 1 : 0.4)
             .opacity(toast.isShown ? 1 : 0)
@@ -44,10 +50,10 @@ struct ConfirmationBadge: View {
 }
 
 extension View {
-    func confirming(_ toast: Toast) -> some View {
+    public func confirming(_ toast: Toast) -> some View {
         overlay(alignment: .trailing) {
             ConfirmationBadge(toast: toast)
-                .alignmentGuide(.trailing) { $0[.leading] - 8 }
+                .alignmentGuide(.trailing) { $0[.leading] - Toolbar.gap }
         }
     }
 }

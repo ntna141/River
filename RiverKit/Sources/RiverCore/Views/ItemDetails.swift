@@ -1,0 +1,464 @@
+#if os(macOS)
+import AppKit
+#endif
+import RiverKit
+import SwiftUI
+
+public struct ItemFacts: View {
+    public let entry: LibraryEntry
+    public let picked: String?
+    @Binding public var isAddingTag: Bool
+    public let pick: (String) -> Void
+    @State private var tags: EntryTags
+
+    public init(library: Library, entry: LibraryEntry, picked: String?, isAddingTag: Binding<Bool>, pick: @escaping (String) -> Void) {
+        self.entry = entry
+        self.picked = picked
+        _isAddingTag = isAddingTag
+        self.pick = pick
+        _tags = State(initialValue: EntryTags(library: library, entry: entry))
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let link = entry.link, let site = entry.site {
+                FactRow(label: "Link") {
+                    LinkValue(link: link, site: site)
+                }
+            }
+            TagEditor(tags: tags.names, picked: picked, isAdding: $isAddingTag, pick: pick, add: tags.add, remove: tags.remove)
+                .padding(.top, entry.site == nil ? 0 : 12)
+        }
+    }
+}
+
+public struct TagStrip: View {
+    public let picked: String?
+    @Binding public var isAdding: Bool
+    public let pick: (String) -> Void
+    @State private var tags: EntryTags
+
+    public init(library: Library, entry: LibraryEntry, picked: String?, isAdding: Binding<Bool>, pick: @escaping (String) -> Void) {
+        self.picked = picked
+        _isAdding = isAdding
+        self.pick = pick
+        _tags = State(initialValue: EntryTags(library: library, entry: entry))
+    }
+
+    public var body: some View {
+        HStack(spacing: 12) {
+            Text("Tags")
+                .font(.system(size: 13))
+                .foregroundStyle(Palette.gray)
+                .fixedSize()
+            strip
+        }
+    }
+
+    private var strip: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 5) {
+                ZStack(alignment: .leading) {
+                    if isAdding {
+                        NewTagField(isAdding: $isAdding, add: tags.add)
+                            .frame(width: 150)
+                            .transition(.opacity)
+                    } else {
+                        Button("Add tag", systemImage: "plus") { isAdding = true }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(AddTagStyle())
+                            .help("Add a tag")
+                            .transition(.opacity)
+                    }
+                }
+                .frame(width: isAdding ? 150 : TagPill.height, alignment: .leading)
+                .clipped()
+                ForEach(TagNames.ordered(tags.names, picked: picked), id: \.self) { tag in
+                    TagPill(tag: tag, pick: { pick(tag) }, remove: { tags.remove(tag) })
+                }
+            }
+            .frame(height: Control.small)
+        }
+        .scrollIndicators(.never)
+        .animation(.easeOut(duration: 0.2), value: isAdding)
+        .animation(.easeOut(duration: 0.15), value: tags.names)
+    }
+}
+
+private struct FactRow<Value: View>: View {
+    let label: String
+    @ViewBuilder let value: Value
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 16) {
+            Text(label)
+                .foregroundStyle(Palette.gray)
+                .fixedSize()
+                .frame(minHeight: 20)
+            Spacer(minLength: 0)
+            value
+                .foregroundStyle(Palette.ink)
+                .frame(minHeight: 20)
+                .layoutPriority(1)
+        }
+        .font(.system(size: 13))
+        .padding(.vertical, 9)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Palette.line)
+                .frame(height: 1)
+        }
+    }
+}
+
+public struct LinkValue: View {
+    public let link: URL
+    public let site: String
+    @Environment(\.openURL) private var openURL
+
+    public init(link: URL, site: String) {
+        self.link = link
+        self.site = site
+    }
+
+    public var body: some View {
+        HStack(spacing: 4) {
+            Hovering { isHovered, _ in
+                Button {
+                    openURL(link)
+                } label: {
+                    Text(site)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .underline(isHovered, color: Palette.gray.opacity(0.5))
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help("Open \(link.absoluteString) in your browser")
+            }
+            CopyButton(text: link.absoluteString, help: "Copy link")
+                .padding(.trailing, -3)
+        }
+    }
+}
+
+public struct CopyButton: View {
+    public let text: String
+    public let help: String
+    @State private var isCopied = false
+
+    public init(text: String, help: String) {
+        self.text = text
+        self.help = help
+    }
+
+    public var body: some View {
+        Button(isCopied ? "Copied" : help, systemImage: isCopied ? "checkmark" : "square.on.square", action: copy)
+            .buttonStyle(GlyphButtonStyle(tint: isCopied ? Palette.good : nil))
+            .contentTransition(.symbolEffect(.replace))
+            .help(help)
+    }
+
+    private func copy() {
+        Clipboard.copy(text)
+        isCopied = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.6))
+            isCopied = false
+        }
+    }
+}
+
+public struct TagPill: View {
+    public static let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+    public static let height: CGFloat = 20
+
+    public let tag: String
+    public let pick: () -> Void
+    public let remove: () -> Void
+    @State private var isHovered = false
+
+    public init(tag: String, pick: @escaping () -> Void, remove: @escaping () -> Void) {
+        self.tag = tag
+        self.pick = pick
+        self.remove = remove
+    }
+
+    public var body: some View {
+        HStack(spacing: 0) {
+            Button(action: pick) {
+                Text("#\(tag)")
+                    .lineLimit(1)
+                    .padding(.leading, 7)
+                    .padding(.trailing, 3)
+                    .frame(height: Self.height)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help("Show everything tagged \(tag)")
+            Button("Remove \(tag)", systemImage: "xmark", action: remove)
+                .labelStyle(.iconOnly)
+                .buttonStyle(.plain)
+                .font(.system(size: 8, weight: .bold))
+                .frame(width: 16, height: Self.height)
+                .contentShape(.rect)
+                .opacity(isHovered ? 0.9 : 0.45)
+                .padding(.trailing, 2)
+        }
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(isHovered ? Palette.ink : Palette.body)
+        .background(isHovered ? Palette.hover : Palette.chip, in: Self.shape)
+        .fixedSize()
+        .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
+    }
+}
+
+public struct SourceAppBadge: View {
+    public let name: String
+    public let opens: Bool
+    public let isHovered: Bool
+    public let icon: Image?
+
+    public init(name: String, opens: Bool, isHovered: Bool = false, icon: Image? = nil) {
+        self.name = name
+        self.opens = opens
+        self.isHovered = isHovered
+        self.icon = icon
+    }
+
+    public var body: some View {
+        HStack(spacing: 5) {
+            if let icon {
+                icon
+                    .resizable()
+                    .frame(width: 14, height: 14)
+            }
+            Text(name)
+                .lineLimit(1)
+            if opens {
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 8, weight: .bold))
+                    .opacity(isHovered ? 0.9 : 0.45)
+            }
+        }
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(isHovered ? Palette.ink : Palette.body)
+        .padding(.leading, icon == nil ? 7 : 4)
+        .padding(.trailing, opens ? 6 : 7)
+        .frame(height: TagPill.height)
+        .background(isHovered ? Palette.hover : Palette.chip, in: TagPill.shape)
+        .contentShape(.rect)
+    }
+}
+
+private struct TagEditor: View {
+    let tags: [String]
+    let picked: String?
+    @Binding var isAdding: Bool
+    let pick: (String) -> Void
+    let add: (String) -> Void
+    let remove: (String) -> Void
+
+    private static let spacing: CGFloat = 5
+    private static let height = TagPill.height * 2 + spacing
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            header
+            ScrollView(.vertical) {
+                WrappingRow(spacing: Self.spacing) {
+                    ForEach(TagNames.ordered(tags, picked: picked), id: \.self) { tag in
+                        TagPill(tag: tag, pick: { pick(tag) }, remove: { remove(tag) })
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: Self.height)
+            .scrollIndicators(.automatic)
+            .scrollBounceBehavior(.basedOnSize)
+            .overlay(alignment: .topLeading) {
+                if tags.isEmpty {
+                    Text("No tags yet")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.gray.opacity(0.7))
+                        .frame(height: TagPill.height)
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: tags)
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Text("Tags")
+                .font(.system(size: 13))
+                .foregroundStyle(Palette.gray)
+                .fixedSize()
+            Spacer(minLength: 0)
+            ZStack(alignment: .trailing) {
+                if isAdding {
+                    NewTagField(isAdding: $isAdding, add: add)
+                        .transition(.opacity)
+                } else {
+                    Button("Add tag", systemImage: "plus") { isAdding = true }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(AddTagStyle())
+                        .help("Add a tag")
+                        .transition(.opacity)
+                }
+            }
+            .frame(maxWidth: isAdding ? .infinity : TagPill.height, alignment: .trailing)
+            .clipped()
+        }
+        .frame(height: Control.small)
+        .clipped()
+        .animation(.easeOut(duration: 0.2), value: isAdding)
+    }
+}
+
+private struct NewTagField: View {
+    @Binding var isAdding: Bool
+    let add: (String) -> Void
+    @State private var draft = ""
+    @FocusState private var isFocused: Bool
+    #if os(macOS)
+    @State private var clicks = ClickAway()
+    #endif
+
+    var body: some View {
+        HStack(spacing: 1) {
+            Text("#")
+                .foregroundStyle(Palette.gray)
+            field
+        }
+        .font(.system(size: 12))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 2)
+        .frame(height: Control.small)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Palette.faint)
+                .frame(height: 1)
+                .padding(.bottom, 1)
+        }
+        .contentShape(.rect)
+        .onAppear {
+            draft = ""
+            Task { isFocused = true }
+            #if os(macOS)
+            clicks.start {
+                commit()
+                finish()
+            }
+            #endif
+        }
+        #if os(macOS)
+        .onDisappear(perform: clicks.stop)
+        #endif
+        .onChange(of: isFocused) { _, focused in
+            if !focused {
+                commit()
+                finish()
+            }
+        }
+    }
+
+    private var field: some View {
+        TextField("", text: $draft)
+            .plainTextInput()
+            #if os(iOS)
+            .textInputAutocapitalization(.never)
+            #endif
+            .foregroundStyle(Palette.ink)
+            .focused($isFocused)
+            .accessibilityLabel("New tag")
+            .onSubmit(commit)
+            #if os(macOS)
+            .onExitCommand(perform: finish)
+            #endif
+    }
+
+    private func commit() {
+        let name = TagNames.draft(draft)
+        draft = ""
+        guard !name.isEmpty else { return }
+        add(name)
+        isFocused = true
+    }
+
+    private func finish() {
+        draft = ""
+        isAdding = false
+    }
+}
+
+private struct AddTagStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Hovering { isHovered, _ in
+            configuration.label
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(isHovered ? Palette.ink : Palette.gray)
+                .frame(width: TagPill.height, height: TagPill.height)
+                .background(isHovered ? Palette.chip : .clear, in: TagPill.shape)
+                .overlay(TagPill.shape.strokeBorder(Palette.faint, style: StrokeStyle(lineWidth: 1, dash: [2.5, 2])))
+                .opacity(configuration.isPressed ? 0.6 : 1)
+                .contentShape(.rect)
+        }
+    }
+}
+
+private struct GlyphButtonStyle: ButtonStyle {
+    var tint: Color?
+
+    func makeBody(configuration: Configuration) -> some View {
+        Hovering { isHovered, _ in
+            configuration.label
+                .labelStyle(.iconOnly)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(tint ?? (isHovered ? Palette.ink : Palette.gray))
+                .frame(width: 20, height: 20)
+                .background(isHovered ? Palette.chip : .clear, in: Control.chip)
+                .opacity(configuration.isPressed ? 0.6 : 1)
+                .contentShape(.rect)
+        }
+    }
+}
+
+#if os(macOS)
+@MainActor
+public final class ClickAway {
+    private var monitor: Any?
+
+    public init() {}
+
+    public func start(_ action: @escaping @MainActor () -> Void) {
+        stop()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+            MainActor.assumeIsolated {
+                if !Self.isInEditedField(event) {
+                    action()
+                }
+            }
+            return event
+        }
+    }
+
+    public func stop() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        monitor = nil
+    }
+
+    private static func isInEditedField(_ event: NSEvent) -> Bool {
+        guard let window = event.window, let editor = window.firstResponder as? NSTextView,
+              let hit = window.contentView?.hitTest(event.locationInWindow) else { return false }
+        if hit === editor {
+            return true
+        }
+        guard let field = editor.delegate as? NSView else { return false }
+        return hit.isDescendant(of: field)
+    }
+}
+#endif

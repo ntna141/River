@@ -1,4 +1,10 @@
+#if os(macOS)
 import AppKit
+public typealias PlatformView = NSView
+#else
+import UIKit
+public typealias PlatformView = UIView
+#endif
 import OSLog
 import RiverKit
 import SwiftUI
@@ -7,44 +13,102 @@ import WebKit
 
 private let log = Logger(subsystem: "River", category: "Editor")
 
-struct EditorPicture: Equatable, Sendable {
-    let file: FileInfo
-    let size: CGSize?
+public struct EditorPicture: Equatable, Sendable {
+    public let file: FileInfo
+    public let size: CGSize?
 
-    var cacheKey: String {
+    public init(file: FileInfo, size: CGSize?) {
+        self.file = file
+        self.size = size
+    }
+
+    public var cacheKey: String {
         if let crop = file.crop {
             return "\(file.id.rawValue)-\(crop.x)-\(crop.y)-\(crop.width)-\(crop.height)"
         }
         return file.id.rawValue
     }
+
+    @concurrent
+    public static func pictures(of item: Item.ID, in library: Library) async -> [String: EditorPicture] {
+        let files = (try? await library.files(of: item)) ?? []
+        return Dictionary(
+            files.filter { UTType($0.type)?.conforms(to: .image) == true }
+                .map { ($0.name, EditorPicture(file: $0, size: $0.imageShape()?.size)) },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
 }
 
-struct MarkdownEditor: NSViewRepresentable {
+@MainActor
+public struct PreparedArticle {
+    public nonisolated let id: UUID
+    public nonisolated let entry: LibraryEntry
+    public nonisolated let initial: (text: String, version: Data)?
+    public nonisolated let isGone: Bool
+    public nonisolated let pictures: [String: EditorPicture]
+    public let webView: EditorWebView?
+
+    public init(
+        id: UUID,
+        entry: LibraryEntry,
+        initial: (text: String, version: Data)?,
+        isGone: Bool,
+        pictures: [String: EditorPicture],
+        webView: EditorWebView?
+    ) {
+        self.id = id
+        self.entry = entry
+        self.initial = initial
+        self.isGone = isGone
+        self.pictures = pictures
+        self.webView = webView
+    }
+}
+
+@MainActor
+public struct MarkdownEditor {
     @MainActor
-    final class Controller {
+    public final class Controller {
         fileprivate weak var view: EditorWebView?
 
-        func focus() {
+        public init() {}
+
+        public func focus() {
             guard let view else { return }
+            #if os(macOS)
             view.window?.makeFirstResponder(view)
+            #else
+            view.becomeFirstResponder()
+            #endif
             view.call("river.focus(true)")
         }
 
-        func wrap(_ mark: String) {
+        public func focusTitle() {
+            guard let view else { return }
+            #if os(macOS)
+            view.window?.makeFirstResponder(view)
+            #else
+            view.becomeFirstResponder()
+            #endif
+            view.call("river.focusTitle()")
+        }
+
+        public func wrap(_ mark: String) {
             view?.call("river.wrap(mark)", ["mark": mark])
         }
 
-        func link() {
+        public func link() {
             view?.call("river.link()")
         }
 
-        func prefix(_ mark: String) {
+        public func prefix(_ mark: String) {
             view?.call("river.prefix(mark)", ["mark": mark])
         }
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    public final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         var editor: MarkdownEditor
         weak var view: EditorWebView?
         private var isShown = false
@@ -77,7 +141,7 @@ struct MarkdownEditor: NSViewRepresentable {
             }
         }
 
-        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        public func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let body = message.body as? [String: Any], let kind = body["kind"] as? String, let view else { return }
             switch kind {
             case "ready":
@@ -103,7 +167,11 @@ struct MarkdownEditor: NSViewRepresentable {
             case "open":
                 if let link = (body["url"] as? String).flatMap(URL.init(string:)),
                    ["http", "https", "mailto"].contains(link.scheme?.lowercased()) {
+                    #if os(macOS)
                     NSWorkspace.shared.open(link)
+                    #else
+                    UIApplication.shared.open(link)
+                    #endif
                 }
             case "error":
                 log.error("the editor page failed: \(body["message"] as? String ?? "", privacy: .public)")
@@ -112,11 +180,11 @@ struct MarkdownEditor: NSViewRepresentable {
             }
         }
 
-        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        public func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
             action.request.url == EditorFiles.page ? .allow : .cancel
         }
 
-        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             view?.isReady = false
             view?.isWarmed = false
             view?.loaded = nil
@@ -128,6 +196,7 @@ struct MarkdownEditor: NSViewRepresentable {
         func update() {
             guard let view else { return }
             view.files.library = editor.library
+            view.files.loadThumbnail = editor.loadThumbnail
             view.files.pictures = editor.pictures
             guard view.isReady else { return }
             if !isShown {
@@ -137,9 +206,10 @@ struct MarkdownEditor: NSViewRepresentable {
                 let title = editor.title
                 let text = editor.text
                 let library = editor.library
+                let loadThumbnail = editor.loadThumbnail
                 Task { @MainActor [weak self, weak view] in
                     guard let self, let view, self.view === view else { return }
-                    await view.load(pictures: pictures, title: title, text: text, library: library)
+                    await view.load(pictures: pictures, title: title, text: text, library: library, loadThumbnail: loadThumbnail)
                     guard self.view === view, view.isReady else { return }
                     self.shownPictures = pictures
                     self.shownTitle = title
@@ -189,34 +259,59 @@ struct MarkdownEditor: NSViewRepresentable {
         }
     }
 
-    @Binding var text: String
-    @Binding var title: String
-    let isLoaded: Bool
-    let arePicturesLoaded: Bool
-    let pictures: [String: EditorPicture]
-    let library: Library
-    let controller: Controller
-    let prepared: EditorWebView?
-    let shown: () -> Void
+    @Binding public var text: String
+    @Binding public var title: String
+    public let isLoaded: Bool
+    public let arePicturesLoaded: Bool
+    public let pictures: [String: EditorPicture]
+    public let library: Library?
+    public let loadThumbnail: (@Sendable (FileID, Int) async -> (data: Data, type: String)?)?
+    public let controller: Controller
+    public let prepared: EditorWebView?
+    public let shown: () -> Void
 
-    func makeCoordinator() -> Coordinator {
+    public init(
+        text: Binding<String>,
+        title: Binding<String>,
+        isLoaded: Bool,
+        arePicturesLoaded: Bool,
+        pictures: [String: EditorPicture],
+        library: Library? = nil,
+        loadThumbnail: (@Sendable (FileID, Int) async -> (data: Data, type: String)?)? = nil,
+        controller: Controller,
+        prepared: EditorWebView?,
+        shown: @escaping () -> Void
+    ) {
+        _text = text
+        _title = title
+        self.isLoaded = isLoaded
+        self.arePicturesLoaded = arePicturesLoaded
+        self.pictures = pictures
+        self.library = library
+        self.loadThumbnail = loadThumbnail
+        self.controller = controller
+        self.prepared = prepared
+        self.shown = shown
+    }
+
+    public func makeCoordinator() -> Coordinator {
         Coordinator(editor: self)
     }
 
-    func makeNSView(context: Context) -> EditorWebView {
+    fileprivate func makeEditorView(coordinator: Coordinator) -> EditorWebView {
         let view = prepared ?? EditorPool.shared.take()
         controller.view = view
-        context.coordinator.attach(view)
+        coordinator.attach(view)
         return view
     }
 
-    func updateNSView(_ view: EditorWebView, context: Context) {
-        context.coordinator.editor = self
+    fileprivate func updateEditorView(_ view: EditorWebView, coordinator: Coordinator) {
+        coordinator.editor = self
         controller.view = view
-        context.coordinator.update()
+        coordinator.update()
     }
 
-    static func dismantleNSView(_ view: EditorWebView, coordinator: Coordinator) {
+    fileprivate static func dismantleEditorView(_ view: EditorWebView, coordinator: Coordinator) {
         if coordinator.editor.controller.view === view {
             coordinator.editor.controller.view = nil
         }
@@ -227,12 +322,44 @@ struct MarkdownEditor: NSViewRepresentable {
     }
 }
 
+#if os(macOS)
+extension MarkdownEditor: NSViewRepresentable {
+    public func makeNSView(context: Context) -> EditorWebView {
+        makeEditorView(coordinator: context.coordinator)
+    }
+
+    public func updateNSView(_ view: EditorWebView, context: Context) {
+        updateEditorView(view, coordinator: context.coordinator)
+    }
+
+    public static func dismantleNSView(_ view: EditorWebView, coordinator: Coordinator) {
+        dismantleEditorView(view, coordinator: coordinator)
+    }
+}
+#else
+extension MarkdownEditor: UIViewRepresentable {
+    public func makeUIView(context: Context) -> EditorWebView {
+        makeEditorView(coordinator: context.coordinator)
+    }
+
+    public func updateUIView(_ view: EditorWebView, context: Context) {
+        updateEditorView(view, coordinator: context.coordinator)
+    }
+
+    public static func dismantleUIView(_ view: EditorWebView, coordinator: Coordinator) {
+        dismantleEditorView(view, coordinator: coordinator)
+    }
+}
+#endif
+
 @MainActor
-final class EditorStage {
-    fileprivate weak var container: NSView?
+public final class EditorStage {
+    fileprivate weak var container: PlatformView?
     private var staged: EditorWebView?
 
-    func attach(_ view: NSView) {
+    public init() {}
+
+    public func attach(_ view: PlatformView) {
         guard container !== view else { return }
         container = view
         if let staged, staged.superview !== view {
@@ -241,13 +368,13 @@ final class EditorStage {
         EditorPool.shared.attach(self)
     }
 
-    func detach(_ view: NSView) {
+    public func detach(_ view: PlatformView) {
         guard container === view else { return }
         container = nil
         EditorPool.shared.detach(self)
     }
 
-    func stage(_ webView: EditorWebView) {
+    public func stage(_ webView: EditorWebView) {
         if let previous = staged, previous !== webView {
             EditorPool.shared.recycle(previous)
         }
@@ -260,7 +387,7 @@ final class EditorStage {
         }
     }
 
-    func holdSpare(_ webView: EditorWebView) {
+    public func holdSpare(_ webView: EditorWebView) {
         guard staged == nil, let container else { return }
         if webView.superview !== container {
             mount(webView, in: container)
@@ -269,34 +396,39 @@ final class EditorStage {
         }
     }
 
-    func release(_ webView: EditorWebView) {
+    public func release(_ webView: EditorWebView) {
         if staged === webView {
             staged = nil
         }
         webView.removeFromSuperview()
     }
 
-    func discard(_ webView: EditorWebView) {
+    public func discard(_ webView: EditorWebView) {
         if staged === webView {
             staged = nil
         }
         EditorPool.shared.recycle(webView)
     }
 
-    private func mount(_ webView: EditorWebView, in container: NSView) {
+    private func mount(_ webView: EditorWebView, in container: PlatformView) {
         webView.frame = container.bounds
+        #if os(macOS)
         webView.autoresizingMask = [.width, .height]
+        #else
+        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        #endif
         container.addSubview(webView)
     }
 }
 
-struct StageHost: NSViewRepresentable {
-    final class Container: NSView {
-        override func hitTest(_ point: NSPoint) -> NSView? {
+#if os(macOS)
+public struct StageHost: NSViewRepresentable {
+    public final class Container: NSView {
+        public override func hitTest(_ point: NSPoint) -> NSView? {
             nil
         }
 
-        override func layout() {
+        public override func layout() {
             super.layout()
             if bounds.width > 0, bounds.height > 0 {
                 EditorPool.shared.warmIfNeeded()
@@ -304,41 +436,89 @@ struct StageHost: NSViewRepresentable {
         }
     }
 
-    let stage: EditorStage
+    public let stage: EditorStage
 
-    func makeCoordinator() -> EditorStage {
+    public init(stage: EditorStage) {
+        self.stage = stage
+    }
+
+    public func makeCoordinator() -> EditorStage {
         stage
     }
 
-    func makeNSView(context: Context) -> Container {
+    public func makeNSView(context: Context) -> Container {
         let view = Container()
         view.wantsLayer = true
         stage.attach(view)
         return view
     }
 
-    func updateNSView(_ view: Container, context: Context) {
+    public func updateNSView(_ view: Container, context: Context) {
         stage.attach(view)
     }
 
-    static func dismantleNSView(_ view: Container, coordinator: EditorStage) {
+    public static func dismantleNSView(_ view: Container, coordinator: EditorStage) {
         coordinator.detach(view)
         for subview in view.subviews {
             subview.removeFromSuperview()
         }
     }
 }
+#else
+public struct StageHost: UIViewRepresentable {
+    public final class Container: UIView {
+        public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            nil
+        }
+
+        public override func layoutSubviews() {
+            super.layoutSubviews()
+            if bounds.width > 0, bounds.height > 0 {
+                EditorPool.shared.warmIfNeeded()
+            }
+        }
+    }
+
+    public let stage: EditorStage
+
+    public init(stage: EditorStage) {
+        self.stage = stage
+    }
+
+    public func makeCoordinator() -> EditorStage {
+        stage
+    }
+
+    public func makeUIView(context: Context) -> Container {
+        let view = Container()
+        view.isUserInteractionEnabled = false
+        stage.attach(view)
+        return view
+    }
+
+    public func updateUIView(_ view: Container, context: Context) {
+        stage.attach(view)
+    }
+
+    public static func dismantleUIView(_ view: Container, coordinator: EditorStage) {
+        coordinator.detach(view)
+        for subview in view.subviews {
+            subview.removeFromSuperview()
+        }
+    }
+}
+#endif
 
 @MainActor
-final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
-    static let shared = EditorPool()
+public final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    public static let shared = EditorPool()
 
     private weak var hostStage: EditorStage?
     private weak var active: EditorWebView?
     private var spare: EditorWebView?
     private var prepareTask: Task<Void, Never>?
 
-    func attach(_ stage: EditorStage) {
+    public func attach(_ stage: EditorStage) {
         hostStage = stage
         if let spare {
             stage.holdSpare(spare)
@@ -346,13 +526,13 @@ final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         }
     }
 
-    func detach(_ stage: EditorStage) {
+    public func detach(_ stage: EditorStage) {
         if hostStage === stage {
             hostStage = nil
         }
     }
 
-    func prepareDeferred() {
+    public func prepareDeferred() {
         guard spare == nil, active == nil, prepareTask == nil else { return }
         prepareTask = Task { @MainActor in
             await Task.yield()
@@ -362,12 +542,10 @@ final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         }
     }
 
-    func prepare() {
+    public func prepare() {
         prepareTask?.cancel()
         prepareTask = nil
-        guard spare == nil, active == nil, !NSApp.isHidden,
-              hostStage?.container?.window != nil || NSApp.windows.contains(where: \.isVisible)
-        else { return }
+        guard spare == nil, active == nil, canPrepareSpare else { return }
         let view = EditorWebView()
         view.messages.target = self
         view.navigationDelegate = self
@@ -376,7 +554,7 @@ final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         spare = view
     }
 
-    func take() -> EditorWebView {
+    public func take() -> EditorWebView {
         prepareTask?.cancel()
         prepareTask = nil
         if let view = spare {
@@ -392,12 +570,12 @@ final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         return view
     }
 
-    func recycle(_ view: EditorWebView) {
+    public func recycle(_ view: EditorWebView) {
         if active === view {
             active = nil
         }
         guard view !== spare else { return }
-        guard view.isReady, spare == nil, !NSApp.isHidden, NSApp.windows.contains(where: \.isVisible) else {
+        guard view.isReady, spare == nil, canRecycleSpare else {
             view.teardown()
             return
         }
@@ -409,14 +587,14 @@ final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         warmIfNeeded()
     }
 
-    func clear() {
+    public func clear() {
         prepareTask?.cancel()
         prepareTask = nil
         spare?.teardown()
         spare = nil
     }
 
-    func warmIfNeeded() {
+    public func warmIfNeeded() {
         guard let view = spare, view.isReady, !view.isWarmed,
               view.window != nil, view.bounds.width > 0, view.bounds.height > 0
         else { return }
@@ -424,7 +602,23 @@ final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         view.call("return await river.painted()")
     }
 
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    private var canPrepareSpare: Bool {
+        #if os(macOS)
+        !NSApp.isHidden && (hostStage?.container?.window != nil || NSApp.windows.contains(where: \.isVisible))
+        #else
+        UIApplication.shared.applicationState == .active
+        #endif
+    }
+
+    private var canRecycleSpare: Bool {
+        #if os(macOS)
+        !NSApp.isHidden && NSApp.windows.contains(where: \.isVisible)
+        #else
+        UIApplication.shared.applicationState == .active
+        #endif
+    }
+
+    public func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return }
         switch kind {
         case "ready":
@@ -441,7 +635,7 @@ final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         }
     }
 
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         if let view = webView as? EditorWebView {
             if view === spare {
                 clear()
@@ -455,25 +649,25 @@ final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     }
 }
 
-final class EditorWebView: WKWebView {
-    struct Loaded: Equatable {
-        let pictures: [String: EditorPicture]
-        let title: String
-        let text: String
+public final class EditorWebView: WKWebView {
+    public struct Loaded: Equatable {
+        public let pictures: [String: EditorPicture]
+        public let title: String
+        public let text: String
     }
 
-    let files: EditorFiles
-    let messages: MessageRelay
-    var isReady = false
-    var isWarmed = false
-    var loaded: Loaded?
-    var canUndo = false
-    var canRedo = false
-    var focusesTitle = false
+    public let files: EditorFiles
+    public let messages: MessageRelay
+    public var isReady = false
+    public var isWarmed = false
+    public var loaded: Loaded?
+    public var canUndo = false
+    public var canRedo = false
+    public var focusesTitle = false
     private var readyWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var loadWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
-    init() {
+    public init() {
         let files = EditorFiles()
         let messages = MessageRelay()
         let configuration = WKWebViewConfiguration()
@@ -482,19 +676,26 @@ final class EditorWebView: WKWebView {
         self.files = files
         self.messages = messages
         super.init(frame: .zero, configuration: configuration)
+        #if os(macOS)
         setValue(false, forKey: "drawsBackground")
         allowsMagnification = false
+        #else
+        isOpaque = false
+        backgroundColor = .clear
+        scrollView.backgroundColor = .clear
+        #endif
         allowsBackForwardNavigationGestures = false
         #if DEBUG
             isInspectable = true
         #endif
     }
 
-    required init?(coder: NSCoder) {
+    public required init?(coder: NSCoder) {
         nil
     }
 
-    override func viewDidMoveToWindow() {
+    #if os(macOS)
+    public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard focusesTitle, window != nil else { return }
         focusesTitle = false
@@ -504,8 +705,20 @@ final class EditorWebView: WKWebView {
             call("river.focusTitle()")
         }
     }
+    #else
+    public override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard focusesTitle, window != nil else { return }
+        focusesTitle = false
+        Task { @MainActor in
+            guard window != nil else { return }
+            becomeFirstResponder()
+            call("river.focusTitle()")
+        }
+    }
+    #endif
 
-    func markReady() {
+    public func markReady() {
         isReady = true
         let waiters = Array(readyWaiters.values)
         readyWaiters.removeAll()
@@ -514,7 +727,7 @@ final class EditorWebView: WKWebView {
         }
     }
 
-    func waitUntilReady() async {
+    public func waitUntilReady() async {
         guard !isReady else { return }
         let id = UUID()
         await withTaskCancellationHandler {
@@ -532,7 +745,7 @@ final class EditorWebView: WKWebView {
         }
     }
 
-    static func picturePayload(_ pictures: [String: EditorPicture]) -> [String: Any] {
+    public static func picturePayload(_ pictures: [String: EditorPicture]) -> [String: Any] {
         pictures.mapValues { picture in
             var entry: [String: Any] = ["id": picture.cacheKey]
             if let size = picture.size {
@@ -542,10 +755,15 @@ final class EditorWebView: WKWebView {
         }
     }
 
-    func load(
-        pictures: [String: EditorPicture], title: String, text: String, library: Library
+    public func load(
+        pictures: [String: EditorPicture],
+        title: String,
+        text: String,
+        library: Library? = nil,
+        loadThumbnail: (@Sendable (FileID, Int) async -> (data: Data, type: String)?)? = nil
     ) async {
         files.library = library
+        files.loadThumbnail = loadThumbnail
         files.pictures = pictures
         let state: [String: Any] = [
             "pictures": Self.picturePayload(pictures),
@@ -579,7 +797,7 @@ final class EditorWebView: WKWebView {
         loaded = Loaded(pictures: pictures, title: title, text: text)
     }
 
-    func resetForReuse() {
+    public func resetForReuse() {
         let loads = Array(loadWaiters.values)
         loadWaiters.removeAll()
         for waiter in loads {
@@ -593,7 +811,7 @@ final class EditorWebView: WKWebView {
         call("river.reset()")
     }
 
-    func teardown() {
+    public func teardown() {
         let ready = Array(readyWaiters.values)
         readyWaiters.removeAll()
         for waiter in ready {
@@ -612,6 +830,7 @@ final class EditorWebView: WKWebView {
         removeFromSuperview()
     }
 
+    #if os(macOS)
     @objc func undo(_ sender: Any?) {
         call("river.undo()")
     }
@@ -620,11 +839,11 @@ final class EditorWebView: WKWebView {
         call("river.redo()")
     }
 
-    override func selectAll(_ sender: Any?) {
+    public override func selectAll(_ sender: Any?) {
         call("river.selectAll()")
     }
 
-    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+    public override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
         switch item.action {
         case #selector(undo(_:)):
             canUndo
@@ -636,8 +855,9 @@ final class EditorWebView: WKWebView {
             super.validateUserInterfaceItem(item)
         }
     }
+    #endif
 
-    func call(_ script: String, _ arguments: [String: Any] = [:]) {
+    public func call(_ script: String, _ arguments: [String: Any] = [:]) {
         callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page) { result in
             if case .failure(let error) = result {
                 log.error("\(script, privacy: .public) failed: \(String(describing: error), privacy: .public)")
@@ -647,16 +867,17 @@ final class EditorWebView: WKWebView {
 }
 
 @MainActor
-final class EditorFiles: NSObject, WKURLSchemeHandler {
-    static let scheme = "river"
-    static let page = URL(string: "\(scheme)://editor/index.html")!
-    nonisolated static let largestSide = 1600
+public final class EditorFiles: NSObject, WKURLSchemeHandler {
+    public static let scheme = "river"
+    public static let page = URL(string: "\(scheme)://editor/index.html")!
+    nonisolated public static let largestSide = 1600
 
-    var pictures: [String: EditorPicture] = [:]
-    var library: Library?
+    public var pictures: [String: EditorPicture] = [:]
+    public var library: Library?
+    public var loadThumbnail: (@Sendable (FileID, Int) async -> (data: Data, type: String)?)?
     private var loading: [ObjectIdentifier: Task<Void, Never>] = [:]
 
-    func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+    public func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
         guard let url = task.request.url else {
             task.didFailWithError(URLError(.badURL))
             return
@@ -672,8 +893,9 @@ final class EditorFiles: NSObject, WKURLSchemeHandler {
             }
             let key = ObjectIdentifier(task)
             let library = library
+            let loadThumbnail = loadThumbnail
             loading[key] = Task {
-                let found = await Self.load(file, from: library)
+                let found = await Self.load(file, from: library, loadThumbnail: loadThumbnail)
                 guard loading.removeValue(forKey: key) != nil, !Task.isCancelled else { return }
                 respond(to: task, with: found)
             }
@@ -682,17 +904,18 @@ final class EditorFiles: NSObject, WKURLSchemeHandler {
         }
     }
 
-    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
+    public func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
         loading.removeValue(forKey: ObjectIdentifier(task))?.cancel()
     }
 
-    func reset() {
+    public func reset() {
         for task in loading.values {
             task.cancel()
         }
         loading.removeAll()
         pictures = [:]
         library = nil
+        loadThumbnail = nil
     }
 
     private func respond(to task: any WKURLSchemeTask, with found: (data: Data, type: String)?) {
@@ -716,12 +939,19 @@ final class EditorFiles: NSObject, WKURLSchemeHandler {
     }
 
     @concurrent
-    private nonisolated static func load(_ file: FileInfo, from library: Library?) async -> (data: Data, type: String)? {
+    private nonisolated static func load(
+        _ file: FileInfo,
+        from library: Library?,
+        loadThumbnail: (@Sendable (FileID, Int) async -> (data: Data, type: String)?)?
+    ) async -> (data: Data, type: String)? {
         if file.crop == nil, case .local(let url, _) = file.contents, let data = try? Data(contentsOf: url, options: .mappedIfSafe) {
             return (data, UTType(file.type)?.preferredMIMEType ?? "application/octet-stream")
         }
         if let library, let made = try? await library.thumbnailData(of: file.id, maxSide: largestSide) {
             return (made.data, UTType(made.type)?.preferredMIMEType ?? "image/png")
+        }
+        if let loadThumbnail, let made = await loadThumbnail(file.id, largestSide) {
+            return made
         }
         if case .local = file.contents {
             log.error("could not load the picture \(file.id.rawValue, privacy: .public)")
@@ -730,10 +960,10 @@ final class EditorFiles: NSObject, WKURLSchemeHandler {
     }
 }
 
-final class MessageRelay: NSObject, WKScriptMessageHandler {
-    weak var target: (any WKScriptMessageHandler)?
+public final class MessageRelay: NSObject, WKScriptMessageHandler {
+    public weak var target: (any WKScriptMessageHandler)?
 
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    public func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         target?.userContentController(controller, didReceive: message)
     }
 }

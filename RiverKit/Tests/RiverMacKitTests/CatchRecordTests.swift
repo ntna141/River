@@ -1,6 +1,7 @@
 #if os(macOS)
 import CoreGraphics
 import Foundation
+import RiverCore
 import RiverKit
 import Testing
 @testable import RiverMacKit

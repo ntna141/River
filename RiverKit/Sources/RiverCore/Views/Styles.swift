@@ -1,0 +1,317 @@
+#if os(macOS)
+import AppKit
+public typealias PlatformColor = NSColor
+#else
+import UIKit
+public typealias PlatformColor = UIColor
+#endif
+import SwiftUI
+
+public enum Palette {
+    public static let inkColor = dynamic(light: gray(0x11), dark: gray(0xFF))
+    public static let grayColor = dynamic(light: rgb(0x6E, 0x6E, 0x73), dark: rgb(0x98, 0x98, 0x9D))
+    public static let bodyColor = dynamic(light: rgb(0x2C, 0x2C, 0x2E), dark: rgb(0xD6, 0xD6, 0xD8))
+    public static let chipColor = dynamic(light: gray(0x00, 0.055), dark: gray(0xFF, 0.07))
+    public static let cardColor = dynamic(light: gray(0xFF), dark: rgb(0x1B, 0x1B, 0x1D))
+    public static let lineColor = dynamic(light: gray(0x00, 0.07), dark: gray(0xFF, 0.09))
+    public static let rimColor = dynamic(light: gray(0x00, 0.17), dark: gray(0xFF, 0.22))
+    public static let badgeColor = dynamic(light: gray(0xFF), dark: rgb(0x2A, 0x2A, 0x2D))
+    public static let dimColor = dynamic(light: .clear, dark: gray(0x00, 0.1))
+    public static let pageColor = dynamic(light: gray(0xFF), dark: rgb(0x0B, 0x0B, 0x0C))
+
+    public static let window = color(dynamic(light: rgb(0xF1, 0xF1, 0xF2), dark: rgb(0x09, 0x09, 0x0A)))
+    public static let card = color(cardColor)
+    public static let page = color(pageColor)
+    public static let raised = color(dynamic(light: gray(0xFF), dark: rgb(0x1C, 0x1C, 0x1E)))
+    public static let faint = color(dynamic(light: rgb(0xD1, 0xD1, 0xD6), dark: rgb(0x33, 0x33, 0x36)))
+    public static let line = color(lineColor)
+    public static let lift = color(dynamic(light: gray(0x00, 0.07), dark: .clear))
+    public static let float = color(dynamic(light: gray(0x00, 0.12), dark: gray(0x00, 0.6)))
+    public static let dim = color(dimColor)
+    public static let ink = color(inkColor)
+    public static let gray = color(grayColor)
+    public static let body = color(bodyColor)
+    public static let chip = color(chipColor)
+    public static let well = color(dynamic(light: rgb(0xF1, 0xF1, 0xF2), dark: rgb(0x0F, 0x0F, 0x10)))
+    public static let edge = color(dynamic(light: gray(0x00, 0.1), dark: gray(0xFF, 0.1)))
+    public static let good = color(dynamic(light: rgb(0x30, 0xA4, 0x6C), dark: rgb(0x3D, 0xD6, 0x8C)))
+    public static let danger = color(dynamic(light: rgb(0xDC, 0x3E, 0x42), dark: rgb(0xE5, 0x48, 0x4D)))
+    public static let knob = color(dynamic(light: gray(0xFF), dark: gray(0xFF, 0.16)))
+    public static let hover = color(dynamic(light: gray(0x00, 0.1), dark: gray(0xFF, 0.13)))
+
+    private static func color(_ value: PlatformColor) -> Color {
+        #if os(macOS)
+        Color(nsColor: value)
+        #else
+        Color(uiColor: value)
+        #endif
+    }
+
+    private static func dynamic(light: PlatformColor, dark: PlatformColor) -> PlatformColor {
+        #if os(macOS)
+        NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light }
+        #else
+        UIColor { $0.userInterfaceStyle == .dark ? dark : light }
+        #endif
+    }
+
+    private static func rgb(_ red: Int, _ green: Int, _ blue: Int, _ alpha: CGFloat = 1) -> PlatformColor {
+        #if os(macOS)
+        NSColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: alpha)
+        #else
+        UIColor(red: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: alpha)
+        #endif
+    }
+
+    private static func gray(_ white: Int, _ alpha: CGFloat = 1) -> PlatformColor {
+        rgb(white, white, white, alpha)
+    }
+}
+
+public enum Control {
+    public static let height: CGFloat = 28
+    public static let small: CGFloat = 24
+    public static let corner: CGFloat = 8
+    public static let tight: CGFloat = 6
+    public static let label = Font.system(size: 13)
+    public static let strong = Font.system(size: 13, weight: .semibold)
+    public static let symbol = Font.system(size: 13, weight: .medium)
+    public static let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+    public static let chip = RoundedRectangle(cornerRadius: tight, style: .continuous)
+}
+
+public enum Toolbar {
+    public static let buttonSize: CGFloat = 31
+    public static let buttonCorner: CGFloat = 9
+    public static let padding: CGFloat = 5
+    public static let corner: CGFloat = 13
+    public static let gap: CGFloat = 9
+    public static let itemSpacing: CGFloat = 2
+    public static let dividerHeight: CGFloat = 17
+    public static let badgeSize: CGFloat = buttonSize + padding * 2
+    public static let label = Font.system(size: 14)
+    public static let strong = Font.system(size: 14, weight: .semibold)
+    public static let symbol = Font.system(size: 14, weight: .medium)
+    public static let status = Font.system(size: 13)
+    public static let badgeSymbol = Font.system(size: 15, weight: .semibold)
+    public static let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+}
+
+public struct ActionLabelStyle: LabelStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) {
+            configuration.icon
+                .font(.system(size: 12, weight: .semibold))
+            configuration.title
+        }
+    }
+}
+
+public struct Hovering<Content: View>: View {
+    @ViewBuilder public let content: (_ isHovered: Bool, _ isEnabled: Bool) -> Content
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+
+    public init(@ViewBuilder content: @escaping (_ isHovered: Bool, _ isEnabled: Bool) -> Content) {
+        self.content = content
+    }
+
+    public var body: some View {
+        content(isHovered && isEnabled, isEnabled)
+            .onHover { isHovered = $0 }
+            .animation(.easeOut(duration: 0.12), value: isHovered)
+    }
+}
+
+public struct ActionButtonStyle: ButtonStyle {
+    public enum Tone: Sendable {
+        case raised, quiet
+    }
+
+    public var tone = Tone.raised
+
+    public init(tone: Tone = .raised) {
+        self.tone = tone
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        Hovering { isHovered, isEnabled in
+            configuration.label
+                .labelStyle(ActionLabelStyle())
+                .font(Control.strong)
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(ink(isHovered: isHovered, isEnabled: isEnabled))
+                .padding(.horizontal, tone == .raised ? 12 : 9)
+                .frame(height: Control.height)
+                .background { face(isHovered: isHovered, isEnabled: isEnabled) }
+                .opacity(configuration.isPressed ? 0.7 : 1)
+                .contentShape(Control.shape)
+        }
+    }
+
+    private func ink(isHovered: Bool, isEnabled: Bool) -> Color {
+        guard isEnabled else { return Palette.gray.opacity(tone == .raised ? 1 : 0.55) }
+        switch tone {
+        case .raised: return isHovered ? Palette.ink : Palette.body
+        case .quiet: return isHovered ? Palette.ink : Palette.gray
+        }
+    }
+
+    @ViewBuilder private func face(isHovered: Bool, isEnabled: Bool) -> some View {
+        switch tone {
+        case .raised where isEnabled:
+            #if os(macOS)
+            Control.shape
+                .fill(Palette.raised)
+                .shadow(color: Palette.lift, radius: 3, y: 1)
+            #else
+            Control.shape
+                .fill(Palette.raised)
+            #endif
+            Control.shape
+                .fill(isHovered ? Palette.chip : .clear)
+            Control.shape
+                .strokeBorder(Palette.edge)
+        case .raised:
+            Control.shape
+                .fill(Palette.chip)
+        case .quiet:
+            Control.shape
+                .fill(isHovered ? Palette.chip : .clear)
+        }
+    }
+}
+
+public struct IconButtonStyle: ButtonStyle {
+    public var isFilled = true
+    public var size: CGFloat = Control.height
+    public var font: Font = Control.symbol
+    public var corner: CGFloat = Control.corner
+
+    public init(
+        isFilled: Bool = true, size: CGFloat = Control.height, font: Font = Control.symbol, corner: CGFloat = Control.corner
+    ) {
+        self.isFilled = isFilled
+        self.size = size
+        self.font = font
+        self.corner = corner
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+        Hovering { isHovered, _ in
+            configuration.label
+                .labelStyle(.iconOnly)
+                .font(font)
+                .foregroundStyle(isHovered ? Palette.ink : Palette.body)
+                .frame(width: size, height: size)
+                .background(isHovered ? Palette.hover : isFilled ? Palette.chip : .clear, in: shape)
+                .opacity(configuration.isPressed ? 0.6 : 1)
+                .contentShape(shape)
+        }
+    }
+}
+
+public struct TabButtonStyle: ButtonStyle {
+    public var isOn: Bool
+    public var isGlyph = false
+
+    public init(isOn: Bool, isGlyph: Bool = false) {
+        self.isOn = isOn
+        self.isGlyph = isGlyph
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        Hovering { isHovered, _ in
+            configuration.label
+                .font(Control.strong)
+                .foregroundStyle(isOn || isHovered ? Palette.ink : Palette.gray)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, isGlyph ? 0 : 11)
+                .frame(width: isGlyph ? Control.height : nil, height: Control.height)
+                .background(isOn || (isGlyph && isHovered) ? Palette.chip : .clear, in: Control.shape)
+                .opacity(configuration.isPressed ? 0.6 : 1)
+                .contentShape(.rect)
+        }
+    }
+}
+
+public struct DestructiveButtonStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        Hovering { isHovered, _ in
+            configuration.label
+                .font(Control.strong)
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .frame(height: Control.height)
+                .background(Palette.danger.opacity(isHovered ? 0.9 : 1), in: Control.shape)
+                .opacity(configuration.isPressed ? 0.7 : 1)
+                .contentShape(Control.shape)
+        }
+    }
+}
+
+extension ButtonStyle where Self == ActionButtonStyle {
+    public static var raised: ActionButtonStyle { ActionButtonStyle(tone: .raised) }
+
+    public static var quiet: ActionButtonStyle { ActionButtonStyle(tone: .quiet) }
+}
+
+extension ButtonStyle where Self == DestructiveButtonStyle {
+    public static var destructive: DestructiveButtonStyle { DestructiveButtonStyle() }
+}
+
+extension ButtonStyle where Self == IconButtonStyle {
+    public static var icon: IconButtonStyle { IconButtonStyle() }
+
+    public static func icon(
+        isFilled: Bool, size: CGFloat = Control.height, font: Font = Control.symbol, corner: CGFloat = Control.corner
+    ) -> IconButtonStyle {
+        IconButtonStyle(isFilled: isFilled, size: size, font: font, corner: corner)
+    }
+}
+
+extension ButtonStyle where Self == TabButtonStyle {
+    public static func tab(isOn: Bool) -> TabButtonStyle { TabButtonStyle(isOn: isOn) }
+
+    public static var tabGlyph: TabButtonStyle { TabButtonStyle(isOn: false, isGlyph: true) }
+}
+
+extension View {
+    public func surface(
+        _ shape: some InsettableShape, fill: Color = Palette.raised, line: Color = Palette.line, shadow: Color = Palette.float,
+        radius: CGFloat, y: CGFloat
+    ) -> some View {
+        background {
+            #if os(macOS)
+            shape
+                .fill(fill)
+                .shadow(color: shadow, radius: radius, y: y)
+            #else
+            shape
+                .fill(fill)
+            #endif
+        }
+        .overlay(shape.strokeBorder(line))
+    }
+
+    public func floating(in shape: some InsettableShape = Toolbar.shape) -> some View {
+        surface(shape, radius: 12, y: 5)
+    }
+
+    public func plainTextInput(autocorrection: Bool = false) -> some View {
+        textFieldStyle(.plain)
+            .focusEffectDisabled()
+            .autocorrectionDisabled(!autocorrection)
+            .textContentType(nil)
+            .writingToolsBehavior(.disabled)
+    }
+}

@@ -1,27 +1,43 @@
+#if os(macOS)
 import AppKit
+#else
+import ImageIO
+import UIKit
+#endif
 import RiverKit
-import RiverMacKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct NoteBlockList: View {
-    let library: Library
-    let blocks: [NoteBlock]
-    let files: [String: FileInfo]
+public struct NoteBlockList: View {
+    public let library: Library
+    public let blocks: [NoteBlock]
+    public let files: [String: FileInfo]
 
-    var body: some View {
+    public init(library: Library, blocks: [NoteBlock], files: [String: FileInfo]) {
+        self.library = library
+        self.blocks = blocks
+        self.files = files
+    }
+
+    public var body: some View {
         ForEach(blocks) { block in
             NoteBlockView(library: library, block: block, files: files)
         }
     }
 }
 
-struct NoteBlockView: View {
-    let library: Library
-    let block: NoteBlock
-    let files: [String: FileInfo]
+public struct NoteBlockView: View {
+    public let library: Library
+    public let block: NoteBlock
+    public let files: [String: FileInfo]
 
-    var body: some View {
+    public init(library: Library, block: NoteBlock, files: [String: FileInfo]) {
+        self.library = library
+        self.block = block
+        self.files = files
+    }
+
+    public var body: some View {
         switch block.kind {
         case .heading(let level):
             Text(inline)
@@ -38,7 +54,7 @@ struct NoteBlockView: View {
                 .textSelection(.enabled)
                 .foregroundStyle(.secondary)
                 .padding(.leading, 12)
-                .overlay(alignment: .leading) { Rectangle().fill(.separator).frame(width: 3) }
+                .overlay(alignment: .leading) { Rectangle().fill(Palette.line).frame(width: 3) }
                 .padding(.bottom, 8)
         case .item(let marker, let depth):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -78,9 +94,35 @@ struct NoteBlockView: View {
         Self.inline(block.text)
     }
 
-    static func inline(_ text: String) -> AttributedString {
+    public static func inline(_ text: String) -> AttributedString {
         (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
+    }
+}
+
+public struct CapturedNote: View {
+    public static let column: CGFloat = 560
+
+    public let library: Library
+    public let blocks: [NoteBlock]
+    public let files: [String: FileInfo]
+
+    public init(library: Library, blocks: [NoteBlock], files: [String: FileInfo]) {
+        self.library = library
+        self.blocks = blocks
+        self.files = files
+    }
+
+    public var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                NoteBlockList(library: library, blocks: blocks, files: files)
+            }
+            .frame(maxWidth: Self.column, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 24)
+        }
+        .scrollIndicators(.automatic)
     }
 }
 
@@ -96,7 +138,7 @@ private struct NoteTableView: View {
                     }
                 }
                 .background(Palette.chip)
-                ForEach(Array(table.rows.enumerated()), id: \.offset) { rowIndex, row in
+                ForEach(Array(table.rows.enumerated()), id: \.offset) { _, row in
                     Divider().gridCellUnsizedAxes(.horizontal)
                     GridRow {
                         ForEach(Array(row.enumerated()), id: \.offset) { col, text in
@@ -170,6 +212,7 @@ private struct NoteImage: View {
     }
 }
 
+#if os(macOS)
 private struct MovingImage: NSViewRepresentable {
     let url: URL
 
@@ -191,3 +234,54 @@ private struct MovingImage: NSViewRepresentable {
         return CGSize(width: size.width * scale, height: size.height * scale)
     }
 }
+#else
+private struct MovingImage: UIViewRepresentable {
+    let url: URL
+
+    func makeUIView(context: Context) -> UIImageView {
+        let view = UIImageView()
+        view.contentMode = .scaleAspectFit
+        view.clipsToBounds = true
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        view.image = Self.animatedImage(at: url)
+        return view
+    }
+
+    func updateUIView(_ view: UIImageView, context: Context) {}
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIImageView, context: Context) -> CGSize? {
+        guard let size = uiView.image?.size, size.width > 0, size.height > 0 else { return nil }
+        let scale = min((proposal.width ?? size.width) / size.width, (proposal.height ?? size.height) / size.height, 1)
+        return CGSize(width: size.width * scale, height: size.height * scale)
+    }
+
+    private static func animatedImage(at url: URL) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+            return UIImage(contentsOfFile: url.path)
+        }
+        let count = CGImageSourceGetCount(source)
+        guard count > 1 else {
+            return CGImageSourceCreateImageAtIndex(source, 0, nil).map(UIImage.init(cgImage:))
+        }
+        var frames: [UIImage] = []
+        var duration = 0.0
+        for index in 0..<count {
+            guard let cgImage = CGImageSourceCreateImageAtIndex(source, index, nil) else { continue }
+            frames.append(UIImage(cgImage: cgImage))
+            duration += frameDuration(source, index: index)
+        }
+        return UIImage.animatedImage(with: frames, duration: max(duration, 0.1))
+    }
+
+    private static func frameDuration(_ source: CGImageSource, index: Int) -> Double {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
+              let gif = properties[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+        else { return 0.1 }
+        let unclamped = gif[kCGImagePropertyGIFUnclampedDelayTime] as? Double
+        let clamped = gif[kCGImagePropertyGIFDelayTime] as? Double
+        let delay = unclamped ?? clamped ?? 0.1
+        return delay < 0.02 ? 0.1 : delay
+    }
+}
+#endif
