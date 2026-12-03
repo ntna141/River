@@ -131,6 +131,24 @@ public struct FileInfo: Equatable, Sendable {
     public let preview: Data?
     public let crop: Crop?
     public let contents: Contents
+
+    public init(
+        id: FileID,
+        item: Item.ID,
+        name: String,
+        type: String,
+        preview: Data? = nil,
+        crop: Crop? = nil,
+        contents: Contents
+    ) {
+        self.id = id
+        self.item = item
+        self.name = name
+        self.type = type
+        self.preview = preview
+        self.crop = crop
+        self.contents = contents
+    }
 }
 
 public enum LibraryError: Error, Equatable {

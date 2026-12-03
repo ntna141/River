@@ -590,6 +590,55 @@ import Testing
         }
     }
 
+    @Test func tagsCanBeMovedAmongThemselves() async throws {
+        try await withLibrary { library, directory in
+            for (index, name) in ["alpha", "beta", "gamma", "delta"].enumerated() {
+                try await library.createTag(name, at: Self.start.addingTimeInterval(Double(index)))
+            }
+            #expect(try await library.createdTags() == ["delta", "gamma", "beta", "alpha"])
+
+            try await library.moveTag("alpha", before: "delta")
+            #expect(try await library.createdTags() == ["alpha", "delta", "gamma", "beta"])
+            try await library.moveTag("alpha", after: "gamma")
+            #expect(try await library.createdTags() == ["delta", "gamma", "alpha", "beta"])
+            try await library.moveTag("delta")
+            #expect(try await library.createdTags() == ["gamma", "alpha", "beta", "delta"])
+            try await library.moveTag("beta", after: "gamma", before: "alpha")
+            #expect(try await library.createdTags() == ["gamma", "beta", "alpha", "delta"])
+
+            try await expect(library, signals: false) {
+                try await library.moveTag("beta", before: "alpha")
+                try await library.moveTag("beta", after: "gamma")
+                try await library.moveTag("delta")
+                try await library.moveTag("delta", after: "alpha")
+                try await library.moveTag("missing", before: "alpha")
+            }
+
+            try await library.createTag("fresh")
+            #expect(try await library.createdTags() == ["fresh", "gamma", "beta", "alpha", "delta"])
+            #expect(try await Library(directory: directory).createdTags() == ["fresh", "gamma", "beta", "alpha", "delta"])
+        }
+    }
+
+    @Test func movingATagIntoTheSameGapManyTimesKeepsEveryTagApart() async throws {
+        try await withLibrary { library, _ in
+            for (index, name) in ["a", "b", "c"].enumerated() {
+                try await library.createTag(name, at: Self.start.addingTimeInterval(Double(index)))
+            }
+            var order = ["c", "b", "a"]
+            for _ in 0..<120 {
+                try await library.moveTag(order[2], after: order[0], before: order[1])
+                order = [order[0], order[2], order[1]]
+                #expect(try await library.createdTags() == order)
+            }
+            for _ in 0..<40 {
+                try await library.moveTag(order[2], before: order[0])
+                order = [order[2], order[0], order[1]]
+                #expect(try await library.createdTags() == order)
+            }
+        }
+    }
+
     @Test func deletingATagTakesItOffEveryItem() async throws {
         try await withLibrary { library, directory in
             let first = try await library.add("a", tags: ["reading", "other"])

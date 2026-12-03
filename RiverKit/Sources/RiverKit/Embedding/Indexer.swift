@@ -164,7 +164,7 @@ actor Indexer {
                         ))
                         continue
                     }
-                    let made = stored.filter { $0.filePage == part.filePage }
+                    let made = stored.filter { !$0.isPicture && $0.filePage == part.filePage }
                     if Chunk.cover(made, part.text, title: part.title) {
                         pieces += made.map {
                             Piece(
@@ -250,8 +250,9 @@ actor Indexer {
                         ))
                     }
                 }
-                if try await library.setChunks(chunks, model: model, for: plan.id, ifPartsAre: plan.parts) {
+                if try await library.setChunks(chunks, model: model, for: plan.id, ifPartsAre: plan.parts, pictures: pictures) {
                     finished += 1
+                    await library.autoTagIfNew(plan.id)
                 }
             }
             return finished

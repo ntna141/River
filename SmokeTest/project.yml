@@ -28,3 +28,28 @@ targets:
         SWIFT_VERSION: "6.0"
         GENERATE_INFOPLIST_FILE: YES
         ENABLE_HARDENED_RUNTIME: NO
+  SmokeTestTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [Tests]
+    dependencies:
+      - target: SmokeTest
+      - package: RiverKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.syncedvector.smoketest.tests
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: Apple Development
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/SmokeTest.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/SmokeTest
+        BUNDLE_LOADER: $(TEST_HOST)
+schemes:
+  SmokeTest:
+    build:
+      targets:
+        SmokeTest: all
+        SmokeTestTests: [test]
+    test:
+      targets:
+        - SmokeTestTests

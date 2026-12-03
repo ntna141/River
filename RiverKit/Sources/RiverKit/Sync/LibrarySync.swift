@@ -20,8 +20,11 @@ extension Library {
     @discardableResult
     func cloudReceived(modified: [CKRecord], deleted: [CKRecord.ID]) throws -> CloudChanges {
         let model = embeddingModel
+        let pictures = embedsPictures
         return try applyFromCloud {
-            try Cloud.received($0, modified: modified, deleted: deleted, author: author, model: model, location: location)
+            try Cloud.received(
+                $0, modified: modified, deleted: deleted, author: author, model: model, pictures: pictures, location: location
+            )
         }
     }
 
@@ -34,10 +37,11 @@ extension Library {
             try? FileManager.default.removeItem(at: outbox.appendingPathComponent(record.recordID.recordName))
         }
         let model = embeddingModel
+        let pictures = embedsPictures
         return try applyFromCloud {
             try Cloud.sent(
                 $0, saved: saved, failedSaves: failedSaves, deleted: deleted, failedDeletes: failedDeletes,
-                author: author, model: model, location: location
+                author: author, model: model, pictures: pictures, location: location
             )
         }
     }

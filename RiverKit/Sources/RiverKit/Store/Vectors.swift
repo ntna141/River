@@ -29,6 +29,10 @@ struct Chunk: Equatable, Sendable {
     let end: Int
     let fingerprint: Data
     let vector: Data
+
+    var isPicture: Bool {
+        filePage != nil && start == end
+    }
 }
 
 struct VectorMatch: Equatable, Sendable {
@@ -67,18 +71,20 @@ enum Vectors {
         return Chunk.fingerprint(of: "picture \(file.rawValue) \(region) \(Indexer.pictureSide)")
     }
 
-    static func covers(_ chunks: [Chunk], parts: [Part]) -> Bool {
+    static func covers(_ chunks: [Chunk], parts: [Part], optionalPicture: FilePage? = nil) -> Bool {
         let allowed = Set(parts.map(\.filePage))
-        guard chunks.allSatisfy({ allowed.contains($0.filePage) }) else { return false }
+        guard chunks.allSatisfy({ allowed.contains($0.filePage) || ($0.isPicture && optionalPicture != nil && $0.filePage == optionalPicture) }) else {
+            return false
+        }
         for part in parts {
             switch part.kind {
             case .picture(let crop):
                 guard let page = part.filePage else { continue }
                 let wanted = pictureFingerprint(file: page.file, crop: crop)
-                guard chunks.contains(where: { $0.filePage == page && $0.fingerprint == wanted }) else { return false }
+                guard chunks.contains(where: { $0.isPicture && $0.filePage == page && $0.fingerprint == wanted }) else { return false }
             case .text:
                 if part.text.allSatisfy(\.isWhitespace) { continue }
-                guard Chunk.cover(chunks.filter { $0.filePage == part.filePage }, part.text, title: part.title) else { return false }
+                guard Chunk.cover(chunks.filter { !$0.isPicture && $0.filePage == part.filePage }, part.text, title: part.title) else { return false }
             }
         }
         return true
@@ -143,7 +149,7 @@ enum Vectors {
         var filter = "model = :model"
         var arguments: [String: (any DatabaseValueConvertible)?] = ["model": model]
         if let tag {
-            filter += " AND item_id IN (SELECT item_id FROM item_tags WHERE tag_id = (SELECT id FROM tags WHERE name = :tag))"
+            filter += " AND item_id IN (SELECT item_id FROM item_tags WHERE tag_id = (SELECT id FROM tags WHERE name = :tag) AND kind != 2)"
             arguments["tag"] = tag
         }
         if let origin {
@@ -202,7 +208,26 @@ enum Vectors {
         a.score != b.score ? a.score > b.score : a.id < b.id
     }
 
-    private static func widen(_ source: UnsafeRawPointer, into destination: UnsafeMutableRawPointer, count: Int) {
+    static func dot(_ stored: Data, _ query: [Float], scratch: inout [Float]) -> Float? {
+        guard stored.count == query.count * 2 else { return nil }
+        var score: Float = 0
+        stored.withUnsafeBytes { source in
+            scratch.withUnsafeMutableBytes { destination in
+                widen(source.baseAddress!, into: destination.baseAddress!, count: query.count)
+            }
+        }
+        vDSP_dotpr(scratch, 1, query, 1, &score, vDSP_Length(query.count))
+        return score
+    }
+
+    static func dot(_ a: [Float], _ b: [Float]) -> Float {
+        guard a.count == b.count, !a.isEmpty else { return 0 }
+        var score: Float = 0
+        vDSP_dotpr(a, 1, b, 1, &score, vDSP_Length(a.count))
+        return score
+    }
+
+    static func widen(_ source: UnsafeRawPointer, into destination: UnsafeMutableRawPointer, count: Int) {
         var from = vImage_Buffer(
             data: UnsafeMutableRawPointer(mutating: source), height: 1, width: vImagePixelCount(count), rowBytes: count * 2
         )

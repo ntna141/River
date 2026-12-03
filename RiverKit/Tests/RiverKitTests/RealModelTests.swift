@@ -150,4 +150,53 @@ struct RealModelTests {
             #expect(try await library.search("quarterly tax filing deadline").isEmpty)
         }
     }
+
+    @Test func autoTagMatchesRelevantNotesAndSkipsUnrelated() async throws {
+        try await withRiver { river, _ in
+            let library = river.library
+            let flight = try await library.add("Boarding pass for the 9am departure to Lisbon, seat 14C. TAP Air Portugal flight TP1952.")
+            let hotel = try await library.add("Hotel reservation in Lisbon for three nights near Baixa, check-in Friday at 3pm.")
+            let lamb = try await library.add("Slow-roast the lamb shoulder for four hours with garlic, rosemary, olive oil, and lemon zest.")
+            let sourdough = try await library.add("Sourdough bread recipe: mix 500g flour, 350g water, 100g active starter, and 10g salt. Bake at 250C.")
+            let swift = try await library.add("Swift concurrency actors isolate mutable state and prevent data races across async tasks.")
+            let taxes = try await library.add("Quarterly estimated tax payment due April 15. Download 1099 forms and keep deduction receipts.")
+            let minutes = try await library.add(Self.long)
+            await river.enteredBackground()
+
+            let embedder = try #require(await library.embedder)
+            let labels: [(Item.ID, String)] = [
+                (flight, "flight"), (hotel, "hotel"), (lamb, "lamb"), (sourdough, "sourdough"),
+                (swift, "swift"), (taxes, "taxes"), (minutes, "minutes"),
+            ]
+            for tag in ["travel", "recipes", "swift", "taxes", "bicycles"] {
+                try await library.createTag(tag)
+                let q = try await embedder.embedQuery(AutoTagger.queryText(for: tag))
+                let scores = try await library.nearest(to: q, model: Self.model, limit: 10)
+                let summary = scores.map { hit -> String in
+                    let name = labels.first { $0.0 == hit.item }?.1 ?? "?"
+                    return "\(name)=\(String(format: "%.3f", hit.score))"
+                }.joined(separator: " ")
+                let added = try await library.autoTagExisting(tag).added
+                let taggedNames = added.map { id in labels.first { $0.0 == id }?.1 ?? "?" }
+                print("tag #\(tag): tagged=\(taggedNames) | raw=\(summary)")
+            }
+
+            let travelItems = Set(try await library.items(tagged: "travel").map(\.id))
+            #expect(travelItems.contains(flight))
+            #expect(!travelItems.contains(lamb))
+            #expect(!travelItems.contains(swift))
+
+            let recipeItems = Set(try await library.items(tagged: "recipes").map(\.id))
+            #expect(recipeItems.contains(sourdough))
+            #expect(!recipeItems.contains(flight))
+            #expect(!recipeItems.contains(swift))
+
+            let swiftItems = Set(try await library.items(tagged: "swift").map(\.id))
+            #expect(swiftItems.contains(swift))
+            #expect(!swiftItems.contains(lamb))
+
+            let bicycleItems = Set(try await library.items(tagged: "bicycles").map(\.id))
+            #expect(!bicycleItems.contains(minutes))
+        }
+    }
 }

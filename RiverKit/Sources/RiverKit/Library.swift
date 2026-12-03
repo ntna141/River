@@ -13,8 +13,11 @@ public actor Library {
     private let thumbnailsDirectory: URL
     private var listeners: [AsyncStream<Void>.Continuation] = []
     var embeddingModel: String? { indexer?.embedder.model }
+    var embedsPictures: Bool { indexer?.embedder.embedPictures != nil }
 
     private var indexer: Indexer?
+    private var tagProfiles: [String: AutoTagger.TagProfile] = [:]
+    private var tagProfileModel: String?
     private var editors: [Item.ID: Int] = [:]
     private var sync: Sync?
     private var syncObserver: (@Sendable (CloudChanges) -> Void)?
@@ -90,7 +93,7 @@ public actor Library {
             if isText, !text.chunks.isEmpty {
                 let chunks = text.chunks
                 _ = try Vectors.set(db, item: item, model: text.model, chunks: chunks)
-                if let parts = try Items.parts(db, item), Vectors.covers(chunks, parts: parts) {
+                if let parts = try Items.parts(db, item, pictures: false), Vectors.covers(chunks, parts: parts) {
                     try CloudStore.markDirty(db, .vectors(item))
                 }
             }
@@ -206,8 +209,15 @@ public actor Library {
             guard try Items.exists(db, id) else {
                 throw LibraryError.unknownItem(id)
             }
-            if let tag = try Tags.id(db, named: Tags.normalised(tag)), try Tags.unlink(db, id, tag) {
-                try CloudStore.markDeleted(db, .link(item: id, tag: tag))
+            if let tag = try Tags.id(db, named: Tags.normalised(tag)) {
+                switch try Tags.untag(db, id, tag) {
+                case .deleted:
+                    try CloudStore.markDeleted(db, .link(item: id, tag: tag))
+                case .rejected:
+                    try CloudStore.markDirty(db, .link(item: id, tag: tag))
+                case .unchanged:
+                    break
+                }
             }
         }
     }
@@ -220,8 +230,13 @@ public actor Library {
         try write { db in
             guard let tag = try Tags.id(db, named: name) else { return }
             for id in unique where try Items.exists(db, id) {
-                if try Tags.unlink(db, id, tag) {
+                switch try Tags.untag(db, id, tag) {
+                case .deleted:
                     try CloudStore.markDeleted(db, .link(item: id, tag: tag))
+                case .rejected:
+                    try CloudStore.markDirty(db, .link(item: id, tag: tag))
+                case .unchanged:
+                    break
                 }
             }
         }
@@ -239,29 +254,183 @@ public actor Library {
     }
 
     public func deleteTag(_ tag: String) throws {
+        let removed: String? = try write { db in
+            guard let id = try Tags.id(db, named: Tags.normalised(tag)) else { return nil }
+            try CloudStore.markDeleted(db, .tag(id))
+            _ = try Tags.delete(db, id)
+            return id
+        }
+        if let removed {
+            tagProfiles.removeValue(forKey: removed)
+        }
+    }
+
+    static let tagSpacing: Int64 = 1024
+
+    public func moveTag(_ tag: String, after previous: String? = nil, before next: String? = nil) throws {
+        let name = Tags.normalised(tag)
+        guard !name.isEmpty else { return }
+        let previous = previous.map(Tags.normalised).flatMap { $0.isEmpty ? nil : $0 }
+        let next = next.map(Tags.normalised).flatMap { $0.isEmpty ? nil : $0 }
         try write { db in
-            if let id = try Tags.id(db, named: Tags.normalised(tag)) {
-                try CloudStore.markDeleted(db, .tag(id))
-                _ = try Tags.delete(db, id)
+            let all = try Tags.all(db)
+            guard let current = all.first(where: { $0.name == name }) else { return }
+            let others = all.filter { $0.id != current.id }
+            let place = others.firstIndex { $0.name == next }
+                ?? others.firstIndex { $0.name == previous }.map { $0 + 1 }
+                ?? others.count
+            let high = place > 0 ? others[place - 1].created : nil
+            let low = place < others.count ? others[place].created : nil
+            if current.created < high ?? .max, current.created > low ?? .min {
+                return
+            }
+            let now = Date().milliseconds
+            var created: Int64?
+            if let high, let low {
+                let middle = low + (high - low) / 2
+                created = middle > low && middle < high ? middle : nil
+            } else if let low {
+                created = max(low + 1, now)
+            } else if let high {
+                created = high - 1 > 0 ? high - 1 : nil
+            } else {
+                created = now
+            }
+            if let created {
+                if try Tags.update(db, current.id, name: current.name, created: created) {
+                    try CloudStore.markDirty(db, .tag(current.id))
+                }
+                return
+            }
+            var ordered = others
+            ordered.insert(current, at: place)
+            let first = max(others.first?.created ?? 0, now)
+            for (index, item) in ordered.enumerated() {
+                let value = first - Int64(index) * Self.tagSpacing
+                if item.created != value, try Tags.update(db, item.id, name: item.name, created: value) {
+                    try CloudStore.markDirty(db, .tag(item.id))
+                }
             }
         }
     }
 
-    public func renameTag(_ tag: String, to name: String) throws {
+    @discardableResult
+    public func renameTag(_ tag: String, to name: String) throws -> TagRenameOutcome {
         let name = Tags.normalised(name)
-        guard !name.isEmpty else { return }
-        try write { db in
-            guard let id = try Tags.id(db, named: Tags.normalised(tag)) else { return }
+        guard !name.isEmpty else { return .unchanged }
+        let result: (outcome: TagRenameOutcome, invalidated: [String]) = try write { db in
+            guard let id = try Tags.id(db, named: Tags.normalised(tag)) else { return (.unchanged, []) }
             if let other = try Tags.id(db, named: name) {
                 if other != id {
-                    for item in try Tags.items(db, tagged: id) where try Tags.link(db, item, other) {
-                        try CloudStore.markDirty(db, .link(item: item, tag: other))
+                    for entry in try Tags.links(db, tagged: id)
+                    where try Tags.mergeLink(db, entry.item, other, kind: entry.kind).changed {
+                        try CloudStore.markDirty(db, .link(item: entry.item, tag: other))
                     }
                     try CloudStore.markDeleted(db, .tag(id))
                     _ = try Tags.delete(db, id)
+                    return (.merged(name: name), [id, other])
                 }
+                return (.unchanged, [])
             } else if try Tags.update(db, id, name: name) {
                 try CloudStore.markDirty(db, .tag(id))
+                let autoCount = try Tags.autoCount(db, tagged: id)
+                return (.renamed(name: name, autoCount: autoCount), [id])
+            }
+            return (.unchanged, [])
+        }
+        for id in result.invalidated {
+            tagProfiles.removeValue(forKey: id)
+        }
+        return result.outcome
+    }
+
+    public func autoTagExisting(_ tag: String, refresh: Bool = false) async throws -> AutoTagChange {
+        guard let embedder = indexer?.embedder else { return AutoTagChange() }
+        let name = Tags.normalised(tag)
+        guard !name.isEmpty else { return AutoTagChange() }
+        guard let tagID = try await database.read({ try Tags.id($0, named: name) }) else {
+            return AutoTagChange()
+        }
+        let queryText = AutoTagger.queryText(for: name)
+        guard !queryText.isEmpty else { return AutoTagChange() }
+        let query = try await embedder.embedQuery(queryText)
+        guard let unitQuery = Vectors.normalised(query) else { return AutoTagChange() }
+
+        let removed: [Item.ID]
+        if refresh {
+            removed = try write { db in
+                let autoRemoved = try Tags.removeAllAuto(db, tagged: tagID)
+                for id in autoRemoved {
+                    try CloudStore.markDeleted(db, .link(item: id, tag: tagID))
+                }
+                let rejectedRemoved = try Tags.removeAllRejected(db, tagged: tagID)
+                for id in rejectedRemoved {
+                    try CloudStore.markDeleted(db, .link(item: id, tag: tagID))
+                }
+                return autoRemoved
+            }
+        } else {
+            removed = []
+        }
+
+        let found = try await database.read { db in
+            try AutoTagger.matchesForTag(db, tagID: tagID, name: name, query: unitQuery, embedder: embedder)
+        }
+        if tagProfileModel != embedder.model {
+            tagProfiles.removeAll()
+            tagProfileModel = embedder.model
+        }
+        tagProfiles[tagID] = AutoTagger.TagProfile(
+            id: tagID, name: name, query: unitQuery,
+            textStats: found.textStats, pictureStats: found.pictureStats, embeddedCount: found.embeddedCount
+        )
+
+        let added: [Item.ID]
+        if found.items.isEmpty {
+            added = []
+        } else {
+            added = try write { db in
+                guard try Tags.tag(db, tagID)?.name == name else { return [] }
+                var inserted: [Item.ID] = []
+                for id in found.items where try Items.exists(db, id) {
+                    if try Tags.link(db, id, tagID, kind: .auto) {
+                        try CloudStore.markDirty(db, .link(item: id, tag: tagID))
+                        inserted.append(id)
+                    }
+                }
+                return inserted
+            }
+        }
+        return AutoTagChange(added: added, removed: removed)
+    }
+
+    public func removeAutoTags(from tag: String) throws -> [Item.ID] {
+        let name = Tags.normalised(tag)
+        guard !name.isEmpty else { return [] }
+        return try write { db in
+            guard let tagID = try Tags.id(db, named: name) else { return [] }
+            let removed = try Tags.removeAllAuto(db, tagged: tagID)
+            for id in removed {
+                try CloudStore.markDeleted(db, .link(item: id, tag: tagID))
+            }
+            return removed
+        }
+    }
+
+    public func undoAutoTag(_ change: AutoTagChange, for tag: String) throws {
+        let name = Tags.normalised(tag)
+        guard !name.isEmpty, !change.isEmpty else { return }
+        try write { db in
+            guard let tagID = try Tags.id(db, named: name) else { return }
+            for id in change.added {
+                if try Tags.unlinkAuto(db, id, tagID) {
+                    try CloudStore.markDeleted(db, .link(item: id, tag: tagID))
+                }
+            }
+            for id in change.removed where try Items.exists(db, id) {
+                if try Tags.link(db, id, tagID, kind: .auto) {
+                    try CloudStore.markDirty(db, .link(item: id, tag: tagID))
+                }
             }
         }
     }
@@ -402,6 +571,10 @@ public actor Library {
         try await database.read { try Tags.created($0) }
     }
 
+    public nonisolated func tagInfos() async throws -> [TagInfo] {
+        try await database.read { try Tags.infos($0) }
+    }
+
     public func search(
         _ query: String, limit: Int = 30, tagged tag: String? = nil, kind: Item.Kind? = nil, origin: String? = nil
     ) async throws -> [SearchHit] {
@@ -506,6 +679,10 @@ public actor Library {
         let old = indexer
         let next = Indexer(library: self, embedder: embedder, quiet: quiet, whileOpen: whileOpen)
         indexer = next
+        if tagProfileModel != embedder.model {
+            tagProfiles.removeAll()
+            tagProfileModel = embedder.model
+        }
         await old?.stop()
         guard indexer === next else {
             await next.stop()
@@ -522,8 +699,8 @@ public actor Library {
         await indexer?.flush()
     }
 
-    public func startSync(cloudKitContainer: String) throws {
-        sync = try Sync(database: database, containerID: cloudKitContainer, library: self)
+    public func startSync(cloudKitContainer: String, automaticallySync: Bool = true) throws {
+        sync = try Sync(database: database, containerID: cloudKitContainer, automaticallySync: automaticallySync, library: self)
     }
 
     public func syncNow() async throws {
@@ -692,10 +869,12 @@ public actor Library {
         return encoded
     }
 
-    func setChunks(_ chunks: [Chunk], model: String, for item: Item.ID, ifPartsAre parts: [Part]) throws -> Bool {
+    func setChunks(_ chunks: [Chunk], model: String, for item: Item.ID, ifPartsAre parts: [Part], pictures: Bool = false) throws -> Bool {
         try write(announcing: false) { db in
-            guard try Items.parts(db, item) == parts else { return false }
-            if try Vectors.set(db, item: item, model: model, chunks: chunks), Vectors.covers(chunks, parts: parts) {
+            guard try Items.parts(db, item, pictures: pictures) == parts else { return false }
+            let optionalPicture = pictures ? nil : try Items.optionalPicture(db, item)
+            if try Vectors.set(db, item: item, model: model, chunks: chunks),
+               Vectors.covers(chunks, parts: parts, optionalPicture: optionalPicture) {
                 if chunks.isEmpty {
                     try CloudStore.markDeleted(db, .vectors(item))
                 } else {
@@ -704,6 +883,88 @@ public actor Library {
             }
             try Items.setEmbedded(db, item, model: model)
             return true
+        }
+    }
+
+    func autoTagIfNew(_ item: Item.ID) async {
+        guard let embedder = indexer?.embedder else { return }
+        do {
+            let snapshot: (alreadyTagged: Bool, enabled: [StoredTag], embeddedCount: Int) = try await database.read { db in
+                let already = try Items.isAutoTagged(db, item)
+                if already {
+                    return (true, [], 0)
+                }
+                let enabled = try Tags.all(db)
+                let count = enabled.isEmpty ? 0 : try AutoTagger.embeddedItemCount(db, model: embedder.model)
+                return (false, enabled, count)
+            }
+            guard !snapshot.alreadyTagged else { return }
+
+            if tagProfileModel != embedder.model {
+                tagProfiles.removeAll()
+                tagProfileModel = embedder.model
+            }
+
+            var profiles: [AutoTagger.TagProfile] = []
+            var pendingTags: [(tag: StoredTag, query: [Float])] = []
+            for tag in snapshot.enabled {
+                if let cached = tagProfiles[tag.id], cached.name == tag.name,
+                   abs(snapshot.embeddedCount - cached.embeddedCount) < max(5, cached.embeddedCount / 4) {
+                    profiles.append(cached)
+                    continue
+                }
+                let queryText = AutoTagger.queryText(for: tag.name)
+                guard !queryText.isEmpty else { continue }
+                let vector: [Float]
+                if let cached = tagProfiles[tag.id], cached.name == tag.name {
+                    vector = cached.query
+                } else if let normalised = Vectors.normalised(try await embedder.embedQuery(queryText)) {
+                    vector = normalised
+                } else {
+                    continue
+                }
+                pendingTags.append((tag, vector))
+            }
+
+            if !pendingTags.isEmpty {
+                let queries = Dictionary(uniqueKeysWithValues: pendingTags.map { ($0.tag.id, $0.query) })
+                let batch = try await database.read { db in
+                    try AutoTagger.backgroundStats(db, queries: queries, model: embedder.model)
+                }
+                for entry in pendingTags {
+                    guard let stats = batch.stats[entry.tag.id] else { continue }
+                    let profile = AutoTagger.TagProfile(
+                        id: entry.tag.id, name: entry.tag.name, query: entry.query,
+                        textStats: stats.textStats, pictureStats: stats.pictureStats, embeddedCount: batch.embeddedCount
+                    )
+                    tagProfiles[entry.tag.id] = profile
+                    profiles.append(profile)
+                }
+            }
+
+            let activeProfiles = profiles
+            let decision = try await database.read { db in
+                try AutoTagger.tagsForNewItem(db, item: item, profiles: activeProfiles, embedder: embedder)
+            }
+            guard decision.eligible else { return }
+
+            let addedAny: Bool = try write(announcing: false) { db in
+                guard try Items.exists(db, item), try !Items.isAutoTagged(db, item) else { return false }
+                try Items.setAutoTagged(db, item)
+                var linked = false
+                for tagID in decision.tags where try Tags.tag(db, tagID) != nil {
+                    if try Tags.link(db, item, tagID, kind: .auto) {
+                        try CloudStore.markDirty(db, .link(item: item, tag: tagID))
+                        linked = true
+                    }
+                }
+                return linked
+            }
+            if addedAny {
+                announce()
+            }
+        } catch {
+            log.error("auto-tagging \(item.rawValue, privacy: .public) failed: \(String(describing: error), privacy: .public)")
         }
     }
 

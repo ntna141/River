@@ -123,10 +123,15 @@ enum Records {
         return normalised.isEmpty ? nil : StoredTag(id: id, name: normalised, created: created)
     }
 
-    static func linkRecord(item: Item.ID, tag: String) -> CKRecord {
-        let record = CKRecord(recordType: RecordKind.link.rawValue, recordID: CloudKey.link(item: item, tag: tag).recordID)
+    static func linkRecord(item: Item.ID, tag: String, kind: TagLinkKind, cloud: Data?) -> CKRecord {
+        let record = cloud.flatMap(decode) ?? CKRecord(recordType: RecordKind.link.rawValue, recordID: CloudKey.link(item: item, tag: tag).recordID)
         record["item"] = CKRecord.Reference(recordID: CloudKey.item(item).recordID, action: .deleteSelf)
+        record.encryptedValues["kind"] = kind.rawValue
         return record
+    }
+
+    static func remoteLinkKind(_ record: CKRecord) -> TagLinkKind {
+        (record.encryptedValues["kind"] as Int?).flatMap(TagLinkKind.init(rawValue:)) ?? .manual
     }
 
     struct RemoteFile {

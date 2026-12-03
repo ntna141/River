@@ -30,28 +30,32 @@ enum Cloud {
 
     static func received(
         _ db: Database, modified: [CKRecord], deleted: [CKRecord.ID], author: UInt64, model: String? = nil,
-        location: (FileID) -> URL
+        pictures: Bool = false, location: (FileID) -> URL
     ) throws -> Outcome {
         var outcome = Outcome()
         for kind in RecordKind.allCases {
             for record in modified where record.recordType == kind.rawValue && record.recordID.zoneID == Records.zone {
                 guard let key = CloudKey(record.recordID), key.kind == kind else { continue }
-                try ingest(db, key, record, fromConflict: false, author: author, model: model, location: location, &outcome)
+                try ingest(
+                    db, key, record, fromConflict: false, author: author, model: model, pictures: pictures,
+                    location: location, &outcome
+                )
             }
         }
         for recordID in deleted where recordID.zoneID == Records.zone {
             guard let key = CloudKey(recordID) else { continue }
-            try removeLocal(db, key, &outcome)
+            try removeLocal(db, key, pictures: pictures, &outcome)
             try CloudStore.remove(db, key)
         }
-        try drainWaiting(db, author: author, model: model, &outcome)
+        try drainWaiting(db, author: author, model: model, pictures: pictures, &outcome)
         try appendPendingDeletes(db, &outcome)
         return outcome
     }
 
     static func sent(
         _ db: Database, saved: [CKRecord], failedSaves: [(CKRecord.ID, CKError)], deleted: [CKRecord.ID],
-        failedDeletes: [(CKRecord.ID, CKError)], author: UInt64, model: String? = nil, location: (FileID) -> URL
+        failedDeletes: [(CKRecord.ID, CKError)], author: UInt64, model: String? = nil, pictures: Bool = false,
+        location: (FileID) -> URL
     ) throws -> Outcome {
         var outcome = Outcome()
         for record in saved {
@@ -75,7 +79,10 @@ enum Cloud {
             switch error.code {
             case .serverRecordChanged:
                 guard let server = error.serverRecord else { continue }
-                try ingest(db, key, server, fromConflict: true, author: author, model: model, location: location, &outcome)
+                try ingest(
+                    db, key, server, fromConflict: true, author: author, model: model, pictures: pictures,
+                    location: location, &outcome
+                )
             case .zoneNotFound:
                 if key.kind == .item, info?.cloud != nil {
                     try zoneDeleted(db, &outcome)
@@ -85,7 +92,7 @@ enum Cloud {
                 outcome.changes.saveRecords.append(recordID)
             case .unknownItem:
                 if info?.cloud != nil {
-                    try removeLocal(db, key, &outcome)
+                    try removeLocal(db, key, pictures: pictures, &outcome)
                     try CloudStore.remove(db, key)
                 }
             case .networkFailure, .networkUnavailable, .zoneBusy, .serviceUnavailable, .requestRateLimited,
@@ -144,7 +151,7 @@ enum Cloud {
     private static func zoneDeleted(_ db: Database, _ outcome: inout Outcome) throws {
         for kind in [RecordKind.item, RecordKind.tag] {
             for key in try CloudStore.uploaded(db, kind: kind) {
-                try removeLocal(db, key, &outcome)
+                try removeLocal(db, key, pictures: false, &outcome)
                 try CloudStore.remove(db, key)
             }
         }
@@ -166,8 +173,8 @@ enum Cloud {
             guard let stored = try Files.file(db, id) else { return nil }
             return Records.record(stored, cloud: cloud, contents: location(id))
         case .link(let item, let tag):
-            guard try Tags.linkExists(db, item, tag) else { return nil }
-            return Records.linkRecord(item: item, tag: tag)
+            guard let kind = try Tags.linkKind(db, item, tag) else { return nil }
+            return Records.linkRecord(item: item, tag: tag, kind: kind, cloud: cloud)
         case .vectors(let item):
             guard let stored = try Vectors.stored(db, item: item) else { return nil }
             return try Records.record(
@@ -191,7 +198,7 @@ enum Cloud {
 
     private static func ingest(
         _ db: Database, _ key: CloudKey, _ record: CKRecord, fromConflict: Bool,
-        author: UInt64, model: String?, location: (FileID) -> URL, _ outcome: inout Outcome
+        author: UInt64, model: String?, pictures: Bool, location: (FileID) -> URL, _ outcome: inout Outcome
     ) throws {
         guard try !isBlockedByDelete(db, key) else { return }
         if fromConflict {
@@ -199,7 +206,7 @@ enum Cloud {
         }
         switch key {
         case .item(let id):
-            try applyItem(db, id, record, author: author, &outcome)
+            try applyItem(db, id, record, author: author, pictures: pictures, &outcome)
         case .tag:
             if fromConflict {
                 try adoptConflict(db, key, cloud: Records.systemFields(record), &outcome)
@@ -210,20 +217,29 @@ enum Cloud {
             if fromConflict {
                 try adoptConflict(db, key, cloud: Records.systemFields(record), &outcome)
             } else {
-                try applyFile(db, record, author: author, location: location, &outcome)
+                try applyFile(db, record, author: author, pictures: pictures, location: location, &outcome)
             }
         case .link(let item, let tag):
+            let kind = Records.remoteLinkKind(record)
+            let cloud = Records.systemFields(record)
             if fromConflict {
-                try CloudStore.confirmReceived(db, key, cloud: Records.systemFields(record))
+                let merged = try Tags.mergeLink(db, item, tag, kind: kind)
+                if merged.changed {
+                    outcome.touched = true
+                }
+                try CloudStore.confirmReceived(db, key, cloud: cloud, stillDirty: merged.keptLocal)
+                if merged.keptLocal {
+                    outcome.changes.saveRecords.append(key.recordID)
+                }
             } else {
-                try attachLinkOrWait(db, item: item, tag: tag, cloud: Records.systemFields(record), &outcome)
+                try attachLinkOrWait(db, item: item, tag: tag, kind: kind, cloud: cloud, &outcome)
             }
         case .vectors(let item):
-            try applyVectors(db, item: item, record: record, fromConflict: fromConflict, model: model, &outcome)
+            try applyVectors(db, item: item, record: record, fromConflict: fromConflict, model: model, pictures: pictures, &outcome)
         }
     }
 
-    private static func removeLocal(_ db: Database, _ key: CloudKey, _ outcome: inout Outcome) throws {
+    private static func removeLocal(_ db: Database, _ key: CloudKey, pictures: Bool, _ outcome: inout Outcome) throws {
         switch key {
         case .item(let id):
             outcome.removedFiles += try Files.stored(db, item: id)
@@ -242,7 +258,7 @@ enum Cloud {
                 outcome.touched = true
             }
             if let item {
-                try reconcileVectors(db, item: item)
+                try reconcileVectors(db, item: item, pictures: pictures)
             }
             if try CloudStore.removeWaiting(db, key) {
                 outcome.removedFiles.append(id)
@@ -253,12 +269,14 @@ enum Cloud {
             }
         case .vectors(let item):
             _ = try Vectors.set(db, item: item, model: "", chunks: [])
-            try reconcileVectors(db, item: item)
+            try reconcileVectors(db, item: item, pictures: pictures)
             log.notice("cleared vectors for \(item.rawValue, privacy: .public) after remote delete")
         }
     }
 
-    private static func applyItem(_ db: Database, _ id: Item.ID, _ record: CKRecord, author: UInt64, _ outcome: inout Outcome) throws {
+    private static func applyItem(
+        _ db: Database, _ id: Item.ID, _ record: CKRecord, author: UInt64, pictures: Bool, _ outcome: inout Outcome
+    ) throws {
         let remote: ItemDoc
         do {
             guard let bytes = Records.document(record) else { throw LibraryError.corrupt(id) }
@@ -294,7 +312,7 @@ enum Cloud {
         }
         let stillDirty = mergedVersion != remote.version
         try CloudStore.confirmReceived(db, .item(id), cloud: Records.systemFields(record), stillDirty: stillDirty)
-        try reconcileVectors(db, item: id)
+        try reconcileVectors(db, item: id, pictures: pictures)
         if stillDirty {
             outcome.changes.saveRecords.append(record.recordID)
         }
@@ -321,11 +339,11 @@ enum Cloud {
                 }
                 return
             }
-            let moved = try Tags.items(db, tagged: twin)
+            let moved = try Tags.links(db, tagged: twin)
             try CloudStore.markDeleted(db, .tag(twin))
             _ = try Tags.delete(db, twin)
             try upsertTag(db, remote, exists: exists, cloud: cloud)
-            try linkMoved(db, items: moved, to: remote.id)
+            try linkMoved(db, links: moved, to: remote.id)
             outcome.changes = try pending(db)
         } else {
             try upsertTag(db, remote, exists: exists, cloud: cloud)
@@ -343,36 +361,41 @@ enum Cloud {
     }
 
     private static func mergeTagsLocal(_ db: Database, loser: String, into winner: String) throws {
-        let moved = try Tags.items(db, tagged: loser)
-        try linkMoved(db, items: moved, to: winner)
+        let moved = try Tags.links(db, tagged: loser)
+        try linkMoved(db, links: moved, to: winner)
         try CloudStore.markDeleted(db, .tag(loser))
         _ = try Tags.delete(db, loser)
     }
 
-    private static func linkMoved(_ db: Database, items: [Item.ID], to tag: String) throws {
-        for item in items where try Tags.link(db, item, tag) {
-            try CloudStore.markDirty(db, .link(item: item, tag: tag))
+    private static func linkMoved(_ db: Database, links: [(item: Item.ID, kind: TagLinkKind)], to tag: String) throws {
+        for entry in links where try Tags.mergeLink(db, entry.item, tag, kind: entry.kind).changed {
+            try CloudStore.markDirty(db, .link(item: entry.item, tag: tag))
         }
     }
 
     private static func attachLinkOrWait(
-        _ db: Database, item: Item.ID, tag: String, cloud: Data, _ outcome: inout Outcome
+        _ db: Database, item: Item.ID, tag: String, kind: TagLinkKind, cloud: Data, _ outcome: inout Outcome
     ) throws {
         let key = CloudKey.link(item: item, tag: tag)
         guard try !isBlockedByDelete(db, key) else { return }
-        if try Tags.linkExists(db, item, tag) {
-            try CloudStore.confirmReceived(db, key, cloud: cloud)
-        } else if try Items.exists(db, item), try Tags.tag(db, tag) != nil {
-            _ = try Tags.link(db, item, tag)
-            try CloudStore.confirmReceived(db, key, cloud: cloud)
-            outcome.touched = true
+        if try Items.exists(db, item), try Tags.tag(db, tag) != nil {
+            let merged = try Tags.mergeLink(db, item, tag, kind: kind)
+            try CloudStore.confirmReceived(db, key, cloud: cloud, stillDirty: merged.keptLocal)
+            if merged.changed {
+                outcome.touched = true
+            }
+            if merged.keptLocal {
+                outcome.changes.saveRecords.append(key.recordID)
+            }
         } else {
-            try CloudStore.wait(db, key, parent: .item(item), parent2: .tag(tag), payload: Data(), cloud: cloud)
+            try CloudStore.wait(
+                db, key, parent: .item(item), parent2: .tag(tag), payload: Data([UInt8(kind.rawValue)]), cloud: cloud
+            )
         }
     }
 
     private static func applyFile(
-        _ db: Database, _ record: CKRecord, author: UInt64, location: (FileID) -> URL, _ outcome: inout Outcome
+        _ db: Database, _ record: CKRecord, author: UInt64, pictures: Bool, location: (FileID) -> URL, _ outcome: inout Outcome
     ) throws {
         guard let remote = Records.remoteFile(record) else {
             log.error("ignored an unreadable file record \(record.recordID.recordName, privacy: .public)")
@@ -388,7 +411,7 @@ enum Cloud {
                 try Files.update(db, remote.id, name: remote.name, type: remote.type, crop: remote.crop)
                 try CloudStore.confirmReceived(db, key, parent: .item(remote.item), cloud: cloud)
                 try Items.fileChanged(db, remote.id, at: Date())
-                try reconcileVectors(db, item: remote.item)
+                try reconcileVectors(db, item: remote.item, pictures: pictures)
                 outcome.touched = true
             }
             return
@@ -401,11 +424,12 @@ enum Cloud {
         try? FileManager.default.removeItem(at: destination)
         try FileManager.default.copyItem(at: contents, to: destination)
         let size = (try destination.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
-        try attachFileOrWait(db, remote, size: size, cloud: cloud, author: author, &outcome)
+        try attachFileOrWait(db, remote, size: size, cloud: cloud, author: author, pictures: pictures, &outcome)
     }
 
     private static func attachFileOrWait(
-        _ db: Database, _ file: Records.RemoteFile, size: Int64, cloud: Data, author: UInt64, _ outcome: inout Outcome
+        _ db: Database, _ file: Records.RemoteFile, size: Int64, cloud: Data, author: UInt64, pictures: Bool,
+        _ outcome: inout Outcome
     ) throws {
         let key = CloudKey.file(file.id)
         guard try !isBlockedByDelete(db, key, parent: .item(file.item)) else { return }
@@ -419,12 +443,13 @@ enum Cloud {
         if let doc = try? Docs.load(db, file.item, author: author).doc {
             try Docs.copyFileText(db, from: doc)
         }
-        try reconcileVectors(db, item: file.item)
+        try reconcileVectors(db, item: file.item, pictures: pictures)
         outcome.touched = true
     }
 
     private static func applyVectors(
-        _ db: Database, item: Item.ID, record: CKRecord, fromConflict: Bool, model: String?, _ outcome: inout Outcome
+        _ db: Database, item: Item.ID, record: CKRecord, fromConflict: Bool, model: String?, pictures: Bool,
+        _ outcome: inout Outcome
     ) throws {
         let key = CloudKey.vectors(item)
         let cloud = Records.systemFields(record)
@@ -437,13 +462,13 @@ enum Cloud {
         }
         try attachVectorsOrWait(
             db, item: item, remote: remote, payload: payload, cloud: cloud,
-            fromConflict: fromConflict, model: model, &outcome
+            fromConflict: fromConflict, model: model, pictures: pictures, &outcome
         )
     }
 
     private static func attachVectorsOrWait(
         _ db: Database, item: Item.ID, remote: Records.StoredVectors, payload: Data, cloud: Data,
-        fromConflict: Bool, model: String?, _ outcome: inout Outcome
+        fromConflict: Bool, model: String?, pictures: Bool, _ outcome: inout Outcome
     ) throws {
         let key = CloudKey.vectors(item)
         guard try !isBlockedByDelete(db, key) else { return }
@@ -455,7 +480,7 @@ enum Cloud {
             return
         }
         let chunks = remote.restored
-        guard let parts = try Items.parts(db, item) else {
+        guard let parts = try Items.parts(db, item, pictures: pictures) else {
             if fromConflict {
                 try adoptConflict(db, key, cloud: cloud, &outcome)
                 return
@@ -482,9 +507,10 @@ enum Cloud {
                 return
             }
         }
-        let incomingCovers = Vectors.covers(chunks, parts: parts)
+        let optionalPicture = pictures ? nil : try Items.optionalPicture(db, item)
+        let incomingCovers = Vectors.covers(chunks, parts: parts, optionalPicture: optionalPicture)
         let existing = try Vectors.stored(db, item: item)
-        let existingCovers = existing.map { Vectors.covers($0.chunks, parts: parts) } ?? false
+        let existingCovers = existing.map { Vectors.covers($0.chunks, parts: parts, optionalPicture: optionalPicture) } ?? false
         let isLocalDirty = try CloudStore.info(db, key)?.needsUpload == true
         let isSubsetOfExisting = existing.map { stored in
             let current = Set(stored.chunks.map(\.fingerprint))
@@ -497,20 +523,24 @@ enum Cloud {
         }
         _ = try Vectors.set(db, item: item, model: remote.model, chunks: chunks)
         try CloudStore.confirmReceived(db, key, cloud: cloud)
-        try reconcileVectors(db, item: item)
+        try reconcileVectors(db, item: item, pictures: pictures)
         log.notice("\(incomingCovers ? "applied" : "stored partial", privacy: .public) vectors for \(item.rawValue, privacy: .public)")
     }
 
-    private static func reconcileVectors(_ db: Database, item: Item.ID) throws {
-        guard let parts = try Items.parts(db, item) else { return }
-        if let stored = try Vectors.stored(db, item: item), Vectors.covers(stored.chunks, parts: parts) {
+    private static func reconcileVectors(_ db: Database, item: Item.ID, pictures: Bool) throws {
+        guard let parts = try Items.parts(db, item, pictures: pictures) else { return }
+        let optionalPicture = pictures ? nil : try Items.optionalPicture(db, item)
+        if let stored = try Vectors.stored(db, item: item),
+           Vectors.covers(stored.chunks, parts: parts, optionalPicture: optionalPicture) {
             try Items.setEmbedded(db, item, model: stored.model)
         } else {
             try Items.setEmbedded(db, item, model: nil)
         }
     }
 
-    private static func drainWaiting(_ db: Database, author: UInt64, model: String?, _ outcome: inout Outcome) throws {
+    private static func drainWaiting(
+        _ db: Database, author: UInt64, model: String?, pictures: Bool, _ outcome: inout Outcome
+    ) throws {
         let order = Dictionary(uniqueKeysWithValues: RecordKind.allCases.enumerated().map { ($0.element, $0.offset) })
         while true {
             let ready = try CloudStore.readyWaiting(db).sorted { (order[$0.key.kind] ?? 0) < (order[$1.key.kind] ?? 0) }
@@ -523,18 +553,19 @@ enum Cloud {
                        let decoded = try? JSONDecoder().decode(Records.WaitingFile.self, from: waiting.payload) {
                         try attachFileOrWait(
                             db, decoded.remote(id: id, item: item), size: decoded.size,
-                            cloud: waiting.cloud, author: author, &outcome
+                            cloud: waiting.cloud, author: author, pictures: pictures, &outcome
                         )
                     } else {
                         log.error("dropped an unreadable waiting file \(waiting.key.recordName, privacy: .public)")
                     }
                 case .link(let item, let tag):
-                    try attachLinkOrWait(db, item: item, tag: tag, cloud: waiting.cloud, &outcome)
+                    let kind = waiting.payload.first.flatMap { TagLinkKind(rawValue: Int($0)) } ?? .manual
+                    try attachLinkOrWait(db, item: item, tag: tag, kind: kind, cloud: waiting.cloud, &outcome)
                 case .vectors(let item):
                     if let remote = Records.decodeVectors(waiting.payload) {
                         try attachVectorsOrWait(
                             db, item: item, remote: remote, payload: waiting.payload,
-                            cloud: waiting.cloud, fromConflict: false, model: model, &outcome
+                            cloud: waiting.cloud, fromConflict: false, model: model, pictures: pictures, &outcome
                         )
                     } else {
                         log.error("dropped unreadable waiting vectors \(waiting.key.recordName, privacy: .public)")

@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import os
+import RiverCore
 import RiverKit
 import Testing
 @testable import RiverMacKit

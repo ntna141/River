@@ -8,17 +8,39 @@
 
 /* Begin PBXBuildFile section */
 		332875551A64923B594CEE7F /* RiverKit in Frameworks */ = {isa = PBXBuildFile; productRef = 928A54A532F8329F14525C10 /* RiverKit */; };
-		8B456CFA6B80E9060CC1D6B1 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 817B4FA17620F4E3AD81AA2C /* main.swift */; };
+		3A0DD344AC7AF3D437F6BCFA /* LiveCloudSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEEEE1360EEC8AD1F24C391B /* LiveCloudSyncTests.swift */; };
+		47F24F2EA15049F4C5C90078 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3250032CDCFEFD0D0CD1C783 /* App.swift */; };
+		7276E23513E528924C5665D9 /* RiverKit in Frameworks */ = {isa = PBXBuildFile; productRef = C31723B814BF375BFBAB109E /* RiverKit */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		A6A71AF20A34834B89B2886A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A1AAA13EDB946745C16A4188 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1B5B080E7C88D404D2D8F21F;
+			remoteInfo = SmokeTest;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
+		18EF550AF758C79C24BBC04F /* SmokeTestTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SmokeTestTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		315CCC5A68655457002C952D /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
+		3250032CDCFEFD0D0CD1C783 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		68FC83179FCF9B0595451D46 /* RiverKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RiverKit; path = ../RiverKit; sourceTree = SOURCE_ROOT; };
-		817B4FA17620F4E3AD81AA2C /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		9999EC92FF0784B24E0E065C /* SmokeTest.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SmokeTest.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AEEEE1360EEC8AD1F24C391B /* LiveCloudSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveCloudSyncTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		1BE7A0B4620044DBE0570447 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7276E23513E528924C5665D9 /* RiverKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		A6E04E8D01787ECE30998586 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -30,6 +52,14 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		28BE9E27EB44DF707649B5F1 /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				AEEEE1360EEC8AD1F24C391B /* LiveCloudSyncTests.swift */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
 		685AE590DD00F968BBD89DFA /* River */ = {
 			isa = PBXGroup;
 			children = (
@@ -50,7 +80,7 @@
 		C3FED359FD97EEB1B3084E3D /* Sources */ = {
 			isa = PBXGroup;
 			children = (
-				817B4FA17620F4E3AD81AA2C /* main.swift */,
+				3250032CDCFEFD0D0CD1C783 /* App.swift */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -59,6 +89,7 @@
 			isa = PBXGroup;
 			children = (
 				9999EC92FF0784B24E0E065C /* SmokeTest.app */,
+				18EF550AF758C79C24BBC04F /* SmokeTestTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -69,6 +100,7 @@
 				6E59C60A4C63DD9E88504B07 /* Packages */,
 				685AE590DD00F968BBD89DFA /* River */,
 				C3FED359FD97EEB1B3084E3D /* Sources */,
+				28BE9E27EB44DF707649B5F1 /* Tests */,
 				FEE73F817F793282FCFF0D5B /* Products */,
 			);
 			sourceTree = "<group>";
@@ -95,6 +127,26 @@
 			productReference = 9999EC92FF0784B24E0E065C /* SmokeTest.app */;
 			productType = "com.apple.product-type.application";
 		};
+		9CA2E841DF585D0A28FF7C46 /* SmokeTestTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4C2AA3E37666AF41A3C757CC /* Build configuration list for PBXNativeTarget "SmokeTestTests" */;
+			buildPhases = (
+				54F49EE07AB633E80E258AB8 /* Sources */,
+				1BE7A0B4620044DBE0570447 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				E5CB325FD9B47E32C47AA750 /* PBXTargetDependency */,
+			);
+			name = SmokeTestTests;
+			packageProductDependencies = (
+				C31723B814BF375BFBAB109E /* RiverKit */,
+			);
+			productName = SmokeTestTests;
+			productReference = 18EF550AF758C79C24BBC04F /* SmokeTestTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -105,6 +157,9 @@
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
 					1B5B080E7C88D404D2D8F21F = {
+						ProvisioningStyle = Automatic;
+					};
+					9CA2E841DF585D0A28FF7C46 = {
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -127,22 +182,59 @@
 			projectRoot = "";
 			targets = (
 				1B5B080E7C88D404D2D8F21F /* SmokeTest */,
+				9CA2E841DF585D0A28FF7C46 /* SmokeTestTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXSourcesBuildPhase section */
+		54F49EE07AB633E80E258AB8 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3A0DD344AC7AF3D437F6BCFA /* LiveCloudSyncTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		8DE0218BCD8C4948A424EBCB /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				8B456CFA6B80E9060CC1D6B1 /* main.swift in Sources */,
+				47F24F2EA15049F4C5C90078 /* App.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		E5CB325FD9B47E32C47AA750 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1B5B080E7C88D404D2D8F21F /* SmokeTest */;
+			targetProxy = A6A71AF20A34834B89B2886A /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		13D48413AD4D82B32E7F28A8 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.syncedvector.smoketest.tests;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 6.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SmokeTest.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/SmokeTest";
+			};
+			name = Release;
+		};
 		1738CCFBF1F5D98F217809E0 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -162,6 +254,26 @@
 				SWIFT_VERSION = 6.0;
 			};
 			name = Release;
+		};
+		47B3C884829C2D4CC99225D5 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.syncedvector.smoketest.tests;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 6.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SmokeTest.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/SmokeTest";
+			};
+			name = Debug;
 		};
 		B1BD04DF4BC04714AD5C0AD4 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -307,6 +419,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		4C2AA3E37666AF41A3C757CC /* Build configuration list for PBXNativeTarget "SmokeTestTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				47B3C884829C2D4CC99225D5 /* Debug */,
+				13D48413AD4D82B32E7F28A8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		A76283BBE351E38FD4ED661C /* Build configuration list for PBXNativeTarget "SmokeTest" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -336,6 +457,10 @@
 
 /* Begin XCSwiftPackageProductDependency section */
 		928A54A532F8329F14525C10 /* RiverKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RiverKit;
+		};
+		C31723B814BF375BFBAB109E /* RiverKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = RiverKit;
 		};

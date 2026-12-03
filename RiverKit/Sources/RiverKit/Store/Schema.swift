@@ -37,6 +37,7 @@ enum Schema {
             kind           TEXT,
             origin         TEXT,
             embedded_model TEXT,
+            auto_tagged    INTEGER NOT NULL DEFAULT 0,
             pin            REAL,
             preview        TEXT NOT NULL DEFAULT '',
             text           TEXT NOT NULL DEFAULT '',
@@ -101,6 +102,7 @@ enum Schema {
         CREATE TABLE item_tags (
             item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
             tag_id  TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+            kind    INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (item_id, tag_id)
         ) WITHOUT ROWID;
 

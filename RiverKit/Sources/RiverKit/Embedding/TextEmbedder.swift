@@ -8,6 +8,9 @@ public struct TextEmbedder: Sendable {
     public let minimumScore: Float
     public let margin: Float
     public let minimumPictureScore: Float
+    public let autoTagScore: Float
+    public let autoTagPictureScore: Float
+    public let autoTagSpread: Float
     let countTokens: @Sendable (String) async throws -> Int
     public let embedDocuments: @Sendable ([String]) async throws -> [Result<[Float], any Error>]
     let embedTitledDocuments: @Sendable ([(title: String?, text: String)]) async throws -> [Result<[Float], any Error>]
@@ -17,6 +20,7 @@ public struct TextEmbedder: Sendable {
 
     public init(
         model: String, maxTokens: Int, minimumScore: Float, margin: Float = .infinity, minimumPictureScore: Float? = nil,
+        autoTagScore: Float? = nil, autoTagPictureScore: Float? = nil, autoTagSpread: Float = 2.5,
         countTokens: @escaping @Sendable (String) async throws -> Int,
         embedDocuments: @escaping @Sendable ([String]) async throws -> [Result<[Float], any Error>],
         embedTitledDocuments: (@Sendable ([(title: String?, text: String)]) async throws -> [Result<[Float], any Error>])? = nil,
@@ -28,7 +32,11 @@ public struct TextEmbedder: Sendable {
         self.maxTokens = maxTokens
         self.minimumScore = minimumScore
         self.margin = margin
-        self.minimumPictureScore = minimumPictureScore ?? minimumScore
+        let pictureFloor = minimumPictureScore ?? minimumScore
+        self.minimumPictureScore = pictureFloor
+        self.autoTagScore = autoTagScore ?? (minimumScore + 0.04)
+        self.autoTagPictureScore = autoTagPictureScore ?? (pictureFloor + 0.04)
+        self.autoTagSpread = autoTagSpread
         self.countTokens = countTokens
         self.embedDocuments = embedDocuments
         self.embedTitledDocuments = embedTitledDocuments ?? { try await embedDocuments($0.map(\.text)) }
@@ -67,6 +75,9 @@ public struct TextEmbedder: Sendable {
             minimumScore: 0.68,
             margin: 0.05,
             minimumPictureScore: 0.64,
+            autoTagScore: 0.70,
+            autoTagPictureScore: 0.66,
+            autoTagSpread: 1.6,
             countTokens: { try await embedder.tokenCount(of: .document($0)) },
             embedDocuments: {
                 let inputs = $0.map { Input([.text($0)], prompt: .document(title: nil), truncation: .toLoadedSize) }

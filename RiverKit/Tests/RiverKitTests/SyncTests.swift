@@ -615,6 +615,25 @@ import Testing
         #expect(try await a.library.item(first) == (try await b.library.item(first)))
     }
 
+    @Test func movingATagTravels() async throws {
+        let (_, a, b) = try await pair()
+        try await a.library.createTag("first", at: Self.day)
+        try await a.library.createTag("second", at: Self.day.addingTimeInterval(1))
+        try await a.library.createTag("third", at: Self.day.addingTimeInterval(2))
+        try await settle([a, b])
+        #expect(try await b.library.createdTags() == ["third", "second", "first"])
+
+        try await b.library.moveTag("first", before: "third")
+        try await settle([a, b])
+        #expect(try await a.library.createdTags() == ["first", "third", "second"])
+        #expect(try await b.library.createdTags() == ["first", "third", "second"])
+
+        try await a.library.moveTag("third", after: "second")
+        try await settle([a, b])
+        #expect(try await a.library.createdTags() == ["first", "second", "third"])
+        #expect(try await b.library.createdTags() == ["first", "second", "third"])
+    }
+
     @Test func deletingATagRemovesItEverywhere() async throws {
         let (cloud, a, b) = try await pair()
         let first = try await a.library.add("a", tags: ["reading", "work"])

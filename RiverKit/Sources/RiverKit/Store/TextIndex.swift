@@ -49,7 +49,7 @@ enum TextIndex {
         var filter = "\(index) MATCH :pattern"
         var arguments: [String: (any DatabaseValueConvertible)?] = ["pattern": pattern, "limit": limit]
         if let tag {
-            filter += " AND items.id IN (SELECT item_id FROM item_tags WHERE tag_id = (SELECT id FROM tags WHERE name = :tag))"
+            filter += " AND items.id IN (SELECT item_id FROM item_tags WHERE tag_id = (SELECT id FROM tags WHERE name = :tag) AND kind != 2)"
             arguments["tag"] = tag
         }
         if let origin {

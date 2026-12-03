@@ -9,7 +9,7 @@ enum Items {
         """
         id, created, link, app, bundle_id, window_title, kind, origin, \(text) AS text, pin,
         (SELECT json_group_array(tags.name) FROM item_tags JOIN tags ON tags.id = item_tags.tag_id
-            WHERE item_tags.item_id = items.id) AS tags
+            WHERE item_tags.item_id = items.id AND item_tags.kind != 2) AS tags
         """
     }
 
@@ -56,7 +56,7 @@ enum Items {
         return try Row.fetchOne(statement, arguments: [id.rawValue]).map { ($0["text"], $0["version"]) }
     }
 
-    static func parts(_ db: Database, _ id: Item.ID) throws -> [Part]? {
+    static func parts(_ db: Database, _ id: Item.ID, pictures: Bool = false) throws -> [Part]? {
         let statement = try db.cachedStatement(sql: "SELECT text, kind, window_title, origin FROM items WHERE id = ?")
         guard let row = try Row.fetchOne(statement, arguments: [id.rawValue]) else { return nil }
         if row["kind"] as String? == Item.Kind.picture.rawValue {
@@ -66,9 +66,27 @@ enum Items {
         }
         let text: String = row["text"]
         let title = Titled.embeddingTitle(text: text, windowTitle: row["window_title"], origin: row["origin"])
-        return [Part(filePage: nil, text: text, title: title)] + (try Files.parts(db, of: id)).map {
+        var result = [Part(filePage: nil, text: text, title: title)] + (try Files.parts(db, of: id)).map {
             Part(filePage: $0.filePage, text: $0.text, kind: $0.kind, title: title)
         }
+        if pictures, let picture = try Files.picture(db, of: id) {
+            result.append(Part(filePage: FilePage(file: picture.file, page: 0), text: "", kind: .picture(picture.crop)))
+        }
+        return result
+    }
+
+    static func optionalPicture(_ db: Database, _ id: Item.ID) throws -> FilePage? {
+        try Files.picture(db, of: id).map { FilePage(file: $0.file, page: 0) }
+    }
+
+    static func isAutoTagged(_ db: Database, _ id: Item.ID) throws -> Bool {
+        let statement = try db.cachedStatement(sql: "SELECT auto_tagged FROM items WHERE id = ?")
+        return (try Int.fetchOne(statement, arguments: [id.rawValue]) ?? 1) != 0
+    }
+
+    static func setAutoTagged(_ db: Database, _ id: Item.ID) throws {
+        let statement = try db.cachedStatement(sql: "UPDATE items SET auto_tagged = 1 WHERE id = ? AND auto_tagged = 0")
+        try statement.execute(arguments: [id.rawValue])
     }
 
     static func fileChanged(_ db: Database, _ file: FileID, at now: Date) throws {
@@ -87,7 +105,7 @@ enum Items {
         _ db: Database, model: String, pictures: Bool, unchangedSince cutoff: Date, limit: Int
     ) throws -> [(id: Item.ID, parts: [Part])] {
         try pendingVectors(db, model: model, pictures: pictures).filter { $0.modified <= cutoff }.prefix(limit).map {
-            ($0.id, try parts(db, $0.id) ?? [])
+            ($0.id, try parts(db, $0.id, pictures: pictures) ?? [])
         }
     }
 
@@ -95,7 +113,7 @@ enum Items {
         _ db: Database, model: String, pictures: Bool, limit: Int, when ready: (Item.ID, Date) -> Bool
     ) throws -> [(id: Item.ID, parts: [Part])] {
         try pendingVectors(db, model: model, pictures: pictures).filter { ready($0.id, $0.modified) }.prefix(limit).map {
-            ($0.id, try parts(db, $0.id) ?? [])
+            ($0.id, try parts(db, $0.id, pictures: pictures) ?? [])
         }
     }
 
@@ -140,7 +158,7 @@ enum Items {
         }
         if let tag {
             conditions.append(
-                "EXISTS (SELECT 1 FROM item_tags WHERE item_id = items.id AND tag_id = (SELECT id FROM tags WHERE name = :tag))"
+                "EXISTS (SELECT 1 FROM item_tags WHERE item_id = items.id AND tag_id = (SELECT id FROM tags WHERE name = :tag) AND kind != 2)"
             )
             arguments["tag"] = tag
         }

@@ -6,20 +6,45 @@ final class Sync: Sendable {
     private let engine: CKSyncEngine
     private let delegate: SyncDelegate
 
-    init(database: DatabasePool, containerID: String, library: Library) throws {
+    init(database: DatabasePool, containerID: String, automaticallySync: Bool = true, library: Library) throws {
         let saved = try database.read { try SyncState.load($0) }
         delegate = SyncDelegate(library: library)
-        engine = CKSyncEngine(CKSyncEngine.Configuration(
+        var configuration = CKSyncEngine.Configuration(
             database: CKContainer(identifier: containerID).privateCloudDatabase,
             stateSerialization: saved.flatMap { try? JSONDecoder().decode(CKSyncEngine.State.Serialization.self, from: $0) },
             delegate: delegate
-        ))
+        )
+        configuration.automaticallySync = automaticallySync
+        engine = CKSyncEngine(configuration)
         add(try database.read { try Cloud.pending($0) })
     }
 
     func syncNow() async throws {
-        try await engine.sendChanges()
         try await engine.fetchChanges()
+        try await sendNow()
+    }
+
+    private func sendNow() async throws {
+        for _ in 0..<4 {
+            do {
+                try await engine.sendChanges()
+                if engine.state.pendingDatabaseChanges.isEmpty && engine.state.pendingRecordZoneChanges.isEmpty {
+                    return
+                }
+            } catch let error as CKError where Self.isHandledPartialFailure(error) {
+                continue
+            }
+        }
+        try await engine.sendChanges()
+    }
+
+    private static func isHandledPartialFailure(_ error: CKError) -> Bool {
+        guard error.code == .partialFailure,
+              let partials = error.partialErrorsByItemID,
+              !partials.isEmpty
+        else { return false }
+        let handled: Set<CKError.Code> = [.zoneNotFound, .serverRecordChanged, .unknownItem, .batchRequestFailed]
+        return partials.values.allSatisfy { ($0 as? CKError).map { handled.contains($0.code) } ?? false }
     }
 
     func add(_ changes: CloudChanges) {
