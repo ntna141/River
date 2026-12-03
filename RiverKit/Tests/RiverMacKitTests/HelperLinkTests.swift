@@ -64,4 +64,36 @@ import Testing
         await client.disconnect()
         await server.stop()
     }
+
+    @Test func notchSearchAndNotePayloadsRoundTrip() throws {
+        let requestID = UUID()
+        let entry = HelperEntry(
+            id: "item-1",
+            link: URL(string: "https://example.com"),
+            from: "Safari · 12:00",
+            day: "12:00",
+            app: "Safari",
+            appID: "com.apple.Safari",
+            pictureFileID: nil,
+            pictureAspect: nil,
+            isScreen: false,
+            title: "Design Notes",
+            excerpt: "Notch panel with matches and similar rows",
+            tags: ["Safari", "design"],
+            isSnippet: true,
+            topics: ["design"],
+            isPinned: false
+        )
+        let command = HelperCommand.notchSearchResults(requestID: requestID, matches: [entry], isSearchingMeaning: true)
+        var buffer = try HelperFrame.encode(command)
+        let payload = try #require(HelperFrame.take(from: &buffer))
+        let decoded = try JSONDecoder().decode(HelperCommand.self, from: payload)
+        #expect(decoded == command)
+
+        let event = HelperEvent.notchSearch(requestID: requestID, query: "notch", limit: 30)
+        var eventBuffer = try HelperFrame.encode(event)
+        let eventPayload = try #require(HelperFrame.take(from: &eventBuffer))
+        let decodedEvent = try JSONDecoder().decode(HelperEvent.self, from: eventPayload)
+        #expect(decodedEvent == event)
+    }
 }

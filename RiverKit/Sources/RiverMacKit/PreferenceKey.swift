@@ -5,6 +5,7 @@ public enum PreferenceKey {
     public static let catchOnboarding = "catchOnboarding"
     public static let appearance = "appearance"
     public static let openShortcut = HotKey.preferenceKey
+    public static let newNoteShortcut = HotKey.newNotePreferenceKey
 
     static func permissionRequested(_ kind: Permissions.Kind) -> String {
         "permissions.requested.\(kind.rawValue)"

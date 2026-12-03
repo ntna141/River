@@ -1,0 +1,161 @@
+#if DEBUG
+import AppKit
+import RiverCore
+import RiverHelperKit
+import RiverKit
+
+@MainActor
+final class NotchPreview {
+    enum Scene: String {
+        case search
+        case results
+        case empty
+        case noMatches = "no-matches"
+        case unavailable
+        case note
+        case newNote = "new-note"
+        case screenshot
+    }
+
+    private let scene: Scene
+    private var notes: [String: String]
+
+    init(scene: Scene) {
+        self.scene = scene
+        notes = Dictionary(uniqueKeysWithValues: Self.entries.map { ($0.id, "# \($0.title)\n\n\($0.excerpt)") })
+    }
+
+    var setup: [HelperCommand] {
+        [
+            .setModelStatus(scene == .unavailable ? .failed : .ready),
+            .setUserTags(["writing", "reading", "ideas"]),
+        ]
+    }
+
+    func open(in notch: NotchPanelController, bridge: NotchBridge) {
+        switch scene {
+        case .search, .empty, .unavailable:
+            notch.openSearch()
+        case .results:
+            notch.openSearch()
+            bridge.query = "essay"
+        case .noMatches:
+            notch.openSearch()
+            bridge.query = "zebra"
+        case .note:
+            notch.open(LibraryEntry(helper: Self.entries[0]))
+        case .newNote:
+            notch.openNewNote()
+        case .screenshot:
+            notch.open(LibraryEntry(helper: Self.entries[2]))
+        }
+    }
+
+    func reply(to event: HelperEvent) -> [HelperCommand] {
+        switch event {
+        case .notchSearch(let requestID, let query, _):
+            if scene == .empty {
+                return [.notchSearchResults(requestID: requestID, matches: [], isSearchingMeaning: false)]
+            }
+            if query.allSatisfy(\.isWhitespace) {
+                return [.notchSearchResults(requestID: requestID, matches: Self.entries, isSearchingMeaning: false)]
+            }
+            return [
+                .notchSearchResults(
+                    requestID: requestID, matches: scene == .noMatches ? [] : Array(Self.entries.prefix(3)),
+                    isSearchingMeaning: true
+                ),
+                .notchSimilarResults(requestID: requestID, similar: Array(Self.entries.suffix(3))),
+            ]
+        case .notchThumbnail(let requestID, let fileID, let maxSide):
+            return [.notchThumbnailResult(requestID: requestID, fileID: fileID, maxSide: maxSide, data: Self.picture(named: fileID))]
+        case .notchLoadItem(let requestID, let itemID):
+            guard let entry = Self.entries.first(where: { $0.id == itemID }) else {
+                return [.notchItemDetail(requestID: requestID, detail: nil)]
+            }
+            return [.notchItemDetail(requestID: requestID, detail: detail(of: entry))]
+        case .notchCreateNote(let requestID, let text):
+            let entry = Self.entry(id: UUID().uuidString, title: Titled(text).title, excerpt: Titled(text).body)
+            notes[entry.id] = text
+            return [.notchItemDetail(requestID: requestID, detail: detail(of: entry))]
+        case .notchSaveNote(let requestID, let itemID, let text, let version):
+            notes[itemID] = text
+            return [.notchNoteSaved(requestID: requestID, itemID: itemID, text: text, version: version)]
+        default:
+            return []
+        }
+    }
+
+    private func detail(of entry: HelperEntry) -> HelperItemDetail {
+        HelperItemDetail(
+            entry: entry,
+            text: notes[entry.id] ?? "",
+            version: Data([1]),
+            pictures: [],
+            capturedText: entry.isScreen ? "Start with the walk home, not the argument.\nKeep the second section short." : "",
+            isGone: false
+        )
+    }
+
+    private static let entries: [HelperEntry] = [
+        entry(
+            id: "note-essay", title: "Ideas for the essay",
+            excerpt: "Start with the walk home, not the argument. Keep the second section short.",
+            app: "Safari", appID: "com.apple.Safari", tags: ["writing"], isPinned: true
+        ),
+        entry(
+            id: "note-reading", title: "Reading list",
+            excerpt: "Three papers on attention, one on memory, and the long piece about maps.", tags: ["reading"], isPinned: true
+        ),
+        entry(
+            id: "screen-article", title: "How rivers move sediment",
+            excerpt: "A captured page about channels, banks and deltas.", link: URL(string: "https://example.com/rivers"),
+            from: "example.com", app: "Safari", appID: "com.apple.Safari", picture: "wide", aspect: 1.6, isScreen: true
+        ),
+        entry(
+            id: "note-call", title: "Call notes", excerpt: "Follow up on the draft next week. Ask about the second chapter.",
+            tags: ["ideas"]
+        ),
+        entry(
+            id: "screen-long", title: "A long thread about notebooks",
+            excerpt: "Paper, pens and the habit of writing things down.", link: URL(string: "https://example.com/notebooks"),
+            from: "example.com", app: "Safari", appID: "com.apple.Safari", picture: "tall", aspect: 0.5, isScreen: true
+        ),
+        entry(id: "note-short", title: "Groceries", excerpt: "Rice, limes, coffee."),
+    ]
+
+    private static func entry(
+        id: String, title: String, excerpt: String, link: URL? = nil, from: String = "", app: String? = nil,
+        appID: String? = nil, picture: String? = nil, aspect: Double? = nil, isScreen: Bool = false, tags: [String] = [],
+        isPinned: Bool = false
+    ) -> HelperEntry {
+        HelperEntry(
+            id: id, link: link, from: from, day: "Today", app: app, appID: appID, pictureFileID: picture,
+            pictureAspect: aspect, isScreen: isScreen, title: title, excerpt: excerpt, tags: tags, isSnippet: false,
+            topics: [], isPinned: isPinned
+        )
+    }
+
+    private static func picture(named name: String) -> Data? {
+        let size = name == "tall" ? CGSize(width: 600, height: 1200) : CGSize(width: 960, height: 600)
+        let image = NSImage(size: size, flipped: true) { rect in
+            NSColor(white: 0.97, alpha: 1).setFill()
+            rect.fill()
+            NSColor(white: 0.1, alpha: 1).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 48, y: 48, width: size.width * 0.6, height: 28), xRadius: 6, yRadius: 6).fill()
+            NSColor(white: 0.78, alpha: 1).setFill()
+            var y: CGFloat = 112
+            var row = 0
+            while y < size.height - 48 {
+                let width = (size.width - 96) * (row % 4 == 3 ? 0.55 : 1)
+                NSBezierPath(roundedRect: NSRect(x: 48, y: y, width: width, height: 12), xRadius: 4, yRadius: 4).fill()
+                y += 30
+                row += 1
+            }
+            return true
+        }
+        guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff) else { return nil }
+        return bitmap.representation(using: .png, properties: [:])
+    }
+}
+#endif

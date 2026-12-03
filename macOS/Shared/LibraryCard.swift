@@ -86,6 +86,7 @@ final class LibraryCardView: NSView {
     private var isLoading = false
     private var isSelected = false
     private var hasSelection = false
+    private var showsPin = true
     private var onOpen: () -> Void = {}
     private var onSelect: () -> Void = {}
     private var onClearSelection: () -> Void = {}
@@ -197,7 +198,30 @@ final class LibraryCardView: NSView {
 
     func configure(
         entry: LibraryEntry, library: Library, query: String, tag: String?, isLoading: Bool,
-        isSelected: Bool, hasSelection: Bool,
+        isSelected: Bool, hasSelection: Bool, showsPin: Bool = true,
+        open: @escaping () -> Void, select: @escaping () -> Void, clearSelection: @escaping () -> Void,
+        pick: @escaping (String) -> Void, pin: @escaping () -> Void,
+        drag: ((Drag) -> Void)?, delete: @escaping () -> Void,
+        toggleTag: @escaping (String, Bool) -> Void,
+        copyText: @escaping () -> Void, copyImage: @escaping () -> Void, copyLink: @escaping () -> Void,
+        menuState: @escaping () -> MenuState
+    ) {
+        configure(
+            entry: entry,
+            fetchImage: { file, maxSide in try? await library.thumbnail(of: file, maxSide: maxSide) },
+            query: query, tag: tag, isLoading: isLoading,
+            isSelected: isSelected, hasSelection: hasSelection, showsPin: showsPin,
+            open: open, select: select, clearSelection: clearSelection,
+            pick: pick, pin: pin, drag: drag, delete: delete,
+            toggleTag: toggleTag, copyText: copyText, copyImage: copyImage, copyLink: copyLink, menuState: menuState
+        )
+    }
+
+    func configure(
+        entry: LibraryEntry,
+        fetchImage: @escaping @Sendable (FileID, Int) async -> CGImage?,
+        query: String, tag: String?, isLoading: Bool,
+        isSelected: Bool, hasSelection: Bool, showsPin: Bool = true,
         open: @escaping () -> Void, select: @escaping () -> Void, clearSelection: @escaping () -> Void,
         pick: @escaping (String) -> Void, pin: @escaping () -> Void,
         drag: ((Drag) -> Void)?, delete: @escaping () -> Void,
@@ -218,9 +242,10 @@ final class LibraryCardView: NSView {
         onCopyLink = copyLink
         self.menuState = menuState
 
-        let selectionChanged = isSelected != self.isSelected || hasSelection != self.hasSelection
+        let selectionChanged = isSelected != self.isSelected || hasSelection != self.hasSelection || showsPin != self.showsPin
         self.isSelected = isSelected
         self.hasSelection = hasSelection
+        self.showsPin = showsPin
         if selectionChanged {
             applySelection()
             applyPin()
@@ -262,7 +287,7 @@ final class LibraryCardView: NSView {
             excerptField.maximumNumberOfLines = entry.isTall ? 4 : 2
             dividerLayer.isHidden = false
             applyText()
-            loadImage(for: entry, from: library)
+            loadImage(for: entry, fetch: fetchImage)
         }
 
         configureTags(entry.tags, picked: tag)
@@ -572,7 +597,7 @@ final class LibraryCardView: NSView {
 
     private func applyPin() {
         let isPinned = entry?.isPinned == true
-        pinButton.isHidden = isLoading || hasSelection || !(isPinned || isHovered)
+        pinButton.isHidden = !showsPin || isLoading || hasSelection || !(isPinned || isHovered)
         pinButton.isPinned = isPinned
     }
 
@@ -686,7 +711,7 @@ final class LibraryCardView: NSView {
         tagScroller.updateFade()
     }
 
-    private func loadImage(for entry: LibraryEntry, from library: Library) {
+    private func loadImage(for entry: LibraryEntry, fetch: @escaping @Sendable (FileID, Int) async -> CGImage?) {
         guard let file = entry.picture?.file else {
             cancelImage()
             return
@@ -705,7 +730,7 @@ final class LibraryCardView: NSView {
         }
         setImage(nil)
         imageTask = Task { [weak self] in
-            let made = await ImageCache.load(file: file, maxSide: maxSide, from: library)
+            let made = await ImageCache.load(file: file, maxSide: maxSide, fetch: fetch)
             guard !Task.isCancelled, let self, self.loadedKey == key else { return }
             self.setImage(made)
         }

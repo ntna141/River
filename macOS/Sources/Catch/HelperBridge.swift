@@ -2,32 +2,76 @@ import AppKit
 import Observation
 import OSLog
 import RiverHelperKit
+import RiverKit
+
+@MainActor @Observable
+final class OpenItemRequest {
+    private(set) var opens = 0
+    private var pendingID: Item.ID?
+
+    func open(_ id: Item.ID) {
+        pendingID = id
+        opens += 1
+    }
+
+    func consume() -> Item.ID? {
+        guard let id = pendingID else { return nil }
+        pendingID = nil
+        return id
+    }
+}
 
 @MainActor @Observable
 final class ShortcutStore {
+    enum Target: Equatable {
+        case open
+        case newNote
+    }
+
     private(set) var open: HotKey
-    var isRecording = false {
+    private(set) var newNote: HotKey
+    var recording: Target? {
         didSet {
-            onRecordingChange(isRecording)
+            let paused = recording != nil
+            if paused != (oldValue != nil) {
+                onRecordingChange(paused)
+            }
         }
     }
 
+    var isRecording: Bool {
+        recording != nil
+    }
+
     var onOpenChange: @MainActor (HotKey) -> Void = { _ in }
+    var onNewNoteChange: @MainActor (HotKey) -> Void = { _ in }
     var onRecordingChange: @MainActor (Bool) -> Void = { _ in }
 
     init() {
-        open = HotKey.load()
+        open = HotKey.load(forKey: HotKey.preferenceKey, default: .defaultOpen)
+        newNote = HotKey.load(forKey: HotKey.newNotePreferenceKey, default: .defaultNewNote)
     }
 
     func updateOpen(_ hotKey: HotKey) {
         guard hotKey.isValid else { return }
         open = hotKey
-        hotKey.save()
+        hotKey.save(forKey: HotKey.preferenceKey)
         onOpenChange(hotKey)
     }
 
     func resetOpen() {
         updateOpen(.defaultOpen)
+    }
+
+    func updateNewNote(_ hotKey: HotKey) {
+        guard hotKey.isValid else { return }
+        newNote = hotKey
+        hotKey.save(forKey: HotKey.newNotePreferenceKey)
+        onNewNoteChange(hotKey)
+    }
+
+    func resetNewNote() {
+        updateNewNote(.defaultNewNote)
     }
 }
 
@@ -37,17 +81,22 @@ final class HelperBridge {
     private let socketURL: URL
     private var server: HelperServer?
     private var process: Process?
+    private var lifecycleTask: Task<Void, Never>?
     private var isStopping = false
     private var restarts = 0
-    private var openHotKey = HotKey.load()
+    private var openHotKey = HotKey.load(forKey: HotKey.preferenceKey, default: .defaultOpen)
+    private var newNoteHotKey = HotKey.load(forKey: HotKey.newNotePreferenceKey, default: .defaultNewNote)
     private var isShortcutPaused = false
     private var appearance = Appearance.saved.rawValue
+    private var modelStatus = HelperModelStatus.preparing
+    private var userTags: [String] = []
 
     init(socketURL: URL = HelperServer.socket) {
         self.socketURL = socketURL
     }
 
     func start(onEvent: @escaping @MainActor (HelperEvent) -> Void) {
+        guard server == nil else { return }
         isStopping = false
         restarts = 0
         let server = HelperServer(
@@ -64,12 +113,19 @@ final class HelperBridge {
             }
         )
         self.server = server
-        Task {
+        let previous = lifecycleTask
+        lifecycleTask = Task { [weak self] in
+            await previous?.value
+            guard let self, self.server === server, !self.isStopping else { return }
             do {
                 try await server.start()
-                launchHelper()
+                guard self.server === server, !self.isStopping else {
+                    await server.stop()
+                    return
+                }
+                self.launchHelper()
             } catch {
-                logger.error("Could not start RiverHelper server: \(String(describing: error), privacy: .public)")
+                self.logger.error("Could not start RiverHelper server: \(String(describing: error), privacy: .public)")
             }
         }
     }
@@ -82,7 +138,9 @@ final class HelperBridge {
         process = nil
         let server = self.server
         self.server = nil
-        Task {
+        let previous = lifecycleTask
+        lifecycleTask = Task {
+            await previous?.value
             await server?.stop()
         }
     }
@@ -104,6 +162,11 @@ final class HelperBridge {
         send(.setOpenHotKey(hotKey))
     }
 
+    func setNewNoteHotKey(_ hotKey: HotKey) {
+        newNoteHotKey = hotKey
+        send(.setNewNoteHotKey(hotKey))
+    }
+
     func setShortcutPaused(_ paused: Bool) {
         isShortcutPaused = paused
         send(.setShortcutPaused(paused))
@@ -114,11 +177,52 @@ final class HelperBridge {
         send(.setAppearance(appearance.rawValue))
     }
 
+    func setModelStatus(_ status: HelperModelStatus) {
+        modelStatus = status
+        send(.setModelStatus(status))
+    }
+
+    func setUserTags(_ tags: [String]) {
+        userTags = tags
+        send(.setUserTags(tags))
+    }
+
+    func dismissNotch() {
+        send(.dismissNotch)
+    }
+
+    func sendNotchSearchResults(requestID: UUID, matches: [HelperEntry], isSearchingMeaning: Bool) {
+        send(.notchSearchResults(requestID: requestID, matches: matches, isSearchingMeaning: isSearchingMeaning))
+    }
+
+    func sendNotchSimilarResults(requestID: UUID, similar: [HelperEntry]) {
+        send(.notchSimilarResults(requestID: requestID, similar: similar))
+    }
+
+    func sendNotchThumbnailResult(requestID: UUID, fileID: String, maxSide: Int, data: Data?) {
+        send(.notchThumbnailResult(requestID: requestID, fileID: fileID, maxSide: maxSide, data: data))
+    }
+
+    func sendNotchItemDetail(requestID: UUID, detail: HelperItemDetail?) {
+        send(.notchItemDetail(requestID: requestID, detail: detail))
+    }
+
+    func sendNotchNoteSaved(requestID: UUID, itemID: String, text: String?, version: Data?) {
+        send(.notchNoteSaved(requestID: requestID, itemID: itemID, text: text, version: version))
+    }
+
+    func notifyLibraryUpdated() {
+        send(.libraryUpdated)
+    }
+
     private func syncState() {
         restarts = 0
         send(.setOpenHotKey(openHotKey))
+        send(.setNewNoteHotKey(newNoteHotKey))
         send(.setShortcutPaused(isShortcutPaused))
         send(.setAppearance(appearance))
+        send(.setModelStatus(modelStatus))
+        send(.setUserTags(userTags))
     }
 
     private func send(_ command: HelperCommand) {

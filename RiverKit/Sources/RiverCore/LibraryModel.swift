@@ -784,8 +784,8 @@ public final class LibraryModel {
         }
     }
 
-    private static let meaningDelay = Duration.milliseconds(250)
-    private static let meaningMinimumLength = 2
+    public static let meaningDelay = Duration.milliseconds(250)
+    public static let meaningMinimumLength = 2
 
     public func watch(_ request: Request) async {
         var meaningTask: Task<Void, Never>?

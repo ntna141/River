@@ -50,6 +50,19 @@ public final class Permissions {
     }
 
     public func openSettings(for kind: Kind) {
+        if kind == .screenRecording, !screenRecording {
+            _ = CGRequestScreenCaptureAccess()
+            refresh()
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(300))
+                self?.openSettingsPane(for: .screenRecording)
+            }
+            return
+        }
+        openSettingsPane(for: kind)
+    }
+
+    private func openSettingsPane(for kind: Kind) {
         let pane = switch kind {
         case .accessibility: "Privacy_Accessibility"
         case .screenRecording: "Privacy_ScreenCapture"

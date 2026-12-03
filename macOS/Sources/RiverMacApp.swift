@@ -9,6 +9,7 @@ enum Launch {
         if ChromeHost.isLaunch(CommandLine.arguments) {
             ChromeHost.relay(to: ChromeLink.socket)
         } else {
+            UserDefaults.standard.register(defaults: ["NSAutoFillHeuristicControllerEnabled": false])
             RiverMacApp.main()
         }
     }
@@ -30,6 +31,7 @@ struct RiverMacApp: App {
                     appDelegate.openSettings()
                 }
                 .keyboardShortcut(",", modifiers: .command)
+                .disabled(catchStage.isOpen)
             }
         }
 
@@ -49,7 +51,7 @@ private struct MainHost: View {
         Group {
             switch appDelegate.river {
             case .success(let river):
-                LibraryView(river: river, progress: appDelegate.progress, settings: appDelegate.settings)
+                LibraryView(river: river, progress: appDelegate.progress, settings: appDelegate.settings, openItem: appDelegate.openItem)
             case .failure(let error):
                 ContentUnavailableView(
                     "River could not open its library", systemImage: "exclamationmark.triangle",
@@ -63,6 +65,10 @@ private struct MainHost: View {
         })
         .onAppear {
             appDelegate.openMainWindow = { openWindow(id: "main") }
+            appDelegate.setOnboardingOpen(catchStage.isOpen)
+        }
+        .onChange(of: catchStage.isOpen) { _, isOpen in
+            appDelegate.setOnboardingOpen(isOpen)
         }
         .sheet(isPresented: showsCatchOnboarding) {
             CatchOnboarding(stage: $catchStage)
@@ -72,7 +78,7 @@ private struct MainHost: View {
     private var showsCatchOnboarding: Binding<Bool> {
         Binding(
             get: { catchStage.isOpen },
-            set: { if !$0, catchStage.isOpen { catchStage = catchStage == .ready ? .finished : .skipped } }
+            set: { if !$0, catchStage == .ready { catchStage = .finished } }
         )
     }
 }

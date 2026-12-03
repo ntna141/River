@@ -38,7 +38,7 @@ struct SettingsView: View {
         .background(Palette.raised)
         .background(EscapeKey(isEnabled: close != nil && !shortcuts.isRecording) { close?() })
         .onDisappear {
-            shortcuts.isRecording = false
+            shortcuts.recording = nil
         }
     }
 
@@ -49,8 +49,12 @@ struct SettingsView: View {
                     .frame(width: 204)
             }
             SettingsDivider()
-            SettingsRow("Open River", "Global shortcut to show or hide River.", symbol: "command", tint: .purple) {
-                ShortcutRecorder(shortcuts: shortcuts)
+            SettingsRow("Search in Notch", "Global shortcut to open search in the notch.", symbol: "magnifyingglass", tint: .purple) {
+                ShortcutRecorder(shortcuts: shortcuts, target: .open)
+            }
+            SettingsDivider()
+            SettingsRow("New Note in Notch", "Global shortcut to start a note in the notch.", symbol: "square.and.pencil", tint: .green) {
+                ShortcutRecorder(shortcuts: shortcuts, target: .newNote)
             }
             SettingsDivider()
             SettingsRow("Accessibility", "Reads the text of the window you capture.", symbol: "text.alignleft", tint: .blue) {
@@ -98,18 +102,40 @@ struct SettingsView: View {
 
 private struct ShortcutRecorder: View {
     let shortcuts: ShortcutStore
+    let target: ShortcutStore.Target
     @State private var monitor = ShortcutMonitor()
+
+    private var current: HotKey {
+        switch target {
+        case .open: shortcuts.open
+        case .newNote: shortcuts.newNote
+        }
+    }
+
+    private var defaultKey: HotKey {
+        switch target {
+        case .open: .defaultOpen
+        case .newNote: .defaultNewNote
+        }
+    }
+
+    private var isRecordingThis: Bool {
+        shortcuts.recording == target
+    }
 
     var body: some View {
         HStack(spacing: 6) {
-            if shortcuts.open != .defaultOpen && !shortcuts.isRecording {
+            if current != defaultKey && !isRecordingThis {
                 Button("Reset", systemImage: "arrow.counterclockwise") {
-                    shortcuts.resetOpen()
+                    switch target {
+                    case .open: shortcuts.resetOpen()
+                    case .newNote: shortcuts.resetNewNote()
+                    }
                 }
                 .buttonStyle(.icon(isFilled: false))
-                .help("Reset to \(HotKey.defaultOpen.label)")
+                .help("Reset to \(defaultKey.label)")
             }
-            if shortcuts.isRecording {
+            if isRecordingThis {
                 Text("Press shortcut…")
                     .font(Control.strong)
                     .foregroundStyle(Palette.ink)
@@ -126,7 +152,7 @@ private struct ShortcutRecorder: View {
                     .help("Press a shortcut, or Esc to cancel")
             } else {
                 Button(action: start) {
-                    Text(shortcuts.open.label)
+                    Text(current.label)
                         .font(Control.strong)
                         .foregroundStyle(Palette.body)
                         .lineLimit(1)
@@ -146,14 +172,22 @@ private struct ShortcutRecorder: View {
                 .help("Click to change shortcut")
             }
         }
+        .onChange(of: shortcuts.recording) { _, next in
+            if next != target {
+                monitor.stop()
+            }
+        }
         .onDisappear(perform: stop)
     }
 
     private func start() {
-        shortcuts.isRecording = true
+        shortcuts.recording = target
         monitor.start(
             onKey: { key in
-                shortcuts.updateOpen(key)
+                switch target {
+                case .open: shortcuts.updateOpen(key)
+                case .newNote: shortcuts.updateNewNote(key)
+                }
                 stop()
             },
             onCancel: {
@@ -164,7 +198,9 @@ private struct ShortcutRecorder: View {
 
     private func stop() {
         monitor.stop()
-        shortcuts.isRecording = false
+        if shortcuts.recording == target {
+            shortcuts.recording = nil
+        }
     }
 }
 

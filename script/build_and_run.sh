@@ -8,7 +8,13 @@ BUNDLE_ID="app.syncedvector.river.mac"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="$ROOT_DIR/build"
-APP_BUNDLE="$BUILD_DIR/Build/Products/Debug/$APP_NAME.app"
+BUILT_BUNDLE="$BUILD_DIR/Build/Products/Debug/$APP_NAME.app"
+INSTALL_DIR="/Applications"
+if [[ ! -w "$INSTALL_DIR" ]]; then
+  INSTALL_DIR="$HOME/Applications"
+  mkdir -p "$INSTALL_DIR"
+fi
+APP_BUNDLE="$INSTALL_DIR/$APP_NAME.app"
 
 SIGNING=()
 if [[ "${SIGN:-1}" == "0" ]]; then
@@ -16,11 +22,17 @@ if [[ "${SIGN:-1}" == "0" ]]; then
 fi
 
 pkill -x "$APP_NAME" >/dev/null 2>&1 || true
+pkill -x "RiverHelper" >/dev/null 2>&1 || true
 
 cd "$ROOT_DIR"
 xcodegen generate --quiet
 xcodebuild -project River.xcodeproj -scheme "$SCHEME" -destination 'platform=macOS,arch=arm64' \
   -derivedDataPath "$BUILD_DIR" -quiet ${SIGNING[@]+"${SIGNING[@]}"} build
+
+rm -rf "$APP_BUNDLE"
+/usr/bin/ditto "$BUILT_BUNDLE" "$APP_BUNDLE"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$BUILT_BUNDLE" >/dev/null 2>&1 || true
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_BUNDLE" >/dev/null 2>&1 || true
 
 open_app() {
   /usr/bin/open -n "$APP_BUNDLE"

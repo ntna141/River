@@ -3,9 +3,13 @@ import RiverMacKit
 import SwiftUI
 
 enum CatchStage: String {
-    case intro, read, capture, ready, later, finished, skipped
+    case intro, read, capture, ready, finished
 
-    var isOpen: Bool { self != .finished && self != .skipped }
+    var isOpen: Bool { self != .finished }
+
+    static var saved: CatchStage {
+        UserDefaults.standard.string(forKey: PreferenceKey.catchOnboarding).flatMap(CatchStage.init) ?? .intro
+    }
 }
 
 struct CatchOnboarding: View {
@@ -24,6 +28,7 @@ struct CatchOnboarding: View {
                 .transition(.opacity)
         }
         .frame(width: 540, height: 320)
+        .interactiveDismissDisabled(true)
         .animation(.easeOut(duration: 0.3), value: stage)
         .task {
             while !Task.isCancelled {
@@ -39,7 +44,6 @@ struct CatchOnboarding: View {
             Card(title: "Capture") {
                 Text("Press \(key) in any app to capture \(bold("the window and its text")) in River.")
             } footer: {
-                Button("Not now") { stage = .later }.buttonStyle(.quiet)
                 Spacer()
                 Button("Set up") { stage = .read }.buttonStyle(.raised).keyboardShortcut(.defaultAction)
             }
@@ -49,7 +53,6 @@ struct CatchOnboarding: View {
             } status: {
                 status(for: .accessibility)
             } footer: {
-                Button("Later") { stage = .later }.buttonStyle(.quiet)
                 Spacer()
                 Button("Continue") { stage = .capture }
                     .buttonStyle(.raised)
@@ -62,7 +65,6 @@ struct CatchOnboarding: View {
             } status: {
                 status(for: .screenRecording)
             } footer: {
-                Button("Later") { stage = .later }.buttonStyle(.quiet)
                 Spacer()
                 Button("Continue") { stage = .ready }
                     .buttonStyle(.raised)
@@ -75,14 +77,6 @@ struct CatchOnboarding: View {
             } footer: {
                 Spacer()
                 Button("Done") { stage = .finished }.buttonStyle(.raised).keyboardShortcut(.defaultAction)
-            }
-        case .later, .skipped:
-            Card(title: "Later") {
-                Text("Turn on Capture any time in \(bold("Settings")).")
-            } footer: {
-                Button("Back") { stage = .intro }.buttonStyle(.quiet)
-                Spacer()
-                Button("Close") { stage = .skipped }.buttonStyle(.raised).keyboardShortcut(.defaultAction)
             }
         }
     }

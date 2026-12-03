@@ -4,26 +4,37 @@ import RiverHelperKit
 @MainActor
 final class StatusItem: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private let openItem: NSMenuItem
+    private let searchItem: NSMenuItem
+    private let newNoteItem: NSMenuItem
+    private let onSearchNotch: @MainActor () -> Void
+    private let onNewNoteNotch: @MainActor () -> Void
     private let onOpen: @MainActor () -> Void
     private let onCatch: @MainActor () -> Void
     private let onSettings: @MainActor () -> Void
     private let onQuit: @MainActor () -> Void
     private let openHotKey: @MainActor () -> HotKey
+    private let newNoteHotKey: @MainActor () -> HotKey
 
     init(
         openHotKey: @escaping @MainActor () -> HotKey,
+        newNoteHotKey: @escaping @MainActor () -> HotKey,
+        onSearchNotch: @escaping @MainActor () -> Void,
+        onNewNoteNotch: @escaping @MainActor () -> Void,
         onOpen: @escaping @MainActor () -> Void,
         onCatch: @escaping @MainActor () -> Void,
         onSettings: @escaping @MainActor () -> Void,
         onQuit: @escaping @MainActor () -> Void
     ) {
         self.openHotKey = openHotKey
+        self.newNoteHotKey = newNoteHotKey
+        self.onSearchNotch = onSearchNotch
+        self.onNewNoteNotch = onNewNoteNotch
         self.onOpen = onOpen
         self.onCatch = onCatch
         self.onSettings = onSettings
         self.onQuit = onQuit
-        openItem = NSMenuItem(title: "Open River", action: #selector(openRiver), keyEquivalent: "")
+        searchItem = NSMenuItem(title: "Search in Notch", action: #selector(searchNotch), keyEquivalent: "")
+        newNoteItem = NSMenuItem(title: "New Note in Notch", action: #selector(newNoteNotch), keyEquivalent: "")
         super.init()
 
         let image = NSImage(resource: .menuBarIcon)
@@ -35,6 +46,15 @@ final class StatusItem: NSObject, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
 
+        searchItem.target = self
+        menu.addItem(searchItem)
+
+        newNoteItem.target = self
+        menu.addItem(newNoteItem)
+
+        menu.addItem(.separator())
+
+        let openItem = NSMenuItem(title: "Open River", action: #selector(openRiver), keyEquivalent: "")
         openItem.target = self
         menu.addItem(openItem)
 
@@ -55,17 +75,29 @@ final class StatusItem: NSObject, NSMenuDelegate {
         menu.addItem(quitItem)
 
         item.menu = menu
-        updateShortcut()
+        updateShortcuts()
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        updateShortcut()
+        updateShortcuts()
     }
 
-    private func updateShortcut() {
-        let hotKey = openHotKey()
-        openItem.keyEquivalent = hotKey.menuKeyEquivalent
-        openItem.keyEquivalentModifierMask = hotKey.modifiers.eventFlags
+    private func updateShortcuts() {
+        let open = openHotKey()
+        searchItem.keyEquivalent = open.menuKeyEquivalent
+        searchItem.keyEquivalentModifierMask = open.modifiers.eventFlags
+
+        let newNote = newNoteHotKey()
+        newNoteItem.keyEquivalent = newNote.menuKeyEquivalent
+        newNoteItem.keyEquivalentModifierMask = newNote.modifiers.eventFlags
+    }
+
+    @objc private func searchNotch() {
+        onSearchNotch()
+    }
+
+    @objc private func newNoteNotch() {
+        onNewNoteNotch()
     }
 
     @objc private func openRiver() {

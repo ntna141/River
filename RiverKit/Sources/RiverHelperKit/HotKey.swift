@@ -54,7 +54,9 @@ public struct HotKey: Codable, Equatable, Sendable {
     }
 
     public static let preferenceKey = "openShortcut"
-    public static let defaultOpen = HotKey(keyCode: UInt32(kVK_Space), modifiers: .option)
+    public static let newNotePreferenceKey = "newNoteShortcut"
+    public static let defaultOpen = HotKey(keyCode: UInt32(kVK_ANSI_F), modifiers: .option)
+    public static let defaultNewNote = HotKey(keyCode: UInt32(kVK_ANSI_N), modifiers: .option)
 
     public let keyCode: UInt32
     public let modifiers: Modifiers
@@ -90,17 +92,21 @@ public struct HotKey: Codable, Equatable, Sendable {
         return ""
     }
 
-    public static func load(from defaults: UserDefaults = .standard) -> HotKey {
-        guard let data = defaults.data(forKey: preferenceKey),
+    public static func load(
+        forKey key: String = preferenceKey,
+        default fallback: HotKey = .defaultOpen,
+        from defaults: UserDefaults = .standard
+    ) -> HotKey {
+        guard let data = defaults.data(forKey: key),
               let saved = try? JSONDecoder().decode(HotKey.self, from: data),
               saved.isValid
-        else { return .defaultOpen }
+        else { return fallback }
         return saved
     }
 
-    public func save(to defaults: UserDefaults = .standard) {
+    public func save(forKey key: String = Self.preferenceKey, to defaults: UserDefaults = .standard) {
         if let data = try? JSONEncoder().encode(self) {
-            defaults.set(data, forKey: Self.preferenceKey)
+            defaults.set(data, forKey: key)
         }
     }
 

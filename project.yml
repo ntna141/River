@@ -53,15 +53,21 @@ targets:
     platform: macOS
     sources:
       - macOS/Helper
+      - macOS/Shared
       - macOS/Resources/Assets.xcassets
+      - path: Shared/Editor
+        type: folder
+        buildPhase: resources
     dependencies:
+      - package: RiverKit
+        product: RiverKit
       - package: RiverKit
         product: RiverCore
       - package: RiverKit
         product: RiverHelperKit
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.river.mac.helper
+        PRODUCT_BUNDLE_IDENTIFIER: $(RIVER_BUNDLE_PREFIX).river.mac.helper
         PRODUCT_NAME: RiverHelper
         ENABLE_HARDENED_RUNTIME: YES
         INFOPLIST_KEY_LSUIElement: YES
@@ -70,6 +76,7 @@ targets:
     platform: macOS
     sources:
       - macOS/Sources
+      - macOS/Shared
       - macOS/Resources
       - path: Shared/Editor
         type: folder
@@ -92,6 +99,7 @@ targets:
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSScreenCaptureUsageDescription: River captures the active window to save it to your library.
         RiverCloudContainer: $(RIVER_CLOUD_CONTAINER)
     entitlements:
       path: macOS/RiverMac.entitlements

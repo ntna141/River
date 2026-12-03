@@ -19,17 +19,35 @@ enum RiverHelperLaunch {
 final class HelperAppDelegate: NSObject, NSApplicationDelegate {
     private let frame = CatchFrame()
     private let popup = CatchPopup()
-    private var openHotKey = HotKey.load()
+    private var openHotKey = HotKey.load(forKey: HotKey.preferenceKey, default: .defaultOpen)
+    private var newNoteHotKey = HotKey.load(forKey: HotKey.newNotePreferenceKey, default: .defaultNewNote)
     private var shortcut: WindowShortcut?
     private var statusItem: StatusItem?
     private var client: HelperClient?
+    private var bridge: NotchBridge?
+    private var notch: NotchPanelController?
     private var parentWatcher: DispatchSourceProcess?
+    private var river: NSRunningApplication?
+    #if DEBUG
+    private var preview: NotchPreview?
+    #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        installEditMenu()
+
         let arguments = CommandLine.arguments
+        #if DEBUG
+        if let scene = Self.argument("--preview", in: arguments).flatMap(NotchPreview.Scene.init(rawValue:)) {
+            startPreview(
+                scene, appearance: Self.argument("--appearance", in: arguments), isHidden: arguments.contains("--hidden")
+            )
+            return
+        }
+        #endif
         let socketURL = Self.argument("--socket", in: arguments).map(URL.init(fileURLWithPath:)) ?? HelperServer.socket
         if let parent = Self.argument("--parent", in: arguments).flatMap(pid_t.init) {
             watchParent(parent)
+            river = NSRunningApplication(processIdentifier: parent)
         }
 
         let client = HelperClient(
@@ -47,12 +65,26 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
         )
         self.client = client
 
-        shortcut = WindowShortcut(hotKey: openHotKey) { [weak self] in
-            self?.send(.toggleRiver)
+        let bridge = NotchBridge { [weak self] event in
+            self?.send(event)
         }
+        self.bridge = bridge
+
+        let notch = NotchPanelController(bridge: bridge)
+        self.notch = notch
+
+        shortcut = WindowShortcut(
+            open: openHotKey,
+            newNote: newNoteHotKey,
+            onOpen: { [weak self] in self?.notch?.toggleSearch() },
+            onNewNote: { [weak self] in self?.notch?.toggleNewNote() }
+        )
 
         statusItem = StatusItem(
             openHotKey: { [weak self] in self?.openHotKey ?? .defaultOpen },
+            newNoteHotKey: { [weak self] in self?.newNoteHotKey ?? .defaultNewNote },
+            onSearchNotch: { [weak self] in self?.notch?.openSearch() },
+            onNewNoteNotch: { [weak self] in self?.notch?.openNewNote() },
             onOpen: { [weak self] in self?.send(.openRiver) },
             onCatch: { [weak self] in self?.send(.catchWindow) },
             onSettings: { [weak self] in self?.send(.openSettings) },
@@ -74,8 +106,48 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    #if DEBUG
+    private func startPreview(_ scene: NotchPreview.Scene, appearance: String?, isHidden: Bool) {
+        setAppearance(appearance)
+        let preview = NotchPreview(scene: scene)
+        self.preview = preview
+        let bridge = NotchBridge { [weak self] event in
+            Task { @MainActor in
+                guard let self, let preview = self.preview else { return }
+                for command in preview.reply(to: event) {
+                    self.bridge?.handle(command)
+                }
+            }
+        }
+        self.bridge = bridge
+        for command in preview.setup {
+            bridge.handle(command)
+        }
+        let notch = NotchPanelController(bridge: bridge, isPinned: true, isHidden: isHidden)
+        self.notch = notch
+        preview.open(in: notch, bridge: bridge)
+    }
+    #endif
+
+    private func setAppearance(_ raw: String?) {
+        NSApp.appearance = switch raw {
+        case "light": NSAppearance(named: .aqua)
+        case "dark": NSAppearance(named: .darkAqua)
+        default: nil
+        }
+    }
+
     private func send(_ event: HelperEvent) {
         guard let client else { return }
+        switch event {
+        case .openRiver, .openItem, .openSettings:
+            if let river {
+                NSApp.yieldActivation(to: river)
+                river.activate(from: .current, options: [])
+            }
+        default:
+            break
+        }
         Task {
             await client.send(event)
         }
@@ -91,16 +163,38 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
             popup.show(over: rect.cgRect, message)
         case .setOpenHotKey(let hotKey):
             openHotKey = hotKey
-            shortcut?.update(hotKey)
+            shortcut?.updateOpen(hotKey)
+        case .setNewNoteHotKey(let hotKey):
+            newNoteHotKey = hotKey
+            shortcut?.updateNewNote(hotKey)
         case .setShortcutPaused(let paused):
             shortcut?.setPaused(paused)
         case .setAppearance(let raw):
-            NSApp.appearance = switch raw {
-            case "light": NSAppearance(named: .aqua)
-            case "dark": NSAppearance(named: .darkAqua)
-            default: nil
-            }
+            setAppearance(raw)
+        case .dismissNotch:
+            notch?.dismiss()
+        case .setModelStatus, .setUserTags, .notchSearchResults, .notchSimilarResults, .notchThumbnailResult,
+             .notchItemDetail, .notchNoteSaved, .libraryUpdated:
+            bridge?.handle(command)
         }
+    }
+
+    private func installEditMenu() {
+        let mainMenu = NSMenu()
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redoItem = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redoItem)
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSResponder.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+        NSApp.mainMenu = mainMenu
     }
 
     private func watchParent(_ pid: pid_t) {

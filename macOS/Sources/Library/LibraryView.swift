@@ -69,6 +69,7 @@ struct LibraryView: View {
     let river: River
     let progress: CatchProgress
     let settings: SettingsRequest
+    let openItem: OpenItemRequest
     @Environment(\.displayScale) private var displayScale
     @State private var model: LibraryModel
     @State private var toast = Toast()
@@ -89,10 +90,11 @@ struct LibraryView: View {
     @State private var searchClicks = ClickAway()
     @FocusState private var isSearching: Bool
 
-    init(river: River, progress: CatchProgress, settings: SettingsRequest) {
+    init(river: River, progress: CatchProgress, settings: SettingsRequest, openItem: OpenItemRequest) {
         self.river = river
         self.progress = progress
         self.settings = settings
+        self.openItem = openItem
         _model = State(initialValue: LibraryModel(library: river.library))
     }
 
@@ -280,9 +282,13 @@ struct LibraryView: View {
         .onChange(of: settings.opens) {
             openSettingsIfPending()
         }
+        .onChange(of: openItem.opens) {
+            openItemIfPending()
+        }
         .onAppear {
             EditorPool.shared.prepareDeferred()
             openSettingsIfPending()
+            openItemIfPending()
         }
         .onDisappear {
             opening?.cancel()
@@ -1016,6 +1022,28 @@ struct LibraryView: View {
         opening?.cancel()
         clearSelection()
         sheet = .settings
+    }
+
+    private func openItemIfPending() {
+        guard let id = openItem.consume() else { return }
+        opening?.cancel()
+        clearSelection()
+        sheet = nil
+        if opened?.entry.id == id {
+            return
+        }
+        if opened != nil {
+            swipe.release()
+            opened = nil
+        }
+        let library = model.library
+        opening = Task {
+            guard let item = try? await library.item(id) else { return }
+            let pictures = await LibraryModel.pictures(of: [id], in: library)
+            guard !Task.isCancelled else { return }
+            let entry = LibraryEntry(item: item, snippet: "", picture: pictures[id])
+            open(entry)
+        }
     }
 
     private func closeSheet() {

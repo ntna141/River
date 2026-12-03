@@ -4,11 +4,11 @@ import RiverHelperKit
 import Testing
 
 @Suite struct HotKeyTests {
-    @Test func defaultOpenShortcutIsOptionSpace() {
-        #expect(HotKey.defaultOpen.keyCode == UInt32(kVK_Space))
+    @Test func defaultOpenShortcutIsOptionF() {
+        #expect(HotKey.defaultOpen.keyCode == UInt32(kVK_ANSI_F))
         #expect(HotKey.defaultOpen.modifiers == .option)
-        #expect(HotKey.defaultOpen.label == "⌥Space")
-        #expect(HotKey.defaultOpen.menuKeyEquivalent == " ")
+        #expect(HotKey.defaultOpen.label == "⌥F")
+        #expect(HotKey.defaultOpen.menuKeyEquivalent == "f")
         #expect(HotKey.defaultOpen.isValid)
     }
 
@@ -36,5 +36,20 @@ import Testing
         let custom = HotKey(keyCode: UInt32(kVK_ANSI_K), modifiers: [.command, .option])
         custom.save(to: defaults)
         #expect(HotKey.load(from: defaults) == custom)
+    }
+
+    @Test func newNoteShortcutDefaultsAndPersistsIndependently() {
+        let suiteName = "HotKeyTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        #expect(HotKey.defaultNewNote.label == "⌥N")
+        #expect(HotKey.defaultNewNote.isValid)
+        #expect(HotKey.load(forKey: HotKey.newNotePreferenceKey, default: .defaultNewNote, from: defaults) == .defaultNewNote)
+
+        let custom = HotKey(keyCode: UInt32(kVK_ANSI_J), modifiers: [.command, .shift])
+        custom.save(forKey: HotKey.newNotePreferenceKey, to: defaults)
+        #expect(HotKey.load(forKey: HotKey.newNotePreferenceKey, default: .defaultNewNote, from: defaults) == custom)
+        #expect(HotKey.load(from: defaults) == .defaultOpen)
     }
 }
