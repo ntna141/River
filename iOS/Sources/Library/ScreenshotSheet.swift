@@ -1,0 +1,320 @@
+import RiverCore
+import RiverKit
+import SwiftUI
+
+struct ScreenshotSheet: View {
+    let library: Library
+    let entry: LibraryEntry
+    let picture: LibraryEntry.Picture
+    let activeTag: String?
+    let pick: (String) -> Void
+    let createNote: @MainActor () async throws -> Void
+    let openEditor: @MainActor () async -> Void
+
+    private let image: CGImage?
+    private let captured: [NoteBlock]
+    private let files: [String: FileInfo]
+    private let capturedText: String
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: Draft
+    @State private var showsText = false
+    @State private var isAddingTag = false
+    @State private var isLeaving = false
+    @State private var isZoomed = false
+    @State private var failure: String?
+
+    init(
+        library: Library,
+        prepared: PreparedScreenshot,
+        activeTag: String?,
+        pick: @escaping (String) -> Void,
+        createNote: @escaping @MainActor () async throws -> Void,
+        openEditor: @escaping @MainActor () async -> Void
+    ) {
+        self.library = library
+        entry = prepared.entry
+        picture = prepared.picture
+        image = prepared.image
+        captured = prepared.captured
+        files = prepared.files
+        capturedText = prepared.capturedText
+        self.activeTag = activeTag
+        self.pick = pick
+        self.createNote = createNote
+        self.openEditor = openEditor
+        _draft = State(initialValue: Draft(
+            library: library, id: prepared.entry.id, initial: prepared.initial, isGone: prepared.isGone
+        ))
+    }
+
+    private var hasNotes: Bool {
+        entry.kind == .screen
+    }
+
+    private var canEdit: Bool {
+        draft.isLoaded && !isLeaving
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            if showsText && !captured.isEmpty {
+                capturedPage
+                    .padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Palette.well)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        stage
+                        details
+                    }
+                }
+                .scrollDismissesKeyboard(.interactively)
+            }
+        }
+        .background(Palette.raised.ignoresSafeArea())
+        .fullScreenCover(isPresented: $isZoomed) {
+            if let image {
+                ZoomableImageViewer(image: image)
+            }
+        }
+        .task {
+            if hasNotes {
+                await draft.follow()
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            if !captured.isEmpty {
+                Button(
+                    showsText ? "Screenshot" : "Captured text",
+                    systemImage: showsText ? "photo" : "text.alignleft"
+                ) {
+                    showsText.toggle()
+                }
+                .buttonStyle(.soft)
+            }
+            Spacer(minLength: 0)
+            CloseButton(action: { dismiss() })
+        }
+        .padding(EdgeInsets(top: 16, leading: 20, bottom: 12, trailing: 20))
+        .background(Palette.raised)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Palette.line)
+                .frame(height: 1)
+        }
+    }
+
+    private var stage: some View {
+        Group {
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: PreparedScreenshot.isLong(picture.aspect ?? 1.5) ? nil : 400)
+                    .clipShape(.rect(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.edge))
+                    .onTapGesture {
+                        isZoomed = true
+                    }
+            } else {
+                ContentUnavailableView("Picture unavailable", systemImage: "photo")
+                    .frame(height: 220)
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity)
+        .background(Palette.well)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Palette.line)
+                .frame(height: 1)
+        }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            titleField
+                .font(.system(size: 18, weight: .semibold))
+                .kerning(-0.3)
+
+            HStack(spacing: 8) {
+                if let app = entry.app {
+                    SourceApp(name: app, link: entry.link)
+                }
+                Text(entry.day)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.gray)
+                    .lineLimit(1)
+            }
+            .padding(.top, 8)
+
+            ItemFacts(library: library, entry: entry, picked: activeTag, isAddingTag: $isAddingTag, pick: pick)
+                .padding(.top, 14)
+
+            if hasNotes {
+                notesSection
+                Button("Open in editor", systemImage: "arrow.up.left.and.arrow.down.right", action: leaveForEditor)
+                    .buttonStyle(.soft)
+                    .disabled(!canEdit)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.top, 16)
+            }
+        }
+        .padding(20)
+        .background(Palette.raised)
+    }
+
+    @ViewBuilder private var titleField: some View {
+        if hasNotes && draft.isLoaded && !draft.isGone {
+            TextField("Title", text: titleText, prompt: Text(entry.title).foregroundStyle(Palette.gray), axis: .vertical)
+                .plainTextInput(autocorrection: true)
+                .lineLimit(1...3)
+                .disabled(!canEdit)
+                .accessibilityLabel("Title")
+        } else {
+            Text(entry.title)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var titleText: Binding<String> {
+        Binding {
+            draft.title
+        } set: {
+            draft.title = $0.replacing(/\s*\n\s*/, with: " ")
+        }
+    }
+
+    @ViewBuilder private var notesSection: some View {
+        Rectangle()
+            .fill(Palette.line)
+            .frame(height: 1)
+            .padding(.vertical, 20)
+        Text("Notes")
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Palette.gray)
+        TextEditor(text: Bindable(draft).body)
+            .font(.system(size: 14))
+            .lineSpacing(5)
+            .foregroundStyle(Palette.body)
+            .scrollContentBackground(.hidden)
+            .disabled(!canEdit)
+            .frame(minHeight: 120)
+            .padding(.horizontal, -5)
+            .overlay(alignment: .topLeading) {
+                if draft.body.isEmpty {
+                    Text("Add a note")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Palette.gray.opacity(0.6))
+                        .padding(.top, 8)
+                        .allowsHitTesting(false)
+                }
+            }
+            .padding(.top, 6)
+    }
+
+    private var capturedPage: some View {
+        VStack(spacing: 0) {
+            CapturedNote(library: library, blocks: captured, files: files)
+                .padding(.horizontal, 20)
+                .overlay(alignment: .bottom) {
+                    LinearGradient(
+                        stops: [.init(color: Palette.card.opacity(0), location: 0), .init(color: Palette.card, location: 0.7)],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                    .frame(height: 52)
+                    .allowsHitTesting(false)
+                }
+            HStack(spacing: 8) {
+                if let failure {
+                    Text(failure)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.danger)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 12)
+                Button("Create note", systemImage: "square.and.pencil", action: makeNote)
+                    .buttonStyle(.soft)
+                    .disabled(isLeaving)
+            }
+            .padding(EdgeInsets(top: 4, leading: 20, bottom: 14, trailing: 16))
+        }
+        .overlay(alignment: .topTrailing) {
+            CopyButton(text: capturedText, help: "Copy text")
+                .background(Palette.card, in: Control.chip)
+                .padding(12)
+        }
+        .surface(
+            RoundedRectangle(cornerRadius: 10), fill: Palette.card, line: Palette.edge, shadow: Palette.float.opacity(0.6),
+            radius: 12, y: 3
+        )
+        .clipShape(.rect(cornerRadius: 10))
+    }
+
+    private func leaveForEditor() {
+        guard !isLeaving else { return }
+        isLeaving = true
+        Task {
+            await draft.flush()
+            await openEditor()
+        }
+    }
+
+    private func makeNote() {
+        guard !isLeaving else { return }
+        isLeaving = true
+        failure = nil
+        Task {
+            do {
+                try await createNote()
+            } catch {
+                failure = "The note could not be created. \(error.localizedDescription)"
+                isLeaving = false
+            }
+        }
+    }
+}
+
+private struct ZoomableImageViewer: View {
+    let image: CGImage
+    @Environment(\.dismiss) private var dismiss
+    @State private var scale: CGFloat = 1
+    @State private var lastScale: CGFloat = 1
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            ScrollView([.horizontal, .vertical], showsIndicators: false) {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .containerRelativeFrame(.horizontal)
+                    .scaleEffect(scale)
+                    .gesture(
+                        MagnifyGesture()
+                            .onChanged { value in
+                                scale = min(max(lastScale * value.magnification, 1), 5)
+                            }
+                            .onEnded { _ in
+                                lastScale = scale
+                            }
+                    )
+                    .onTapGesture(count: 2) {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            scale = scale > 1 ? 1 : 2.5
+                            lastScale = scale
+                        }
+                    }
+            }
+            CloseButton(action: { dismiss() })
+                .padding(18)
+        }
+    }
+}

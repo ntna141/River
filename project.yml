@@ -20,16 +20,34 @@ targets:
   River:
     type: application
     platform: iOS
-    sources: [iOS/Sources]
+    sources:
+      - iOS/Sources
+      - path: Shared/Editor
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: RiverKit
         product: RiverCore
+    info:
+      path: iOS/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        RiverCloudContainer: $(RIVER_CLOUD_CONTAINER)
+        UIBackgroundModes: [remote-notification]
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+    entitlements:
+      path: iOS/River.entitlements
+      properties:
+        com.apple.developer.icloud-container-identifiers: [$(RIVER_CLOUD_CONTAINER)]
+        com.apple.developer.icloud-services: [CloudKit]
+        aps-environment: development
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.river
+        PRODUCT_BUNDLE_IDENTIFIER: $(RIVER_BUNDLE_PREFIX).river
         TARGETED_DEVICE_FAMILY: "1"
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
   RiverHelper:
     type: application
     platform: macOS
