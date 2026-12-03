@@ -17,11 +17,41 @@ struct LibraryGrid: NSViewControllerRepresentable {
             }
         }
 
+        struct Grid: Equatable {
+            let margin: CGFloat
+            let gap: CGFloat
+            let rowHeight: CGFloat
+            let minimumWidth: CGFloat
+            let topInset: CGFloat
+            let bottomInset: CGFloat
+            let headerHeight: CGFloat
+            let headerTopGap: CGFloat
+            let headerBottomGap: CGFloat
+            let collapsedRows: Int
+
+            static let library = Grid(
+                margin: 32, gap: 18, rowHeight: 228, minimumWidth: 240, topInset: 24, bottomInset: 82,
+                headerHeight: 66, headerTopGap: 14, headerBottomGap: 14, collapsedRows: 2
+            )
+
+            func span(of entry: LibraryEntry) -> Int {
+                entry.isTall && collapsedRows > 1 ? 2 : 1
+            }
+
+            func height(rows: Int) -> CGFloat {
+                rowHeight * CGFloat(rows) + gap * CGFloat(rows - 1)
+            }
+        }
+
         case grid
         case row(Row)
 
+        var grid: Grid {
+            .library
+        }
+
         static let notchRow = Row(
-            cardSize: CGSize(width: 224, height: 158),
+            cardSize: CGSize(width: 200, height: 158),
             topInset: 12,
             bottomInset: 10,
             edgeInset: 22,
@@ -61,6 +91,8 @@ struct LibraryGrid: NSViewControllerRepresentable {
     let copyLink: (LibraryEntry) -> Void
     let loadMore: () -> Void
     let toggleMatches: () -> Void
+    let moreTitle: String?
+    let openMore: () -> Void
     let create: (() -> Void)?
 
     init(
@@ -92,6 +124,8 @@ struct LibraryGrid: NSViewControllerRepresentable {
         copyLink: @escaping (LibraryEntry) -> Void,
         loadMore: @escaping () -> Void = {},
         toggleMatches: @escaping () -> Void = {},
+        moreTitle: String? = nil,
+        openMore: @escaping () -> Void = {},
         create: (() -> Void)? = nil
     ) {
         self.presentation = presentation
@@ -122,6 +156,8 @@ struct LibraryGrid: NSViewControllerRepresentable {
         self.copyLink = copyLink
         self.loadMore = loadMore
         self.toggleMatches = toggleMatches
+        self.moreTitle = moreTitle
+        self.openMore = openMore
         self.create = create
     }
 
@@ -210,10 +246,11 @@ struct LibraryGrid: NSViewControllerRepresentable {
         controller.loadMore = loadMore
         controller.toggleMatches = toggleMatches
         controller.create = create ?? {}
+        controller.openMore = openMore
         controller.update(
             entries: entries, similar: similar, isSimilarLoading: isSimilarLoading,
             isMatchesExpanded: isMatchesExpanded, query: query, tag: tag, loading: loading,
-            selected: selected, userTags: userTags, showsCreate: create != nil
+            selected: selected, userTags: userTags, showsCreate: create != nil, moreTitle: moreTitle
         )
     }
 }
@@ -228,6 +265,7 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
         case noMatches
         case entry(Item.ID)
         case similarHeader
+        case more
     }
 
     var fetchImage: @Sendable (FileID, Int) async -> CGImage?
@@ -248,6 +286,7 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
     var copyLink: (LibraryEntry) -> Void = { _ in }
     var loadMore: () -> Void = {}
     var toggleMatches: () -> Void = {}
+    var openMore: () -> Void = {}
     var create: () -> Void = {}
 
     private let presentation: LibraryGrid.Presentation
@@ -264,6 +303,7 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
     private var selected: Set<Item.ID> = []
     private var userTags: [String] = []
     private var showsCreate = false
+    private var moreTitle: String?
     private var isSimilarLoading = false
     private var isMatchesExpanded = false
     private var hasLayout = false
@@ -319,6 +359,7 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
         collectionView.wantsLayer = true
         collectionView.register(LibraryGridItem.self, forItemWithIdentifier: LibraryGridItem.identifier)
         collectionView.register(NewNoteGridItem.self, forItemWithIdentifier: NewNoteGridItem.identifier)
+        collectionView.register(MoreGridItem.self, forItemWithIdentifier: MoreGridItem.identifier)
         collectionView.register(NoMatchesGridItem.self, forItemWithIdentifier: NoMatchesGridItem.identifier)
         collectionView.register(SimilarHeaderGridItem.self, forItemWithIdentifier: SimilarHeaderGridItem.identifier)
         collectionView.delegate = self
@@ -358,6 +399,10 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
             case .create:
                 let item = collectionView.makeItem(withIdentifier: NewNoteGridItem.identifier, for: indexPath)
                 (item as? NewNoteGridItem)?.configure(NewNoteCard { [weak self] in self?.create() })
+                return item
+            case .more:
+                let item = collectionView.makeItem(withIdentifier: MoreGridItem.identifier, for: indexPath)
+                (item as? MoreGridItem)?.configure(MoreCard(title: moreTitle ?? "") { [weak self] in self?.openMore() })
                 return item
             case .noMatches:
                 let item = collectionView.makeItem(withIdentifier: NoMatchesGridItem.identifier, for: indexPath)
@@ -410,14 +455,14 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
     func update(
         entries newEntries: [LibraryEntry], similar newSimilar: [LibraryEntry], isSimilarLoading: Bool,
         isMatchesExpanded: Bool, query: String, tag: String?, loading: Set<Item.ID>,
-        selected: Set<Item.ID>, userTags: [String], showsCreate: Bool
+        selected: Set<Item.ID>, userTags: [String], showsCreate: Bool, moreTitle: String? = nil
     ) {
         var seen = Set<Item.ID>()
         let uniqueEntries = newEntries.filter { seen.insert($0.id).inserted }
         let uniqueSimilar = newSimilar.filter { seen.insert($0.id).inserted }
         let gridChanged = uniqueEntries != entries || uniqueSimilar != similar || isSimilarLoading != self.isSimilarLoading
             || isMatchesExpanded != self.isMatchesExpanded || query != self.query || tag != self.tag
-            || loading != self.loading || showsCreate != self.showsCreate
+            || loading != self.loading || showsCreate != self.showsCreate || moreTitle != self.moreTitle
         let selectionChanged = selected != self.selected || userTags != self.userTags
         guard gridChanged || selectionChanged else { return }
         self.selected = selected
@@ -437,6 +482,7 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
         self.tag = tag
         self.loading = loading
         self.showsCreate = showsCreate
+        self.moreTitle = moreTitle
         applyGrid(sameContext: sameContext, expandedChanged: expandedChanged)
     }
 
@@ -445,8 +491,8 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
         var spans: [Int]
         let headerAt: Int?
         if presentation.row != nil {
-            cells = entries.map { .entry($0.id) }
-            spans = Array(repeating: 1, count: entries.count)
+            cells = entries.map { .entry($0.id) } + (moreTitle == nil ? [] : [.more])
+            spans = Array(repeating: 1, count: cells.count)
             headerAt = nil
         } else {
             let showsSimilar = !query.allSatisfy(\.isWhitespace)
@@ -454,13 +500,13 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
             let collapsed = twoRowCount(in: entries)
             let shownMatches = showsSimilar && !isMatchesExpanded ? Array(entries.prefix(collapsed)) : entries
             cells = (showsCreate ? [.create] : []) + (showsNoMatches ? [.noMatches] : []) + shownMatches.map { .entry($0.id) }
-            spans = (showsCreate ? [1] : []) + (showsNoMatches ? [-1] : []) + shownMatches.map { $0.isTall ? 2 : 1 }
+            spans = (showsCreate ? [1] : []) + (showsNoMatches ? [-1] : []) + shownMatches.map(presentation.grid.span(of:))
             if showsSimilar {
                 headerAt = cells.count
                 cells.append(.similarHeader)
                 spans.append(0)
                 cells += similar.map { .entry($0.id) }
-                spans += similar.map { $0.isTall ? 2 : 1 }
+                spans += similar.map(presentation.grid.span(of:))
             } else {
                 headerAt = nil
             }
@@ -516,12 +562,13 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
 
     private func twoRowCount(in list: [LibraryEntry]) -> Int {
         let columns = max(layout.columns, 1)
-        var taken = Array(repeating: Array(repeating: false, count: columns), count: 2)
+        let limit = presentation.grid.collapsedRows
+        var taken = Array(repeating: Array(repeating: false, count: columns), count: limit)
         var count = 0
         for entry in list {
-            let rows = entry.isTall ? 2 : 1
+            let rows = presentation.grid.span(of: entry)
             var placed = false
-            for row in 0...(2 - rows) where !placed {
+            for row in 0...(limit - rows) where !placed {
                 if let column = (0..<columns).first(where: { col in (row..<row + rows).allSatisfy { !taken[$0][col] } }) {
                     for covered in row..<row + rows {
                         taken[covered][column] = true
@@ -726,7 +773,7 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
     }
 
     private func updateColumnCount() {
-        let fitted = LibraryGridLayout.columnCount(for: scrollView.contentSize.width)
+        let fitted = layout.columnCount(for: scrollView.contentSize.width)
         guard fitted != layout.columns || !hasLayout else { return }
         cancelDrag(animated: false)
         let hadLayout = hasLayout
@@ -826,7 +873,7 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
         if let row = presentation.row {
             expanded = visible.insetBy(dx: -(row.cardSize.width + row.spacing) * 2, dy: 0)
         } else {
-            let margin = (LibraryGridLayout.rowHeight + LibraryGridLayout.gap) * 2
+            let margin = (presentation.grid.rowHeight + presentation.grid.gap) * 2
             expanded = visible.insetBy(dx: 0, dy: -margin)
         }
         var candidates: [(key: String, file: FileID, maxSide: Int, distance: CGFloat)] = []
@@ -886,15 +933,6 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
 
 @MainActor
 final class LibraryGridLayout: NSCollectionViewFlowLayout {
-    static let margin: CGFloat = 32
-    static let gap: CGFloat = 18
-    static let rowHeight: CGFloat = 228
-    static let minimumWidth: CGFloat = 240
-    static let topInset: CGFloat = 24
-    static let bottomInset: CGFloat = 82
-    static let headerHeight: CGFloat = 66
-    static let headerTopGap: CGFloat = 14
-    static let headerBottomGap: CGFloat = 14
     private static let curve = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.23, y: 1), endControlPoint: UnitPoint(x: 0.32, y: 1))
 
     private struct Placement {
@@ -941,9 +979,10 @@ final class LibraryGridLayout: NSCollectionViewFlowLayout {
         fatalError("init(coder:) has not been implemented")
     }
 
-    static func columnCount(for width: CGFloat) -> Int {
-        let inner = max(width - margin * 2, minimumWidth)
-        return max(1, Int((inner + gap) / (minimumWidth + gap)))
+    func columnCount(for width: CGFloat) -> Int {
+        let grid = presentation.grid
+        let inner = max(width - grid.margin * 2, grid.minimumWidth)
+        return max(1, Int((inner + grid.gap) / (grid.minimumWidth + grid.gap)))
     }
 
     func transition(to newColumns: Int) {
@@ -1079,10 +1118,11 @@ final class LibraryGridLayout: NSCollectionViewFlowLayout {
             return Placement(frames: frames, size: NSSize(width: totalWidth, height: row.height))
         }
 
-        let inner = max(width - margin * 2, minimumWidth)
-        let itemWidth = (inner - gap * CGFloat(columns - 1)) / CGFloat(columns)
+        let grid = presentation.grid
+        let inner = max(width - grid.margin * 2, grid.minimumWidth)
+        let itemWidth = (inner - grid.gap * CGFloat(columns - 1)) / CGFloat(columns)
         var frames = Array(repeating: CGRect.zero, count: spans.count)
-        var top = topInset
+        var top = grid.topInset
 
         func pack(_ slice: ArraySlice<Int>) {
             guard !slice.isEmpty else { return }
@@ -1090,39 +1130,37 @@ final class LibraryGridLayout: NSCollectionViewFlowLayout {
             for band in bands {
                 for cell in band.cells {
                     frames[slice.startIndex + cell.index] = CGRect(
-                        x: margin + CGFloat(cell.column) * (itemWidth + gap),
-                        y: top + CGFloat(cell.row) * (rowHeight + gap),
+                        x: grid.margin + CGFloat(cell.column) * (itemWidth + grid.gap),
+                        y: top + CGFloat(cell.row) * (grid.rowHeight + grid.gap),
                         width: itemWidth,
-                        height: height(rows: cell.rows)
+                        height: grid.height(rows: cell.rows)
                     )
                 }
-                top += height(rows: band.rows) + gap
+                top += grid.height(rows: band.rows) + grid.gap
             }
-            top -= gap
+            top -= grid.gap
         }
 
         if let split = headerAt, split >= 0, split < spans.count {
             if split == 1, spans[0] < 0 {
-                frames[0] = CGRect(x: margin, y: topInset, width: inner, height: height(rows: 2))
+                frames[0] = CGRect(
+                    x: grid.margin, y: grid.topInset, width: inner, height: grid.height(rows: grid.collapsedRows)
+                )
             } else if split > 0 {
                 pack(spans[0..<split])
             }
-            top = max(top, topInset + height(rows: 2)) + headerTopGap
-            frames[split] = CGRect(x: margin, y: top, width: inner, height: headerHeight)
-            top += headerHeight
+            top = max(top, grid.topInset + grid.height(rows: grid.collapsedRows)) + grid.headerTopGap
+            frames[split] = CGRect(x: grid.margin, y: top, width: inner, height: grid.headerHeight)
+            top += grid.headerHeight
             let tail = spans[(split + 1)...]
             if !tail.isEmpty {
-                top += headerBottomGap
+                top += grid.headerBottomGap
                 pack(tail)
             }
         } else {
             pack(spans[...])
         }
-        return Placement(frames: frames, size: NSSize(width: width, height: top + bottomInset))
-    }
-
-    private static func height(rows: Int) -> CGFloat {
-        rowHeight * CGFloat(rows) + gap * CGFloat(rows - 1)
+        return Placement(frames: frames, size: NSSize(width: width, height: top + grid.bottomInset))
     }
 
     private static func interpolate(_ from: CGRect, _ to: CGRect, _ t: CGFloat) -> CGRect {
@@ -1215,6 +1253,31 @@ final class NewNoteGridItem: NSCollectionViewItem {
 }
 
 @MainActor
+final class MoreGridItem: NSCollectionViewItem {
+    static let identifier = NSUserInterfaceItemIdentifier("MoreGridItem")
+
+    private var hosting: NSHostingView<MoreCard>?
+
+    override func loadView() {
+        view = StillView()
+    }
+
+    func configure(_ card: MoreCard) {
+        if let hosting {
+            hosting.rootView = card
+            return
+        }
+        let hosting = NSHostingView(rootView: card)
+        hosting.sizingOptions = []
+        hosting.safeAreaRegions = []
+        hosting.frame = view.bounds
+        hosting.autoresizingMask = [.width, .height]
+        view.addSubview(hosting)
+        self.hosting = hosting
+    }
+}
+
+@MainActor
 final class NoMatchesGridItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("NoMatchesGridItem")
 
@@ -1242,21 +1305,19 @@ final class NoMatchesGridItem: NSCollectionViewItem {
 
 struct NoMatchesNotice: View {
     let query: String
-    var isCompact = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: isCompact ? 4 : 12) {
+        VStack(alignment: .leading, spacing: 12) {
             Text("No exact matches")
-                .font(.system(size: isCompact ? 20 : 32, weight: .bold))
-                .kerning(isCompact ? -0.6 : -1.1)
+                .font(.system(size: 32, weight: .bold))
+                .kerning(-1.1)
             Text("Nothing directly mentions \(Text(query).foregroundStyle(.primary)).")
-                .font(.system(size: isCompact ? 13 : 15, weight: .semibold))
-                .kerning(isCompact ? -0.1 : -0.2)
+                .font(.system(size: 15, weight: .semibold))
+                .kerning(-0.2)
                 .foregroundStyle(.secondary)
-                .lineLimit(isCompact ? 1 : nil)
         }
-        .padding(.top, isCompact ? 0 : 46)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isCompact ? .leading : .topLeading)
+        .padding(.top, 46)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 

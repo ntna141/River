@@ -10,12 +10,10 @@ struct NotchGeometry: Equatable {
     let notchWidth: CGFloat
     let notchHeight: CGFloat
 
+    private static let sheetWidth: CGFloat = 504
+
     var sheetTop: CGFloat { notchHeight + Toolbar.gap }
-    var expandedWidth: CGFloat {
-        let row = LibraryGrid.Presentation.notchRow
-        let width = row.edgeInset + row.cardSize.width * 2.5 + row.spacing * 2
-        return min(width, screenFrame.width - 80)
-    }
+    var expandedWidth: CGFloat { min(Self.sheetWidth, screenFrame.width - 80) }
     var panelWidth: CGFloat { expandedWidth + 120 }
     var panelHeight: CGFloat { 600 }
 
@@ -48,17 +46,21 @@ final class NotchNoteSession {
     let draft: NotchDraft
     let controller = MarkdownEditor.Controller()
     var isEditorShown = false
+    var tags: [String]
+    var isAddingTag = false
 
     init(bridge: NotchBridge, openedDirectly: Bool) {
         isNew = true
         self.openedDirectly = openedDirectly
         draft = NotchDraft(bridge: bridge)
+        tags = []
     }
 
     init(bridge: NotchBridge, entry: LibraryEntry) {
         isNew = false
         openedDirectly = false
         draft = NotchDraft(bridge: bridge, entry: entry)
+        tags = entry.topics
     }
 }
 
@@ -70,9 +72,12 @@ final class NotchScreenshotSession {
     var capturedText = ""
     var isLoaded = false
     var showsText = false
+    var tags: [String]
+    var isAddingTag = false
 
     init(entry: LibraryEntry) {
         self.entry = entry
+        tags = entry.topics
     }
 }
 
@@ -99,6 +104,7 @@ final class NotchState {
     var geometry: NotchGeometry
     var isExpanded = false
     var mode: NotchMode = .search
+    var returnEntry: LibraryEntry?
     var searchFocusToken = 0
     let toast = Toast()
     let stage = EditorStage()
@@ -120,56 +126,36 @@ struct NotchRootView: View {
     @State private var isDragging = false
 
     private enum Height {
-        static let editor: CGFloat = 382
-        static let trail: CGFloat = 36
-        static let top: CGFloat = 10
+        static let sheet: CGFloat = 426
+        static let bar: CGFloat = 38
+        static let editor = sheet - bar
+        static let shelfTop: CGFloat = 12
+        static let firstHeader: CGFloat = 24
         static let header: CGFloat = 22
-        static let sectionGap: CGFloat = 6
-        static let bottom: CGFloat = 12
-        static let noMatches: CGFloat = 64
-        static let emptyLibrary: CGFloat = 64
+        static let shelfBottom: CGFloat = 8
     }
 
+    private struct Shelf {
+        let title: String
+        let entries: [LibraryEntry]
+        var count = 0
+        var isLoading = false
+        var allowsPinDrag = false
+        var openMore: (() -> Void)?
+    }
+
+    private static let shelfLimit = 10
     private let rowMetrics = LibraryGrid.Presentation.notchRow
 
     private var surfaceColor: Color {
         state.mode.isNote ? Palette.page : Palette.window
     }
 
-    private var trailEntry: LibraryEntry? {
+    private var isAddingTag: Bool {
         switch state.mode {
-        case .search:
-            nil
-        case .note(let session):
-            session.draft.entry.flatMap { $0.app != nil || !session.isNew ? $0 : nil }
-        case .screenshot(let session):
-            session.entry
-        }
-    }
-
-    private var matchesHeight: CGFloat {
-        bridge.matches.isEmpty ? Height.noMatches : rowMetrics.height
-    }
-
-    private var similarHeight: CGFloat {
-        bridge.similar.isEmpty ? 0 : rowMetrics.height
-    }
-
-    private var recentHeight: CGFloat {
-        bridge.isLoaded && bridge.matches.isEmpty ? Height.emptyLibrary : rowMetrics.height
-    }
-
-    private var contentHeight: CGFloat {
-        switch state.mode {
-        case .search:
-            let sections = if bridge.isSearchActive {
-                matchesHeight + Height.sectionGap + Height.header + similarHeight
-            } else {
-                Height.header + recentHeight
-            }
-            return Height.top + sections + Height.bottom
-        case .note, .screenshot:
-            return Height.editor + (trailEntry == nil ? 0 : Height.trail)
+        case .search: false
+        case .note(let session): session.isAddingTag
+        case .screenshot(let session): session.isAddingTag
         }
     }
 
@@ -178,7 +164,7 @@ struct NotchRootView: View {
     }
 
     private var sheetHeight: CGFloat {
-        state.isExpanded ? contentHeight : state.geometry.notchHeight
+        state.isExpanded ? Height.sheet : state.geometry.notchHeight
     }
 
     var body: some View {
@@ -198,15 +184,24 @@ struct NotchRootView: View {
                 if state.isExpanded {
                     floatingBottomBar
                         .frame(maxWidth: state.geometry.expandedWidth)
-                        .onTapGesture {}
                         .transition(.opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.96, anchor: .top)))
                 }
             }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
+            .contentShape(.rect)
+            .onTapGesture {}
             .padding(.top, state.isExpanded ? state.geometry.sheetTop : 0)
         }
         .frame(width: state.geometry.panelWidth, height: state.geometry.panelHeight, alignment: .top)
-        .background(EscapeKey(isEnabled: state.isExpanded && !isDragging, action: handleEscape))
+        .background(EscapeKey(isEnabled: state.isExpanded && !isDragging && !isAddingTag, action: handleEscape))
+        .background(SwipeBack(isEnabled: state.isExpanded && !isDragging && canNavigateBack, action: navigateBack))
         .background {
+            Button("Back", action: navigateBack)
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(!state.isExpanded || !canNavigateBack)
+                .opacity(0)
+                .accessibilityHidden(true)
             Button("New Note", action: onStartNewNote)
                 .keyboardShortcut("n", modifiers: .command)
                 .disabled(!state.isExpanded || !state.mode.isSearch)
@@ -224,7 +219,11 @@ struct NotchRootView: View {
             .accessibilityHidden(true)
         }
         .animation(.spring(response: 0.36, dampingFraction: 0.76), value: state.isExpanded)
-        .animation(.spring(response: 0.3, dampingFraction: 0.88), value: contentHeight)
+        .onChange(of: bridge.query) {
+            if !bridge.isSearchActive {
+                state.returnEntry = nil
+            }
+        }
     }
 
     private var sheet: some View {
@@ -235,12 +234,10 @@ struct NotchRootView: View {
 
             if state.isExpanded {
                 VStack(spacing: 0) {
-                    if let trailEntry {
-                        trail(of: trailEntry)
-                    }
+                    header
                     content
                 }
-                .frame(width: state.geometry.expandedWidth, height: contentHeight, alignment: .top)
+                .frame(width: state.geometry.expandedWidth, height: Height.sheet, alignment: .top)
                 .transition(.opacity)
             }
         }
@@ -250,14 +247,81 @@ struct NotchRootView: View {
         .opacity(state.isExpanded ? 1 : 0)
     }
 
-    private func trail(of entry: LibraryEntry) -> some View {
-        EntryTrail(entry: entry)
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(Palette.gray)
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, state.mode.isNote ? 30 : 24)
-            .frame(height: Height.trail, alignment: .bottom)
+    @ViewBuilder private var header: some View {
+        switch state.mode {
+        case .search:
+            EmptyView()
+        case .note(let session):
+            header(
+                entry: session.draft.entry.flatMap { $0.app != nil || !session.isNew ? $0 : nil },
+                tags: session.tags, isAddingTag: Bindable(session).isAddingTag, inset: 20,
+                origin: {
+                    await session.draft.flush()
+                    return session.draft.entry
+                },
+                add: { tag in
+                    guard !session.tags.contains(tag) else { return }
+                    session.tags.insert(tag, at: 0)
+                    Task {
+                        if let id = await session.draft.ensureCreatedAndFlush() {
+                            bridge.toggleTag(id, tag: tag, add: true)
+                        }
+                    }
+                },
+                remove: { tag in
+                    session.tags.removeAll { $0 == tag }
+                    if let id = session.draft.itemID {
+                        bridge.toggleTag(id, tag: tag, add: false)
+                    }
+                }
+            )
+            .opacity(session.draft.isGone ? 0 : 1)
+            .allowsHitTesting(!session.draft.isGone)
+        case .screenshot(let session):
+            header(
+                entry: session.entry, tags: session.tags, isAddingTag: Bindable(session).isAddingTag, inset: 24,
+                origin: { session.entry },
+                add: { tag in
+                    guard !session.tags.contains(tag) else { return }
+                    session.tags.insert(tag, at: 0)
+                    bridge.toggleTag(session.entry.id, tag: tag, add: true)
+                },
+                remove: { tag in
+                    session.tags.removeAll { $0 == tag }
+                    bridge.toggleTag(session.entry.id, tag: tag, add: false)
+                }
+            )
+        }
+    }
+
+    private func header(
+        entry: LibraryEntry?, tags: [String], isAddingTag: Binding<Bool>, inset: CGFloat,
+        origin: @escaping () async -> LibraryEntry?,
+        add: @escaping (String) -> Void, remove: @escaping (String) -> Void
+    ) -> some View {
+        HStack(spacing: 8) {
+            BackChip(help: "Back to search (esc)", action: onBackToSearch)
+            if let entry {
+                EntryTrail(entry: entry, showsLink: false)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.gray)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            TagList(
+                names: tags, picked: nil, isAdding: isAddingTag, isInline: true,
+                pick: { tag in
+                    Task {
+                        state.returnEntry = await origin()
+                        bridge.query = tag
+                        onBackToSearch()
+                    }
+                },
+                add: add, remove: remove
+            )
+        }
+        .padding(EdgeInsets(top: 10, leading: inset, bottom: 0, trailing: inset))
+        .frame(height: Height.bar)
     }
 
     @ViewBuilder private var content: some View {
@@ -273,63 +337,92 @@ struct NotchRootView: View {
         }
     }
 
-    private var searchContent: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if bridge.isSearchActive {
-                if bridge.matches.isEmpty {
-                    NoMatchesNotice(query: bridge.query.trimmingCharacters(in: .whitespaces), isCompact: true)
-                        .padding(.horizontal, rowMetrics.edgeInset)
-                        .frame(height: matchesHeight)
-                } else {
-                    cardRow(entries: bridge.matches)
-                        .frame(height: matchesHeight)
-                }
-
-                sectionTitle("Similar", count: bridge.similar.count, isLoading: bridge.isSearchingMeaning)
-                    .padding(.top, Height.sectionGap)
-
-                if !bridge.similar.isEmpty {
-                    cardRow(entries: bridge.similar)
-                        .frame(height: similarHeight)
-                }
-            } else {
-                sectionTitle("Recent")
-
-                if bridge.isLoaded && bridge.matches.isEmpty {
-                    Text("No items in your library yet")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Palette.gray)
-                        .padding(.horizontal, rowMetrics.edgeInset)
-                        .frame(height: recentHeight, alignment: .leading)
-                } else {
-                    cardRow(entries: bridge.matches)
-                        .frame(height: recentHeight)
-                }
-            }
+    private var shelves: (first: Shelf, second: Shelf) {
+        if bridge.isSearchActive {
+            return (
+                Shelf(title: "Matches", entries: bridge.matches, count: bridge.matches.count, openMore: openSearchInRiver),
+                Shelf(
+                    title: "Similar", entries: bridge.similar, count: bridge.similar.count,
+                    isLoading: bridge.isSearchingMeaning, openMore: openSearchInRiver
+                )
+            )
         }
-        .padding(.top, Height.top)
-        .padding(.bottom, Height.bottom)
+        let pinned = bridge.matches.filter(\.isPinned)
+        let recent = bridge.matches.filter { !$0.isPinned }
+        if pinned.isEmpty {
+            return (
+                Shelf(title: "Recent", entries: Array(recent.prefix(Self.shelfLimit))),
+                Shelf(title: "Earlier", entries: Array(recent.dropFirst(Self.shelfLimit)), openMore: onOpenInRiver)
+            )
+        }
+        return (
+            Shelf(title: "Pinned", entries: pinned, allowsPinDrag: true, openMore: onOpenInRiver),
+            Shelf(title: "Recent", entries: recent, openMore: onOpenInRiver)
+        )
     }
 
-    private func sectionTitle(_ title: String, count: Int = 0, isLoading: Bool = false) -> some View {
-        SectionTitle(title, count: count, isLoading: isLoading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, rowMetrics.edgeInset)
-            .frame(height: Height.header)
+    @ViewBuilder private var searchContent: some View {
+        if bridge.isLoaded && bridge.matches.isEmpty && !bridge.isSearchActive {
+            Text("No items in your library yet")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Palette.gray)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            let shelves = shelves
+            VStack(spacing: 0) {
+                shelfHeader(shelves.first, showsBack: bridge.isSearchActive)
+                    .frame(height: Height.firstHeader)
+                shelfRow(shelves.first, showsNoMatches: bridge.isSearchActive)
+                shelfHeader(shelves.second, showsBack: false)
+                    .frame(height: Height.header)
+                shelfRow(shelves.second, showsNoMatches: false)
+            }
+            .padding(.top, Height.shelfTop)
+            .padding(.bottom, Height.shelfBottom)
+        }
     }
 
-    private func cardRow(entries: [LibraryEntry]) -> some View {
+    private func shelfHeader(_ shelf: Shelf, showsBack: Bool) -> some View {
+        HStack(spacing: 8) {
+            if showsBack {
+                BackChip(help: "Back (esc)", action: goBack)
+            }
+            SectionTitle(shelf.title, count: shelf.count, isLoading: shelf.isLoading)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, rowMetrics.edgeInset)
+    }
+
+    @ViewBuilder private func shelfRow(_ shelf: Shelf, showsNoMatches: Bool) -> some View {
+        if !shelf.entries.isEmpty {
+            row(shelf)
+                .frame(height: rowMetrics.height)
+        } else if showsNoMatches {
+            NoMatchesNotice(query: bridge.query.trimmingCharacters(in: .whitespaces))
+                .padding(.horizontal, rowMetrics.edgeInset)
+                .frame(height: rowMetrics.height)
+                .clipped()
+        } else {
+            Color.clear
+                .frame(height: rowMetrics.height)
+        }
+    }
+
+    private func row(_ shelf: Shelf) -> some View {
         LibraryGrid(
             presentation: .row(rowMetrics),
-            entries: entries,
+            entries: Array(shelf.entries.prefix(Self.shelfLimit)),
             fetchImage: { [weak bridge] file, maxSide in
                 await bridge?.fetchThumbnail(file: file, maxSide: maxSide)
             },
             query: bridge.query,
             userTags: bridge.userTags,
             allowsSelection: false,
-            allowsPinDrag: true,
-            open: onOpenEntry,
+            allowsPinDrag: shelf.allowsPinDrag,
+            open: { entry in
+                state.returnEntry = nil
+                onOpenEntry(entry)
+            },
             pick: { tag in
                 bridge.query = tag
             },
@@ -373,8 +466,44 @@ struct NotchRootView: View {
                     Clipboard.copy(link.absoluteString)
                     state.toast.show("Link copied")
                 }
-            }
+            },
+            moreTitle: shelf.entries.count > Self.shelfLimit && shelf.openMore != nil ? "More in River" : nil,
+            openMore: shelf.openMore ?? {}
         )
+    }
+
+    private func openSearchInRiver() {
+        bridge.openSearchInApp()
+        onDismiss()
+    }
+
+    private var canNavigateBack: Bool {
+        switch state.mode {
+        case .search: bridge.isSearchActive
+        case .note, .screenshot: true
+        }
+    }
+
+    private func navigateBack() {
+        switch state.mode {
+        case .search:
+            if bridge.isSearchActive {
+                goBack()
+            }
+        case .note, .screenshot:
+            onBackToSearch()
+        }
+    }
+
+    private func goBack() {
+        let entry = state.returnEntry
+        state.returnEntry = nil
+        bridge.query = ""
+        if let entry {
+            onOpenEntry(entry)
+        } else {
+            focusSearch()
+        }
     }
 
     @ViewBuilder private var floatingBottomBar: some View {
@@ -383,7 +512,6 @@ struct NotchRootView: View {
             floatingSearchBar
         case .note(let session):
             HStack(spacing: Toolbar.gap) {
-                backButton
                 FormattingToolbar(controller: session.controller)
                 ToolButton(symbol: "square.on.square", help: "Copy text") {
                     Clipboard.copy(session.draft.text)
@@ -395,7 +523,6 @@ struct NotchRootView: View {
             .confirming(state.toast)
         case .screenshot(let session):
             HStack(spacing: Toolbar.gap) {
-                backButton
                 HStack(spacing: Toolbar.itemSpacing) {
                     if !session.capturedText.isEmpty {
                         ToolButton(
@@ -425,11 +552,6 @@ struct NotchRootView: View {
             }
             .confirming(state.toast)
         }
-    }
-
-    private var backButton: some View {
-        ToolButton(symbol: "arrow.left", help: "Back to search (esc)", action: onBackToSearch)
-            .toolbarGroup()
     }
 
     private var openButton: some View {
@@ -480,8 +602,7 @@ struct NotchRootView: View {
         switch state.mode {
         case .search:
             if !bridge.query.isEmpty {
-                bridge.query = ""
-                focusSearch()
+                goBack()
             } else {
                 onDismiss()
             }
@@ -494,6 +615,129 @@ struct NotchRootView: View {
         case .screenshot:
             onBackToSearch()
         }
+    }
+}
+
+private struct BackChip: View {
+    let help: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Hovering { isHovered, _ in
+                BackArrow()
+                    .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                    .frame(width: 17, height: 8)
+                    .foregroundStyle(isHovered ? Palette.ink : Palette.body)
+                    .padding(.horizontal, 9)
+                    .frame(height: TagPill.height)
+                    .background(isHovered ? Palette.hover : Palette.chip, in: TagPill.shape)
+                    .contentShape(.rect)
+            }
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel("Back")
+    }
+}
+
+private struct BackArrow: Shape {
+    func path(in rect: CGRect) -> Path {
+        let head = rect.height / 2
+        var path = Path()
+        path.move(to: CGPoint(x: rect.maxX, y: rect.midY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
+        path.move(to: CGPoint(x: rect.minX + head, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
+        path.addLine(to: CGPoint(x: rect.minX + head, y: rect.maxY))
+        return path
+    }
+}
+
+private struct SwipeBack: NSViewRepresentable {
+    let isEnabled: Bool
+    let action: () -> Void
+
+    @MainActor
+    final class Coordinator {
+        var isEnabled = false
+        var action: () -> Void = {}
+        weak var view: NSView?
+        private var monitor: Any?
+        private var travel: CGFloat = 0
+        private var drift: CGFloat = 0
+        private var isTracking = false
+
+        func start() {
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                MainActor.assumeIsolated {
+                    self?.handle(event)
+                }
+                return event
+            }
+        }
+
+        func stop() {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+            }
+            monitor = nil
+        }
+
+        private func handle(_ event: NSEvent) {
+            guard isEnabled, let window = view?.window, event.window === window, event.momentumPhase.isEmpty else { return }
+            if event.phase.contains(.began) {
+                travel = 0
+                drift = 0
+                isTracking = !isOverScrolledRow(event, in: window)
+            } else if event.phase.contains(.changed), isTracking {
+                travel += event.isDirectionInvertedFromDevice ? event.scrollingDeltaX : -event.scrollingDeltaX
+                drift += abs(event.scrollingDeltaY)
+                if drift > 24, drift > abs(travel) {
+                    isTracking = false
+                } else if travel > 70 {
+                    isTracking = false
+                    action()
+                }
+            } else if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+                isTracking = false
+            }
+        }
+
+        private func isOverScrolledRow(_ event: NSEvent, in window: NSWindow) -> Bool {
+            guard let content = window.contentView else { return false }
+            let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+            var node = content.hitTest(point)
+            while let current = node {
+                if let scroll = current as? NSScrollView,
+                   (scroll.documentView?.frame.width ?? 0) > scroll.contentSize.width + 1 {
+                    return scroll.contentView.bounds.minX > 0.5
+                }
+                node = current.superview
+            }
+            return false
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        context.coordinator.view = view
+        context.coordinator.start()
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        context.coordinator.isEnabled = isEnabled
+        context.coordinator.action = action
+    }
+
+    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
+        coordinator.stop()
     }
 }
 

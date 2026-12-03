@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 import RiverCore
 import RiverKit
 import SwiftUI
@@ -9,6 +10,7 @@ final class NotchPanelController: NSObject {
     private let state: NotchState
     private let isPinned: Bool
     private let isHidden: Bool
+    private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "RiverHelper", category: "Notch")
     private var panel: NotchWindow?
     private var globalClickMonitor: Any?
     private var hideTask: Task<Void, Never>?
@@ -58,7 +60,7 @@ final class NotchPanelController: NSObject {
         bridge.interruptCatch()
         if state.isExpanded && !isClosing {
             if state.mode.isSearch {
-                dismiss()
+                dismiss("search shortcut")
             } else {
                 switchToSearch()
             }
@@ -71,7 +73,7 @@ final class NotchPanelController: NSObject {
         bridge.interruptCatch()
         if state.isExpanded && !isClosing {
             if state.mode.isNewNote {
-                dismiss()
+                dismiss("new note shortcut")
             } else {
                 startNewNote(openedDirectly: false)
             }
@@ -105,8 +107,17 @@ final class NotchPanelController: NSObject {
         presentPanel()
     }
 
-    func dismiss() {
+    #if DEBUG
+    func startTagging() {
+        if case .note(let session) = state.mode {
+            session.isAddingTag = true
+        }
+    }
+    #endif
+
+    func dismiss(_ reason: String) {
         guard !isPinned, panel != nil, (state.isExpanded || isOpening), !isClosing else { return }
+        logger.info("Notch dismissed: \(reason, privacy: .public)")
         isClosing = true
         isOpening = false
         hideTask?.cancel()
@@ -124,6 +135,7 @@ final class NotchPanelController: NSObject {
             guard !Task.isCancelled else { return }
             self.panel?.orderOut(nil)
             self.state.mode = .search
+            self.state.returnEntry = nil
             self.isClosing = false
             self.scheduleIdleCleanup()
         }
@@ -211,7 +223,7 @@ final class NotchPanelController: NSObject {
                 self?.openInRiver()
             },
             onDismiss: { [weak self] in
-                self?.dismiss()
+                self?.dismiss("escape or click beside the sheet")
             }
         )
         let hosting = NSHostingView(rootView: root)
@@ -230,6 +242,7 @@ final class NotchPanelController: NSObject {
                 await activeSession.draft.flush()
             }
             guard let self, self.state.isExpanded, !self.isClosing else { return }
+            self.state.returnEntry = nil
             self.state.mode = .note(NotchNoteSession(bridge: self.bridge, openedDirectly: openedDirectly))
         }
     }
@@ -258,18 +271,18 @@ final class NotchPanelController: NSObject {
     private func openInRiver() {
         switch state.mode {
         case .search:
-            dismiss()
+            dismiss("open in River")
             bridge.openInApp(nil)
         case .note(let session):
             Task { [weak self] in
                 let id = await session.draft.ensureCreatedAndFlush()
                 guard let self else { return }
-                self.dismiss()
+                self.dismiss("open in River")
                 self.bridge.openInApp(id)
             }
         case .screenshot(let session):
             let id = session.entry.id
-            dismiss()
+            dismiss("open in River")
             bridge.openInApp(id)
         }
     }
@@ -279,7 +292,7 @@ final class NotchPanelController: NSObject {
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let panel = self.panel, !panel.frame.contains(NSEvent.mouseLocation) else { return }
-                self.dismiss()
+                self.dismiss("click in another app")
             }
         }
     }
@@ -305,23 +318,23 @@ final class NotchPanelController: NSObject {
         guard state.isExpanded, !isClosing else { return }
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         if front == Self.parentBundleID {
-            dismiss()
+            dismiss("River came to the front")
             return
         }
         guard !isOpening else { return }
         if front != Bundle.main.bundleIdentifier {
-            dismiss()
+            dismiss("lost focus to \(front ?? "another app")")
             return
         }
         if let panel, panel.frame.contains(NSEvent.mouseLocation) {
             return
         }
-        dismiss()
+        dismiss("lost focus with the pointer outside")
     }
 
     @objc private func workspaceDidChangeSpace() {
         if state.isExpanded || isOpening {
-            dismiss()
+            dismiss("space changed")
         }
     }
 
@@ -330,13 +343,13 @@ final class NotchPanelController: NSObject {
         let activated = (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
         guard activated != Bundle.main.bundleIdentifier else { return }
         if activated == Self.parentBundleID || !isOpening {
-            dismiss()
+            dismiss("\(activated ?? "another app") activated")
         }
     }
 
     @objc private func screensDidChange() {
         if state.isExpanded || isOpening {
-            dismiss()
+            dismiss("display settings changed")
         }
     }
 

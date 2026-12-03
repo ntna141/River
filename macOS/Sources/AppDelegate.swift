@@ -200,6 +200,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showWindow()
         case .openItem(let id):
             openInApp(Item.ID(rawValue: id))
+        case .openSearch(let query):
+            if !isOnboardingOpen {
+                openItem.search(query)
+            }
+            showWindow()
         case .catchWindow:
             catcher?.catchNow()
         case .openSettings:

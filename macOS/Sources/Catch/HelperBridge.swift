@@ -8,10 +8,22 @@ import RiverKit
 final class OpenItemRequest {
     private(set) var opens = 0
     private var pendingID: Item.ID?
+    private var pendingQuery: String?
 
     func open(_ id: Item.ID) {
         pendingID = id
         opens += 1
+    }
+
+    func search(_ query: String) {
+        pendingQuery = query
+        opens += 1
+    }
+
+    func consumeQuery() -> String? {
+        guard let query = pendingQuery else { return nil }
+        pendingQuery = nil
+        return query
     }
 
     func consume() -> Item.ID? {

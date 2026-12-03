@@ -1025,6 +1025,17 @@ struct LibraryView: View {
     }
 
     private func openItemIfPending() {
+        if let query = openItem.consumeQuery() {
+            opening?.cancel()
+            clearSelection()
+            sheet = nil
+            if opened != nil {
+                swipe.release()
+                opened = nil
+            }
+            model.search(query)
+            isSearchOpen = true
+        }
         guard let id = openItem.consume() else { return }
         opening?.cancel()
         clearSelection()

@@ -4,6 +4,7 @@ import SwiftUI
 
 struct EntryTrail: View {
     let entry: LibraryEntry
+    var showsLink = true
 
     var body: some View {
         HStack(spacing: 8) {
@@ -12,7 +13,7 @@ struct EntryTrail: View {
             }
             Text(entry.day)
                 .padding(.leading, entry.app == nil ? 0 : 2)
-            if let link = entry.link, let site = entry.site {
+            if showsLink, let link = entry.link, let site = entry.site {
                 Text("·")
                 LinkValue(link: link, site: site)
             }

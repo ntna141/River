@@ -288,6 +288,31 @@ public struct NewNoteCard: View {
     }
 }
 
+public struct MoreCard: View {
+    public let title: String
+    public let open: () -> Void
+
+    public init(title: String, open: @escaping () -> Void) {
+        self.title = title
+        self.open = open
+    }
+
+    public var body: some View {
+        Button(action: open) {
+            VStack(spacing: 10) {
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 22, weight: .light))
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .kerning(-0.13)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .buttonStyle(NewNoteButtonStyle())
+        .accessibilityLabel(title)
+    }
+}
+
 private struct NewNoteButtonStyle: ButtonStyle {
     private static let shape = RoundedRectangle(cornerRadius: 14)
     private static let dash = StrokeStyle(lineWidth: 1.5, dash: [6, 5])

@@ -87,6 +87,10 @@ final class NotchBridge {
         }
     }
 
+    func openSearchInApp() {
+        sendEvent(.openSearch(query))
+    }
+
     func togglePin(_ id: Item.ID) {
         sendEvent(.notchTogglePin(id.rawValue))
     }

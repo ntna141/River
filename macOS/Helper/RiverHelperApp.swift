@@ -140,7 +140,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
     private func send(_ event: HelperEvent) {
         guard let client else { return }
         switch event {
-        case .openRiver, .openItem, .openSettings:
+        case .openRiver, .openItem, .openSearch, .openSettings:
             if let river {
                 NSApp.yieldActivation(to: river)
                 river.activate(from: .current, options: [])
@@ -172,7 +172,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
         case .setAppearance(let raw):
             setAppearance(raw)
         case .dismissNotch:
-            notch?.dismiss()
+            notch?.dismiss("River became active")
         case .setModelStatus, .setUserTags, .notchSearchResults, .notchSimilarResults, .notchThumbnailResult,
              .notchItemDetail, .notchNoteSaved, .libraryUpdated:
             bridge?.handle(command)

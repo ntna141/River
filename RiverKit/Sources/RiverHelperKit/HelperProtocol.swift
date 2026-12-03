@@ -171,6 +171,7 @@ public enum HelperEvent: Codable, Equatable, Sendable {
     case interruptCatch
     case openRiver
     case openItem(String)
+    case openSearch(String)
     case catchWindow
     case openSettings
     case quitRiver

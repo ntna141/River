@@ -13,6 +13,7 @@ final class NotchPreview {
         case noMatches = "no-matches"
         case unavailable
         case note
+        case tagging
         case newNote = "new-note"
         case screenshot
     }
@@ -44,6 +45,9 @@ final class NotchPreview {
             bridge.query = "zebra"
         case .note:
             notch.open(LibraryEntry(helper: Self.entries[0]))
+        case .tagging:
+            notch.open(LibraryEntry(helper: Self.entries[0]))
+            notch.startTagging()
         case .newNote:
             notch.openNewNote()
         case .screenshot:
@@ -132,7 +136,7 @@ final class NotchPreview {
         HelperEntry(
             id: id, link: link, from: from, day: "Today", app: app, appID: appID, pictureFileID: picture,
             pictureAspect: aspect, isScreen: isScreen, title: title, excerpt: excerpt, tags: tags, isSnippet: false,
-            topics: [], isPinned: isPinned
+            topics: tags, isPinned: isPinned
         )
     }
 

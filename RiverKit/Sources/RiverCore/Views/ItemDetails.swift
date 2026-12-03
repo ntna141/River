@@ -46,42 +46,90 @@ public struct TagStrip: View {
     }
 
     public var body: some View {
-        HStack(spacing: 12) {
-            Text("Tags")
-                .font(.system(size: 13))
-                .foregroundStyle(Palette.gray)
-                .fixedSize()
-            strip
+        TagList(names: tags.names, picked: picked, isAdding: $isAdding, pick: pick, add: tags.add, remove: tags.remove)
+    }
+}
+
+public struct TagList: View {
+    public let names: [String]
+    public let picked: String?
+    @Binding public var isAdding: Bool
+    public let pick: (String) -> Void
+    public let add: (String) -> Void
+    public let remove: (String) -> Void
+    public let isInline: Bool
+
+    public init(
+        names: [String], picked: String?, isAdding: Binding<Bool>, isInline: Bool = false,
+        pick: @escaping (String) -> Void, add: @escaping (String) -> Void, remove: @escaping (String) -> Void
+    ) {
+        self.names = names
+        self.picked = picked
+        _isAdding = isAdding
+        self.isInline = isInline
+        self.pick = pick
+        self.add = add
+        self.remove = remove
+    }
+
+    public var body: some View {
+        if isInline {
+            GeometryReader { proxy in
+                strip(minWidth: proxy.size.width)
+                    .defaultScrollAnchor(.trailing)
+            }
+            .frame(height: Control.small)
+        } else {
+            HStack(spacing: 12) {
+                Text("Tags")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.gray)
+                    .fixedSize()
+                strip(minWidth: nil)
+            }
         }
     }
 
-    private var strip: some View {
+    private func strip(minWidth: CGFloat?) -> some View {
         ScrollView(.horizontal) {
             HStack(spacing: 5) {
-                ZStack(alignment: .leading) {
-                    if isAdding {
-                        NewTagField(isAdding: $isAdding, add: tags.add)
-                            .frame(width: 150)
-                            .transition(.opacity)
-                    } else {
-                        Button("Add tag", systemImage: "plus") { isAdding = true }
-                            .labelStyle(.iconOnly)
-                            .buttonStyle(AddTagStyle())
-                            .help("Add a tag")
-                            .transition(.opacity)
-                    }
-                }
-                .frame(width: isAdding ? 150 : TagPill.height, alignment: .leading)
-                .clipped()
-                ForEach(TagNames.ordered(tags.names, picked: picked), id: \.self) { tag in
-                    TagPill(tag: tag, pick: { pick(tag) }, remove: { tags.remove(tag) })
+                if isInline {
+                    pills(Array(TagNames.ordered(names, picked: picked).reversed()))
+                    adder
+                } else {
+                    adder
+                    pills(TagNames.ordered(names, picked: picked))
                 }
             }
             .frame(height: Control.small)
+            .frame(minWidth: minWidth, alignment: .trailing)
         }
         .scrollIndicators(.never)
         .animation(.easeOut(duration: 0.2), value: isAdding)
-        .animation(.easeOut(duration: 0.15), value: tags.names)
+        .animation(.easeOut(duration: 0.15), value: names)
+    }
+
+    private func pills(_ tags: [String]) -> some View {
+        ForEach(tags, id: \.self) { tag in
+            TagPill(tag: tag, pick: { pick(tag) }, remove: { remove(tag) })
+        }
+    }
+
+    private var adder: some View {
+        ZStack(alignment: isInline ? .trailing : .leading) {
+            if isAdding {
+                NewTagField(isAdding: $isAdding, isGrowing: true, add: add)
+                    .transition(.opacity)
+            } else {
+                Button("Add tag", systemImage: "plus") { isAdding = true }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(AddTagStyle())
+                    .help("Add a tag")
+                    .transition(.opacity)
+            }
+        }
+        .frame(width: isAdding ? nil : TagPill.height, alignment: isInline ? .trailing : .leading)
+        .clipped()
     }
 }
 
@@ -319,8 +367,10 @@ private struct TagEditor: View {
 
 private struct NewTagField: View {
     @Binding var isAdding: Bool
+    var isGrowing = false
     let add: (String) -> Void
     @State private var draft = ""
+    @State private var typedWidth: CGFloat = 0
     @FocusState private var isFocused: Bool
     #if os(macOS)
     @State private var clicks = ClickAway()
@@ -333,7 +383,7 @@ private struct NewTagField: View {
             field
         }
         .font(.system(size: 12))
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: isGrowing ? nil : .infinity, alignment: .leading)
         .padding(.horizontal, 2)
         .frame(height: Control.small)
         .overlay(alignment: .bottom) {
@@ -377,6 +427,16 @@ private struct NewTagField: View {
             #if os(macOS)
             .onExitCommand(perform: finish)
             #endif
+            .frame(width: isGrowing ? min(max(typedWidth + 10, 44), 136) : nil)
+            .background {
+                if isGrowing {
+                    Text(draft)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { typedWidth = $0 }
+                }
+            }
     }
 
     private func commit() {
