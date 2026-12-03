@@ -128,4 +128,14 @@ actor FakeModel {
             #expect(await model.downloads == 1)
         }
     }
+
+    @Test func syncStaysOffWithoutCloudKitContainer() async throws {
+        try await withRiver(installed: true) { river, _ in
+            #expect(river.sync == .off)
+            await river.startSync()
+            #expect(river.sync == .off)
+            await river.syncNow()
+            #expect(river.sync == .off)
+        }
+    }
 }

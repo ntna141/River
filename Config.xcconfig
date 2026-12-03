@@ -1,1 +1,3 @@
+RIVER_BUNDLE_PREFIX = app.syncedvector
+RIVER_CLOUD_CONTAINER = iCloud.$(RIVER_BUNDLE_PREFIX).river
 #include? "Local.xcconfig"

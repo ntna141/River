@@ -2,6 +2,9 @@ import Foundation
 import Observation
 import os
 import RiverKit
+#if os(macOS)
+import Security
+#endif
 
 private let log = Logger(subsystem: "River", category: "River")
 
@@ -15,24 +18,78 @@ public final class River {
         case failed(String)
     }
 
+    public enum SyncState: Equatable, Sendable {
+        case off
+        case active
+        case syncing
+        case failed(String)
+    }
+
+    public static var defaultCloudKitContainer: String {
+        (Bundle.main.object(forInfoDictionaryKey: "RiverCloudContainer") as? String)
+            .flatMap { $0.isEmpty ? nil : $0 } ?? "iCloud.app.syncedvector.river"
+    }
+
     public let library: Library
     public private(set) var model = ModelState.idle
+    public private(set) var sync = SyncState.off
 
     private let source: ModelSource
+    private let cloudKitContainer: String?
+    private var isSyncStarted = false
     private var preparing: Task<Void, Never>?
     private var addingPictures: Task<Void, Never>?
 
-    public init(directory: URL, model source: ModelSource) throws {
+    public init(directory: URL, model source: ModelSource, cloudKitContainer: String? = nil) throws {
         library = try Library(directory: directory)
         self.source = source
+        self.cloudKitContainer = cloudKitContainer
     }
 
-    public convenience init() throws {
+    public convenience init(cloudKitContainer: String? = River.defaultCloudKitContainer) throws {
         let directory = URL.applicationSupportDirectory.appendingPathComponent("River")
         try self.init(
             directory: directory.appendingPathComponent("library"),
-            model: .gemma(in: directory.appendingPathComponent("model"))
+            model: .gemma(in: directory.appendingPathComponent("model")),
+            cloudKitContainer: cloudKitContainer
         )
+    }
+
+    public static func handleBackgroundEvents(
+        forSession identifier: String, completionHandler: @escaping @Sendable () -> Void
+    ) -> Bool {
+        ModelStore.handleBackgroundEvents(forSession: identifier, completionHandler: completionHandler)
+    }
+
+    public func startSync() async {
+        guard !isSyncStarted, let container = cloudKitContainer else { return }
+        guard Self.hasCloudEntitlement(for: container) else {
+            log.notice("iCloud sync skipped: missing entitlement for \(container, privacy: .public)")
+            return
+        }
+        do {
+            try await library.startSync(cloudKitContainer: container)
+            isSyncStarted = true
+            sync = .active
+        } catch {
+            sync = .failed(error.localizedDescription)
+            log.error("could not start iCloud sync: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    public func syncNow() async {
+        if !isSyncStarted {
+            await startSync()
+        }
+        guard isSyncStarted else { return }
+        sync = .syncing
+        do {
+            try await library.syncNow()
+            sync = .active
+        } catch {
+            sync = .failed(error.localizedDescription)
+            log.error("iCloud sync failed: \(String(describing: error), privacy: .public)")
+        }
     }
 
     public func prepareModel() async {
@@ -51,6 +108,18 @@ public final class River {
         if let embedder = await library.embedder {
             await embedder.unload()
         }
+    }
+
+    private static func hasCloudEntitlement(for container: String) -> Bool {
+        #if os(macOS)
+        guard let task = SecTaskCreateFromSelf(nil),
+              let value = SecTaskCopyValueForEntitlement(task, "com.apple.developer.icloud-container-identifiers" as CFString, nil),
+              let containers = value as? [String]
+        else { return false }
+        return containers.contains(container)
+        #else
+        return true
+        #endif
     }
 
     private func prepare() async {

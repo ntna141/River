@@ -15,7 +15,9 @@ public struct RiverRoot<Content: View>: View {
         case .success(let river):
             content(river)
                 .task {
-                    await river.prepareModel()
+                    async let sync: Void = river.startSync()
+                    async let model: Void = river.prepareModel()
+                    _ = await (sync, model)
                 }
                 .onChange(of: scenePhase) {
                     if scenePhase == .background {

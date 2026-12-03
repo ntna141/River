@@ -52,6 +52,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let catcher = Catcher(library: river.library, pages: pages, chrome: chrome, progress: progress, helper: helper)
         Task {
+            await river.startSync()
+            if river.sync == .active {
+                NSApp.registerForRemoteNotifications()
+            }
+        }
+        Task {
             await river.prepareModel()
         }
         Task {
