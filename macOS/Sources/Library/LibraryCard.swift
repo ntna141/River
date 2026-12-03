@@ -1,4 +1,5 @@
 import AppKit
+import RiverCore
 import RiverKit
 import SwiftUI
 
@@ -18,7 +19,29 @@ final class LibraryCardView: NSView {
     struct MenuState {
         let isBatch: Bool
         let deleteTitle: String
+        let removeTag: String?
         let tags: [MenuTag]
+
+        static func make(
+            for entry: LibraryEntry,
+            selected: Set<Item.ID> = [],
+            byID: [Item.ID: LibraryEntry] = [:],
+            activeTag: String? = nil,
+            userTags: [String]
+        ) -> MenuState {
+            let isBatch = selected.contains(entry.id) && selected.count > 1
+            let targets = isBatch ? selected.compactMap { byID[$0] } : [entry]
+            let removeTag = activeTag.flatMap { active in
+                userTags.contains(active) && targets.contains { $0.topics.contains(active) } ? active : nil
+            }
+            let tags = userTags.map { name -> MenuTag in
+                let count = targets.filter { $0.topics.contains(name) }.count
+                let state: NSControl.StateValue = count == 0 ? .off : count == targets.count ? .on : .mixed
+                return MenuTag(name: name, state: state)
+            }
+            let deleteTitle = isBatch ? "Delete \(selected.count) Items" : "Delete"
+            return MenuState(isBatch: isBatch, deleteTitle: deleteTitle, removeTag: removeTag, tags: tags)
+        }
     }
 
     private static let dragSlack: CGFloat = 4
@@ -72,8 +95,9 @@ final class LibraryCardView: NSView {
     private var onDelete: () -> Void = {}
     private var onToggleTag: (String, Bool) -> Void = { _, _ in }
     private var onCopyText: () -> Void = {}
+    private var onCopyImage: () -> Void = {}
     private var onCopyLink: () -> Void = {}
-    private var menuState: () -> MenuState = { MenuState(isBatch: false, deleteTitle: "Delete", tags: []) }
+    private var menuState: () -> MenuState = { MenuState(isBatch: false, deleteTitle: "Delete", removeTag: nil, tags: []) }
     private var loadedKey: String?
     private var loadedImage: CGImage?
     private var imageTask: Task<Void, Never>?
@@ -178,7 +202,7 @@ final class LibraryCardView: NSView {
         pick: @escaping (String) -> Void, pin: @escaping () -> Void,
         drag: ((Drag) -> Void)?, delete: @escaping () -> Void,
         toggleTag: @escaping (String, Bool) -> Void,
-        copyText: @escaping () -> Void, copyLink: @escaping () -> Void,
+        copyText: @escaping () -> Void, copyImage: @escaping () -> Void, copyLink: @escaping () -> Void,
         menuState: @escaping () -> MenuState
     ) {
         onOpen = open
@@ -190,6 +214,7 @@ final class LibraryCardView: NSView {
         onDelete = delete
         onToggleTag = toggleTag
         onCopyText = copyText
+        onCopyImage = copyImage
         onCopyLink = copyLink
         self.menuState = menuState
 
@@ -463,6 +488,13 @@ final class LibraryCardView: NSView {
             menu.addItem(tagItem)
         }
         if !state.isBatch {
+            if entry?.kind == .screen, entry?.picture != nil {
+                let copyImageItem = NSMenuItem(title: "Copy Image", action: #selector(copyImage), keyEquivalent: "")
+                copyImageItem.target = self
+                copyImageItem.image = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)
+                menu.addItem(copyImageItem)
+            }
+
             let copyTextItem = NSMenuItem(title: "Copy Text", action: #selector(copyText), keyEquivalent: "")
             copyTextItem.target = self
             copyTextItem.image = NSImage(systemSymbolName: "square.on.square", accessibilityDescription: nil)
@@ -481,6 +513,13 @@ final class LibraryCardView: NSView {
             pinItem.image = NSImage(systemSymbolName: isPinned ? "pin.slash" : "pin", accessibilityDescription: nil)
             menu.addItem(pinItem)
         }
+        if let removeTag = state.removeTag {
+            let removeItem = NSMenuItem(title: "Remove #\(removeTag)", action: #selector(removeActiveTag(_:)), keyEquivalent: "")
+            removeItem.target = self
+            removeItem.representedObject = removeTag
+            removeItem.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)
+            menu.addItem(removeItem)
+        }
         if !menu.items.isEmpty {
             menu.addItem(.separator())
         }
@@ -491,6 +530,11 @@ final class LibraryCardView: NSView {
         return menu
     }
 
+    @objc private func removeActiveTag(_ sender: NSMenuItem) {
+        guard !isLoading, let tag = sender.representedObject as? String else { return }
+        onToggleTag(tag, false)
+    }
+
     @objc private func toggleMenuTag(_ sender: NSMenuItem) {
         guard !isLoading, let tag = sender.representedObject as? String else { return }
         onToggleTag(tag, sender.state != .on)
@@ -499,6 +543,11 @@ final class LibraryCardView: NSView {
     @objc private func copyText() {
         guard !isLoading else { return }
         onCopyText()
+    }
+
+    @objc private func copyImage() {
+        guard !isLoading else { return }
+        onCopyImage()
     }
 
     @objc private func copyLink() {
@@ -575,32 +624,31 @@ final class LibraryCardView: NSView {
     }
 
     private func configureTags(_ tags: [String], picked: String?) {
-        while tagButtons.count < tags.count {
+        let topics = Set(entry?.topics ?? [])
+        let hasLeadingOrigin = tags.first.map { !topics.contains($0) } ?? false
+        let ordered = picked.map(topics.contains) == true
+            ? TagNames.ordered(tags, picked: picked, keepingLeading: hasLeadingOrigin)
+            : tags
+        while tagButtons.count < ordered.count {
             let button = TagButton()
             button.target = self
             button.action = #selector(pickTag(_:))
             tagBar.addSubview(button)
             tagButtons.append(button)
         }
-        let topics = Set(entry?.topics ?? [])
         originIcon.image = entry?.appID.flatMap(AppIcons.icon(for:))
         effectiveAppearance.performAsCurrentDrawingAppearance {
             for (index, button) in tagButtons.enumerated() {
-                if index < tags.count {
-                    let tag = tags[index]
-                    let isPicked = tag == picked
+                if index < ordered.count {
+                    let tag = ordered[index]
                     button.tagName = tag
                     button.isChip = topics.contains(tag)
-                    let color = button.isChip
-                        ? (isPicked ? Palette.pageColor : Palette.bodyColor)
-                        : (isPicked ? Palette.inkColor : Palette.grayColor)
+                    let color = button.isChip ? Palette.bodyColor : Palette.grayColor
                     button.attributedTitle = NSAttributedString(
                         string: button.isChip ? "#\(tag)" : tag,
                         attributes: [.font: Self.tagFont, .foregroundColor: color]
                     )
-                    button.layer?.backgroundColor = button.isChip
-                        ? (isPicked ? Palette.inkColor : Palette.chipColor).cgColor
-                        : nil
+                    button.layer?.backgroundColor = button.isChip ? Palette.chipColor.cgColor : nil
                     button.isHidden = false
                 } else {
                     button.isHidden = true
@@ -1030,262 +1078,5 @@ private final class PressView: NSView {
         fill.opacity = tint
         rim.opacity = edge
         CATransaction.commit()
-    }
-}
-
-struct NewNoteCard: View {
-    let create: () -> Void
-
-    var body: some View {
-        Button(action: create) {
-            VStack(spacing: 10) {
-                Image(systemName: "plus")
-                    .font(.system(size: 22, weight: .light))
-                Text("New note")
-                    .font(.system(size: 13, weight: .semibold))
-                    .kerning(-0.13)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .buttonStyle(NewNoteButtonStyle())
-        .accessibilityLabel("New note")
-    }
-}
-
-private struct NewNoteButtonStyle: ButtonStyle {
-    private static let shape = RoundedRectangle(cornerRadius: 14)
-    private static let dash = StrokeStyle(lineWidth: 1.5, dash: [6, 5])
-
-    func makeBody(configuration: Configuration) -> some View {
-        Hovering { isHovered, _ in
-            configuration.label
-                .foregroundStyle(isHovered ? Palette.ink : Palette.gray)
-                .background(isHovered ? Palette.chip : .clear, in: Self.shape)
-                .overlay(Self.shape.strokeBorder(isHovered ? Palette.gray : Palette.faint, style: Self.dash))
-                .opacity(configuration.isPressed ? 0.6 : 1)
-                .contentShape(Self.shape)
-        }
-    }
-}
-
-@MainActor
-enum ImageCache {
-    private static let cache: NSCache<NSString, CGImage> = {
-        let cache = NSCache<NSString, CGImage>()
-        cache.totalCostLimit = 24 * 1024 * 1024
-        return cache
-    }()
-    private static var inflight: [NSString: Task<CGImage?, Never>] = [:]
-    private static let gate = DecodeGate(limit: 3)
-
-    static func image(for file: FileID, maxSide: Int) -> CGImage? {
-        cache.object(forKey: key(file, maxSide: maxSide))
-    }
-
-    static func load(file: FileID, maxSide: Int, from library: Library) async -> CGImage? {
-        let cacheKey = key(file, maxSide: maxSide)
-        if let cached = cache.object(forKey: cacheKey) {
-            return cached
-        }
-        if let existing = inflight[cacheKey] {
-            return await existing.value
-        }
-        let task = Task<CGImage?, Never> {
-            guard await gate.acquire(urgent: true) else { return nil }
-            let image = try? await library.thumbnail(of: file, maxSide: maxSide)
-            await gate.release()
-            return image
-        }
-        inflight[cacheKey] = task
-        let made = await task.value
-        if inflight[cacheKey] == task {
-            inflight[cacheKey] = nil
-            if let made {
-                cache.setObject(made, forKey: cacheKey, cost: made.bytesPerRow * made.height)
-            }
-        }
-        return made
-    }
-
-    static func prefetch(file: FileID, maxSide: Int, from library: Library) async {
-        let cacheKey = key(file, maxSide: maxSide)
-        guard cache.object(forKey: cacheKey) == nil, inflight[cacheKey] == nil else { return }
-        guard await gate.acquire(urgent: false) else { return }
-        if Task.isCancelled || cache.object(forKey: cacheKey) != nil || inflight[cacheKey] != nil {
-            await gate.release()
-            return
-        }
-        let task = Task<CGImage?, Never> {
-            let image = try? await library.thumbnail(of: file, maxSide: maxSide)
-            await gate.release()
-            return image
-        }
-        inflight[cacheKey] = task
-        let made = await task.value
-        if inflight[cacheKey] == task {
-            inflight[cacheKey] = nil
-            if let made {
-                cache.setObject(made, forKey: cacheKey, cost: made.bytesPerRow * made.height)
-            }
-        }
-    }
-
-    static func clear() {
-        for task in inflight.values {
-            task.cancel()
-        }
-        inflight.removeAll()
-        cache.removeAllObjects()
-    }
-
-    private static func key(_ file: FileID, maxSide: Int) -> NSString {
-        "\(file.rawValue)-\(maxSide)" as NSString
-    }
-}
-
-private actor DecodeGate {
-    private struct Waiter {
-        let id: UUID
-        let continuation: CheckedContinuation<Bool, Never>
-    }
-
-    private let limit: Int
-    private var active = 0
-    private var urgentWaiters: [Waiter] = []
-    private var backgroundWaiters: [Waiter] = []
-
-    init(limit: Int) {
-        self.limit = limit
-    }
-
-    func acquire(urgent: Bool) async -> Bool {
-        if !urgent && Task.isCancelled {
-            return false
-        }
-        if active < limit {
-            active += 1
-            return true
-        }
-        let id = UUID()
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                if !urgent && Task.isCancelled {
-                    continuation.resume(returning: false)
-                    return
-                }
-                if active < limit {
-                    active += 1
-                    continuation.resume(returning: true)
-                    return
-                }
-                let waiter = Waiter(id: id, continuation: continuation)
-                if urgent {
-                    urgentWaiters.append(waiter)
-                } else {
-                    backgroundWaiters.append(waiter)
-                }
-            }
-        } onCancel: {
-            if !urgent {
-                Task { await self.cancelBackground(id) }
-            }
-        }
-    }
-
-    func release() {
-        if !urgentWaiters.isEmpty {
-            urgentWaiters.removeFirst().continuation.resume(returning: true)
-        } else if !backgroundWaiters.isEmpty {
-            backgroundWaiters.removeFirst().continuation.resume(returning: true)
-        } else {
-            active -= 1
-        }
-    }
-
-    private func cancelBackground(_ id: UUID) {
-        guard let index = backgroundWaiters.firstIndex(where: { $0.id == id }) else { return }
-        let waiter = backgroundWaiters.remove(at: index)
-        waiter.continuation.resume(returning: false)
-    }
-}
-
-struct Thumbnail: View {
-    let library: Library
-    let file: FileID
-    let maxSide: Int
-    @State private var image: CGImage?
-
-    var body: some View {
-        Group {
-            if let image = image ?? ImageCache.image(for: file, maxSide: maxSide) {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            } else {
-                Palette.chip
-            }
-        }
-        .task(id: "\(file.rawValue)-\(maxSide)") {
-            image = await ImageCache.load(file: file, maxSide: maxSide, from: library)
-        }
-    }
-}
-
-struct TagLine: View {
-    let tags: [String]
-    let picked: String?
-    let pick: (String) -> Void
-
-    var body: some View {
-        FittingRow(spacing: 10) {
-            ForEach(Array(tags.enumerated()), id: \.element) { place, tag in
-                Button(place == 0 ? tag : "#\(tag)") { pick(tag) }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(tag == picked ? Palette.ink : Palette.gray)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .clipped()
-    }
-}
-
-struct FittingRow: Layout {
-    var spacing: CGFloat
-
-    func makeCache(subviews: Subviews) -> [CGSize] {
-        subviews.map { $0.sizeThatFits(.unspecified) }
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache sizes: inout [CGSize]) -> CGSize {
-        let natural = sizes.map(\.width).reduce(0, +) + spacing * CGFloat(max(sizes.count - 1, 0))
-        return CGSize(width: min(natural, proposal.width ?? natural), height: sizes.map(\.height).max() ?? 0)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache sizes: inout [CGSize]) {
-        var x = bounds.minX
-        var fits = true
-        for (subview, size) in zip(subviews, sizes) {
-            fits = fits && x + size.width <= bounds.maxX + 0.5
-            let point = fits ? CGPoint(x: x, y: bounds.midY) : CGPoint(x: bounds.maxX + 10_000, y: bounds.midY)
-            subview.place(at: point, anchor: .leading, proposal: ProposedViewSize(size))
-            x += size.width + spacing
-        }
-    }
-}
-
-@MainActor
-enum Highlight {
-    static func text(_ text: String, query: String) -> AttributedString {
-        var shown = AttributedString(text)
-        shown.foregroundColor = Palette.gray
-        for word in query.split(whereSeparator: \.isWhitespace) where word.count > 1 {
-            var from = shown.startIndex
-            while from < shown.endIndex, let found = shown[from...].range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) {
-                shown[found].foregroundColor = Palette.ink
-                from = found.upperBound
-            }
-        }
-        return shown
     }
 }

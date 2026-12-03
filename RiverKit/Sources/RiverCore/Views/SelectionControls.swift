@@ -217,8 +217,7 @@ public struct SelectionToolbar: View {
             BarDivider()
             ToolButton(symbol: "xmark", help: "Clear selection", action: clearSelection)
         }
-        .padding(Toolbar.padding)
-        .floating()
+        .toolbarGroup()
     }
 }
 
@@ -240,8 +239,7 @@ public struct FormattingToolbar: View {
             ToolButton(symbol: "quote.bubble", help: "Quote") { controller.prefix("> ") }
             ToolButton(symbol: "list.bullet", help: "List") { controller.prefix("- ") }
         }
-        .padding(Toolbar.padding)
-        .floating()
+        .toolbarGroup()
     }
 }
 

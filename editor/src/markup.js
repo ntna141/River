@@ -98,3 +98,12 @@ export function parseTable(source) {
   }
   return { headers, alignments, rows }
 }
+
+export function hiddenToEnd(decorations, pos, lineFrom, lineTo, isHidden) {
+  if (pos <= lineFrom || pos >= lineTo) return false
+  let covered = pos
+  decorations.between(pos, lineTo, (from, to, value) => {
+    if (isHidden(value) && from <= covered && to > covered) covered = to
+  })
+  return covered >= lineTo
+}

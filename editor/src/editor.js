@@ -6,7 +6,7 @@ import { languages } from "./languages.js"
 import { HighlightStyle, forceParsing, indentUnit, syntaxHighlighting, syntaxTree } from "@codemirror/language"
 import { tags as t } from "@lezer/highlight"
 import katex from "katex"
-import { closeTag, drawingSize, inlineTags, parseTable, readTag } from "./markup.js"
+import { closeTag, drawingSize, hiddenToEnd, inlineTags, parseTable, readTag } from "./markup.js"
 
 const post = (body) => window.webkit?.messageHandlers?.river?.postMessage(body)
 const report = (error) => post({ kind: "error", message: String(error?.stack ?? error) })
@@ -16,6 +16,7 @@ window.addEventListener("unhandledrejection", (event) => report(event.reason))
 
 const tallestPicture = 460
 const tallestDrawing = 520
+const dragThreshold = 5
 
 let version = 0
 let titleVersion = 0
@@ -154,14 +155,15 @@ class Task extends WidgetType {
     box.type = "checkbox"
     box.className = "cm-task"
     box.checked = this.done
-    box.addEventListener("mousedown", (event) => {
+    const toggle = (event) => {
       event.preventDefault()
       const from = view.posAtDOM(box)
       const mark = view.state.sliceDoc(from, from + 3)
       if (/^\[[ xX]\]$/.test(mark)) {
         view.dispatch({ changes: { from: from + 1, to: from + 2, insert: this.done ? " " : "x" }, userEvent: "input" })
       }
-    })
+    }
+    box.addEventListener("pointerdown", toggle)
     return box
   }
   ignoreEvent() { return false }
@@ -293,6 +295,8 @@ class Drawing extends WidgetType {
 
 const bullet = Decoration.replace({ widget: new Bullet() })
 const hide = Decoration.mark({ class: "cm-hide" })
+const hideInline = Decoration.replace({})
+const isHidden = (value) => value === hideInline || value === hide
 const hanging = Decoration.mark({ class: "cm-hanging" })
 const rule = Decoration.replace({ widget: new Rule() })
 const inlineCode = Decoration.mark({ class: "cm-inline-code" })
@@ -319,8 +323,11 @@ function livePreview(view) {
   const found = []
   const add = (from, to, decoration) => found.push(decoration.range(from, to))
   const withSpace = (to) => (state.sliceDoc(to, to + 1) === " " ? to + 1 : to)
+  const conceal = (from, to) => {
+    add(from, to, state.doc.lineAt(from).number === state.doc.lineAt(to).number ? hideInline : hide)
+  }
   const hideMarks = (node, mark) => {
-    for (const child of node.node.getChildren(mark)) add(child.from, child.to, hide)
+    for (const child of node.node.getChildren(mark)) conceal(child.from, child.to)
   }
   const hang = (from, to) => {
     const end = withSpace(to)
@@ -421,8 +428,8 @@ function livePreview(view) {
             if (touches(node.from, node.to)) return
             const marks = node.node.getChildren("LinkMark")
             if (marks.length >= 2) {
-              add(marks[0].from, marks[0].to, hide)
-              add(marks[1].from, node.to, hide)
+              conceal(marks[0].from, marks[0].to)
+              conceal(marks[1].from, node.to)
             }
             return
           }
@@ -442,8 +449,13 @@ function livePreview(view) {
             if (!start) return
             if (node.from > start.to) add(start.to, node.from, htmlWrap.get(tag.name))
             const shown = touches(start.from, node.to)
-            add(start.from, start.to, shown ? htmlTag : hide)
-            add(node.from, node.to, shown ? htmlTag : hide)
+            if (shown) {
+              add(start.from, start.to, htmlTag)
+              add(node.from, node.to, htmlTag)
+            } else {
+              conceal(start.from, start.to)
+              conceal(node.from, node.to)
+            }
             return
           }
         }
@@ -832,23 +844,13 @@ class TableWidget extends WidgetType {
       }
       el.appendChild(tbody)
     }
-    el.addEventListener("mousedown", (event) => {
-      if (!event.metaKey) return
+    el.addEventListener("pointerdown", (event) => {
+      if (event.pointerType === "mouse" && !event.metaKey) return
       const anchor = event.target instanceof Element ? event.target.closest("a[data-href]") : null
       if (!anchor) return
       event.preventDefault()
       event.stopPropagation()
       post({ kind: "open", url: anchor.dataset.href })
-    })
-    el.addEventListener("click", (event) => {
-      if (event.metaKey || !view.state.selection.main.empty) return
-      const cell = event.target instanceof Element ? event.target.closest("th[data-pos], td[data-pos]") : null
-      if (!cell) return
-      const pos = Math.min(Number(cell.dataset.pos), view.state.doc.length)
-      if (!Number.isNaN(pos)) {
-        view.dispatch({ selection: EditorSelection.cursor(pos) })
-        view.focus()
-      }
     })
     wrap.appendChild(el)
     return wrap
@@ -1002,6 +1004,25 @@ const bridge = EditorView.updateListener.of((update) => {
   if (update.docChanged || update.focusChanged) reportHistory()
 })
 
+function snapToEnd(state, decorations, pos) {
+  if (!decorations) return pos
+  const line = state.doc.lineAt(pos)
+  return hiddenToEnd(decorations, pos, line.from, line.to, isHidden) ? line.to : pos
+}
+
+function pointerAt(view, event) {
+  const cell = event.target instanceof Element ? event.target.closest("th[data-pos], td[data-pos]") : null
+  if (cell) {
+    const pos = Math.min(Number(cell.dataset.pos), view.state.doc.length)
+    if (!Number.isNaN(pos)) return { pos, assoc: 1 }
+  }
+  const found = view.posAndSideAtCoords({ x: event.clientX, y: event.clientY }, false)
+  const snapped = snapToEnd(view.state, view.plugin(preview)?.decorations, found.pos)
+  return snapped === found.pos ? found : { pos: snapped, assoc: -1 }
+}
+
+let view
+
 const editorExtensions = [
   history(),
   EditorView.exceptionSink.of(report),
@@ -1028,12 +1049,55 @@ const editorExtensions = [
   tables,
   bridge,
   EditorView.scrollMargins.of(() => ({ top: 40, bottom: 120 })),
+  EditorView.mouseSelectionStyle.of((view, event) => {
+    if (event.button !== 0 || event.detail !== 1) return null
+    const down = { x: event.clientX, y: event.clientY }
+    const start = pointerAt(view, event)
+    let startSel = view.state.selection
+    let dragging = false
+    return {
+      update(update) {
+        if (update.docChanged) {
+          start.pos = update.changes.mapPos(start.pos)
+          startSel = startSel.map(update.changes)
+        }
+      },
+      get(event, extend) {
+        if (!dragging && Math.max(Math.abs(event.clientX - down.x), Math.abs(event.clientY - down.y)) >= dragThreshold) {
+          dragging = true
+          if (!view.state.field(held)) view.dispatch({ effects: hold.of(cursors(view.state)) })
+        }
+        const cur = dragging ? pointerAt(view, event) : start
+        if (extend) return startSel.replaceRange(startSel.main.extend(cur.pos, cur.pos, cur.assoc))
+        if (start.pos !== cur.pos) return EditorSelection.create([EditorSelection.range(start.pos, cur.pos, cur.assoc)])
+        return EditorSelection.create([EditorSelection.cursor(cur.pos, cur.assoc)])
+      },
+    }
+  }),
+  EditorState.transactionFilter.of((tr) => {
+    if (tr.docChanged || !tr.selection || !tr.isUserEvent("select") || tr.isUserEvent("select.pointer")) return tr
+    const decorations = view?.plugin(preview)?.decorations
+    if (!decorations) return tr
+    let changed = false
+    const ranges = tr.selection.ranges.map((range) => {
+      const head = snapToEnd(tr.startState, decorations, range.head)
+      if (head === range.head) return range
+      changed = true
+      return range.empty ? EditorSelection.cursor(head, -1) : EditorSelection.range(range.anchor, head, -1)
+    })
+    return changed ? [tr, { selection: EditorSelection.create(ranges, tr.selection.mainIndex) }] : tr
+  }),
   EditorView.domEventHandlers({
     mousedown(event, view) {
-      if (event.button === 0 && !view.state.field(held)) view.dispatch({ effects: hold.of(cursors(view.state)) })
       if (!event.metaKey) return false
       const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
-      const url = pos == null ? null : linkAt(pos)
+      if (pos == null) return false
+      const snapped = snapToEnd(view.state, view.plugin(preview)?.decorations, pos)
+      if (snapped === view.state.doc.lineAt(pos).to) {
+        const edge = view.coordsAtPos(pos, -1)
+        if (edge && event.clientX > edge.right) return false
+      }
+      const url = linkAt(pos)
       if (!url) return false
       event.preventDefault()
       post({ kind: "open", url })
@@ -1048,7 +1112,7 @@ const createState = (doc = "") => EditorState.create({
   extensions: editorExtensions,
 })
 
-const view = new EditorView({
+view = new EditorView({
   parent: document.getElementById("editor"),
   state: createState(""),
 })
@@ -1056,8 +1120,11 @@ const view = new EditorView({
 const release = () => {
   if (view.state.field(held)) view.dispatch({ effects: hold.of(null) })
 }
-window.addEventListener("mouseup", release, true)
+window.addEventListener("mouseup", release)
 window.addEventListener("blur", release)
+window.addEventListener("mousemove", (event) => {
+  if (event.buttons === 0) release()
+})
 
 title.addEventListener("input", () => {
   if (title.value.includes("\n")) title.value = title.value.replace(/\s*\n\s*/g, " ")

@@ -1,4 +1,5 @@
 import AppKit
+import RiverCore
 import RiverHelperKit
 import RiverMacKit
 import SwiftUI
@@ -43,20 +44,20 @@ struct SettingsView: View {
 
     private var rows: some View {
         VStack(alignment: .leading, spacing: 0) {
-            row("Appearance", "Light, dark, or match macOS.", symbol: "circle.lefthalf.filled", tint: .indigo) {
+            SettingsRow("Appearance", "Light, dark, or match macOS.", symbol: "circle.lefthalf.filled", tint: .indigo) {
                 Segments(options: Appearance.allCases.map { ($0, $0.title) }, selection: $appearance)
                     .frame(width: 204)
             }
-            line
-            row("Open River", "Global shortcut to show or hide River.", symbol: "command", tint: .purple) {
+            SettingsDivider()
+            SettingsRow("Open River", "Global shortcut to show or hide River.", symbol: "command", tint: .purple) {
                 ShortcutRecorder(shortcuts: shortcuts)
             }
-            line
-            row("Accessibility", "Reads the text of the window you capture.", symbol: "text.alignleft", tint: .blue) {
+            SettingsDivider()
+            SettingsRow("Accessibility", "Reads the text of the window you capture.", symbol: "text.alignleft", tint: .blue) {
                 status(for: .accessibility)
             }
-            line
-            row("Screen Recording", "Takes a picture of the window you capture.", symbol: "camera.viewfinder", tint: .orange) {
+            SettingsDivider()
+            SettingsRow("Screen Recording", "Takes a picture of the window you capture.", symbol: "camera.viewfinder", tint: .orange) {
                 status(for: .screenRecording)
             }
             if needsReopening {
@@ -84,31 +85,6 @@ struct SettingsView: View {
 
     private var needsReopening: Bool {
         Permissions.Kind.allCases.contains { permissions.requested.contains($0) && !permissions.isGranted($0) }
-    }
-
-    private var line: some View {
-        Rectangle()
-            .fill(Palette.line)
-            .frame(height: 1)
-            .padding(.vertical, 16)
-    }
-
-    private func row(
-        _ title: String, _ detail: String, symbol: String, tint: Color, @ViewBuilder control: () -> some View
-    ) -> some View {
-        HStack(spacing: 12) {
-            IconTile(symbol: symbol, tint: tint)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 14, weight: .medium))
-                Text(detail)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Palette.gray)
-            }
-            .layoutPriority(1)
-            Spacer()
-            control()
-        }
     }
 
     @ViewBuilder private func status(for kind: Permissions.Kind) -> some View {
@@ -234,19 +210,5 @@ private final class ShortcutMonitor {
         }
         keyMonitor = nil
         clickMonitor = nil
-    }
-}
-
-private struct IconTile: View {
-    let symbol: String
-    let tint: Color
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(tint)
-            .frame(width: Control.height, height: Control.height)
-            .background(tint.opacity(0.14), in: Control.shape)
-            .accessibilityHidden(true)
     }
 }

@@ -64,6 +64,7 @@ struct LibraryView: View {
 
     private static let margin: CGFloat = 32
     private static let detailBarHeight: CGFloat = 56
+    nonisolated private static let swipeSpace = "library-swipe"
 
     let river: River
     let progress: CatchProgress
@@ -74,6 +75,7 @@ struct LibraryView: View {
     @State private var opened: OpenPage?
     @State private var forward: ForwardPage?
     @State private var swipe = SwipeProgress()
+    @State private var tagBarRegion = HorizontalScrollRegion()
     @State private var sheet: Sheet?
     @State private var isMatchesExpanded = false
     @State private var isAddingTag = false
@@ -105,6 +107,28 @@ struct LibraryView: View {
                 header
                 grid
             }
+            .overlayPreferenceValue(PillTooltipKey.self) { tip in
+                GeometryReader { geo in
+                    if let tip {
+                        let rect = geo[tip.anchor]
+                        Text(tip.label)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Palette.body)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .surface(Control.chip, line: Palette.edge, shadow: Palette.lift, radius: 6, y: 2)
+                            .position(
+                                x: min(max(rect.midX, 72), max(geo.size.width - 72, 72)),
+                                y: rect.maxY + 21
+                            )
+                            .allowsHitTesting(false)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.easeOut(duration: 0.12), value: tip?.label)
+            }
             .overlay {
                 if isTagPickerOpen {
                     Color.clear
@@ -114,6 +138,9 @@ struct LibraryView: View {
             }
             .overlay(alignment: .bottom) {
                 bottomBar
+            }
+            .overlay {
+                filterSwipeIndicator
             }
             .background(Palette.window.ignoresSafeArea())
             .allowsHitTesting(opened == nil && pendingDelete == nil)
@@ -133,18 +160,31 @@ struct LibraryView: View {
                         deleteItems(ids)
                     }
                 )
+                .background(EscapeKey(isEnabled: true) { pendingDelete = nil })
                 .transition(.opacity)
                 .zIndex(2)
             }
         }
+        .coordinateSpace(name: Self.swipeSpace)
         .animation(.easeOut(duration: 0.14), value: pendingDelete != nil)
         .background {
             SwipeNavigation(
-                canGoBack: sheet == nil && opened != nil, canGoForward: sheet == nil && opened == nil && forward != nil,
+                canGoBack: canSwipeBack,
+                canGoForward: canSwipeForward,
+                isPageSwipe: { direction in
+                    direction == .back ? opened != nil : opened == nil && forward != nil
+                },
+                tagBarRegion: opened == nil ? tagBarRegion : HorizontalScrollRegion(),
                 progress: swipe, finish: finishSwipe, go: { $0 == .back ? goBack() : goForward() }
             )
+            Button("Back", action: goBack)
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(!canUseGridShortcuts || !model.canGoBackFilter)
+                .opacity(0)
+                .accessibilityHidden(true)
             Button("Forward", action: goForward)
                 .keyboardShortcut("]", modifiers: .command)
+                .disabled(!canSwipeForward)
                 .opacity(0)
                 .accessibilityHidden(true)
             Button("Search", action: startSearch)
@@ -161,6 +201,9 @@ struct LibraryView: View {
                 isTagPickerOpen = false
             }
             EscapeKey(isEnabled: canUseGridShortcuts && !selected.isEmpty, action: clearSelection)
+            EscapeKey(isEnabled: canUseGridShortcuts && selected.isEmpty && model.canUndoTag) {
+                model.clearTagUndo()
+            }
             Button("Clear Selection", action: clearSelection)
                 .keyboardShortcut(.escape, modifiers: [])
                 .disabled(!canUseGridShortcuts || selected.isEmpty)
@@ -184,6 +227,11 @@ struct LibraryView: View {
             Button("Delete Selected with Command") { requestDelete(selected) }
                 .keyboardShortcut(.delete, modifiers: .command)
                 .disabled(!canUseGridShortcuts || selected.isEmpty)
+                .opacity(0)
+                .accessibilityHidden(true)
+            Button("Undo Auto-tag") { model.undoTagAction() }
+                .keyboardShortcut("z", modifiers: .command)
+                .disabled(!canUseGridShortcuts || !model.canUndoTag)
                 .opacity(0)
                 .accessibilityHidden(true)
         }
@@ -226,6 +274,9 @@ struct LibraryView: View {
                 .presentationSizing(.fitted)
         }
         .focusedSceneValue(settings)
+        .onChange(of: forward?.id) { _, next in
+            swipe.canForwardPage = next != nil
+        }
         .onChange(of: settings.opens) {
             openSettingsIfPending()
         }
@@ -259,19 +310,77 @@ struct LibraryView: View {
         model.similar
     }
 
+    private var canSwipeBack: Bool {
+        sheet == nil && pendingDelete == nil && (opened != nil || model.canGoBackFilter)
+    }
+
+    private var canSwipeForward: Bool {
+        sheet == nil && pendingDelete == nil && opened == nil && (forward != nil || model.canGoForwardFilter)
+    }
+
+    @ViewBuilder private var filterSwipeIndicator: some View {
+        let amount = swipe.filterAmount
+        if amount > 0.02, let label = model.backFilterLabel {
+            let p = min(amount, 1)
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.left")
+                    .font(.system(size: 11, weight: .semibold))
+                Text(label)
+                    .font(Control.strong)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(Palette.ink)
+            .padding(.horizontal, 12)
+            .frame(height: Control.height)
+            .floating(in: Capsule())
+            .scaleEffect(0.92 + p * 0.08)
+            .opacity(min(p * 2.2, 1))
+            .offset(x: -24 + p * 40)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .allowsHitTesting(false)
+        } else if amount < -0.02, let label = model.forwardFilterLabel {
+            let p = min(-amount, 1)
+            HStack(spacing: 5) {
+                Text(label)
+                    .font(Control.strong)
+                    .lineLimit(1)
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(Palette.ink)
+            .padding(.horizontal, 12)
+            .frame(height: Control.height)
+            .floating(in: Capsule())
+            .scaleEffect(0.92 + p * 0.08)
+            .opacity(min(p * 2.2, 1))
+            .offset(x: 24 - p * 40)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+            .allowsHitTesting(false)
+        }
+    }
+
     private var header: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(Shown.allCases) { tab($0.rawValue, kind: $0, tag: nil) }
-                Rectangle()
-                    .fill(Palette.faint)
-                    .frame(width: 1, height: 14)
-                    .padding(.horizontal, 6)
-                ZStack(alignment: .leading) {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Shown.allCases) { tab($0.rawValue, kind: $0, tag: nil) }
+                    Rectangle()
+                        .fill(Palette.faint)
+                        .frame(width: 1, height: 14)
+                        .padding(.horizontal, 6)
                     if isAddingTag {
-                        NewTagField(isAdding: $isAddingTag, isTab: true, add: model.add)
-                            .frame(width: 150)
-                            .transition(.opacity)
+                        TagDraftPill(
+                            initial: "",
+                            minWidth: 48,
+                            accessibilityLabel: "New tag",
+                            commit: { name in
+                                isAddingTag = false
+                                forward = nil
+                                model.add(name)
+                            },
+                            cancel: { isAddingTag = false }
+                        )
+                        .transition(.opacity)
                     } else {
                         Button("New tag", systemImage: "plus") { isAddingTag = true }
                             .labelStyle(.iconOnly)
@@ -279,32 +388,90 @@ struct LibraryView: View {
                             .help("New tag")
                             .transition(.opacity)
                     }
+                    TagBar(
+                        tags: model.userTags,
+                        activeTag: shown == .all ? model.request.tag : nil,
+                        renaming: renaming,
+                        autoTaggingTag: model.autoTaggingTag,
+                        refreshableTag: model.refreshableTag,
+                        tagUndo: model.tagUndo,
+                        isModelReady: river.model == .ready,
+                        tagInfo: { model.tagInfo($0) },
+                        select: { navigate(kind: nil, tag: $0) },
+                        beginRename: startRenaming,
+                        commitRename: { tag, next in
+                            renaming = nil
+                            model.rename(tag, to: next)
+                        },
+                        cancelRename: { renaming = nil },
+                        autoTag: {
+                            forward = nil
+                            model.autoTag($0)
+                        },
+                        refreshAutoTag: {
+                            forward = nil
+                            model.refreshAutoTag($0)
+                        },
+                        removeAutoTags: { model.removeAutoTags(from: $0) },
+                        undoTagAction: { model.undoTagAction() },
+                        hoverUndo: { model.setUndoHovered($0) },
+                        deleteTag: { model.remove($0) },
+                        move: moveTag,
+                        dragging: { $0 ? model.holdUpdates() : model.releaseUpdates() }
+                    )
+                    if let source = model.tabs.first(where: { model.isSource($0) }) {
+                        tab(source, kind: .all, tag: source)
+                            .id("tag:\(source)")
+                    }
                 }
-                .frame(width: isAddingTag ? 150 : Control.height, alignment: .leading)
-                .clipped()
-                ForEach(model.tabs, id: \.self) { tag in
-                    if renaming == tag {
-                        NewTagField(
-                            isAdding: Binding(get: { renaming == tag }, set: { if !$0 { renaming = nil } }), isTab: true,
-                            initial: tag
-                        ) { model.rename(tag, to: $0) }
-                        .frame(width: 150)
-                    } else if model.isSource(tag) {
-                        tab(tag, kind: .all, tag: tag)
-                    } else {
-                        tab("#\(tag)", kind: .all, tag: tag)
-                            .contextMenu {
-                                Button("Rename") { renaming = tag }
-                                Button("Delete Tag") { model.remove(tag) }
-                            }
+                .padding(.horizontal, Self.margin)
+                .padding(.top, 20)
+                .padding(.bottom, 16)
+                .animation(.easeOut(duration: 0.2), value: isAddingTag)
+                .animation(.easeOut(duration: 0.16), value: model.request.tag)
+                .animation(.easeOut(duration: 0.16), value: model.tagUndo != nil)
+                .animation(.easeOut(duration: 0.16), value: model.refreshableTag)
+            }
+            .onScrollGeometryChange(for: CGRect.self) { geo in
+                CGRect(x: geo.visibleRect.minX, y: 0, width: geo.visibleRect.width, height: geo.contentSize.width)
+            } action: { _, rect in
+                tagBarRegion.visibleMinX = rect.minX
+                tagBarRegion.visibleMaxX = rect.maxX
+                tagBarRegion.contentWidth = rect.height
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.swipeSpace)) } action: { frame in
+                tagBarRegion.frame = frame
+            }
+            .onChange(of: model.request.tag) { _, tag in
+                if let tag {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        proxy.scrollTo("tag:\(tag)", anchor: .center)
                     }
                 }
             }
-            .animation(.easeOut(duration: 0.2), value: isAddingTag)
+            .onChange(of: model.tagUndo) { _, undo in
+                if let tag = undo?.tag {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        proxy.scrollTo("tag:\(tag)", anchor: .center)
+                    }
+                }
+            }
         }
-        .padding(.horizontal, Self.margin)
-        .padding(.top, 20)
-        .padding(.bottom, 16)
+    }
+
+    private func navigate(kind: Item.Kind?, tag: String?) {
+        forward = nil
+        model.navigate(kind: kind, tag: tag)
+    }
+
+    private func togglePick(_ tag: String) {
+        forward = nil
+        model.togglePick(tag)
+    }
+
+    private func startRenaming(_ tag: String) {
+        navigate(kind: nil, tag: tag)
+        renaming = tag
     }
 
     private var canUseGridShortcuts: Bool {
@@ -328,7 +495,7 @@ struct LibraryView: View {
     }
 
     private var selectionBar: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: Toolbar.gap) {
             if isTagPickerOpen {
                 SelectionTagPicker(
                     tags: model.userTags,
@@ -340,26 +507,13 @@ struct LibraryView: View {
                 .floating()
                 .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
             }
-            HStack(spacing: 2) {
-                Text("\(selected.count) selected")
-                    .font(Control.strong)
-                    .monospacedDigit()
-                    .foregroundStyle(Palette.ink)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 10)
-                BarDivider()
-                ToolButton(letter: "#", help: "Tag selected items (T)", weight: .semibold, isActive: isTagPickerOpen) {
-                    isTagPickerOpen.toggle()
-                }
-                ToolButton(symbol: "trash", help: "Delete selected items (⌫)") {
-                    requestDelete(selected)
-                }
-                BarDivider()
-                ToolButton(symbol: "xmark", help: "Clear selection (esc)", action: clearSelection)
-            }
-            .padding(5)
-            .floating()
+            SelectionToolbar(
+                count: selected.count,
+                isTagPickerOpen: isTagPickerOpen,
+                toggleTagPicker: { isTagPickerOpen.toggle() },
+                deleteSelected: { requestDelete(selected) },
+                clearSelection: clearSelection
+            )
             .confirming(toast)
         }
         .padding(.bottom, 20)
@@ -367,29 +521,18 @@ struct LibraryView: View {
     }
 
     private var searchBar: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 2) {
-                Image(systemName: "magnifyingglass")
-                    .font(Control.symbol)
-                    .foregroundStyle(Palette.gray)
-                    .frame(width: Control.height, height: Control.height)
-                    .contentShape(.rect)
-                    .onTapGesture(perform: startSearch)
+        HStack(spacing: Toolbar.gap) {
+            SearchGroup(focus: startSearch) {
                 searchField
-                    .frame(minWidth: 120, idealWidth: 220, maxWidth: 220)
-                    .frame(height: Control.height)
-                searchStatus
-                    .font(.system(size: 12))
-                    .foregroundStyle(Palette.gray)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.trailing, 10)
+            } status: {
+                SearchStatus(
+                    readiness: searchReadiness, count: model.request.isSearch ? entries.count + similar.count : nil
+                ) {
+                    Task { await river.prepareModel() }
+                }
             }
-            .padding(5)
-            .floating()
             ToolButton(symbol: "gearshape", help: "Settings") { sheet = .settings }
-                .padding(5)
-                .floating()
+                .toolbarGroup()
         }
         .confirming(toast)
         .padding(.horizontal, 16)
@@ -399,11 +542,10 @@ struct LibraryView: View {
     @ViewBuilder private var searchField: some View {
         if isSearchOpen {
             TextField("", text: Binding(get: { model.request.query }, set: { model.search($0) }))
-                .textFieldStyle(.plain)
-                .font(Control.label)
+                .plainTextInput()
+                .font(Toolbar.label)
                 .foregroundStyle(Palette.ink)
                 .focused($isSearching)
-                .focusEffectDisabled()
                 .onExitCommand {
                     if model.request.query.isEmpty {
                         isSearching = false
@@ -433,7 +575,7 @@ struct LibraryView: View {
 
     private var searchPrompt: some View {
         Text("Search")
-            .font(Control.label)
+            .font(Toolbar.label)
             .foregroundStyle(Palette.gray)
     }
 
@@ -449,13 +591,10 @@ struct LibraryView: View {
     private func tab(_ title: String, kind: Shown, tag: String?) -> some View {
         Button(title) {
             if let tag, !model.isSource(tag), NSApp.currentEvent?.clickCount == 2 {
-                renaming = tag
+                startRenaming(tag)
                 return
             }
-            model.show(kind.kind)
-            if model.picked != tag {
-                model.pick(tag)
-            }
+            navigate(kind: kind.kind, tag: tag)
         }
         .buttonStyle(.tab(isOn: shown == kind && model.picked == tag))
     }
@@ -469,10 +608,7 @@ struct LibraryView: View {
             open: open,
             toggleSelect: toggleSelect,
             clearSelection: clearSelection,
-            pick: {
-                model.show(nil)
-                model.pick($0)
-            },
+            pick: togglePick,
             pin: togglePin,
             move: movePin,
             dragging: { $0 ? model.holdUpdates() : model.releaseUpdates() },
@@ -480,6 +616,7 @@ struct LibraryView: View {
             deleteSelected: requestDelete,
             toggleTag: toggleTag,
             copyText: copyText,
+            copyImage: copyImage,
             copyLink: copyLink,
             loadMore: model.loadMore,
             toggleMatches: { isMatchesExpanded.toggle() },
@@ -510,24 +647,12 @@ struct LibraryView: View {
         }
     }
 
-    @ViewBuilder private var searchStatus: some View {
+    private var searchReadiness: SearchReadiness {
         switch river.model {
-        case .ready:
-            if model.request.isSearch {
-                Text("\(entries.count + similar.count)")
-            }
-        case .idle, .loading:
-            Text("Preparing search")
-        case .downloading(let fraction):
-            Text("Downloading the search model \(Int(fraction * 100))%")
-        case .failed:
-            HStack(spacing: 10) {
-                Text("Search by meaning is unavailable")
-                Button("Try again", systemImage: "arrow.clockwise") {
-                    Task { await river.prepareModel() }
-                }
-                .buttonStyle(.quiet)
-            }
+        case .ready: .ready
+        case .idle, .loading: .preparing
+        case .downloading(let fraction): .downloading(fraction)
+        case .failed: .failed
         }
     }
 
@@ -535,19 +660,21 @@ struct LibraryView: View {
         ArticleView(
             library: model.library, entry: page.entry, prepared: page.prepared, tag: model.picked,
             isEscapeOn: opened != nil, close: goBack,
-            pick: { tag in
-                show(tagged: tag)
-                goBack()
-            }
+            pick: closeAndShow(tagged:)
         )
         .id(page.id)
     }
 
-    private func show(tagged tag: String) {
-        model.show(nil)
-        if model.picked != tag {
-            model.pick(tag)
+    private func closeAndShow(tagged tag: String) {
+        if opened != nil {
+            opening?.cancel()
+            model.releaseUpdates()
+            swipe.release()
+            withAnimation(.smooth(duration: 0.26)) {
+                opened = nil
+            }
         }
+        navigate(kind: nil, tag: tag)
     }
 
     private func open(_ entry: LibraryEntry) {
@@ -562,7 +689,7 @@ struct LibraryView: View {
         opening?.cancel()
         let scale = displayScale
         opening = Task {
-            let prepared = await ScreenshotSheet.prepare(entry: entry, picture: picture, scale: scale, library: model.library)
+            let prepared = await PreparedScreenshot.prepare(entry: entry, picture: picture, scale: scale, library: model.library)
             guard !Task.isCancelled, sheet == nil, opened == nil else { return }
             sheet = .screenshot(prepared)
         }
@@ -596,7 +723,7 @@ struct LibraryView: View {
         let webView = EditorPool.shared.take()
         stage.stage(webView)
         async let stateTask = try? await library.state(of: entry.id)
-        async let picturesTask = ArticleView.pictures(of: entry.id, in: library)
+        async let picturesTask = EditorPicture.pictures(of: entry.id, in: library)
         async let readyTask: Void = webView.waitUntilReady()
         let (state, pictures, _) = await (stateTask, picturesTask, readyTask)
         guard !Task.isCancelled else {
@@ -620,41 +747,65 @@ struct LibraryView: View {
     }
 
     private func goBack() {
-        opening?.cancel()
-        model.releaseUpdates()
-        guard sheet == nil, let page = opened else { return }
-        forward = ForwardPage(id: UUID(), entry: page.entry)
-        swipe.release()
-        withAnimation(.smooth(duration: 0.26)) {
-            opened = nil
+        guard sheet == nil, pendingDelete == nil else { return }
+        if let page = opened {
+            opening?.cancel()
+            model.releaseUpdates()
+            forward = ForwardPage(id: UUID(), entry: page.entry)
+            swipe.release()
+            withAnimation(.smooth(duration: 0.26)) {
+                opened = nil
+            }
+            return
+        }
+        if model.goBackFilter() {
+            forward = nil
         }
     }
 
     private func goForward() {
-        guard sheet == nil, opened == nil, let page = forward else { return }
-        edit(page.entry)
+        guard sheet == nil, pendingDelete == nil, opened == nil else { return }
+        if let page = forward {
+            edit(page.entry)
+            return
+        }
+        model.goForwardFilter()
     }
 
     private func finishSwipe(_ direction: SwipeNavigation.Direction?) {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            switch direction {
-            case .back where opened != nil:
-                if let page = opened {
+        if opened != nil {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                if direction == .back, let page = opened {
                     forward = ForwardPage(id: UUID(), entry: page.entry)
+                    opened = nil
                 }
-                opened = nil
-            case .forward where opened == nil && forward != nil:
-                if let page = forward {
-                    opened = .lazy(page.id, page.entry)
-                    isSearching = false
-                }
-            default:
-                break
+                swipe.settle(open: opened != nil)
             }
-            swipe.settle(open: opened != nil)
+            return
         }
+        if direction == .forward, let page = forward {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                opened = .lazy(page.id, page.entry)
+                isSearching = false
+                swipe.settle(open: opened != nil)
+            }
+            return
+        }
+        switch direction {
+        case .back:
+            if model.goBackFilter() {
+                forward = nil
+            }
+        case .forward:
+            model.goForwardFilter()
+        case nil:
+            break
+        }
+        swipe.settle(open: false)
     }
 
     private func newNote() {
@@ -713,6 +864,14 @@ struct LibraryView: View {
     private func movePin(_ entry: LibraryEntry, after previous: LibraryEntry?, before next: LibraryEntry?) {
         Task {
             if await !model.movePin(entry, after: previous, before: next) {
+                toast.show("Could not move", symbol: "exclamationmark.triangle")
+            }
+        }
+    }
+
+    private func moveTag(_ tag: String, after previous: String?, before next: String?) {
+        Task {
+            if await !model.moveTag(tag, after: previous, before: next) {
                 toast.show("Could not move", symbol: "exclamationmark.triangle")
             }
         }
@@ -809,7 +968,7 @@ struct LibraryView: View {
         Task {
             let text: String
             if entry.kind == .screen, let picture = entry.picture {
-                let captured = await ScreenshotSheet.capturedText(for: entry.id, picture: picture, library: library)
+                let captured = await PreparedScreenshot.capturedText(for: entry.id, picture: picture, library: library)
                 if !captured.isEmpty {
                     text = captured
                 } else {
@@ -823,6 +982,19 @@ struct LibraryView: View {
             } else {
                 Clipboard.copy(text)
                 toast.show("Text copied")
+            }
+        }
+    }
+
+    private func copyImage(_ entry: LibraryEntry) {
+        guard let picture = entry.picture else { return }
+        let library = model.library
+        Task {
+            if let image = try? await library.thumbnail(of: picture.file, maxSide: 8192) {
+                Clipboard.copy(image)
+                toast.show("Image copied")
+            } else {
+                toast.show("Could not copy image", symbol: "exclamationmark.triangle")
             }
         }
     }
@@ -868,8 +1040,7 @@ struct LibraryView: View {
                 library: model.library, prepared: prepared, tag: model.picked, close: closeSheet,
                 pick: { tag in
                     closeSheet()
-                    show(tagged: tag)
-                    goBack()
+                    closeAndShow(tagged: tag)
                 },
                 createNote: {
                     model.holdUpdates()
@@ -910,236 +1081,5 @@ struct LibraryView: View {
         case .settings:
             SettingsView(close: closeSheet)
         }
-    }
-}
-
-struct DetailBar<Info: View, Actions: View>: View {
-    let close: () -> Void
-    var isEscapeOn = true
-    @ViewBuilder let info: Info
-    @ViewBuilder let actions: Actions
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Button("Library", systemImage: "arrow.left", action: close)
-                .buttonStyle(.soft)
-                .keyboardShortcut(isEscapeOn ? .cancelAction : nil)
-                .help("Back to the library (esc)")
-            info
-                .font(.system(size: 12))
-                .foregroundStyle(Palette.gray)
-                .lineLimit(1)
-                .padding(.leading, 5)
-            Spacer(minLength: 12)
-            actions
-        }
-        .padding(EdgeInsets(top: 16, leading: 32, bottom: 12, trailing: 32))
-        .background {
-            Button("Back", action: close)
-                .keyboardShortcut("[", modifiers: .command)
-                .opacity(0)
-                .accessibilityHidden(true)
-        }
-    }
-}
-
-private struct DeleteConfirmDialog: View {
-    let count: Int
-    let cancel: () -> Void
-    let confirm: () -> Void
-
-    var body: some View {
-        ZStack {
-            Color.black.opacity(0.28)
-                .ignoresSafeArea()
-                .onTapGesture(perform: cancel)
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Delete \(count) items?")
-                        .font(.system(size: 15, weight: .semibold))
-                        .kerning(-0.2)
-                        .foregroundStyle(Palette.ink)
-                    Text("This permanently removes them from your library.")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Palette.gray)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                HStack(spacing: 8) {
-                    Spacer(minLength: 0)
-                    Button("Cancel", action: cancel)
-                        .buttonStyle(.quiet)
-                        .keyboardShortcut(.cancelAction)
-                    Button("Delete", action: confirm)
-                        .buttonStyle(.destructive)
-                }
-            }
-            .padding(20)
-            .frame(width: 320)
-            .surface(RoundedRectangle(cornerRadius: 14, style: .continuous), radius: 24, y: 10)
-        }
-        .background(EscapeKey(isEnabled: true, action: cancel))
-    }
-}
-
-private struct SelectionTagPicker: View {
-    private enum Mark {
-        case none, some, all
-    }
-
-    let tags: [String]
-    let selected: [LibraryEntry]
-    let toggle: (String, Bool) -> Void
-    let create: (String) -> Void
-    let close: () -> Void
-
-    @State private var draft = ""
-    @FocusState private var isFocused: Bool
-
-    private var normalisedDraft: String {
-        draft.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: "-")
-    }
-
-    private var matchingTags: [String] {
-        let term = normalisedDraft
-        guard !term.isEmpty else { return tags }
-        return tags.filter { $0.localizedStandardContains(term) }
-    }
-
-    private var canCreate: Bool {
-        let name = normalisedDraft
-        return !name.isEmpty && !tags.contains(name)
-    }
-
-    private var listHeight: CGFloat {
-        let count = matchingTags.count + (canCreate ? 1 : 0)
-        return min(CGFloat(count) * Control.height + CGFloat(max(count - 1, 0)) * 2, 210)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 4) {
-                Text("#")
-                    .font(Control.strong)
-                    .foregroundStyle(Palette.gray)
-                TextField("Find or create tag", text: $draft)
-                    .textFieldStyle(.plain)
-                    .font(Control.label)
-                    .foregroundStyle(Palette.ink)
-                    .focused($isFocused)
-                    .focusEffectDisabled()
-                    .onSubmit(submit)
-                    .onExitCommand(perform: close)
-            }
-            .padding(.horizontal, 8)
-            .frame(height: Control.height)
-            .background(Palette.chip, in: Control.shape)
-
-            if matchingTags.isEmpty && !canCreate {
-                Text("Type a name to create a tag")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Palette.gray)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-            } else {
-                ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(matchingTags, id: \.self) { tag in
-                            row(for: tag)
-                        }
-                        if canCreate {
-                            createRow(named: normalisedDraft)
-                        }
-                    }
-                }
-                .frame(height: listHeight)
-                .scrollBounceBehavior(.basedOnSize)
-            }
-        }
-        .padding(8)
-        .frame(width: 224)
-        .onAppear {
-            Task { isFocused = true }
-        }
-    }
-
-    private func mark(for tag: String) -> Mark {
-        let count = selected.filter { $0.topics.contains(tag) }.count
-        if count == 0 {
-            return .none
-        }
-        return count == selected.count ? .all : .some
-    }
-
-    private func row(for tag: String) -> some View {
-        let state = mark(for: tag)
-        return Button {
-            toggle(tag, state != .all)
-        } label: {
-            Hovering { isHovered, _ in
-                HStack(spacing: 8) {
-                    Group {
-                        switch state {
-                        case .all:
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(Palette.ink)
-                        case .some:
-                            Image(systemName: "minus")
-                                .foregroundStyle(Palette.gray)
-                        case .none:
-                            Color.clear
-                        }
-                    }
-                    .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 12, height: 12)
-                    Text("#\(tag)")
-                        .font(Control.label)
-                        .foregroundStyle(state == .all || isHovered ? Palette.ink : Palette.body)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 8)
-                .frame(height: Control.height)
-                .background(isHovered ? Palette.chip : .clear, in: Control.shape)
-                .contentShape(.rect)
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func createRow(named name: String) -> some View {
-        Button {
-            create(name)
-            draft = ""
-        } label: {
-            Hovering { isHovered, _ in
-                HStack(spacing: 8) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Palette.gray)
-                        .frame(width: 12, height: 12)
-                    Text("Create #\(name)")
-                        .font(Control.label)
-                        .foregroundStyle(isHovered ? Palette.ink : Palette.body)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 8)
-                .frame(height: Control.height)
-                .background(isHovered ? Palette.chip : .clear, in: Control.shape)
-                .contentShape(.rect)
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func submit() {
-        let name = normalisedDraft
-        guard !name.isEmpty else { return }
-        if tags.contains(name) {
-            toggle(name, mark(for: name) != .all)
-        } else {
-            create(name)
-        }
-        draft = ""
     }
 }

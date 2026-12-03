@@ -154,6 +154,106 @@ public struct ToolButton: View {
     }
 }
 
+public struct SearchGroup<Field: View, Status: View>: View {
+    private let focus: () -> Void
+    private let field: Field
+    private let status: Status
+
+    public init(focus: @escaping () -> Void, @ViewBuilder field: () -> Field, @ViewBuilder status: () -> Status) {
+        self.focus = focus
+        self.field = field()
+        self.status = status()
+    }
+
+    public var body: some View {
+        HStack(spacing: Toolbar.itemSpacing) {
+            Image(systemName: "magnifyingglass")
+                .font(Toolbar.symbol)
+                .foregroundStyle(Palette.gray)
+                .frame(width: Toolbar.buttonSize, height: Toolbar.buttonSize)
+                .contentShape(.rect)
+                .onTapGesture(perform: focus)
+            field
+                .frame(minWidth: 130, idealWidth: 238, maxWidth: 238)
+                .frame(height: Toolbar.buttonSize)
+            status
+                .font(Toolbar.status)
+                .foregroundStyle(Palette.gray)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.trailing, 11)
+        }
+        .toolbarGroup()
+    }
+}
+
+public enum SearchReadiness: Equatable, Sendable {
+    case ready
+    case preparing
+    case downloading(Double)
+    case failed
+}
+
+public struct SearchStatus: View {
+    private let readiness: SearchReadiness
+    private let count: Int?
+    private let retry: () -> Void
+
+    public init(readiness: SearchReadiness, count: Int?, retry: @escaping () -> Void) {
+        self.readiness = readiness
+        self.count = count
+        self.retry = retry
+    }
+
+    public var body: some View {
+        switch readiness {
+        case .ready:
+            if let count {
+                Text("\(count)")
+                    .monospacedDigit()
+            }
+        case .preparing:
+            Text("Preparing search")
+        case .downloading(let fraction):
+            Text("Downloading the search model \(Int(fraction * 100))%")
+        case .failed:
+            HStack(spacing: 10) {
+                Text("Search by meaning is unavailable")
+                Button("Try again", systemImage: "arrow.clockwise", action: retry)
+                    .buttonStyle(.quiet)
+            }
+        }
+    }
+}
+
+public struct SectionTitle: View {
+    private let title: String
+    private let count: Int
+    private let isLoading: Bool
+
+    public init(_ title: String, count: Int = 0, isLoading: Bool = false) {
+        self.title = title
+        self.count = count
+        self.isLoading = isLoading
+    }
+
+    public var body: some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Palette.ink)
+            if isLoading {
+                ProgressView()
+                    .controlSize(.mini)
+            } else if count > 0 {
+                Text("\(count)")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.gray)
+            }
+        }
+    }
+}
+
 public struct BarDivider: View {
     public init() {}
 

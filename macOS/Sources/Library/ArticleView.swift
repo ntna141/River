@@ -47,7 +47,7 @@ struct ArticleView: View {
     var body: some View {
         VStack(spacing: 0) {
             DetailBar(close: close, isEscapeOn: !isAddingTag) {
-                trail
+                EntryTrail(entry: entry)
             } actions: {
                 EmptyView()
             }
@@ -85,19 +85,6 @@ struct ArticleView: View {
         }
     }
 
-    private var trail: some View {
-        HStack(spacing: 8) {
-            if let app = entry.app {
-                SourceApp(name: app, bundleID: entry.appID, link: entry.link)
-            }
-            Text(entry.day)
-            if let link = entry.link, let site = entry.site {
-                Text("·")
-                LinkValue(link: link, site: site)
-            }
-        }
-    }
-
     private var page: some View {
         ZStack(alignment: .top) {
             MarkdownEditor(
@@ -117,8 +104,7 @@ struct ArticleView: View {
         HStack(spacing: Toolbar.gap) {
             FormattingToolbar(controller: controller)
             ToolButton(symbol: "square.on.square", help: "Copy text") { copy(draft.text, saying: "Text copied") }
-                .padding(Toolbar.padding)
-                .floating()
+                .toolbarGroup()
         }
         .confirming(toast)
         .padding(.bottom, 20)

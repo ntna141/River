@@ -307,6 +307,11 @@ extension View {
         surface(shape, radius: 12, y: 5)
     }
 
+    public func toolbarGroup() -> some View {
+        padding(Toolbar.padding)
+            .floating()
+    }
+
     public func plainTextInput(autocorrection: Bool = false) -> some View {
         textFieldStyle(.plain)
             .focusEffectDisabled()

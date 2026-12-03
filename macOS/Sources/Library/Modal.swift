@@ -1,36 +1,6 @@
 import AppKit
 import SwiftUI
 
-struct CloseButton: View {
-    let action: () -> Void
-    var isEscapeOn = true
-
-    var body: some View {
-        Button("Close", systemImage: "xmark", action: action)
-            .buttonStyle(.icon)
-            .keyboardShortcut(isEscapeOn ? .cancelAction : nil)
-            .help("Close (esc)")
-    }
-}
-
-struct SheetHeader: View {
-    let title: String
-    let close: () -> Void
-    var isEscapeOn = true
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Text(title)
-                .font(.system(size: 18, weight: .semibold))
-                .kerning(-0.3)
-                .lineLimit(1)
-            Spacer(minLength: 12)
-            CloseButton(action: close, isEscapeOn: isEscapeOn)
-        }
-        .padding(EdgeInsets(top: 20, leading: 24, bottom: 12, trailing: 24))
-    }
-}
-
 struct EscapeKey: NSViewRepresentable {
     let isEnabled: Bool
     let action: () -> Void

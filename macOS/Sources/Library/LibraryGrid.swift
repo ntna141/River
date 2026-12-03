@@ -25,6 +25,7 @@ struct LibraryGrid: NSViewControllerRepresentable {
     let deleteSelected: (Set<Item.ID>) -> Void
     let toggleTag: (Set<Item.ID>, String, Bool) -> Void
     let copyText: (LibraryEntry) -> Void
+    let copyImage: (LibraryEntry) -> Void
     let copyLink: (LibraryEntry) -> Void
     let loadMore: () -> Void
     let toggleMatches: () -> Void
@@ -46,6 +47,7 @@ struct LibraryGrid: NSViewControllerRepresentable {
         controller.deleteSelected = deleteSelected
         controller.toggleTag = toggleTag
         controller.copyText = copyText
+        controller.copyImage = copyImage
         controller.copyLink = copyLink
         controller.loadMore = loadMore
         controller.toggleMatches = toggleMatches
@@ -81,6 +83,7 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
     var deleteSelected: (Set<Item.ID>) -> Void = { _ in }
     var toggleTag: (Set<Item.ID>, String, Bool) -> Void = { _, _, _ in }
     var copyText: (LibraryEntry) -> Void = { _ in }
+    var copyImage: (LibraryEntry) -> Void = { _ in }
     var copyLink: (LibraryEntry) -> Void = { _ in }
     var loadMore: () -> Void = {}
     var toggleMatches: () -> Void = {}
@@ -371,23 +374,18 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
                 self.toggleTag(ids, name, add)
             },
             copyText: { [weak self] in self?.copyText(entry) },
+            copyImage: { [weak self] in self?.copyImage(entry) },
             copyLink: { [weak self] in self?.copyLink(entry) },
             menuState: { [weak self] in
-                self?.menuState(for: entry) ?? LibraryCardView.MenuState(isBatch: false, deleteTitle: "Delete", tags: [])
+                self?.menuState(for: entry) ?? LibraryCardView.MenuState(isBatch: false, deleteTitle: "Delete", removeTag: nil, tags: [])
             }
         )
     }
 
     private func menuState(for entry: LibraryEntry) -> LibraryCardView.MenuState {
-        let isBatch = selected.contains(entry.id) && selected.count > 1
-        let targets = isBatch ? selected.compactMap { byID[$0] } : [entry]
-        let tags = userTags.map { name -> LibraryCardView.MenuTag in
-            let count = targets.filter { $0.topics.contains(name) }.count
-            let state: NSControl.StateValue = count == 0 ? .off : count == targets.count ? .on : .mixed
-            return LibraryCardView.MenuTag(name: name, state: state)
-        }
-        let deleteTitle = isBatch ? "Delete \(selected.count) Items" : "Delete"
-        return LibraryCardView.MenuState(isBatch: isBatch, deleteTitle: deleteTitle, tags: tags)
+        LibraryCardView.MenuState.make(
+            for: entry, selected: selected, byID: byID, activeTag: tag, userTags: userTags
+        )
     }
 
     private var pinned: [LibraryEntry] {
@@ -918,7 +916,7 @@ final class LibraryGridItem: NSCollectionViewItem {
         pick: @escaping (String) -> Void, pin: @escaping () -> Void,
         drag: ((LibraryCardView.Drag) -> Void)?, delete: @escaping () -> Void,
         toggleTag: @escaping (String, Bool) -> Void,
-        copyText: @escaping () -> Void, copyLink: @escaping () -> Void,
+        copyText: @escaping () -> Void, copyImage: @escaping () -> Void, copyLink: @escaping () -> Void,
         menuState: @escaping () -> LibraryCardView.MenuState
     ) {
         cardView.configure(
@@ -926,7 +924,7 @@ final class LibraryGridItem: NSCollectionViewItem {
             isSelected: isSelected, hasSelection: hasSelection,
             open: open, select: select, clearSelection: clearSelection,
             pick: pick, pin: pin, drag: drag, delete: delete,
-            toggleTag: toggleTag, copyText: copyText, copyLink: copyLink, menuState: menuState
+            toggleTag: toggleTag, copyText: copyText, copyImage: copyImage, copyLink: copyLink, menuState: menuState
         )
     }
 
@@ -1028,19 +1026,7 @@ struct SimilarHeader: View {
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 16)
             }
-            HStack(spacing: 8) {
-                Text("Similar")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Palette.ink)
-                if isLoading {
-                    ProgressView()
-                        .controlSize(.mini)
-                } else if count > 0 {
-                    Text("\(count)")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Palette.gray)
-                }
-            }
+            SectionTitle("Similar", count: count, isLoading: isLoading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
     }

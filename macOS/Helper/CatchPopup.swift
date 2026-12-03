@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import RiverCore
 import RiverHelperKit
 import SwiftUI
 

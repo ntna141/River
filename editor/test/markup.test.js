@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { closeTag, drawingSize, parseTable, readTag } from "../src/markup.js"
+import { RangeSetBuilder, RangeValue } from "@codemirror/state"
+import { closeTag, drawingSize, hiddenToEnd, parseTable, readTag } from "../src/markup.js"
 
 test("reads the inline tags it renders", () => {
   assert.deepEqual(readTag("<b>"), { name: "b", closes: false, empty: false })
@@ -70,4 +71,31 @@ test("parses outer-pipe-free tables and rejects invalid delimiters", () => {
   assert.equal(parseTable("| a | b |\n| --- |"), null)
   assert.equal(parseTable("| a | b |\n| nope | --- |"), null)
   assert.equal(parseTable("just one line"), null)
+})
+
+test("detects hidden trailing syntax reaching the end of a line", () => {
+  class Mark extends RangeValue {}
+  const hidden = new Mark()
+  const other = new Mark()
+  const build = (ranges) => {
+    const builder = new RangeSetBuilder()
+    for (const [from, to, value] of ranges) builder.add(from, to, value)
+    return builder.finish()
+  }
+  const single = build([[6, 8, hidden], [13, 15, hidden]])
+  assert.equal(hiddenToEnd(single, 13, 0, 15, (v) => v === hidden), true)
+  assert.equal(hiddenToEnd(single, 12, 0, 15, (v) => v === hidden), false)
+  assert.equal(hiddenToEnd(single, 15, 0, 15, (v) => v === hidden), false)
+  assert.equal(hiddenToEnd(single, 13, 0, 19, (v) => v === hidden), false)
+
+  const nested = build([[6, 7, hidden], [7, 9, hidden], [14, 16, hidden], [16, 38, hidden]])
+  assert.equal(hiddenToEnd(nested, 14, 0, 38, (v) => v === hidden), true)
+  assert.equal(hiddenToEnd(nested, 13, 0, 38, (v) => v === hidden), false)
+
+  const blockOnly = build([[0, 5, hidden]])
+  assert.equal(hiddenToEnd(blockOnly, 0, 0, 5, (v) => v === hidden), false)
+
+  const mixed = build([[10, 12, other], [12, 14, hidden]])
+  assert.equal(hiddenToEnd(mixed, 10, 0, 14, (v) => v === hidden), false)
+  assert.equal(hiddenToEnd(mixed, 12, 0, 14, (v) => v === hidden), true)
 })
