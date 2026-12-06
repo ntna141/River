@@ -564,7 +564,7 @@ struct LibraryView: View {
                 ToolButton(symbol: "gearshape", help: "Settings") { sheet = .settings }
                     .toolbarGroup()
                 if let version = updates.availableVersion {
-                    ToolButton(title: "Update", help: "Update to River \(version)") { updates.install() }
+                    ToolButton(symbol: "arrow.down.circle", help: "Update to River \(version)") { updates.install() }
                         .toolbarGroup()
                         .transition(.bar())
                 }
