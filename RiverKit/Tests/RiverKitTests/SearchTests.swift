@@ -462,10 +462,13 @@ import Testing
 
     @Test func theWorkerComesBackWhenAnItemSettlesWithoutAnotherChange() async throws {
         try await withLibrary { library, _ in
-            await library.startEmbedding(with: fakeEmbedder(), quiet: .milliseconds(400))
+            let embedded = Moments()
+            await library.startEmbedding(with: fakeEmbedder(before: { await embedded.mark() }), quiet: .milliseconds(400))
+            let added = Date()
             try await library.add("receipt from the airport")
-            #expect(try await library.waiting() == 1)
             #expect(try await eventually { try await library.waiting() == 0 })
+            let first = try #require(await embedded.all.first)
+            #expect(added.milliseconds <= first.addingTimeInterval(-0.4).milliseconds)
         }
     }
 
