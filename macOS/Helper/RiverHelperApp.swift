@@ -19,8 +19,7 @@ enum RiverHelperLaunch {
 final class HelperAppDelegate: NSObject, NSApplicationDelegate {
     private let frame = CatchFrame()
     private let popup = CatchPopup()
-    private var openHotKey = HotKey.load(forKey: HotKey.preferenceKey, default: .defaultOpen)
-    private var newNoteHotKey = HotKey.load(forKey: HotKey.newNotePreferenceKey, default: .defaultNewNote)
+    private var hotKeys = Dictionary(uniqueKeysWithValues: ShortcutAction.allCases.map { ($0, HotKey.load(for: $0)) })
     private var shortcut: WindowShortcut?
     private var statusItem: StatusItem?
     private var client: HelperClient?
@@ -73,16 +72,13 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
         let notch = NotchPanelController(bridge: bridge)
         self.notch = notch
 
-        shortcut = WindowShortcut(
-            open: openHotKey,
-            newNote: newNoteHotKey,
-            onOpen: { [weak self] in self?.notch?.toggleSearch() },
-            onNewNote: { [weak self] in self?.notch?.toggleNewNote() }
-        )
+        shortcut = WindowShortcut(hotKeys) { [weak self] action in
+            self?.pressed(action)
+        }
 
         statusItem = StatusItem(
-            openHotKey: { [weak self] in self?.openHotKey ?? .defaultOpen },
-            newNoteHotKey: { [weak self] in self?.newNoteHotKey ?? .defaultNewNote },
+            hotKey: { [weak self] action in self?.hotKeys[action] ?? action.fallback },
+            onContinueNotch: { [weak self] in self?.notch?.openLast() },
             onSearchNotch: { [weak self] in self?.notch?.openSearch() },
             onNewNoteNotch: { [weak self] in self?.notch?.openNewNote() },
             onOpen: { [weak self] in self?.send(.openRiver) },
@@ -137,6 +133,15 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func pressed(_ action: ShortcutAction) {
+        switch action {
+        case .capture: send(.catchWindow)
+        case .notch: notch?.toggleLast()
+        case .search: notch?.toggleSearch()
+        case .note: notch?.toggleNewNote()
+        }
+    }
+
     private func send(_ event: HelperEvent) {
         guard let client else { return }
         switch event {
@@ -161,18 +166,17 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
             frame.finish()
         case .showPopup(let rect, let message):
             popup.show(over: rect.cgRect, message)
-        case .setOpenHotKey(let hotKey):
-            openHotKey = hotKey
-            shortcut?.updateOpen(hotKey)
-        case .setNewNoteHotKey(let hotKey):
-            newNoteHotKey = hotKey
-            shortcut?.updateNewNote(hotKey)
+        case .setHotKey(let action, let hotKey):
+            hotKeys[action] = hotKey
+            shortcut?.update(action, to: hotKey)
         case .setShortcutPaused(let paused):
             shortcut?.setPaused(paused)
         case .setAppearance(let raw):
             setAppearance(raw)
         case .dismissNotch:
             notch?.dismiss("River became active")
+        case .press(let action):
+            pressed(action)
         case .setModelStatus, .setUserTags, .notchSearchResults, .notchSimilarResults, .notchThumbnailResult,
              .notchItemDetail, .notchNoteSaved, .libraryUpdated:
             bridge?.handle(command)

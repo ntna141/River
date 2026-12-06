@@ -7,23 +7,16 @@ import RiverMacKit
 @MainActor
 final class Catcher {
     var needsSetup: @MainActor () -> Void = {}
+    var onOutcome: @MainActor (WindowCatcher.Outcome, CatchTarget) -> Void = { _, _ in }
 
     private let catcher: WindowCatcher
     private let helper: HelperBridge
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "River", category: "Catch")
-    private var shortcut: CatchShortcut?
     private var catching: Task<Void, Never>?
 
     init(library: Library, pages: CaughtPages, chrome: ChromeLink, progress: CatchProgress, helper: HelperBridge) {
         catcher = WindowCatcher(library: library, pages: pages, chrome: chrome, progress: progress)
         self.helper = helper
-        shortcut = CatchShortcut { [weak self] in
-            self?.catchNow()
-        }
-    }
-
-    func interruptShortcut() {
-        shortcut?.interrupt()
     }
 
     func catchNow() {
@@ -39,7 +32,9 @@ final class Catcher {
         do {
             let target = try WindowCapture.frontTarget()
             helper.showFrame(around: target.frame)
-            switch try await catcher.catchWindow(target) {
+            let outcome = try await catcher.catchWindow(target)
+            onOutcome(outcome, target)
+            switch outcome {
             case .caught:
                 helper.showPopup(over: target.frame, .caught)
             case .pageNotRead:

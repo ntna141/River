@@ -52,4 +52,29 @@ import Testing
         #expect(HotKey.load(forKey: HotKey.newNotePreferenceKey, default: .defaultNewNote, from: defaults) == custom)
         #expect(HotKey.load(from: defaults) == .defaultOpen)
     }
+
+    @Test func modifiersAloneNeedTwoKeys() {
+        #expect(HotKey.defaultCapture.isChord)
+        #expect(HotKey.defaultCapture.label == "⌃⌘")
+        #expect(HotKey.defaultNotch.label == "⌥⌘")
+        #expect(HotKey.defaultNotch.spacedLabel == "⌥ ⌘")
+        #expect(HotKey.defaultNotch.menuKeyEquivalent.isEmpty)
+        #expect(HotKey.defaultNotch.isValid)
+        #expect(!HotKey(modifiers: .command).isValid)
+        #expect(!HotKey(modifiers: []).isValid)
+    }
+
+    @Test func everyActionLoadsItsOwnDefaultAndKeepsOldKeys() throws {
+        let suiteName = "HotKeyTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        #expect(ShortcutAction.allCases.map { HotKey.load(for: $0, from: defaults) } == [.defaultCapture, .defaultNotch, .defaultOpen, .defaultNewNote])
+
+        defaults.set(Data(#"{"keyCode":40,"modifiers":10}"#.utf8), forKey: ShortcutAction.search.preferenceKey)
+        #expect(HotKey.load(for: .search, from: defaults) == HotKey(keyCode: UInt32(kVK_ANSI_K), modifiers: [.command, .option]))
+
+        HotKey.defaultNotch.save(forKey: ShortcutAction.capture.preferenceKey, to: defaults)
+        #expect(HotKey.load(for: .capture, from: defaults) == .defaultNotch)
+    }
 }

@@ -17,6 +17,13 @@ final class NotchPanelController: NSObject {
     private var cleanupTask: Task<Void, Never>?
     private var isOpening = false
     private var isClosing = false
+    private var left = Left.search
+
+    private enum Left {
+        case search
+        case note(NotchNoteSession)
+        case screenshot(LibraryEntry, tags: [String])
+    }
 
     init(bridge: NotchBridge, isPinned: Bool = false, isHidden: Bool = false) {
         self.bridge = bridge
@@ -82,11 +89,42 @@ final class NotchPanelController: NSObject {
         openNewNote(on: Self.activeScreen())
     }
 
+    func toggleLast() {
+        bridge.interruptCatch()
+        if state.isExpanded && !isClosing {
+            dismiss("notch shortcut")
+            return
+        }
+        openLast()
+    }
+
+    func openLast() {
+        let screen = Self.activeScreen()
+        switch left {
+        case .search:
+            openSearch(on: screen)
+        case .screenshot(let entry, let tags):
+            bridge.interruptCatch()
+            prepareToShow(on: screen)
+            let session = NotchScreenshotSession(entry: entry)
+            session.tags = tags
+            state.mode = .screenshot(session)
+            presentPanel()
+        case .note(let last):
+            Task { [weak self] in
+                await last.draft.flush()
+                guard let self, !self.state.isExpanded, !self.isOpening else { return }
+                self.resume(last, on: screen)
+            }
+        }
+    }
+
     func openSearch(on screen: NSScreen? = nil) {
         bridge.interruptCatch()
         let targetScreen = screen ?? Self.activeScreen()
         prepareToShow(on: targetScreen)
         state.mode = .search
+        bridge.opened(note: false)
         bridge.runSearch()
         presentPanel()
         state.searchFocusToken += 1
@@ -97,6 +135,7 @@ final class NotchPanelController: NSObject {
         let targetScreen = screen ?? Self.activeScreen()
         prepareToShow(on: targetScreen)
         state.mode = .note(NotchNoteSession(bridge: bridge, openedDirectly: true))
+        bridge.opened(note: true)
         presentPanel()
     }
 
@@ -122,10 +161,16 @@ final class NotchPanelController: NSObject {
         isOpening = false
         hideTask?.cancel()
         stopGlobalClickMonitor()
+        left = switch state.mode {
+        case .search: .search
+        case .note(let session): .note(session)
+        case .screenshot(let session): .screenshot(session.entry, tags: session.tags)
+        }
 
         let activeSession: NotchNoteSession? = if case .note(let session) = state.mode { session } else { nil }
         hideTask = Task { [weak self] in
             if let activeSession {
+                activeSession.place = await activeSession.controller.place()
                 await activeSession.draft.flush()
             }
             guard let self, !Task.isCancelled else { return }
@@ -235,6 +280,21 @@ final class NotchPanelController: NSObject {
         return panel
     }
 
+    private func resume(_ last: NotchNoteSession, on screen: NSScreen) {
+        bridge.interruptCatch()
+        prepareToShow(on: screen)
+        if let entry = last.draft.entry, !last.draft.isGone {
+            let session = NotchNoteSession(bridge: bridge, entry: entry, openedDirectly: true)
+            session.tags = last.tags
+            session.place = last.place
+            state.mode = .note(session)
+        } else {
+            state.mode = .note(NotchNoteSession(bridge: bridge, openedDirectly: true))
+            bridge.opened(note: true)
+        }
+        presentPanel()
+    }
+
     private func startNewNote(openedDirectly: Bool) {
         let activeSession: NotchNoteSession? = if case .note(let session) = state.mode { session } else { nil }
         Task { [weak self] in
@@ -244,6 +304,7 @@ final class NotchPanelController: NSObject {
             guard let self, self.state.isExpanded, !self.isClosing else { return }
             self.state.returnEntry = nil
             self.state.mode = .note(NotchNoteSession(bridge: self.bridge, openedDirectly: openedDirectly))
+            self.bridge.opened(note: true)
         }
     }
 
@@ -263,6 +324,7 @@ final class NotchPanelController: NSObject {
             }
             guard let self, self.state.isExpanded, !self.isClosing else { return }
             self.state.mode = .search
+            self.bridge.opened(note: false)
             self.bridge.runSearch()
             self.state.searchFocusToken += 1
         }

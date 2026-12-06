@@ -1,5 +1,4 @@
 import AppKit
-import OSLog
 import RiverCore
 import RiverHelperKit
 import RiverKit
@@ -13,10 +12,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let openItem = OpenItemRequest()
     let shortcuts = ShortcutStore()
     let helper = HelperBridge()
+    let chrome = ChromeExtension()
+    let trial = CatchTrial()
     weak var mainWindow: NSWindow?
     var openMainWindow: (@MainActor () -> Void)?
 
     private var catcher: Catcher?
+    private var chords: CatchShortcut?
     private var notchService: NotchService?
     private var idleCleanup: Task<Void, Never>?
     private var isOnboardingOpen = CatchStage.saved.isOpen
@@ -27,20 +29,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Appearance.applySaved()
 
-        shortcuts.onOpenChange = { [weak self] hotKey in
-            self?.helper.setOpenHotKey(hotKey)
+        let chords = CatchShortcut { [weak self] action, inRiver in
+            self?.pressed(action, inRiver: inRiver)
         }
-        shortcuts.onNewNoteChange = { [weak self] hotKey in
-            self?.helper.setNewNoteHotKey(hotKey)
+        chords.watch(shortcuts.hotKeys)
+        self.chords = chords
+        shortcuts.onChange = { [weak self] action, hotKey in
+            guard let self else { return }
+            self.helper.setHotKey(action, hotKey)
+            self.chords?.watch(self.shortcuts.hotKeys)
         }
         shortcuts.onRecordingChange = { [weak self] paused in
             self?.helper.setShortcutPaused(paused)
         }
 
-        if !isOnboardingOpen {
+        if !CatchStage.saved.isSetup {
             helper.start { [weak self] event in
                 self?.handle(event)
             }
+        }
+        Task {
+            await chrome.start()
         }
 
         guard case .success(let river) = river else { return }
@@ -48,19 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let pages = CaughtPages(
             directory: URL.applicationSupportDirectory.appendingPathComponent("River/caught"), library: river.library
         )
-        let chrome = ChromeLink(socket: ChromeLink.socket)
-        Task {
-            do {
-                try await chrome.start()
-                if let executable = Bundle.main.executableURL {
-                    try ChromeHost.register(executable: executable, in: URL.applicationSupportDirectory.appendingPathComponent("Google/Chrome"))
-                }
-            } catch {
-                Logger(subsystem: Bundle.main.bundleIdentifier ?? "River", category: "ChromeLink")
-                    .error("Could not open the link to Chrome: \(String(describing: error), privacy: .public)")
-            }
-        }
-        let catcher = Catcher(library: river.library, pages: pages, chrome: chrome, progress: progress, helper: helper)
+        let catcher = Catcher(library: river.library, pages: pages, chrome: chrome.link, progress: progress, helper: helper)
         Task {
             await river.startSync()
             if river.sync == .active {
@@ -75,15 +72,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         catcher.needsSetup = { [weak self] in
             UserDefaults.standard.set(CatchStage.capture.rawValue, forKey: PreferenceKey.catchOnboarding)
-            self?.setOnboardingOpen(true)
+            self?.setOnboarding(.capture)
             self?.showWindow()
+        }
+        catcher.onOutcome = { [weak self] outcome, target in
+            guard let self, self.isOnboardingOpen else { return }
+            self.trial.tried(outcome, on: target)
         }
         self.catcher = catcher
     }
 
-    func setOnboardingOpen(_ open: Bool) {
-        isOnboardingOpen = open
-        if open {
+    func setOnboarding(_ stage: CatchStage) {
+        isOnboardingOpen = stage.isOpen
+        if stage.isSetup {
             helper.stop()
         } else {
             helper.start { [weak self] event in
@@ -109,22 +110,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if window.isMiniaturized {
                 window.deminiaturize(nil)
             }
-            NSApp.activate()
+            NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
         } else {
-            NSApp.activate()
+            NSApp.activate(ignoringOtherApps: true)
             openMainWindow?()
         }
     }
 
     func toggleWindow() {
-        catcher?.interruptShortcut()
+        chords?.interrupt()
+        guard !isOnboardingOpen else {
+            showWindow()
+            return
+        }
         if let window = mainWindow, window.isVisible, NSApp.isActive, window.isOnActiveSpace {
-            if window.styleMask.contains(.fullScreen) {
-                NSApp.deactivate()
-            } else {
-                NSApp.hide(nil)
-            }
+            NSApp.hide(nil)
             return
         }
         showWindow()
@@ -190,12 +191,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func pressed(_ action: ShortcutAction, inRiver: Bool) {
+        guard !shortcuts.isRecording else { return }
+        if inRiver, isOnboardingOpen || action == .capture { return }
+        switch action {
+        case .capture: catcher?.catchNow()
+        case .notch, .search, .note: helper.press(action)
+        }
+    }
+
     private func handle(_ event: HelperEvent) {
         switch event {
         case .toggleRiver:
             toggleWindow()
         case .interruptCatch:
-            catcher?.interruptShortcut()
+            chords?.interrupt()
         case .openRiver:
             showWindow()
         case .openItem(let id):
@@ -211,11 +221,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openSettings()
         case .quitRiver:
             NSApp.terminate(nil)
+        case .notchOpened(let note):
+            trial.opened(note: note)
         case .notchSearch(let requestID, let query, let limit):
+            trial.searched(query)
             notchService?.search(requestID: requestID, query: query, limit: limit)
         case .notchThumbnail(let requestID, let fileID, let maxSide):
             notchService?.thumbnail(requestID: requestID, fileID: fileID, maxSide: maxSide)
         case .notchCreateNote(let requestID, let text):
+            trial.wrote()
             notchService?.createNote(requestID: requestID, text: text)
         case .notchLoadItem(let requestID, let itemID):
             notchService?.loadItem(requestID: requestID, itemID: itemID)

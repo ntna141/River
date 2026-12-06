@@ -3,6 +3,28 @@ import AppKit
 import Carbon.HIToolbox
 import Foundation
 
+public enum ShortcutAction: String, Codable, CaseIterable, Sendable {
+    case capture, notch, search, note
+
+    public var preferenceKey: String {
+        switch self {
+        case .capture: "captureShortcut"
+        case .notch: "notchShortcut"
+        case .search: HotKey.preferenceKey
+        case .note: HotKey.newNotePreferenceKey
+        }
+    }
+
+    public var fallback: HotKey {
+        switch self {
+        case .capture: .defaultCapture
+        case .notch: .defaultNotch
+        case .search: .defaultOpen
+        case .note: .defaultNewNote
+        }
+    }
+}
+
 public struct HotKey: Codable, Equatable, Sendable {
     public struct Modifiers: OptionSet, Codable, Equatable, Sendable {
         public let rawValue: UInt32
@@ -57,16 +79,23 @@ public struct HotKey: Codable, Equatable, Sendable {
     public static let newNotePreferenceKey = "newNoteShortcut"
     public static let defaultOpen = HotKey(keyCode: UInt32(kVK_ANSI_F), modifiers: .option)
     public static let defaultNewNote = HotKey(keyCode: UInt32(kVK_ANSI_N), modifiers: .option)
+    public static let defaultCapture = HotKey(modifiers: [.control, .command])
+    public static let defaultNotch = HotKey(modifiers: [.option, .command])
 
-    public let keyCode: UInt32
+    public let keyCode: UInt32?
     public let modifiers: Modifiers
 
-    public init(keyCode: UInt32, modifiers: Modifiers) {
+    public init(keyCode: UInt32? = nil, modifiers: Modifiers) {
         self.keyCode = keyCode
         self.modifiers = modifiers
     }
 
+    public var isChord: Bool {
+        keyCode == nil
+    }
+
     public var isValid: Bool {
+        guard let keyCode else { return modifiers.rawValue.nonzeroBitCount >= 2 }
         guard keyCode != UInt32(kVK_Escape) else { return false }
         if Self.functionKeys.contains(keyCode) {
             return true
@@ -78,11 +107,17 @@ public struct HotKey: Codable, Equatable, Sendable {
         "\(modifiers.symbols)\(keyLabel)"
     }
 
+    public var spacedLabel: String {
+        (modifiers.symbols.map(String.init) + (isChord ? [] : [keyLabel])).joined(separator: " ")
+    }
+
     public var keyLabel: String {
-        Self.specialLabels[keyCode] ?? Self.letterLabels[keyCode] ?? "Key \(keyCode)"
+        guard let keyCode else { return "" }
+        return Self.specialLabels[keyCode] ?? Self.letterLabels[keyCode] ?? "Key \(keyCode)"
     }
 
     public var menuKeyEquivalent: String {
+        guard let keyCode else { return "" }
         if let special = Self.specialMenuEquivalents[keyCode] {
             return special
         }
@@ -102,6 +137,10 @@ public struct HotKey: Codable, Equatable, Sendable {
               saved.isValid
         else { return fallback }
         return saved
+    }
+
+    public static func load(for action: ShortcutAction, from defaults: UserDefaults = .standard) -> HotKey {
+        load(forKey: action.preferenceKey, default: action.fallback, from: defaults)
     }
 
     public func save(forKey key: String = Self.preferenceKey, to defaults: UserDefaults = .standard) {

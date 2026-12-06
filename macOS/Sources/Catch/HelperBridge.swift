@@ -35,14 +35,8 @@ final class OpenItemRequest {
 
 @MainActor @Observable
 final class ShortcutStore {
-    enum Target: Equatable {
-        case open
-        case newNote
-    }
-
-    private(set) var open: HotKey
-    private(set) var newNote: HotKey
-    var recording: Target? {
+    private(set) var hotKeys = Dictionary(uniqueKeysWithValues: ShortcutAction.allCases.map { ($0, HotKey.load(for: $0)) })
+    var recording: ShortcutAction? {
         didSet {
             let paused = recording != nil
             if paused != (oldValue != nil) {
@@ -55,35 +49,25 @@ final class ShortcutStore {
         recording != nil
     }
 
-    var onOpenChange: @MainActor (HotKey) -> Void = { _ in }
-    var onNewNoteChange: @MainActor (HotKey) -> Void = { _ in }
+    var onChange: @MainActor (ShortcutAction, HotKey) -> Void = { _, _ in }
     var onRecordingChange: @MainActor (Bool) -> Void = { _ in }
 
-    init() {
-        open = HotKey.load(forKey: HotKey.preferenceKey, default: .defaultOpen)
-        newNote = HotKey.load(forKey: HotKey.newNotePreferenceKey, default: .defaultNewNote)
+    subscript(action: ShortcutAction) -> HotKey {
+        hotKeys[action] ?? action.fallback
     }
 
-    func updateOpen(_ hotKey: HotKey) {
-        guard hotKey.isValid else { return }
-        open = hotKey
-        hotKey.save(forKey: HotKey.preferenceKey)
-        onOpenChange(hotKey)
+    @discardableResult
+    func update(_ action: ShortcutAction, to hotKey: HotKey) -> Bool {
+        guard hotKey.isValid, !hotKeys.contains(where: { $0.key != action && $0.value == hotKey }) else { return false }
+        hotKeys[action] = hotKey
+        hotKey.save(forKey: action.preferenceKey)
+        onChange(action, hotKey)
+        return true
     }
 
-    func resetOpen() {
-        updateOpen(.defaultOpen)
-    }
-
-    func updateNewNote(_ hotKey: HotKey) {
-        guard hotKey.isValid else { return }
-        newNote = hotKey
-        hotKey.save(forKey: HotKey.newNotePreferenceKey)
-        onNewNoteChange(hotKey)
-    }
-
-    func resetNewNote() {
-        updateNewNote(.defaultNewNote)
+    @discardableResult
+    func reset(_ action: ShortcutAction) -> Bool {
+        update(action, to: action.fallback)
     }
 }
 
@@ -96,8 +80,7 @@ final class HelperBridge {
     private var lifecycleTask: Task<Void, Never>?
     private var isStopping = false
     private var restarts = 0
-    private var openHotKey = HotKey.load(forKey: HotKey.preferenceKey, default: .defaultOpen)
-    private var newNoteHotKey = HotKey.load(forKey: HotKey.newNotePreferenceKey, default: .defaultNewNote)
+    private var hotKeys = Dictionary(uniqueKeysWithValues: ShortcutAction.allCases.map { ($0, HotKey.load(for: $0)) })
     private var isShortcutPaused = false
     private var appearance = Appearance.saved.rawValue
     private var modelStatus = HelperModelStatus.preparing
@@ -169,14 +152,13 @@ final class HelperBridge {
         send(.showPopup(HelperRect(rect), message))
     }
 
-    func setOpenHotKey(_ hotKey: HotKey) {
-        openHotKey = hotKey
-        send(.setOpenHotKey(hotKey))
+    func setHotKey(_ action: ShortcutAction, _ hotKey: HotKey) {
+        hotKeys[action] = hotKey
+        send(.setHotKey(action, hotKey))
     }
 
-    func setNewNoteHotKey(_ hotKey: HotKey) {
-        newNoteHotKey = hotKey
-        send(.setNewNoteHotKey(hotKey))
+    func press(_ action: ShortcutAction) {
+        send(.press(action))
     }
 
     func setShortcutPaused(_ paused: Bool) {
@@ -229,8 +211,9 @@ final class HelperBridge {
 
     private func syncState() {
         restarts = 0
-        send(.setOpenHotKey(openHotKey))
-        send(.setNewNoteHotKey(newNoteHotKey))
+        for (action, hotKey) in hotKeys {
+            send(.setHotKey(action, hotKey))
+        }
         send(.setShortcutPaused(isShortcutPaused))
         send(.setAppearance(appearance))
         send(.setModelStatus(modelStatus))

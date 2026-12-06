@@ -79,6 +79,10 @@ final class NotchBridge {
         sendEvent(.interruptCatch)
     }
 
+    func opened(note: Bool) {
+        sendEvent(.notchOpened(note: note))
+    }
+
     func openInApp(_ id: Item.ID? = nil) {
         if let id {
             sendEvent(.openItem(id.rawValue))

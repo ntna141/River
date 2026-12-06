@@ -151,13 +151,13 @@ public enum HelperCommand: Codable, Equatable, Sendable {
     case showFrame(HelperRect)
     case finishFrame
     case showPopup(HelperRect, HelperPopupMessage)
-    case setOpenHotKey(HotKey)
-    case setNewNoteHotKey(HotKey)
+    case setHotKey(ShortcutAction, HotKey)
     case setShortcutPaused(Bool)
     case setAppearance(String)
     case setModelStatus(HelperModelStatus)
     case setUserTags([String])
     case dismissNotch
+    case press(ShortcutAction)
     case notchSearchResults(requestID: UUID, matches: [HelperEntry], isSearchingMeaning: Bool)
     case notchSimilarResults(requestID: UUID, similar: [HelperEntry])
     case notchThumbnailResult(requestID: UUID, fileID: String, maxSide: Int, data: Data?)
@@ -175,6 +175,7 @@ public enum HelperEvent: Codable, Equatable, Sendable {
     case catchWindow
     case openSettings
     case quitRiver
+    case notchOpened(note: Bool)
     case notchSearch(requestID: UUID, query: String, limit: Int)
     case notchThumbnail(requestID: UUID, fileID: String, maxSide: Int)
     case notchCreateNote(requestID: UUID, text: String)

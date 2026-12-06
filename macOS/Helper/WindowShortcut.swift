@@ -5,57 +5,34 @@ import RiverHelperKit
 @MainActor
 final class WindowShortcut {
     private static let signature: OSType = 0x52495652
-    private static let openID: UInt32 = 1
-    private static let newNoteID: UInt32 = 2
 
-    private var openHotKey: HotKey
-    private var newNoteHotKey: HotKey
+    private var hotKeys: [ShortcutAction: HotKey]
     private var isPaused = false
-    private let onOpen: @MainActor () -> Void
-    private let onNewNote: @MainActor () -> Void
-    nonisolated(unsafe) private var openRef: EventHotKeyRef?
-    nonisolated(unsafe) private var newNoteRef: EventHotKeyRef?
+    private let onPress: @MainActor (ShortcutAction) -> Void
+    nonisolated(unsafe) private var refs: [ShortcutAction: EventHotKeyRef] = [:]
     nonisolated(unsafe) private var handlerRef: EventHandlerRef?
 
-    init(
-        open: HotKey,
-        newNote: HotKey,
-        onOpen: @escaping @MainActor () -> Void,
-        onNewNote: @escaping @MainActor () -> Void
-    ) {
-        self.openHotKey = open
-        self.newNoteHotKey = newNote
-        self.onOpen = onOpen
-        self.onNewNote = onNewNote
+    init(_ hotKeys: [ShortcutAction: HotKey], onPress: @escaping @MainActor (ShortcutAction) -> Void) {
+        self.hotKeys = hotKeys
+        self.onPress = onPress
         installHandler()
         registerAll()
     }
 
     deinit {
-        if let openRef {
-            UnregisterEventHotKey(openRef)
-        }
-        if let newNoteRef {
-            UnregisterEventHotKey(newNoteRef)
+        for ref in refs.values {
+            UnregisterEventHotKey(ref)
         }
         if let handlerRef {
             RemoveEventHandler(handlerRef)
         }
     }
 
-    func updateOpen(_ hotKey: HotKey) {
-        guard openHotKey != hotKey else { return }
-        openHotKey = hotKey
+    func update(_ action: ShortcutAction, to hotKey: HotKey) {
+        guard hotKeys[action] != hotKey else { return }
+        hotKeys[action] = hotKey
         if !isPaused {
-            registerOpen()
-        }
-    }
-
-    func updateNewNote(_ hotKey: HotKey) {
-        guard newNoteHotKey != hotKey else { return }
-        newNoteHotKey = hotKey
-        if !isPaused {
-            registerNewNote()
+            register(action)
         }
     }
 
@@ -63,7 +40,7 @@ final class WindowShortcut {
         guard isPaused != paused else { return }
         isPaused = paused
         if paused {
-            unregisterAll()
+            ShortcutAction.allCases.forEach(unregister)
         } else {
             registerAll()
         }
@@ -89,24 +66,15 @@ final class WindowShortcut {
                     nil,
                     &id
                 )
-                guard status == noErr, id.signature == WindowShortcut.signature else {
+                let actions = ShortcutAction.allCases
+                guard status == noErr, id.signature == WindowShortcut.signature, actions.indices.contains(Int(id.id)) else {
                     return OSStatus(eventNotHandledErr)
                 }
                 let shortcut = Unmanaged<WindowShortcut>.fromOpaque(userData).takeUnretainedValue()
-                switch id.id {
-                case WindowShortcut.openID:
-                    MainActor.assumeIsolated {
-                        shortcut.onOpen()
-                    }
-                    return noErr
-                case WindowShortcut.newNoteID:
-                    MainActor.assumeIsolated {
-                        shortcut.onNewNote()
-                    }
-                    return noErr
-                default:
-                    return OSStatus(eventNotHandledErr)
+                MainActor.assumeIsolated {
+                    shortcut.onPress(actions[Int(id.id)])
                 }
+                return noErr
             },
             1,
             &eventType,
@@ -116,52 +84,29 @@ final class WindowShortcut {
     }
 
     private func registerAll() {
-        registerOpen()
-        registerNewNote()
+        ShortcutAction.allCases.forEach(register)
     }
 
-    private func unregisterAll() {
-        unregisterOpen()
-        unregisterNewNote()
-    }
-
-    private func registerOpen() {
-        unregisterOpen()
-        let id = EventHotKeyID(signature: Self.signature, id: Self.openID)
+    private func register(_ action: ShortcutAction) {
+        unregister(action)
+        guard let hotKey = hotKeys[action], let keyCode = hotKey.keyCode,
+              let index = ShortcutAction.allCases.firstIndex(of: action)
+        else { return }
+        var ref: EventHotKeyRef?
         RegisterEventHotKey(
-            openHotKey.keyCode,
-            openHotKey.modifiers.carbon,
-            id,
+            keyCode,
+            hotKey.modifiers.carbon,
+            EventHotKeyID(signature: Self.signature, id: UInt32(index)),
             GetApplicationEventTarget(),
             0,
-            &openRef
+            &ref
         )
+        refs[action] = ref
     }
 
-    private func registerNewNote() {
-        unregisterNewNote()
-        let id = EventHotKeyID(signature: Self.signature, id: Self.newNoteID)
-        RegisterEventHotKey(
-            newNoteHotKey.keyCode,
-            newNoteHotKey.modifiers.carbon,
-            id,
-            GetApplicationEventTarget(),
-            0,
-            &newNoteRef
-        )
-    }
-
-    private func unregisterOpen() {
-        if let openRef {
-            UnregisterEventHotKey(openRef)
-            self.openRef = nil
-        }
-    }
-
-    private func unregisterNewNote() {
-        if let newNoteRef {
-            UnregisterEventHotKey(newNoteRef)
-            self.newNoteRef = nil
+    private func unregister(_ action: ShortcutAction) {
+        if let ref = refs.removeValue(forKey: action) {
+            UnregisterEventHotKey(ref)
         }
     }
 }

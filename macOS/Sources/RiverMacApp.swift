@@ -38,6 +38,7 @@ struct RiverMacApp: App {
         Settings {
             SettingsView()
                 .environment(appDelegate.shortcuts)
+                .environment(appDelegate.chrome)
         }
     }
 }
@@ -60,18 +61,22 @@ private struct MainHost: View {
             }
         }
         .environment(appDelegate.shortcuts)
+        .environment(appDelegate.chrome)
         .background(WindowBinder { window in
             appDelegate.registerMainWindow(window)
         })
         .onAppear {
             appDelegate.openMainWindow = { openWindow(id: "main") }
-            appDelegate.setOnboardingOpen(catchStage.isOpen)
+            appDelegate.setOnboarding(catchStage)
         }
-        .onChange(of: catchStage.isOpen) { _, isOpen in
-            appDelegate.setOnboardingOpen(isOpen)
+        .onChange(of: catchStage) { _, stage in
+            appDelegate.setOnboarding(stage)
         }
         .sheet(isPresented: showsCatchOnboarding) {
-            CatchOnboarding(stage: $catchStage)
+            CatchOnboarding(
+                stage: $catchStage, chrome: appDelegate.chrome, trial: appDelegate.trial, shortcuts: appDelegate.shortcuts,
+                comeBack: appDelegate.showWindow
+            )
         }
     }
 

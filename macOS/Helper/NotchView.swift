@@ -48,6 +48,7 @@ final class NotchNoteSession {
     var isEditorShown = false
     var tags: [String]
     var isAddingTag = false
+    var place: MarkdownEditor.Controller.Place?
 
     init(bridge: NotchBridge, openedDirectly: Bool) {
         isNew = true
@@ -56,9 +57,9 @@ final class NotchNoteSession {
         tags = []
     }
 
-    init(bridge: NotchBridge, entry: LibraryEntry) {
+    init(bridge: NotchBridge, entry: LibraryEntry, openedDirectly: Bool = false) {
         isNew = false
-        openedDirectly = false
+        self.openedDirectly = openedDirectly
         draft = NotchDraft(bridge: bridge, entry: entry)
         tags = entry.topics
     }
@@ -768,6 +769,10 @@ private struct NotchNoteContent: View {
                     session.isEditorShown = true
                     if session.isNew {
                         session.controller.focusTitle()
+                    } else if let place = session.place {
+                        session.controller.focus(at: place)
+                    } else if session.openedDirectly {
+                        session.controller.focusEnd()
                     }
                 }
                 if !session.isEditorShown {

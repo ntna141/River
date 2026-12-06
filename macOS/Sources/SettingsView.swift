@@ -24,6 +24,7 @@ final class SettingsRequest {
 struct SettingsView: View {
     var close: (() -> Void)?
     @Environment(ShortcutStore.self) private var shortcuts
+    @Environment(ChromeExtension.self) private var chrome
     @AppStorage(PreferenceKey.appearance) private var appearance = Appearance.system
     @State private var permissions = Permissions()
 
@@ -49,12 +50,20 @@ struct SettingsView: View {
                     .frame(width: 204)
             }
             SettingsDivider()
+            SettingsRow("Capture Window", "Global shortcut to capture the window in front.", symbol: "viewfinder", tint: .red) {
+                ShortcutRecorder(shortcuts: shortcuts, target: .capture)
+            }
+            SettingsDivider()
+            SettingsRow("Continue in Notch", "Global shortcut to open the notch where you left it.", symbol: "arrow.uturn.backward", tint: .teal) {
+                ShortcutRecorder(shortcuts: shortcuts, target: .notch)
+            }
+            SettingsDivider()
             SettingsRow("Search in Notch", "Global shortcut to open search in the notch.", symbol: "magnifyingglass", tint: .purple) {
-                ShortcutRecorder(shortcuts: shortcuts, target: .open)
+                ShortcutRecorder(shortcuts: shortcuts, target: .search)
             }
             SettingsDivider()
             SettingsRow("New Note in Notch", "Global shortcut to start a note in the notch.", symbol: "square.and.pencil", tint: .green) {
-                ShortcutRecorder(shortcuts: shortcuts, target: .newNote)
+                ShortcutRecorder(shortcuts: shortcuts, target: .note)
             }
             SettingsDivider()
             SettingsRow("Accessibility", "Reads the text of the window you capture.", symbol: "text.alignleft", tint: .blue) {
@@ -63,6 +72,16 @@ struct SettingsView: View {
             SettingsDivider()
             SettingsRow("Screen Recording", "Takes a picture of the window you capture.", symbol: "camera.viewfinder", tint: .orange) {
                 status(for: .screenRecording)
+            }
+            if chrome.hasBrowser {
+                SettingsDivider()
+                SettingsRow("Chrome Extension", "Reads the pages you capture in Chrome.", symbol: "puzzlepiece.extension", tint: .pink) {
+                    if chrome.isConnected {
+                        Chip(text: "Connected", symbol: "checkmark")
+                    } else {
+                        Button("Add to Chrome", action: chrome.add).buttonStyle(.raised)
+                    }
+                }
             }
             if needsReopening {
                 HStack(spacing: 16) {
@@ -82,6 +101,7 @@ struct SettingsView: View {
         .task {
             while !Task.isCancelled {
                 permissions.refresh()
+                await chrome.refresh()
                 try? await Task.sleep(for: .seconds(1))
             }
         }
@@ -102,21 +122,11 @@ struct SettingsView: View {
 
 private struct ShortcutRecorder: View {
     let shortcuts: ShortcutStore
-    let target: ShortcutStore.Target
+    let target: ShortcutAction
     @State private var monitor = ShortcutMonitor()
 
     private var current: HotKey {
-        switch target {
-        case .open: shortcuts.open
-        case .newNote: shortcuts.newNote
-        }
-    }
-
-    private var defaultKey: HotKey {
-        switch target {
-        case .open: .defaultOpen
-        case .newNote: .defaultNewNote
-        }
+        shortcuts[target]
     }
 
     private var isRecordingThis: Bool {
@@ -125,18 +135,17 @@ private struct ShortcutRecorder: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            if current != defaultKey && !isRecordingThis {
+            if current != target.fallback && !isRecordingThis {
                 Button("Reset", systemImage: "arrow.counterclockwise") {
-                    switch target {
-                    case .open: shortcuts.resetOpen()
-                    case .newNote: shortcuts.resetNewNote()
+                    if !shortcuts.reset(target) {
+                        NSSound.beep()
                     }
                 }
                 .buttonStyle(.icon(isFilled: false))
-                .help("Reset to \(defaultKey.label)")
+                .help("Reset to \(target.fallback.label)")
             }
             if isRecordingThis {
-                Text("Press shortcut…")
+                Text(monitor.held.isEmpty ? "Press shortcut…" : monitor.held)
                     .font(Control.strong)
                     .foregroundStyle(Palette.ink)
                     .lineLimit(1)
@@ -149,7 +158,7 @@ private struct ShortcutRecorder: View {
                             .fill(Palette.chip)
                             .overlay(Control.shape.strokeBorder(Palette.ink.opacity(0.35)))
                     }
-                    .help("Press a shortcut, or Esc to cancel")
+                    .help("Press a shortcut, hold and let go of two or more modifier keys, or press Esc to cancel")
             } else {
                 Button(action: start) {
                     Text(current.label)
@@ -184,11 +193,11 @@ private struct ShortcutRecorder: View {
         shortcuts.recording = target
         monitor.start(
             onKey: { key in
-                switch target {
-                case .open: shortcuts.updateOpen(key)
-                case .newNote: shortcuts.updateNewNote(key)
+                if key == current || shortcuts.update(target, to: key) {
+                    stop()
+                } else {
+                    NSSound.beep()
                 }
-                stop()
             },
             onCancel: {
                 stop()
@@ -204,22 +213,31 @@ private struct ShortcutRecorder: View {
     }
 }
 
-@MainActor
+@MainActor @Observable
 private final class ShortcutMonitor {
-    private var keyMonitor: Any?
-    private var clickMonitor: Any?
+    private(set) var held = ""
+
+    @ObservationIgnored private var peak: HotKey.Modifiers = []
+    @ObservationIgnored private var keyMonitor: Any?
+    @ObservationIgnored private var clickMonitor: Any?
 
     func start(onKey: @escaping @MainActor (HotKey) -> Void, onCancel: @escaping @MainActor () -> Void) {
         stop()
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            nonisolated(unsafe) let event = event
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
+            let isModifiers = event.type == .flagsChanged
+            let keyCode = UInt32(event.keyCode)
+            let modifiers = HotKey.Modifiers(eventFlags: event.modifierFlags)
             let handled = MainActor.assumeIsolated { () -> Bool in
-                if event.keyCode == 53 {
+                if isModifiers {
+                    self?.changed(to: modifiers, onKey: onKey)
+                    return false
+                }
+                self?.peak = []
+                if keyCode == 53 {
                     onCancel()
                     return true
                 }
-                let modifiers = HotKey.Modifiers(eventFlags: event.modifierFlags)
-                let candidate = HotKey(keyCode: UInt32(event.keyCode), modifiers: modifiers)
+                let candidate = HotKey(keyCode: keyCode, modifiers: modifiers)
                 if candidate.isValid {
                     onKey(candidate)
                     return true
@@ -246,5 +264,20 @@ private final class ShortcutMonitor {
         }
         keyMonitor = nil
         clickMonitor = nil
+        peak = []
+        held = ""
+    }
+
+    private func changed(to modifiers: HotKey.Modifiers, onKey: @MainActor (HotKey) -> Void) {
+        held = modifiers.symbols
+        if !modifiers.isSubset(of: peak) || modifiers == peak {
+            peak = modifiers
+            return
+        }
+        let chord = HotKey(modifiers: peak)
+        peak = modifiers
+        if chord.isValid {
+            onKey(chord)
+        }
     }
 }

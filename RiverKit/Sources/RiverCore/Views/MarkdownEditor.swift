@@ -70,9 +70,61 @@ public struct PreparedArticle {
 public struct MarkdownEditor {
     @MainActor
     public final class Controller {
+        public struct Place: Sendable {
+            let isInTitle: Bool
+            let anchor: Int
+            let head: Int
+            let top: Double
+        }
+
         fileprivate weak var view: EditorWebView?
 
         public init() {}
+
+        public func place() async -> Place? {
+            guard let view else { return nil }
+            let script = """
+                const field = document.getElementById("title")
+                const inTitle = document.activeElement === field
+                const selection = river.view.state.selection.main
+                return {
+                    inTitle,
+                    anchor: inTitle ? field.selectionStart : selection.anchor,
+                    head: inTitle ? field.selectionEnd : selection.head,
+                    top: window.scrollY,
+                }
+                """
+            let found = try? await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
+            guard let values = found as? [String: Any],
+                  let isInTitle = values["inTitle"] as? Bool,
+                  let anchor = values["anchor"] as? Int,
+                  let head = values["head"] as? Int,
+                  let top = values["top"] as? Double
+            else { return nil }
+            return Place(isInTitle: isInTitle, anchor: anchor, head: head, top: top)
+        }
+
+        public func focus(at place: Place) {
+            guard let view else { return }
+            #if os(macOS)
+            view.window?.makeFirstResponder(view)
+            #else
+            view.becomeFirstResponder()
+            #endif
+            let script = """
+                if (place.inTitle) {
+                    const field = document.getElementById("title")
+                    field.focus({ preventScroll: true })
+                    field.setSelectionRange(Math.min(place.anchor, field.value.length), Math.min(place.head, field.value.length))
+                } else {
+                    const length = river.view.state.doc.length
+                    river.focus(false)
+                    river.view.dispatch({ selection: { anchor: Math.min(place.anchor, length), head: Math.min(place.head, length) } })
+                }
+                window.scrollTo(0, place.top)
+                """
+            view.call(script, ["place": ["inTitle": place.isInTitle, "anchor": place.anchor, "head": place.head, "top": place.top]])
+        }
 
         public func focus() {
             guard let view else { return }
@@ -82,6 +134,16 @@ public struct MarkdownEditor {
             view.becomeFirstResponder()
             #endif
             view.call("river.focus(true)")
+        }
+
+        public func focusEnd() {
+            guard let view else { return }
+            #if os(macOS)
+            view.window?.makeFirstResponder(view)
+            #else
+            view.becomeFirstResponder()
+            #endif
+            view.call("river.focus(false); river.view.dispatch({ selection: { anchor: river.view.state.doc.length }, scrollIntoView: true })")
         }
 
         public func focusTitle() {

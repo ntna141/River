@@ -4,20 +4,19 @@ import RiverHelperKit
 @MainActor
 final class StatusItem: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private let searchItem: NSMenuItem
-    private let newNoteItem: NSMenuItem
+    private let items: [ShortcutAction: NSMenuItem]
+    private let onContinueNotch: @MainActor () -> Void
     private let onSearchNotch: @MainActor () -> Void
     private let onNewNoteNotch: @MainActor () -> Void
     private let onOpen: @MainActor () -> Void
     private let onCatch: @MainActor () -> Void
     private let onSettings: @MainActor () -> Void
     private let onQuit: @MainActor () -> Void
-    private let openHotKey: @MainActor () -> HotKey
-    private let newNoteHotKey: @MainActor () -> HotKey
+    private let hotKey: @MainActor (ShortcutAction) -> HotKey
 
     init(
-        openHotKey: @escaping @MainActor () -> HotKey,
-        newNoteHotKey: @escaping @MainActor () -> HotKey,
+        hotKey: @escaping @MainActor (ShortcutAction) -> HotKey,
+        onContinueNotch: @escaping @MainActor () -> Void,
         onSearchNotch: @escaping @MainActor () -> Void,
         onNewNoteNotch: @escaping @MainActor () -> Void,
         onOpen: @escaping @MainActor () -> Void,
@@ -25,16 +24,20 @@ final class StatusItem: NSObject, NSMenuDelegate {
         onSettings: @escaping @MainActor () -> Void,
         onQuit: @escaping @MainActor () -> Void
     ) {
-        self.openHotKey = openHotKey
-        self.newNoteHotKey = newNoteHotKey
+        self.hotKey = hotKey
+        self.onContinueNotch = onContinueNotch
         self.onSearchNotch = onSearchNotch
         self.onNewNoteNotch = onNewNoteNotch
         self.onOpen = onOpen
         self.onCatch = onCatch
         self.onSettings = onSettings
         self.onQuit = onQuit
-        searchItem = NSMenuItem(title: "Search in Notch", action: #selector(searchNotch), keyEquivalent: "")
-        newNoteItem = NSMenuItem(title: "New Note in Notch", action: #selector(newNoteNotch), keyEquivalent: "")
+        items = [
+            .notch: NSMenuItem(title: "Continue in Notch", action: #selector(continueNotch), keyEquivalent: ""),
+            .search: NSMenuItem(title: "Search in Notch", action: #selector(searchNotch), keyEquivalent: ""),
+            .note: NSMenuItem(title: "New Note in Notch", action: #selector(newNoteNotch), keyEquivalent: ""),
+            .capture: NSMenuItem(title: "Capture Window", action: #selector(catchWindow), keyEquivalent: ""),
+        ]
         super.init()
 
         let image = NSImage(resource: .menuBarIcon)
@@ -46,21 +49,18 @@ final class StatusItem: NSObject, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
 
-        searchItem.target = self
-        menu.addItem(searchItem)
-
-        newNoteItem.target = self
-        menu.addItem(newNoteItem)
-
-        menu.addItem(.separator())
-
-        let openItem = NSMenuItem(title: "Open River", action: #selector(openRiver), keyEquivalent: "")
-        openItem.target = self
-        menu.addItem(openItem)
-
-        let catchItem = NSMenuItem(title: "Capture Window", action: #selector(catchWindow), keyEquivalent: "")
-        catchItem.target = self
-        menu.addItem(catchItem)
+        for action in [ShortcutAction.notch, .search, .note, .capture] {
+            if action == .capture {
+                menu.addItem(.separator())
+                let openItem = NSMenuItem(title: "Open River", action: #selector(openRiver), keyEquivalent: "")
+                openItem.target = self
+                menu.addItem(openItem)
+            }
+            if let item = items[action] {
+                item.target = self
+                menu.addItem(item)
+            }
+        }
 
         menu.addItem(.separator())
 
@@ -83,13 +83,15 @@ final class StatusItem: NSObject, NSMenuDelegate {
     }
 
     private func updateShortcuts() {
-        let open = openHotKey()
-        searchItem.keyEquivalent = open.menuKeyEquivalent
-        searchItem.keyEquivalentModifierMask = open.modifiers.eventFlags
+        for (action, item) in items {
+            let bound = hotKey(action)
+            item.keyEquivalent = bound.menuKeyEquivalent
+            item.keyEquivalentModifierMask = bound.isChord ? [] : bound.modifiers.eventFlags
+        }
+    }
 
-        let newNote = newNoteHotKey()
-        newNoteItem.keyEquivalent = newNote.menuKeyEquivalent
-        newNoteItem.keyEquivalentModifierMask = newNote.modifiers.eventFlags
+    @objc private func continueNotch() {
+        onContinueNotch()
     }
 
     @objc private func searchNotch() {

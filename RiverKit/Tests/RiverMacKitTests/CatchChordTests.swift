@@ -36,4 +36,21 @@ import Testing
     @Test func oneModifierAloneDoesNothing() {
         #expect(fires([[.control], [], [.command], []]) == [false, false, false, false])
     }
+
+    @Test func anotherChordFiresOnItsOwnKeys() {
+        var chord = CatchChord([.option, .command])
+        #expect([[.option], [.option, .command], [.command], []].map { chord.changed(to: $0) } == [false, false, true, false])
+    }
+
+    @Test func eachChordFiresItsOwnAction() {
+        var chords = CatchChords(["capture": [.control, .command], "river": [.option, .command]])
+        let steps: [CatchChord.Keys] = [[.control, .command], [.command], [.option, .command], []]
+        #expect(steps.map { chords.changed(to: $0) } == [nil, "capture", nil, "river"])
+    }
+
+    @Test func aChordInsideAnotherDoesNotFireTwice() {
+        var chords = CatchChords(["wide": [.control, .option, .command], "narrow": [.control, .command]])
+        let steps: [CatchChord.Keys] = [[.control], [.control, .option], [.control, .option, .command], [.control, .command], [.command], []]
+        #expect(steps.map { chords.changed(to: $0) } == [nil, nil, nil, "wide", nil, nil])
+    }
 }
