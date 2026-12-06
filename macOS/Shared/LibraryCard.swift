@@ -86,6 +86,7 @@ final class LibraryCardView: NSView {
         "colors": NSNull(),
     ]
 
+    override class var isCompatibleWithResponsiveScrolling: Bool { true }
     override var isFlipped: Bool { true }
 
     private let bodyLayer = CALayer()
@@ -154,13 +155,13 @@ final class LibraryCardView: NSView {
     private var lastTagClipWidth: CGFloat = -1
     private var textDirty = true
     private var tagsDirty = true
-    private var titleAttr: NSAttributedString?
-    private var excerptAttr: NSAttributedString?
     private var cachedShowsCaption = false
     private var originIconImage: CGImage?
-    private var savedTextFrame: CGRect = .zero
-    private var savedTagFrame: CGRect = .zero
-    private var isOffscreen = false
+
+    static func trimCaches() {
+        CardTextLayoutCache.trim()
+        TagLineCache.trim()
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -279,7 +280,6 @@ final class LibraryCardView: NSView {
         tagScrollOffset = 0
         isScrollingTags = false
         hasExpandedTags = false
-        isOffscreen = false
         showFace(animated: false)
         setLifted(false)
         applySelection()
@@ -287,39 +287,18 @@ final class LibraryCardView: NSView {
     }
 
     func didEndDisplaying() {
-        isOffscreen = true
         cancelImage()
         iconTask?.cancel()
         iconTask = nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if !textLayer.frame.isEmpty {
-            savedTextFrame = textLayer.frame
-            textLayer.frame = .zero
-        }
         textLayer.clearBacking()
-        if !tagLayer.frame.isEmpty {
-            savedTagFrame = tagLayer.frame
-            tagLayer.frame = .zero
-        }
         tagLayer.clearBacking()
         CATransaction.commit()
     }
 
     func willDisplay() {
         guard let entry else { return }
-        if isOffscreen {
-            isOffscreen = false
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            if textLayer.frame.isEmpty, !savedTextFrame.isEmpty {
-                textLayer.frame = savedTextFrame
-            }
-            if tagLayer.frame.isEmpty, !savedTagFrame.isEmpty {
-                tagLayer.frame = savedTagFrame
-            }
-            CATransaction.commit()
-        }
         if entry.kind == .screen, loadedImage == nil, let fetchImage {
             loadImage(for: entry, fetch: fetchImage)
         }
@@ -397,7 +376,6 @@ final class LibraryCardView: NSView {
             willDisplay()
             return
         }
-        isOffscreen = false
 
         tagScrollOffset = 0
         isScrollingTags = false
@@ -429,11 +407,9 @@ final class LibraryCardView: NSView {
         case .text:
             cancelImage()
             imageClipLayer.isHidden = true
-            applyText()
         case .screen:
             imageClipLayer.isHidden = false
             dividerLayer.isHidden = false
-            applyText()
             loadImage(for: entry, fetch: fetchImage)
         }
 
@@ -448,7 +424,6 @@ final class LibraryCardView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyAppearance()
-        applyText()
         if let entry {
             configureTags(entry.tags, picked: pickedTag)
         }
@@ -473,7 +448,6 @@ final class LibraryCardView: NSView {
     override func layout() {
         super.layout()
         guard let entry else { return }
-        isOffscreen = false
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -523,67 +497,101 @@ final class LibraryCardView: NSView {
     }
 
     private func layoutTextAndImage(entry: LibraryEntry, width: CGFloat, contentHeight: CGFloat, textWidth: CGFloat) {
-        switch entry.kind {
-        case .text:
-            let areaHeight = max(0, contentHeight - Self.topInset - 8)
-            var drawn: [CardTextLayer.DrawnLine] = []
-            let titleLines = titleAttr.map {
-                Self.makeLines(
-                    from: $0, width: textWidth, maxLines: 2,
+        let key = CardTextLayoutCache.Key(
+            id: entry.id,
+            title: entry.title,
+            excerpt: entry.kind == .text || cachedShowsCaption ? entry.excerpt : "",
+            query: entry.kind == .text || cachedShowsCaption ? query : "",
+            isScreen: entry.kind == .screen,
+            isTall: entry.isTall,
+            showsCaption: cachedShowsCaption,
+            textWidth: Int((textWidth * 2).rounded()),
+            contentHeight: Int((contentHeight * 2).rounded()),
+            isDark: isDark
+        )
+        let layout: CardTextLayoutCache.Entry
+        if let cached = CardTextLayoutCache.get(key) {
+            layout = cached
+        } else {
+            let colors = CardColors.forMode(isDark: isDark)
+            let titleAttr = NSAttributedString(
+                string: entry.title,
+                attributes: [
+                    .font: Self.titleFont,
+                    .kern: -0.14,
+                    .foregroundColor: colors.inkNS,
+                ]
+            )
+            let excerptAttr: NSAttributedString? = (entry.kind == .text || cachedShowsCaption)
+                ? Self.excerptString(entry.excerpt, query: query, colors: colors)
+                : nil
+            switch entry.kind {
+            case .text:
+                let areaHeight = max(0, contentHeight - Self.topInset - 8)
+                var drawn: [CardTextLayer.DrawnLine] = []
+                let titleLines = Self.makeLines(
+                    from: titleAttr, width: textWidth, maxLines: 2,
                     lineHeight: Self.titleLineHeight, lineSpacing: 1,
                     ascent: ceil(Self.titleFont.ascender), startY: 0
                 )
-            } ?? (lines: [], height: 0)
-            drawn.append(contentsOf: titleLines.lines)
+                drawn.append(contentsOf: titleLines.lines)
 
-            let excerptStartY = titleLines.height + 10
-            let remaining = max(0, areaHeight - excerptStartY)
-            let usedHeight: CGFloat
-            if remaining > 0, let excerptAttr {
-                let maxLines = max(1, Int((remaining + 4) / Self.excerptLineHeight))
-                let excerptLines = Self.makeLines(
-                    from: excerptAttr, width: textWidth, maxLines: maxLines,
-                    lineHeight: Self.excerptRawLineHeight, lineSpacing: 4,
-                    ascent: ceil(Self.excerptFont.ascender), startY: excerptStartY
+                let excerptStartY = titleLines.height + 10
+                let remaining = max(0, areaHeight - excerptStartY)
+                let usedHeight: CGFloat
+                if remaining > 0, let excerptAttr {
+                    let maxLines = max(1, Int((remaining + 4) / Self.excerptLineHeight))
+                    let excerptLines = Self.makeLines(
+                        from: excerptAttr, width: textWidth, maxLines: maxLines,
+                        lineHeight: Self.excerptRawLineHeight, lineSpacing: 4,
+                        ascent: ceil(Self.excerptFont.ascender), startY: excerptStartY
+                    )
+                    drawn.append(contentsOf: excerptLines.lines)
+                    usedHeight = min(areaHeight, excerptLines.height > 0 ? excerptStartY + excerptLines.height + 2 : titleLines.height + 2)
+                } else {
+                    usedHeight = min(areaHeight, titleLines.height + 2)
+                }
+                layout = CardTextLayoutCache.Entry(
+                    lines: drawn, textY: Self.topInset, textHeight: usedHeight, imageHeight: 0
                 )
-                drawn.append(contentsOf: excerptLines.lines)
-                usedHeight = min(areaHeight, excerptLines.height > 0 ? excerptStartY + excerptLines.height + 2 : titleLines.height + 2)
-            } else {
-                usedHeight = min(areaHeight, titleLines.height + 2)
-            }
-            textLayer.frame = NSRect(x: Self.horizontalInset, y: Self.topInset, width: textWidth, height: usedHeight)
-            textLayer.contentsScale = backingScale
-            textLayer.update(lines: drawn, height: usedHeight)
 
-        case .screen:
-            let titleLines = titleAttr.map {
-                Self.makeLines(
-                    from: $0, width: textWidth, maxLines: 1,
+            case .screen:
+                let titleLines = Self.makeLines(
+                    from: titleAttr, width: textWidth, maxLines: 1,
                     lineHeight: Self.titleLineHeight, lineSpacing: 1,
                     ascent: ceil(Self.titleFont.ascender), startY: 0
                 )
-            } ?? (lines: [], height: Self.titleLineHeight)
-            let titleHeight = max(titleLines.height, Self.titleLineHeight)
-            let captionMaxLines = entry.isTall ? 4 : 2
-            let captionHeight = cachedShowsCaption ? Self.excerptLineHeight * CGFloat(captionMaxLines) + 4 : 0
-            let textBottom = contentHeight - 4
-            let titleY = textBottom - captionHeight - titleHeight
-            let imageHeight = max(0, titleY - 12)
-            imageClipLayer.frame = NSRect(x: 0, y: 0, width: width, height: imageHeight)
+                let titleHeight = max(titleLines.height, Self.titleLineHeight)
+                let captionMaxLines = entry.isTall ? 4 : 2
+                let captionHeight = cachedShowsCaption ? Self.excerptLineHeight * CGFloat(captionMaxLines) + 4 : 0
+                let textBottom = contentHeight - 4
+                let titleY = textBottom - captionHeight - titleHeight
+                let imageHeight = max(0, titleY - 12)
 
-            var drawn = titleLines.lines
-            if cachedShowsCaption, let excerptAttr {
-                let excerptLines = Self.makeLines(
-                    from: excerptAttr, width: textWidth, maxLines: captionMaxLines,
-                    lineHeight: Self.excerptRawLineHeight, lineSpacing: 4,
-                    ascent: ceil(Self.excerptFont.ascender), startY: titleHeight + 4
+                var drawn = titleLines.lines
+                if cachedShowsCaption, let excerptAttr {
+                    let excerptLines = Self.makeLines(
+                        from: excerptAttr, width: textWidth, maxLines: captionMaxLines,
+                        lineHeight: Self.excerptRawLineHeight, lineSpacing: 4,
+                        ascent: ceil(Self.excerptFont.ascender), startY: titleHeight + 4
+                    )
+                    drawn.append(contentsOf: excerptLines.lines)
+                }
+                let textHeight = max(0, textBottom - titleY)
+                layout = CardTextLayoutCache.Entry(
+                    lines: drawn, textY: titleY, textHeight: textHeight, imageHeight: imageHeight
                 )
-                drawn.append(contentsOf: excerptLines.lines)
             }
-            let textHeight = max(0, textBottom - titleY)
-            textLayer.frame = NSRect(x: Self.horizontalInset, y: titleY, width: textWidth, height: textHeight)
-            textLayer.contentsScale = backingScale
-            textLayer.update(lines: drawn, height: textHeight)
+            CardTextLayoutCache.set(layout, for: key)
+        }
+
+        if entry.kind == .screen {
+            imageClipLayer.frame = NSRect(x: 0, y: 0, width: width, height: layout.imageHeight)
+        }
+        textLayer.frame = NSRect(x: Self.horizontalInset, y: layout.textY, width: textWidth, height: layout.textHeight)
+        textLayer.contentsScale = backingScale
+        textLayer.update(lines: layout.lines, height: layout.textHeight)
+        if entry.kind == .screen {
             layoutImageLayers()
         }
     }
@@ -958,24 +966,6 @@ final class LibraryCardView: NSView {
         CATransaction.commit()
     }
 
-    private func applyText() {
-        guard let entry else { return }
-        let colors = CardColors.forMode(isDark: isDark)
-        titleAttr = NSAttributedString(
-            string: entry.title,
-            attributes: [
-                .font: Self.titleFont,
-                .kern: -0.14,
-                .foregroundColor: colors.inkNS,
-            ]
-        )
-        if entry.kind == .text || cachedShowsCaption {
-            excerptAttr = Self.excerptString(entry.excerpt, query: query, colors: colors)
-        } else {
-            excerptAttr = nil
-        }
-    }
-
     private func configureTags(_ tags: [String], picked: String?) {
         let topics = Set(entry?.topics ?? [])
         let hasLeadingOrigin = tags.first.map { !topics.contains($0) } ?? false
@@ -1244,6 +1234,49 @@ private struct CardColors {
 }
 
 @MainActor
+private enum CardTextLayoutCache {
+    struct Key: Hashable {
+        let id: Item.ID
+        let title: String
+        let excerpt: String
+        let query: String
+        let isScreen: Bool
+        let isTall: Bool
+        let showsCaption: Bool
+        let textWidth: Int
+        let contentHeight: Int
+        let isDark: Bool
+    }
+
+    struct Entry {
+        let lines: [CardTextLayer.DrawnLine]
+        let textY: CGFloat
+        let textHeight: CGFloat
+        let imageHeight: CGFloat
+    }
+
+    private static let limit = 200
+    private static var cache: [Key: Entry] = [:]
+
+    static func get(_ key: Key) -> Entry? {
+        cache[key]
+    }
+
+    static func set(_ item: Entry, for key: Key) {
+        if cache.count >= limit {
+            cache.removeAll(keepingCapacity: true)
+        }
+        cache[key] = item
+    }
+
+    static func trim() {
+        if cache.count > 48 {
+            cache.removeAll(keepingCapacity: false)
+        }
+    }
+}
+
+@MainActor
 private enum TagLineCache {
     struct Item {
         let line: CTLine
@@ -1260,6 +1293,12 @@ private enum TagLineCache {
 
     private static let font = NSFont.systemFont(ofSize: 11, weight: .medium)
     private static var cache: [Key: Item] = [:]
+
+    static func trim() {
+        if cache.count > 128 {
+            cache.removeAll(keepingCapacity: false)
+        }
+    }
 
     static func item(tag: String, isChip: Bool, isDark: Bool) -> Item {
         let key = Key(tag: tag, isChip: isChip, isDark: isDark)

@@ -5,9 +5,11 @@ import SwiftUI
 
 @MainActor
 public enum ImageCache {
-    private static let cache = ImageLRU(limit: 10 * 1024 * 1024)
+    private static let activeLimit = 40 * 1024 * 1024
+    private static let idleLimit = 8 * 1024 * 1024
+    private static let cache = ImageLRU(limit: activeLimit)
     private static var inflight: [String: Task<CGImage?, Never>] = [:]
-    private static let gate = DecodeGate(limit: 2)
+    private static let gate = DecodeGate(limit: 4)
 
     public static func image(for file: FileID, maxSide: Int) -> CGImage? {
         cache.get(key(file, maxSide: maxSide))
@@ -77,6 +79,10 @@ public enum ImageCache {
         }
     }
 
+    public static func trimToIdle() {
+        cache.trim(to: idleLimit)
+    }
+
     public static func clear() {
         for task in inflight.values {
             task.cancel()
@@ -139,7 +145,11 @@ private final class ImageLRU {
             insertFront(node)
             totalCost += cost
         }
-        while totalCost > limit, let oldest = tail {
+        trim(to: limit)
+    }
+
+    func trim(to maxCost: Int) {
+        while totalCost > maxCost, let oldest = tail {
             remove(oldest)
             nodes.removeValue(forKey: oldest.key)
             totalCost -= oldest.cost

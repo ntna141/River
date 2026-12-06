@@ -324,7 +324,9 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
     private var animationStart: CFTimeInterval = 0
     private var prefetching: [String: Task<Void, Never>] = [:]
     private var scheduledPrefetch: Task<Void, Never>?
+    private var idleTrimTask: Task<Void, Never>?
     private var lastPrefetchOffset: CGFloat = -.greatestFiniteMagnitude
+    private var isLiveScrolling = false
     private weak var hoveredItem: LibraryGridItem?
     private var drag: Drag?
     private var settling: Item.ID?
@@ -354,7 +356,7 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
         self.presentation = presentation
         self.fetchImage = fetchImage
         self.layout = LibraryGridLayout(presentation: presentation)
-        self.scrollView = LibraryScrollView(isHorizontal: presentation.row != nil)
+        self.scrollView = presentation.row != nil ? HorizontalLibraryScrollView() : LibraryScrollView(isHorizontal: false)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -373,7 +375,6 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
         collectionView.isSelectable = false
         collectionView.wantsLayer = true
         collectionView.layerContentsRedrawPolicy = .never
-        collectionView.isHorizontal = presentation.row != nil
         collectionView.register(LibraryGridItem.self, forItemWithIdentifier: LibraryGridItem.identifier)
         collectionView.register(NewNoteGridItem.self, forItemWithIdentifier: NewNoteGridItem.identifier)
         collectionView.register(MoreGridItem.self, forItemWithIdentifier: MoreGridItem.identifier)
@@ -409,13 +410,21 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
             self, selector: #selector(scrollBoundsDidChange),
             name: NSView.boundsDidChangeNotification, object: scrollView.contentView
         )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(willStartLiveScroll),
+            name: NSScrollView.willStartLiveScrollNotification, object: scrollView
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(didEndLiveScroll),
+            name: NSScrollView.didEndLiveScrollNotification, object: scrollView
+        )
         view = scrollView
 
         dataSource = NSCollectionViewDiffableDataSource(collectionView: collectionView) { [unowned self] collectionView, indexPath, cell in
             switch cell {
             case .create:
                 let item = collectionView.makeItem(withIdentifier: NewNoteGridItem.identifier, for: indexPath)
-                (item as? NewNoteGridItem)?.configure(NewNoteCard { [weak self] in self?.create() })
+                (item as? NewNoteGridItem)?.configure { [weak self] in self?.create() }
                 return item
             case .more:
                 let item = collectionView.makeItem(withIdentifier: MoreGridItem.identifier, for: indexPath)
@@ -465,6 +474,9 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
+        idleTrimTask?.cancel()
+        idleTrimTask = nil
+        isLiveScrolling = false
         cancelPrefetching()
         cancelDrag(animated: false)
     }
@@ -867,13 +879,43 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
         }
     }
 
+    @objc private func willStartLiveScroll(_ notification: Notification) {
+        isLiveScrolling = true
+        idleTrimTask?.cancel()
+        idleTrimTask = nil
+        if let hoveredItem {
+            hoveredItem.hover(at: nil)
+            self.hoveredItem = nil
+        }
+    }
+
+    @objc private func didEndLiveScroll(_ notification: Notification) {
+        isLiveScrolling = false
+        prefetchNeighbors()
+        refreshHover()
+        scheduleIdleTrim()
+    }
+
     @objc private func scrollBoundsDidChange(_ notification: Notification) {
         scrollView.updateFade()
         let offset = presentation.row != nil ? scrollView.contentView.bounds.minX : scrollView.contentView.bounds.minY
-        if abs(offset - lastPrefetchOffset) >= 80 {
+        if abs(offset - lastPrefetchOffset) >= 240 {
             prefetchNeighbors()
         }
-        refreshHover()
+        if !isLiveScrolling {
+            refreshHover()
+            scheduleIdleTrim()
+        }
+    }
+
+    private func scheduleIdleTrim() {
+        idleTrimTask?.cancel()
+        idleTrimTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, let self, !self.isLiveScrolling else { return }
+            ImageCache.trimToIdle()
+            LibraryCardView.trimCaches()
+        }
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -1371,17 +1413,18 @@ final class NewNoteGridItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("NewNoteGridItem")
 
     private var hosting: NSHostingView<NewNoteCard>?
+    private var action: () -> Void = {}
 
     override func loadView() {
         view = StillView()
     }
 
-    func configure(_ card: NewNoteCard) {
-        if let hosting {
-            hosting.rootView = card
+    func configure(action: @escaping () -> Void) {
+        self.action = action
+        if hosting != nil {
             return
         }
-        let hosting = NSHostingView(rootView: card)
+        let hosting = NSHostingView(rootView: NewNoteCard { [weak self] in self?.action() })
         hosting.sizingOptions = []
         hosting.safeAreaRegions = []
         hosting.frame = view.bounds
@@ -1511,8 +1554,10 @@ final class SimilarHeaderGridItem: NSCollectionViewItem {
     }
 }
 
-private final class LibraryScrollView: NSScrollView {
+private class LibraryScrollView: NSScrollView {
     private static let fade: CGFloat = 18
+
+    override class var isCompatibleWithResponsiveScrolling: Bool { true }
 
     private let isHorizontal: Bool
     private let fadeMask = CAGradientLayer()
@@ -1520,8 +1565,8 @@ private final class LibraryScrollView: NSScrollView {
     init(isHorizontal: Bool) {
         self.isHorizontal = isHorizontal
         super.init(frame: .zero)
+        wantsLayer = true
         if isHorizontal {
-            wantsLayer = true
             fadeMask.startPoint = CGPoint(x: 0, y: 0.5)
             fadeMask.endPoint = CGPoint(x: 1, y: 0.5)
             fadeMask.colors = [NSColor.clear.cgColor, NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
@@ -1532,18 +1577,6 @@ private final class LibraryScrollView: NSScrollView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil
-    }
-
-    override func scrollWheel(with event: NSEvent) {
-        if isHorizontal, !event.hasPreciseScrollingDeltas, abs(event.scrollingDeltaX) < 0.01, abs(event.scrollingDeltaY) > 0.01 {
-            let origin = contentView.bounds.origin
-            let maxX = max(0, (documentView?.frame.width ?? 0) - bounds.width)
-            let nextX = min(max(0, origin.x - event.scrollingDeltaY * 18), maxX)
-            contentView.scroll(to: NSPoint(x: nextX, y: 0))
-            reflectScrolledClipView(contentView)
-            return
-        }
-        super.scrollWheel(with: event)
     }
 
     override func reflectScrolledClipView(_ clipView: NSClipView) {
@@ -1569,23 +1602,30 @@ private final class LibraryScrollView: NSScrollView {
     }
 }
 
-private final class LibraryCollectionView: NSCollectionView {
-    var onBackgroundClick: () -> Void = {}
-    var isHorizontal = false
+private final class HorizontalLibraryScrollView: LibraryScrollView {
+    override class var isCompatibleWithResponsiveScrolling: Bool { true }
 
-    override var acceptsFirstResponder: Bool { false }
+    init() {
+        super.init(isHorizontal: true)
+    }
 
-    override func prepareContent(in rect: NSRect) {
-        let visible = visibleRect
-        guard !visible.isEmpty else {
-            super.prepareContent(in: rect)
+    override func scrollWheel(with event: NSEvent) {
+        if !event.hasPreciseScrollingDeltas, abs(event.scrollingDeltaX) < 0.01, abs(event.scrollingDeltaY) > 0.01 {
+            let origin = contentView.bounds.origin
+            let maxX = max(0, (documentView?.frame.width ?? 0) - bounds.width)
+            let nextX = min(max(0, origin.x - event.scrollingDeltaY * 18), maxX)
+            contentView.scroll(to: NSPoint(x: nextX, y: 0))
+            reflectScrolledClipView(contentView)
             return
         }
-        let clamped = isHorizontal
-            ? visible.insetBy(dx: -220, dy: 0)
-            : visible.insetBy(dx: 0, dy: -140)
-        super.prepareContent(in: rect.intersection(clamped))
+        super.scrollWheel(with: event)
     }
+}
+
+private final class LibraryCollectionView: NSCollectionView {
+    var onBackgroundClick: () -> Void = {}
+
+    override var acceptsFirstResponder: Bool { false }
 
     override func mouseDown(with event: NSEvent) {
         super.mouseDown(with: event)
