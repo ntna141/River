@@ -168,7 +168,6 @@ final class LibraryCardView: NSView {
         layerContentsRedrawPolicy = .never
         layer?.actions = Self.noActions
 
-        bodyLayer.isGeometryFlipped = true
         bodyLayer.cornerRadius = Self.cornerRadius
         bodyLayer.cornerCurve = .continuous
         bodyLayer.masksToBounds = true
@@ -176,11 +175,10 @@ final class LibraryCardView: NSView {
         bodyLayer.actions = Self.noActions
         layer?.addSublayer(bodyLayer)
 
-        contentLayer.isGeometryFlipped = true
         contentLayer.actions = Self.noActions
         bodyLayer.addSublayer(contentLayer)
 
-        imageClipLayer.isGeometryFlipped = false
+        imageClipLayer.isGeometryFlipped = true
         imageClipLayer.masksToBounds = true
         imageClipLayer.actions = Self.noActions
         imageLayer.contentsGravity = .resize
@@ -192,12 +190,13 @@ final class LibraryCardView: NSView {
         imageClipLayer.addSublayer(dividerLayer)
         contentLayer.addSublayer(imageClipLayer)
 
+        textLayer.isGeometryFlipped = true
         textLayer.actions = Self.noActions
         contentLayer.addSublayer(textLayer)
 
-        tagClipLayer.isGeometryFlipped = true
         tagClipLayer.masksToBounds = true
         tagClipLayer.actions = Self.noActions
+        tagLayer.isGeometryFlipped = true
         tagLayer.actions = Self.noActions
         tagClipLayer.addSublayer(tagLayer)
 
@@ -233,10 +232,12 @@ final class LibraryCardView: NSView {
         selectionRing.actions = Self.noActions
         bodyLayer.addSublayer(selectionRing)
 
+        pinLayer.isGeometryFlipped = true
         pinLayer.isHidden = true
         pinLayer.actions = Self.noActions
         layer?.addSublayer(pinLayer)
 
+        selectionBadgeLayer.isGeometryFlipped = true
         selectionBadgeLayer.isHidden = true
         selectionBadgeLayer.actions = Self.noActions
         layer?.addSublayer(selectionBadgeLayer)
