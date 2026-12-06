@@ -1,13 +1,20 @@
+import AppKit
 import Foundation
 import Sparkle
 
 @MainActor @Observable
 final class Updater: NSObject {
+    private static let pollInterval: Duration = .seconds(600)
+    private static let activeCooldown: TimeInterval = 120
+
     private(set) var availableVersion: String?
     private(set) var canCheck = false
 
     @ObservationIgnored private var controller: SPUStandardUpdaterController?
     @ObservationIgnored private var canCheckObservation: NSKeyValueObservation?
+    @ObservationIgnored private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var lastProbe: Date = .distantPast
+    @ObservationIgnored private var immediateInstall: (() -> Void)?
 
     var currentVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
@@ -35,14 +42,64 @@ final class Updater: NSObject {
                 self?.canCheck = value
             }
         }
+        if controller.updater.automaticallyChecksForUpdates {
+            lastProbe = Date()
+            controller.updater.checkForUpdatesInBackground()
+        }
+        startPolling()
+    }
+
+    deinit {
+        pollTask?.cancel()
+        NotificationCenter.default.removeObserver(self)
     }
 
     func check() {
+        lastProbe = Date()
         controller?.checkForUpdates(nil)
     }
 
     func install() {
+        if let immediateInstall {
+            immediateInstall()
+            return
+        }
         controller?.checkForUpdates(nil)
+    }
+
+    private func startPolling() {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(didBecomeActive),
+            name: NSApplication.didBecomeActiveNotification,
+            object: nil
+        )
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.pollInterval)
+                guard !Task.isCancelled else { break }
+                self?.probe()
+            }
+        }
+    }
+
+    @objc private func didBecomeActive(_ notification: Notification) {
+        probeIfStale()
+    }
+
+    private func probeIfStale() {
+        guard Date().timeIntervalSince(lastProbe) >= Self.activeCooldown else { return }
+        probe()
+    }
+
+    private func probe() {
+        guard let updater = controller?.updater,
+              updater.automaticallyChecksForUpdates,
+              !updater.sessionInProgress,
+              immediateInstall == nil
+        else { return }
+        lastProbe = Date()
+        updater.checkForUpdateInformation()
     }
 }
 
@@ -53,6 +110,17 @@ extension Updater: SPUUpdaterDelegate {
 
     func updaterDidNotFindUpdate(_ updater: SPUUpdater, error: any Error) {
         availableVersion = nil
+        immediateInstall = nil
+    }
+
+    func updater(
+        _ updater: SPUUpdater,
+        willInstallUpdateOnQuit item: SUAppcastItem,
+        immediateInstallationBlock immediateInstallHandler: @escaping () -> Void
+    ) -> Bool {
+        availableVersion = item.displayVersionString
+        immediateInstall = immediateInstallHandler
+        return true
     }
 
     func updater(
@@ -63,6 +131,7 @@ extension Updater: SPUUpdaterDelegate {
     ) {
         if choice == .skip {
             availableVersion = nil
+            immediateInstall = nil
         }
     }
 }
