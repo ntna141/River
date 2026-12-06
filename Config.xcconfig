@@ -1,5 +1,5 @@
 RIVER_BUNDLE_PREFIX = app.syncedvector
 RIVER_CLOUD_CONTAINER = iCloud.$(RIVER_BUNDLE_PREFIX).river
 RIVER_FEED_URL = https:/$()/dl.abstractions.sh/appcast.xml
-RIVER_SPARKLE_PUBLIC_KEY =
+RIVER_SPARKLE_PUBLIC_KEY = IaYxkjYnkaQufpLkBL/kVX7uH8KQyQ2c1ELAZgL7wV4=
 #include? "Local.xcconfig"
