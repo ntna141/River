@@ -21,11 +21,33 @@ for ARGUMENT in "$@"; do
 done
 
 cd "$ROOT_DIR"
-TEAM="$(sed -nE 's/^DEVELOPMENT_TEAM *= *//p' Local.xcconfig | tr -d '[:space:]')"
+TEAM="${APPLE_TEAM_ID:-}"
+if [[ -z "$TEAM" && -f Local.xcconfig ]]; then
+  TEAM="$(sed -nE 's/^DEVELOPMENT_TEAM *= *//p' Local.xcconfig | tr -d '[:space:]')"
+fi
 VERSION="$(sed -nE 's/^ *MARKETING_VERSION: *"?([^"]+)"?$/\1/p' project.yml)"
 if [[ -z "$TEAM" || -z "$VERSION" ]]; then
-  echo "Set DEVELOPMENT_TEAM in Local.xcconfig and MARKETING_VERSION in project.yml." >&2
+  echo "Set DEVELOPMENT_TEAM in Local.xcconfig or APPLE_TEAM_ID, and MARKETING_VERSION in project.yml." >&2
   exit 1
+fi
+
+NOTARY=()
+if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+  NOTARY=(--keychain-profile "$NOTARY_PROFILE")
+elif [[ -n "${APPLE_ID:-}" && -n "${APPLE_APP_PASSWORD:-}" ]]; then
+  NOTARY=(--apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$TEAM")
+fi
+if [[ "$RESUME" == 1 && "${#NOTARY[@]}" -gt 0 ]]; then
+  echo "--resume only applies when Xcode's account does the notarizing." >&2
+  exit 2
+fi
+STYLE=automatic
+if [[ -n "${CI:-}" ]]; then
+  STYLE=manual
+fi
+DESTINATION=upload
+if [[ "${#NOTARY[@]}" -gt 0 ]]; then
+  DESTINATION=export
 fi
 if [[ "$UPLOAD" == 1 && -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]]; then
   echo "Set CLOUDFLARE_ACCOUNT_ID to the account that owns the $BUCKET bucket." >&2
@@ -39,8 +61,15 @@ if [[ "$RESUME" == 0 ]]; then
 
   SIGNING=()
   CLOUD_OPTION=""
+  CERTIFICATE_OPTION=""
+  PROVISIONING=(-allowProvisioningUpdates)
+  if [[ "$STYLE" == manual ]]; then
+    SIGNING=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=Developer ID Application" "DEVELOPMENT_TEAM=$TEAM")
+    CERTIFICATE_OPTION="<key>signingCertificate</key><string>Developer ID Application</string>"
+    PROVISIONING=()
+  fi
   if [[ -z "$CLOUD_ENVIRONMENT" ]]; then
-    SIGNING=(CODE_SIGN_ENTITLEMENTS=)
+    SIGNING+=(CODE_SIGN_ENTITLEMENTS=)
   else
     CLOUD_OPTION="<key>iCloudContainerEnvironment</key><string>$CLOUD_ENVIRONMENT</string>"
   fi
@@ -56,30 +85,40 @@ if [[ "$RESUME" == 0 ]]; then
 <plist version="1.0">
 <dict>
 	<key>method</key><string>developer-id</string>
-	<key>destination</key><string>upload</string>
-	<key>signingStyle</key><string>automatic</string>
+	<key>destination</key><string>$DESTINATION</string>
+	<key>signingStyle</key><string>$STYLE</string>
 	<key>teamID</key><string>$TEAM</string>
+	$CERTIFICATE_OPTION
 	$CLOUD_OPTION
 </dict>
 </plist>
 PLIST
 
   xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportOptionsPlist "$BUILD_DIR/ExportOptions.plist" \
-    -exportPath "$BUILD_DIR/upload" -allowProvisioningUpdates
+    -exportPath "$BUILD_DIR/$DESTINATION" ${PROVISIONING[@]+"${PROVISIONING[@]}"}
 fi
 
 echo "Waiting for Apple to notarize River $VERSION"
-TRIES=0
-rm -rf "$BUILD_DIR/notarized"
-until xcodebuild -exportNotarizedApp -archivePath "$ARCHIVE" -exportPath "$BUILD_DIR/notarized" >"$BUILD_DIR/notarized.log" 2>&1; do
-  TRIES=$((TRIES + 1))
-  if [[ "$TRIES" -ge 120 ]]; then
-    cat "$BUILD_DIR/notarized.log" >&2
-    echo "Not notarized yet. Run $0 --resume to keep waiting." >&2
-    exit 1
-  fi
-  sleep 15
-done
+if [[ "${#NOTARY[@]}" -gt 0 ]]; then
+  rm -rf "$BUILD_DIR/notarized"
+  mkdir -p "$BUILD_DIR/notarized"
+  /usr/bin/ditto "$BUILD_DIR/export/River.app" "$BUILD_DIR/notarized/River.app"
+  /usr/bin/ditto -c -k --keepParent "$BUILD_DIR/notarized/River.app" "$BUILD_DIR/River.zip"
+  xcrun notarytool submit "$BUILD_DIR/River.zip" "${NOTARY[@]}" --wait
+  xcrun stapler staple "$BUILD_DIR/notarized/River.app"
+else
+  TRIES=0
+  rm -rf "$BUILD_DIR/notarized"
+  until xcodebuild -exportNotarizedApp -archivePath "$ARCHIVE" -exportPath "$BUILD_DIR/notarized" >"$BUILD_DIR/notarized.log" 2>&1; do
+    TRIES=$((TRIES + 1))
+    if [[ "$TRIES" -ge 120 ]]; then
+      cat "$BUILD_DIR/notarized.log" >&2
+      echo "Not notarized yet. Run $0 --resume to keep waiting." >&2
+      exit 1
+    fi
+    sleep 15
+  done
+fi
 
 APP="$BUILD_DIR/notarized/River.app"
 xcrun stapler validate "$APP"
@@ -92,9 +131,22 @@ mkdir -p "$STAGE"
 ln -s /Applications "$STAGE/Applications"
 hdiutil create -volname River -srcfolder "$STAGE" -ov -format UDZO -quiet "$DMG"
 codesign --sign "Developer ID Application" --timestamp "$DMG"
+if [[ "${#NOTARY[@]}" -gt 0 ]]; then
+  xcrun notarytool submit "$DMG" "${NOTARY[@]}" --wait
+  xcrun stapler staple "$DMG"
+  spctl --assess --type open --context context:primary-signature "$DMG"
+fi
 echo "$DMG"
 
 if [[ "$UPLOAD" == 1 ]]; then
-  npx --yes wrangler r2 object put "$BUCKET/River-$VERSION.dmg" --file "$DMG" --content-type application/x-apple-diskimage --remote
-  npx --yes wrangler r2 object put "$BUCKET/River.dmg" --file "$DMG" --content-type application/x-apple-diskimage --remote
+  for NAME in "River-$VERSION.dmg" River.dmg; do
+    if [[ -n "${R2_ACCESS_KEY_ID:-}" && -n "${R2_SECRET_ACCESS_KEY:-}" ]]; then
+      AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" AWS_DEFAULT_REGION=auto \
+        AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required \
+        aws s3 cp "$DMG" "s3://$BUCKET/$NAME" --endpoint-url "https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com" \
+        --content-type application/x-apple-diskimage --only-show-errors
+    else
+      npx --yes wrangler r2 object put "$BUCKET/$NAME" --file "$DMG" --content-type application/x-apple-diskimage --remote
+    fi
+  done
 fi
