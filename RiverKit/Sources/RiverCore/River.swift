@@ -157,7 +157,7 @@ public final class River {
         let showing = Task {
             for await step in steps {
                 switch step {
-                case .downloading(let fraction): model = .downloading(fraction)
+                case .downloading: model = .downloading(step.fraction)
                 case .preparing: model = .loading
                 }
             }

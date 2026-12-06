@@ -35,15 +35,22 @@ public struct ModelSource: Sendable {
     #endif
 
     public static func gemma(from address: URL = hosted, in directory: URL) -> ModelSource {
-        ModelSource(
-            isSetUp: { ModelStore.isSetUp(TextEmbedder.gemmaUses, in: directory) },
-            setUp: { try await ModelStore.setUp(TextEmbedder.gemmaUses, from: address, to: directory, progress: $0) },
+        let configuration = Embedder.Configuration(idleUnload: .seconds(300))
+        return ModelSource(
+            isSetUp: { ModelStore.isReady(TextEmbedder.gemmaUses, in: directory) },
+            setUp: {
+                try await ModelStore.prepare(
+                    TextEmbedder.gemmaUses, from: address, to: directory, configuration: configuration, progress: $0)
+            },
             load: {
-                let embedder = try await Embedder.load(from: directory, idleUnload: .seconds(300))
+                let embedder = try await Embedder.load(from: directory, configuration: configuration)
                 return .gemma(embedder, pictures: embedsPictures && ModelStore.isInstalled(.vision, in: directory))
             },
-            isSetUpForPictures: { !embedsPictures || ModelStore.isSetUp(TextEmbedder.gemmaPictureUses, in: directory) },
-            setUpPictures: { try await ModelStore.setUp(TextEmbedder.gemmaPictureUses, from: address, to: directory) }
+            isSetUpForPictures: { !embedsPictures || ModelStore.isReady(TextEmbedder.gemmaPictureUses, in: directory) },
+            setUpPictures: {
+                try await ModelStore.prepare(
+                    TextEmbedder.gemmaPictureUses, from: address, to: directory, configuration: configuration)
+            }
         )
     }
 }

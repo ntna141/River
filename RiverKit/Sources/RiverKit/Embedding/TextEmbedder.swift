@@ -80,12 +80,10 @@ public struct TextEmbedder: Sendable {
             autoTagSpread: 1.6,
             countTokens: { try await embedder.tokenCount(of: .document($0)) },
             embedDocuments: {
-                let inputs = $0.map { Input([.text($0)], prompt: .document(title: nil), truncation: .toLoadedSize) }
-                return try await embedder.embeddings(inputs).collect()
+                try await embedder.embeddings($0.map { .document($0) }).collect()
             },
             embedTitledDocuments: {
-                let inputs = $0.map { Input([.text($0.text)], prompt: .document(title: $0.title), truncation: .toLoadedSize) }
-                return try await embedder.embeddings(inputs).collect()
+                try await embedder.embeddings($0.map { .document($0.text, title: $0.title) }).collect()
             },
             embedQuery: {
                 try await embedder.embed(.query($0))
