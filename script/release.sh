@@ -139,14 +139,15 @@ fi
 echo "$DMG"
 
 if [[ "$UPLOAD" == 1 ]]; then
+  CACHE="public, max-age=300"
   for NAME in "River-$VERSION.dmg" River.dmg; do
     if [[ -n "${R2_ACCESS_KEY_ID:-}" && -n "${R2_SECRET_ACCESS_KEY:-}" ]]; then
       AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" AWS_DEFAULT_REGION=auto \
         AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required \
         aws s3 cp "$DMG" "s3://$BUCKET/$NAME" --endpoint-url "https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com" \
-        --content-type application/x-apple-diskimage --only-show-errors
+        --content-type application/x-apple-diskimage --cache-control "$CACHE" --only-show-errors
     else
-      npx --yes wrangler r2 object put "$BUCKET/$NAME" --file "$DMG" --content-type application/x-apple-diskimage --remote
+      npx --yes wrangler r2 object put "$BUCKET/$NAME" --file "$DMG" --content-type application/x-apple-diskimage --cache-control "$CACHE" --remote
     fi
   done
 fi

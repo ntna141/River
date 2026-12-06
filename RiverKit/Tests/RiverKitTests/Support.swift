@@ -144,6 +144,14 @@ actor Embedded {
     }
 }
 
+actor Moments {
+    private(set) var all: [Date] = []
+
+    func mark() {
+        all.append(Date())
+    }
+}
+
 func fakeEmbedder(
     model: String = "fake", budget: Int = 500, recording: Embedded = Embedded(),
     before: @escaping @Sendable () async throws -> Void = {},
