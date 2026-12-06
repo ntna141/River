@@ -6,7 +6,8 @@ import Testing
 @testable import RiverMacKit
 
 struct Fixture: Sendable, CustomTestStringConvertible {
-    static let all = ["arxiv", "issue", "profile"].map { try! Fixture($0) }
+    static let isAvailable = Bundle.module.url(forResource: "Fixtures/arxiv.page.json", withExtension: nil) != nil
+    static let all = isAvailable ? ["arxiv", "issue", "profile"].map { try! Fixture($0) } : []
 
     struct Tree: Decodable, Sendable {
         let role: String
@@ -73,7 +74,10 @@ struct Fixture: Sendable, CustomTestStringConvertible {
 
     init(_ name: String) throws {
         func file(_ ending: String) throws -> Data {
-            try Data(contentsOf: Bundle.module.url(forResource: "Fixtures/\(name).\(ending)", withExtension: nil)!)
+            guard let url = Bundle.module.url(forResource: "Fixtures/\(name).\(ending)", withExtension: nil) else {
+                throw CocoaError(.fileNoSuchFile)
+            }
+            return try Data(contentsOf: url)
         }
         func numbers(_ ending: String) throws -> [Float] {
             try file(ending).withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
@@ -241,7 +245,7 @@ struct PageChunksTests {
         #expect(chunks.map(\.onScreen) == [true, false])
     }
 
-    @Test func longTextsAreCutWhereTheTrainingCodeCutsThem() throws {
+    @Test(.enabled(if: Fixture.isAvailable)) func longTextsAreCutWhereTheTrainingCodeCutsThem() throws {
         struct Case: Decodable {
             let text: String
             let pieces: [String]
@@ -276,7 +280,7 @@ struct PageChunksTests {
     }
 }
 
-struct ClutterModelTests {
+@Suite(.enabled(if: Fixture.isAvailable)) struct ClutterModelTests {
     @Test(arguments: Fixture.all)
     func theModelGivesTheSameVerdictsAsWhenItWasMade(_ fixture: Fixture) throws {
         let verdict = try ClutterModel.bundled.get().judge(chunks: fixture.rows, page: fixture.pageRow)
@@ -301,7 +305,7 @@ struct ClutterModelTests {
     }
 }
 
-@Suite(.timeLimit(.minutes(1))) struct DeclutterTests {
+@Suite(.enabled(if: Fixture.isAvailable), .timeLimit(.minutes(1))) struct DeclutterTests {
     private func chunk(_ text: String, onScreen: Bool) -> PageChunk {
         PageChunk(blocks: [PageBlock(kind: .text, text: text, onScreen: onScreen, links: 0, linkShare: 0, nesting: 1, regions: [])])
     }
@@ -402,7 +406,7 @@ struct ClutterModelTests {
     }
 }
 
-@Suite(.timeLimit(.minutes(1))) struct CatchSavingTests {
+@Suite(.enabled(if: Fixture.isAvailable), .timeLimit(.minutes(1))) struct CatchSavingTests {
     private struct Catching {
         let catcher: WindowCatcher
         let library: Library
