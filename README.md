@@ -34,4 +34,6 @@ Suites that replay captured web pages are skipped unless `RiverKit/Tests/RiverMa
 ./script/release.sh --upload
 ```
 
-Archives the Mac app, signs it with Developer ID, has Apple notarize it, builds `River-<version>.dmg` and uploads it to the R2 bucket named in `RIVER_BUCKET`. It uses the Apple account signed in to Xcode and the Cloudflare account wrangler is logged in to; set `CLOUDFLARE_ACCOUNT_ID` to pick the account.
+Archives the Mac app, signs it with Developer ID, has Apple notarize it, builds `River-<version>.dmg` and uploads it to the R2 bucket named in `RIVER_BUCKET`. It uses the Apple account signed in to Xcode and the Cloudflare account wrangler is logged in to; set `CLOUDFLARE_ACCOUNT_ID` to pick the account. If notarization takes longer than the script waits, run it again with `--resume`.
+
+The build ships without iCloud sync unless `RIVER_CLOUD_ENVIRONMENT=Production` is set, which needs the CloudKit schema deployed to Production first.
