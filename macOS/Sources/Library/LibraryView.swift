@@ -71,6 +71,7 @@ struct LibraryView: View {
     let progress: CatchProgress
     let settings: SettingsRequest
     let openItem: OpenItemRequest
+    @Environment(Updater.self) private var updates
     @Environment(\.displayScale) private var displayScale
     @State private var model: LibraryModel
     @State private var toast = Toast()
@@ -562,6 +563,11 @@ struct LibraryView: View {
                 }
                 ToolButton(symbol: "gearshape", help: "Settings") { sheet = .settings }
                     .toolbarGroup()
+                if let version = updates.availableVersion {
+                    ToolButton(symbol: "arrow.down.circle", help: "Update to River \(version)") { updates.install() }
+                        .toolbarGroup()
+                        .transition(.bar())
+                }
             }
             .confirming(toast)
         }
@@ -569,6 +575,7 @@ struct LibraryView: View {
         .padding(.bottom, 20)
         .animation(.bar, value: isPicking)
         .animation(.bar, value: isTagPickerOpen)
+        .animation(.bar, value: updates.availableVersion)
     }
 
     @ViewBuilder private var searchField: some View {

@@ -231,6 +231,13 @@ struct LibraryGrid: NSViewControllerRepresentable {
         LibraryGridController(presentation: presentation, fetchImage: fetchImage)
     }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsViewController: LibraryGridController, context: Context) -> CGSize? {
+        if let row = presentation.row {
+            return CGSize(width: proposal.width ?? row.cardSize.width + row.edgeInset * 2, height: row.height)
+        }
+        return proposal.replacingUnspecifiedDimensions()
+    }
+
     func updateNSViewController(_ controller: LibraryGridController, context: Context) {
         controller.fetchImage = fetchImage
         controller.allowsSelection = allowsSelection
@@ -317,6 +324,8 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
     private var animationStart: CFTimeInterval = 0
     private var prefetching: [String: Task<Void, Never>] = [:]
     private var scheduledPrefetch: Task<Void, Never>?
+    private var lastPrefetchOffset: CGFloat = -.greatestFiniteMagnitude
+    private weak var hoveredItem: LibraryGridItem?
     private var drag: Drag?
     private var settling: Item.ID?
     private var escape: Any?
@@ -363,6 +372,8 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
         collectionView.backgroundColors = [.clear]
         collectionView.isSelectable = false
         collectionView.wantsLayer = true
+        collectionView.layerContentsRedrawPolicy = .never
+        collectionView.isHorizontal = presentation.row != nil
         collectionView.register(LibraryGridItem.self, forItemWithIdentifier: LibraryGridItem.identifier)
         collectionView.register(NewNoteGridItem.self, forItemWithIdentifier: NewNoteGridItem.identifier)
         collectionView.register(MoreGridItem.self, forItemWithIdentifier: MoreGridItem.identifier)
@@ -537,11 +548,15 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
         if !sameContext {
             cancelPrefetching()
         }
+        let pureAppend = cellsChanged && !animate && sameContext && !previous.isEmpty
+            && cells.count > previous.count && cells.starts(with: previous)
         let spansChanged = spans != layout.spans || headerAt != layout.headerAt
         if spansChanged {
             layout.spans = spans
             layout.headerAt = headerAt
-            layout.invalidateLayout()
+            if !pureAppend {
+                layout.invalidateLayout()
+            }
         }
         if cellsChanged {
             layout.order = nil
@@ -549,7 +564,14 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
             var snapshot = NSDiffableDataSourceSnapshot<Int, Cell>()
             snapshot.appendSections([0])
             snapshot.appendItems(cells, toSection: 0)
-            dataSource?.apply(snapshot, animatingDifferences: false)
+            if pureAppend {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0
+                    dataSource?.apply(snapshot, animatingDifferences: true)
+                }
+            } else {
+                dataSource?.apply(snapshot, animatingDifferences: false)
+            }
         }
         if !sameContext, presentation.row != nil {
             scrollView.contentView.scroll(to: .zero)
@@ -558,7 +580,9 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
         if animate {
             startAnimation()
         }
-        reconfigureVisibleItems()
+        if !pureAppend {
+            reconfigureVisibleItems()
+        }
         scrollView.updateFade()
         if cellsChanged || spansChanged {
             schedulePrefetch()
@@ -592,6 +616,7 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
     func collectionView(
         _ collectionView: NSCollectionView, willDisplay item: NSCollectionViewItem, forRepresentedObjectAt indexPath: IndexPath
     ) {
+        (item as? LibraryGridItem)?.willDisplay()
         let showsSimilar = presentation.row == nil && !query.allSatisfy(\.isWhitespace)
         guard !showsSimilar || isMatchesExpanded else { return }
         let total = dataSource?.snapshot().numberOfItems ?? 0
@@ -599,6 +624,18 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
         guard indexPath.item >= total - threshold else { return }
         Task { [weak self] in
             self?.loadMore()
+        }
+    }
+
+    func collectionView(
+        _ collectionView: NSCollectionView, didEndDisplaying item: NSCollectionViewItem, forRepresentedObjectAt indexPath: IndexPath
+    ) {
+        if let gridItem = item as? LibraryGridItem {
+            if hoveredItem === gridItem {
+                gridItem.hover(at: nil)
+                hoveredItem = nil
+            }
+            gridItem.didEndDisplaying()
         }
     }
 
@@ -832,7 +869,10 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
 
     @objc private func scrollBoundsDidChange(_ notification: Notification) {
         scrollView.updateFade()
-        prefetchNeighbors()
+        let offset = presentation.row != nil ? scrollView.contentView.bounds.minX : scrollView.contentView.bounds.minY
+        if abs(offset - lastPrefetchOffset) >= 80 {
+            prefetchNeighbors()
+        }
         refreshHover()
     }
 
@@ -856,10 +896,42 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
     }
 
     private func refreshHover() {
-        let pointed = LibraryCardView.viewUnderPointer(in: view.window)
-        for item in collectionView.visibleItems() {
-            (item as? LibraryGridItem)?.hover(over: pointed)
+        guard let window = view.window, window.isKeyWindow else {
+            if let hoveredItem {
+                hoveredItem.hover(at: nil)
+                self.hoveredItem = nil
+            }
+            return
         }
+        let windowPoint = window.mouseLocationOutsideOfEventStream
+        let inScroll = scrollView.convert(windowPoint, from: nil)
+        guard scrollView.bounds.contains(inScroll) else {
+            if let hoveredItem {
+                hoveredItem.hover(at: nil)
+                self.hoveredItem = nil
+            }
+            return
+        }
+        let inCollection = collectionView.convert(windowPoint, from: nil)
+        var found: LibraryGridItem?
+        var foundPoint = NSPoint.zero
+        for item in collectionView.visibleItems() {
+            guard let gridItem = item as? LibraryGridItem else { continue }
+            let frame = gridItem.view.frame
+            if frame.insetBy(dx: -12, dy: -12).contains(inCollection) {
+                let local = NSPoint(x: inCollection.x - frame.minX, y: inCollection.y - frame.minY)
+                if frame.contains(inCollection) || gridItem.view.hitTest(inCollection) != nil {
+                    found = gridItem
+                    foundPoint = local
+                    break
+                }
+            }
+        }
+        if let hoveredItem, hoveredItem !== found {
+            hoveredItem.hover(at: nil)
+        }
+        hoveredItem = found
+        found?.hover(at: foundPoint)
     }
 
     private func schedulePrefetch() {
@@ -883,6 +955,7 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
     private func prefetchNeighbors() {
         let visible = scrollView.contentView.bounds
         guard visible.width > 0, visible.height > 0 else { return }
+        lastPrefetchOffset = presentation.row != nil ? visible.minX : visible.minY
         let expanded: CGRect
         if let row = presentation.row {
             expanded = visible.insetBy(dx: -(row.cardSize.width + row.spacing) * 2, dy: 0)
@@ -980,6 +1053,8 @@ final class LibraryGridLayout: NSCollectionViewFlowLayout {
     private var fromColumns = 1
     private var source: Origin?
     private var placement = Placement()
+    private var sortedByAxis: [(start: CGFloat, index: Int)] = []
+    private var maxItemSpan: CGFloat = 0
     private var contentSize = NSSize.zero
 
     init(presentation: LibraryGrid.Presentation) {
@@ -1071,6 +1146,23 @@ final class LibraryGridLayout: NSCollectionViewFlowLayout {
             placement.frames[lifted] = Self.aligned(floating, scale: scale)
         }
         contentSize = placement.size
+        rebuildSpatialIndex()
+    }
+
+    private func rebuildSpatialIndex() {
+        let isHorizontal = presentation.row != nil
+        var items: [(start: CGFloat, index: Int)] = []
+        items.reserveCapacity(placement.frames.count)
+        var maxSpan: CGFloat = 0
+        for (index, frame) in placement.frames.enumerated() {
+            let start = isHorizontal ? frame.minX : frame.minY
+            let span = isHorizontal ? frame.width : frame.height
+            if span > maxSpan { maxSpan = span }
+            items.append((start, index))
+        }
+        items.sort { $0.start < $1.start }
+        sortedByAxis = items
+        maxItemSpan = maxSpan
     }
 
     override var collectionViewContentSize: NSSize {
@@ -1078,9 +1170,34 @@ final class LibraryGridLayout: NSCollectionViewFlowLayout {
     }
 
     override func layoutAttributesForElements(in rect: NSRect) -> [NSCollectionViewLayoutAttributes] {
-        placement.frames.enumerated().compactMap { index, frame in
-            frame.intersects(rect) ? attributes(IndexPath(item: index, section: 0), frame: frame) : nil
+        guard !sortedByAxis.isEmpty else { return [] }
+        let isHorizontal = presentation.row != nil
+        let minEdge = (isHorizontal ? rect.minX : rect.minY) - maxItemSpan
+        let maxEdge = isHorizontal ? rect.maxX : rect.maxY
+
+        var low = 0
+        var high = sortedByAxis.count
+        while low < high {
+            let mid = (low + high) >> 1
+            if sortedByAxis[mid].start < minEdge {
+                low = mid + 1
+            } else {
+                high = mid
+            }
         }
+
+        var result: [NSCollectionViewLayoutAttributes] = []
+        var i = low
+        while i < sortedByAxis.count {
+            let entry = sortedByAxis[i]
+            if entry.start > maxEdge { break }
+            let frame = placement.frames[entry.index]
+            if frame.intersects(rect) {
+                result.append(attributes(IndexPath(item: entry.index, section: 0), frame: frame))
+            }
+            i += 1
+        }
+        return result
     }
 
     override func layoutAttributesForItem(at indexPath: IndexPath) -> NSCollectionViewLayoutAttributes? {
@@ -1236,8 +1353,16 @@ final class LibraryGridItem: NSCollectionViewItem {
         cardView.setLifted(isLifted)
     }
 
-    func hover(over pointed: NSView?) {
-        cardView.hover(over: pointed)
+    func hover(at localPoint: NSPoint?) {
+        cardView.hover(at: localPoint)
+    }
+
+    func willDisplay() {
+        cardView.willDisplay()
+    }
+
+    func didEndDisplaying() {
+        cardView.didEndDisplaying()
     }
 }
 
@@ -1446,8 +1571,21 @@ private final class LibraryScrollView: NSScrollView {
 
 private final class LibraryCollectionView: NSCollectionView {
     var onBackgroundClick: () -> Void = {}
+    var isHorizontal = false
 
     override var acceptsFirstResponder: Bool { false }
+
+    override func prepareContent(in rect: NSRect) {
+        let visible = visibleRect
+        guard !visible.isEmpty else {
+            super.prepareContent(in: rect)
+            return
+        }
+        let clamped = isHorizontal
+            ? visible.insetBy(dx: -220, dy: 0)
+            : visible.insetBy(dx: 0, dy: -140)
+        super.prepareContent(in: rect.intersection(clamped))
+    }
 
     override func mouseDown(with event: NSEvent) {
         super.mouseDown(with: event)

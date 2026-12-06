@@ -56,11 +56,19 @@ public enum GridPacking {
             }
         }
 
+        var byRow = Array(repeating: [GridBand.Cell](), count: taken.count)
+        for cell in placed {
+            byRow[cell.row].append(cell)
+        }
+
         var bands: [GridBand] = []
         var start = 0
         for row in taken.indices where !joined[row] {
-            let cells = placed.filter { $0.row >= start && $0.row <= row }.map {
-                GridBand.Cell(index: $0.index, column: $0.column, row: $0.row - start, rows: $0.rows)
+            var cells: [GridBand.Cell] = []
+            for r in start...row {
+                for cell in byRow[r] {
+                    cells.append(GridBand.Cell(index: cell.index, column: cell.column, row: cell.row - start, rows: cell.rows))
+                }
             }
             bands.append(GridBand(id: start, rows: row - start + 1, cells: cells))
             start = row + 1

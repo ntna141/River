@@ -123,8 +123,8 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
 
 public enum Plain {
     public static func text(_ markdown: String) -> String {
-        markdown.split(separator: "\n", omittingEmptySubsequences: true).compactMap { line -> String? in
-            var line = line.trimmingCharacters(in: .whitespaces)
+        markdown.split(separator: "\n", omittingEmptySubsequences: true).compactMap { rawLine -> String? in
+            var line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("![") || line.hasPrefix("```") || line.allSatisfy({ "-*_=".contains($0) }) {
                 return nil
             }
@@ -132,6 +132,14 @@ public enum Plain {
             if line.hasPrefix("- ") || line.hasPrefix("* ") {
                 line.removeFirst(2)
             }
+            guard !line.isEmpty else { return nil }
+            let needsMarkdown = line.utf8.contains { byte in
+                switch byte {
+                case 42, 60, 91, 92, 95, 96, 126: true
+                default: false
+                }
+            }
+            guard needsMarkdown else { return line }
             let shown = (try? AttributedString(markdown: line, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
                 .map { String($0.characters) } ?? line
             return shown.isEmpty ? nil : shown
@@ -218,7 +226,15 @@ public final class LibraryModel {
     public private(set) var failure: String?
     public private(set) var isLoaded = false
     public private(set) var isSearchingMeaning = false
+    private struct EntryKey: Equatable, Sendable {
+        let item: Item
+        let snippet: String
+        let picture: LibraryEntry.Picture?
+    }
+
     private var pictures: [Item.ID: LibraryEntry.Picture] = [:]
+    private var checkedPictures: Set<Item.ID> = []
+    private var entryCache: [Item.ID: (key: EntryKey, entry: LibraryEntry)] = [:]
     private var isHoldingUpdates = false
     private var pendingEntries: [LibraryEntry]?
     private var pendingTabs: [String]?
@@ -831,11 +847,15 @@ public final class LibraryModel {
                 : try await library.items(
                     limit: request.limit, tagged: request.tag, kind: request.kind, origin: request.origin, previewOnly: true
                 ).map { ($0, "") }
-            let fresh = await Self.pictures(of: found.map(\.0.id).filter { pictures[$0]?.aspect == nil }, in: library)
+            let unchecked = found.map(\.0.id).filter { !checkedPictures.contains($0) || (pictures[$0] != nil && pictures[$0]?.aspect == nil) }
+            let fresh = unchecked.isEmpty ? [:] : await Self.pictures(of: unchecked, in: library)
             let infos = try await library.tagInfos()
             guard !Task.isCancelled else { return nil }
+            for id in unchecked {
+                checkedPictures.insert(id)
+            }
             pictures.merge(fresh) { _, new in new }
-            let nextEntries = found.map { LibraryEntry(item: $0.0, snippet: $0.1, picture: pictures[$0.0.id]) }
+            let nextEntries = await buildEntries(found)
             let made = infos.map(\.name)
             let nextInfos = Dictionary(uniqueKeysWithValues: infos.map { ($0.name, $0) })
             created = Set(made)
@@ -872,10 +892,14 @@ public final class LibraryModel {
                 similar = []
                 return
             }
-            let fresh = await Self.pictures(of: extra.map(\.0.id).filter { pictures[$0]?.aspect == nil }, in: library)
+            let unchecked = extra.map(\.0.id).filter { !checkedPictures.contains($0) || (pictures[$0] != nil && pictures[$0]?.aspect == nil) }
+            let fresh = unchecked.isEmpty ? [:] : await Self.pictures(of: unchecked, in: library)
             guard !Task.isCancelled else { return }
+            for id in unchecked {
+                checkedPictures.insert(id)
+            }
             pictures.merge(fresh) { _, new in new }
-            similar = extra.map { LibraryEntry(item: $0.0, snippet: $0.1, picture: pictures[$0.0.id]) }
+            similar = await buildEntries(extra)
         } catch {
             log.error("could not search by meaning: \(String(describing: error), privacy: .public)")
         }
@@ -889,11 +913,46 @@ public final class LibraryModel {
         !created.contains(tag)
     }
 
+    private func buildEntries(_ found: [(Item, String)]) async -> [LibraryEntry] {
+        var result = Array<LibraryEntry?>(repeating: nil, count: found.count)
+        var missing: [(Int, Item, String, LibraryEntry.Picture?)] = []
+        for (index, pair) in found.enumerated() {
+            let picture = pictures[pair.0.id]
+            let key = EntryKey(item: pair.0, snippet: pair.1, picture: picture)
+            if let cached = entryCache[pair.0.id], cached.key == key {
+                result[index] = cached.entry
+            } else {
+                missing.append((index, pair.0, pair.1, picture))
+            }
+        }
+        if !missing.isEmpty {
+            let built = await Self.makeEntries(missing)
+            for (index, item, snippet, picture, entry) in built {
+                result[index] = entry
+                entryCache[item.id] = (EntryKey(item: item, snippet: snippet, picture: picture), entry)
+            }
+        }
+        return result.compactMap { $0 }
+    }
+
+    @concurrent
+    private static func makeEntries(
+        _ items: [(Int, Item, String, LibraryEntry.Picture?)]
+    ) async -> [(Int, Item, String, LibraryEntry.Picture?, LibraryEntry)] {
+        items.map { index, item, snippet, picture in
+            (index, item, snippet, picture, LibraryEntry(item: item, snippet: snippet, picture: picture))
+        }
+    }
+
     @concurrent
     public static func pictures(of items: [Item.ID], in library: Library) async -> [Item.ID: LibraryEntry.Picture] {
+        guard !items.isEmpty else { return [:] }
+        let grouped = (try? await library.files(of: items)) ?? [:]
         var found: [Item.ID: LibraryEntry.Picture] = [:]
+        found.reserveCapacity(grouped.count)
         for item in items {
-            let images = ((try? await library.files(of: item)) ?? []).filter { UTType($0.type)?.conforms(to: .image) == true }
+            guard let files = grouped[item] else { continue }
+            let images = files.filter { UTType($0.type)?.conforms(to: .image) == true }
             if let file = images.first(where: { $0.name.wholeMatch(of: /image-\d+\..+/) == nil }) ?? images.first {
                 let size = file.imageShape()?.size
                 found[item] = LibraryEntry.Picture(file: file.id, aspect: size.map { $0.width / $0.height })

@@ -5,6 +5,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="$ROOT_DIR/build/release"
 ARCHIVE="$BUILD_DIR/River.xcarchive"
 BUCKET="${RIVER_BUCKET:-river-downloads}"
+DOWNLOAD_URL="${RIVER_DOWNLOAD_URL:-https://dl.abstractions.sh}"
+DOWNLOAD_URL="${DOWNLOAD_URL%/}"
 CLOUD_ENVIRONMENT="${RIVER_CLOUD_ENVIRONMENT:-}"
 
 RESUME=0
@@ -73,6 +75,9 @@ if [[ "$RESUME" == 0 ]]; then
   else
     CLOUD_OPTION="<key>iCloudContainerEnvironment</key><string>$CLOUD_ENVIRONMENT</string>"
   fi
+  if [[ -n "${SPARKLE_PUBLIC_KEY:-}" ]]; then
+    SIGNING+=("RIVER_SPARKLE_PUBLIC_KEY=$SPARKLE_PUBLIC_KEY")
+  fi
 
   xcodegen generate --quiet
   xcodebuild -project River.xcodeproj -scheme RiverMac -configuration Release \
@@ -138,16 +143,56 @@ if [[ "${#NOTARY[@]}" -gt 0 ]]; then
 fi
 echo "$DMG"
 
+GENERATE_APPCAST="$BUILD_DIR/derived/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_appcast"
+APPCAST=""
+if [[ -x "$GENERATE_APPCAST" ]]; then
+  APPCAST_DIR="$BUILD_DIR/appcast"
+  rm -rf "$APPCAST_DIR"
+  mkdir -p "$APPCAST_DIR"
+  cp "$DMG" "$APPCAST_DIR/River-$VERSION.dmg"
+  if [[ -n "${SPARKLE_PRIVATE_KEY:-}" ]]; then
+    printf '%s\n' "$SPARKLE_PRIVATE_KEY" | "$GENERATE_APPCAST" \
+      --ed-key-file - \
+      --download-url-prefix "$DOWNLOAD_URL/" \
+      --link "https://abstractions.sh/river" \
+      "$APPCAST_DIR"
+    APPCAST="$APPCAST_DIR/appcast.xml"
+  elif [[ -z "${CI:-}" ]]; then
+    "$GENERATE_APPCAST" \
+      --download-url-prefix "$DOWNLOAD_URL/" \
+      --link "https://abstractions.sh/river" \
+      "$APPCAST_DIR"
+    APPCAST="$APPCAST_DIR/appcast.xml"
+  elif [[ "$UPLOAD" == 1 ]]; then
+    echo "Set SPARKLE_PRIVATE_KEY to sign appcast.xml." >&2
+    exit 1
+  fi
+fi
+
+upload_object() {
+  local FILE="$1"
+  local NAME="$2"
+  local CONTENT_TYPE="$3"
+  local CACHE_CONTROL="${4:-}"
+  local EXTRA=()
+  if [[ -n "$CACHE_CONTROL" ]]; then
+    EXTRA+=(--cache-control "$CACHE_CONTROL")
+  fi
+  if [[ -n "${R2_ACCESS_KEY_ID:-}" && -n "${R2_SECRET_ACCESS_KEY:-}" ]]; then
+    AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" AWS_DEFAULT_REGION=auto \
+      AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required \
+      aws s3 cp "$FILE" "s3://$BUCKET/$NAME" --endpoint-url "https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com" \
+      --content-type "$CONTENT_TYPE" ${EXTRA[@]+"${EXTRA[@]}"} --only-show-errors
+  else
+    npx --yes wrangler r2 object put "$BUCKET/$NAME" --file "$FILE" --content-type "$CONTENT_TYPE" ${EXTRA[@]+"${EXTRA[@]}"} --remote
+  fi
+}
+
 if [[ "$UPLOAD" == 1 ]]; then
   CACHE="public, max-age=300"
-  for NAME in "River-$VERSION.dmg" River.dmg; do
-    if [[ -n "${R2_ACCESS_KEY_ID:-}" && -n "${R2_SECRET_ACCESS_KEY:-}" ]]; then
-      AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" AWS_DEFAULT_REGION=auto \
-        AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required \
-        aws s3 cp "$DMG" "s3://$BUCKET/$NAME" --endpoint-url "https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com" \
-        --content-type application/x-apple-diskimage --cache-control "$CACHE" --only-show-errors
-    else
-      npx --yes wrangler r2 object put "$BUCKET/$NAME" --file "$DMG" --content-type application/x-apple-diskimage --cache-control "$CACHE" --remote
-    fi
-  done
+  upload_object "$DMG" "River-$VERSION.dmg" application/x-apple-diskimage "$CACHE"
+  upload_object "$DMG" River.dmg application/x-apple-diskimage "$CACHE"
+  if [[ -n "$APPCAST" ]]; then
+    upload_object "$APPCAST" appcast.xml application/xml no-cache
+  fi
 fi

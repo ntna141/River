@@ -98,6 +98,12 @@ enum Files {
         return try Row.fetchOne(statement, arguments: [id.rawValue]).flatMap(crop)
     }
 
+    static func lookupCrop(_ db: Database, of id: FileID) throws -> (exists: Bool, crop: Crop?) {
+        let statement = try db.cachedStatement(sql: "SELECT crop_x, crop_y, crop_width, crop_height FROM files WHERE id = ?")
+        guard let row = try Row.fetchOne(statement, arguments: [id.rawValue]) else { return (false, nil) }
+        return (true, crop(row))
+    }
+
     @discardableResult
     static func setCrop(_ db: Database, _ crop: Crop?, of id: FileID) throws -> Bool {
         let statement = try db.cachedStatement(

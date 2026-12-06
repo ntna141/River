@@ -33,6 +33,35 @@ enum Thumbnails {
     static let largestCachedSide = 1200
     static let cached = [(ending: "jpg", type: jpegType), (ending: "heic", type: heicType), (ending: "png", type: pngType)]
     private static let quality = 0.85
+    private static let displayColorSpace: CGColorSpace = {
+        #if os(macOS)
+        return CGDisplayCopyColorSpace(CGMainDisplayID())
+        #else
+        return CGColorSpace(name: CGColorSpace.sRGB)!
+        #endif
+    }()
+
+    static func decodedForDisplay(_ image: CGImage) -> CGImage {
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0 else { return image }
+        let alpha = image.alphaInfo
+        let isOpaque = alpha == .none || alpha == .noneSkipFirst || alpha == .noneSkipLast
+        let targetAlpha: CGImageAlphaInfo = isOpaque ? .noneSkipFirst : .premultipliedFirst
+        let bitmapInfo = targetAlpha.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        if image.bitsPerComponent == 8,
+           image.bitsPerPixel == 32,
+           image.bitmapInfo.rawValue == bitmapInfo,
+           image.colorSpace == displayColorSpace {
+            return image
+        }
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: displayColorSpace, bitmapInfo: bitmapInfo
+        ) else { return image }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage() ?? image
+    }
 
     static func shape(of source: CGImageSource) -> ImageShape? {
         guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -47,22 +76,45 @@ enum Thumbnails {
     }
 
     static func render(_ url: URL, crop: Crop?, maxSide: Int) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let whole = shape(of: source)?.size else { return nil }
-        let region = crop ?? Crop(x: 0, y: 0, width: 1, height: 1)!
-        let regionSide = max(region.width * whole.width, region.height * whole.height)
-        let scale = min(1, Double(maxSide) / regionSide)
-        let options = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(1, Int((max(whole.width, whole.height) * scale).rounded(.up))),
-        ] as CFDictionary
-        guard let scaled = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
-        let rect = CGRect(
-            x: region.x * Double(scaled.width), y: region.y * Double(scaled.height),
-            width: region.width * Double(scaled.width), height: region.height * Double(scaled.height)
-        ).integral
-        return scaled.cropping(to: rect)
+        autoreleasepool {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let whole = shape(of: source)?.size else { return nil }
+            let region = crop ?? Crop(x: 0, y: 0, width: 1, height: 1)!
+            let regionSide = max(region.width * whole.width, region.height * whole.height)
+            let scale = min(1, Double(maxSide) / regionSide)
+            let options = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: false,
+                kCGImageSourceShouldCache: false,
+                kCGImageSourceThumbnailMaxPixelSize: max(1, Int((max(whole.width, whole.height) * scale).rounded(.up))),
+            ] as CFDictionary
+            guard let scaled = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
+            let rect = CGRect(
+                x: region.x * Double(scaled.width), y: region.y * Double(scaled.height),
+                width: region.width * Double(scaled.width), height: region.height * Double(scaled.height)
+            ).integral
+            let outWidth = Int(rect.width)
+            let outHeight = Int(rect.height)
+            guard outWidth > 0, outHeight > 0 else { return nil }
+            let alpha = scaled.alphaInfo
+            let isOpaque = alpha == .none || alpha == .noneSkipFirst || alpha == .noneSkipLast
+            let targetAlpha: CGImageAlphaInfo = isOpaque ? .noneSkipFirst : .premultipliedFirst
+            let bitmapInfo = targetAlpha.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            guard let context = CGContext(
+                data: nil, width: outWidth, height: outHeight, bitsPerComponent: 8, bytesPerRow: 0,
+                space: displayColorSpace, bitmapInfo: bitmapInfo
+            ) else {
+                return scaled.cropping(to: rect)
+            }
+            let drawRect = CGRect(
+                x: -rect.minX,
+                y: -(CGFloat(scaled.height) - rect.maxY),
+                width: CGFloat(scaled.width),
+                height: CGFloat(scaled.height)
+            )
+            context.draw(scaled, in: drawRect)
+            return context.makeImage() ?? scaled.cropping(to: rect)
+        }
     }
 
     static func fitsOriginal(_ url: URL, maxSide: Int) -> Bool {
@@ -100,12 +152,20 @@ enum Thumbnails {
     }
 
     static func image(_ data: Data) -> CGImage? {
-        let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-        return CGImageSourceCreateWithData(data as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, options) }
+        autoreleasepool {
+            let options = [kCGImageSourceShouldCacheImmediately: false, kCGImageSourceShouldCache: false] as CFDictionary
+            return CGImageSourceCreateWithData(data as CFData, nil)
+                .flatMap { CGImageSourceCreateImageAtIndex($0, 0, options) }
+                .map(decodedForDisplay)
+        }
     }
 
     static func image(at url: URL) -> CGImage? {
-        let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-        return CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, options) }
+        autoreleasepool {
+            let options = [kCGImageSourceShouldCacheImmediately: false, kCGImageSourceShouldCache: false] as CFDictionary
+            return CGImageSourceCreateWithURL(url as CFURL, nil)
+                .flatMap { CGImageSourceCreateImageAtIndex($0, 0, options) }
+                .map(decodedForDisplay)
+        }
     }
 }

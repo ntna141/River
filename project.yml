@@ -6,6 +6,9 @@ options:
 packages:
   RiverKit:
     path: RiverKit
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: "2.7.0"
 configFiles:
   Debug: Config.xcconfig
   Release: Config.xcconfig
@@ -89,6 +92,8 @@ targets:
         product: RiverMacKit
       - package: RiverKit
         product: RiverHelperKit
+      - package: Sparkle
+        product: Sparkle
       - target: RiverHelper
         embed: true
         codeSign: true
@@ -102,6 +107,9 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSScreenCaptureUsageDescription: River captures the active window to save it to your library.
         RiverCloudContainer: $(RIVER_CLOUD_CONTAINER)
+        SUFeedURL: $(RIVER_FEED_URL)
+        SUPublicEDKey: $(RIVER_SPARKLE_PUBLIC_KEY)
+        SUEnableAutomaticChecks: true
     entitlements:
       path: macOS/RiverMac.entitlements
       properties:

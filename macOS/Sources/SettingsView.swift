@@ -25,6 +25,7 @@ struct SettingsView: View {
     var close: (() -> Void)?
     @Environment(ShortcutStore.self) private var shortcuts
     @Environment(ChromeExtension.self) private var chrome
+    @Environment(Updater.self) private var updates
     @AppStorage(PreferenceKey.appearance) private var appearance = Appearance.system
     @State private var permissions = Permissions()
 
@@ -83,6 +84,16 @@ struct SettingsView: View {
                     }
                 }
             }
+            SettingsDivider()
+            SettingsRow("Updates", updateDetail, symbol: "arrow.down.circle", tint: .cyan) {
+                if updates.availableVersion != nil {
+                    Button("Update", action: updates.install).buttonStyle(.raised)
+                } else {
+                    Button("Check for Updates", action: updates.check)
+                        .buttonStyle(.raised)
+                        .disabled(!updates.canCheck)
+                }
+            }
             if needsReopening {
                 HStack(spacing: 16) {
                     Text("Already allowed? macOS applies it after River reopens.")
@@ -104,6 +115,14 @@ struct SettingsView: View {
                 await chrome.refresh()
                 try? await Task.sleep(for: .seconds(1))
             }
+        }
+    }
+
+    private var updateDetail: String {
+        if let version = updates.availableVersion {
+            "River \(version) is available. You have \(updates.currentVersion)."
+        } else {
+            "Version \(updates.currentVersion)."
         }
     }
 

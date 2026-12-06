@@ -3,7 +3,7 @@ import GRDB
 enum Schema {
     static func open(path: String) throws -> DatabasePool {
         var configuration = Configuration()
-        configuration.maximumReaderCount = 2
+        configuration.maximumReaderCount = 4
         configuration.prepareDatabase { db in
             try db.execute(sql: "PRAGMA cache_size = -1024")
         }

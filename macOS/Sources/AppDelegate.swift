@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let helper = HelperBridge()
     let chrome = ChromeExtension()
     let trial = CatchTrial()
+    let updates = Updater()
     weak var mainWindow: NSWindow?
     var openMainWindow: (@MainActor () -> Void)?
 
