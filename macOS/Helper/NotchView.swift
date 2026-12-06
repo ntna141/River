@@ -98,6 +98,18 @@ enum NotchMode {
     var isNote: Bool {
         if case .note = self { true } else { false }
     }
+
+    var isScreenshot: Bool {
+        if case .screenshot = self { true } else { false }
+    }
+
+    var kind: Int {
+        switch self {
+        case .search: 0
+        case .note: 1
+        case .screenshot: 2
+        }
+    }
 }
 
 @MainActor @Observable
@@ -185,7 +197,7 @@ struct NotchRootView: View {
                 if state.isExpanded {
                     floatingBottomBar
                         .frame(maxWidth: state.geometry.expandedWidth)
-                        .transition(.opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.96, anchor: .top)))
+                    .transition(.opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.96, anchor: .top)))
                 }
             }
             .padding(.horizontal, 16)
@@ -507,61 +519,26 @@ struct NotchRootView: View {
         }
     }
 
-    @ViewBuilder private var floatingBottomBar: some View {
+    private var floatingBottomBar: some View {
+        HStack(spacing: Toolbar.gap) {
+            MorphingBar(state.mode.kind) {
+                mainTools
+            }
+            if !state.mode.isScreenshot {
+                MorphingBar(state.mode.kind) {
+                    sideTool
+                }
+                .transition(.bar(from: .top))
+            }
+            openButton
+        }
+        .confirming(state.toast)
+        .animation(.bar, value: state.mode.kind)
+    }
+
+    @ViewBuilder private var mainTools: some View {
         switch state.mode {
         case .search:
-            floatingSearchBar
-        case .note(let session):
-            HStack(spacing: Toolbar.gap) {
-                FormattingToolbar(controller: session.controller)
-                ToolButton(symbol: "square.on.square", help: "Copy text") {
-                    Clipboard.copy(session.draft.text)
-                    state.toast.show("Text copied")
-                }
-                .toolbarGroup()
-                openButton
-            }
-            .confirming(state.toast)
-        case .screenshot(let session):
-            HStack(spacing: Toolbar.gap) {
-                HStack(spacing: Toolbar.itemSpacing) {
-                    if !session.capturedText.isEmpty {
-                        ToolButton(
-                            symbol: session.showsText ? "photo" : "text.alignleft",
-                            help: session.showsText ? "Show screenshot" : "Show captured text",
-                            isActive: session.showsText
-                        ) {
-                            session.showsText.toggle()
-                        }
-                        BarDivider()
-                    }
-                    if let file = session.entry.picture?.file {
-                        ToolButton(symbol: "photo", help: "Copy image") {
-                            bridge.copyImage(file)
-                            state.toast.show("Image copied")
-                        }
-                    }
-                    if !session.capturedText.isEmpty {
-                        ToolButton(symbol: "square.on.square", help: "Copy text") {
-                            Clipboard.copy(session.capturedText)
-                            state.toast.show("Text copied")
-                        }
-                    }
-                }
-                .toolbarGroup()
-                openButton
-            }
-            .confirming(state.toast)
-        }
-    }
-
-    private var openButton: some View {
-        OpenInRiverButton(icon: bridge.riverAppIcon, action: onOpenInRiver)
-            .toolbarGroup()
-    }
-
-    private var floatingSearchBar: some View {
-        HStack(spacing: Toolbar.gap) {
             SearchGroup(focus: focusSearch) {
                 NotchSearchField(
                     text: Bindable(bridge).query,
@@ -575,15 +552,58 @@ struct NotchRootView: View {
                     retry: bridge.retryModel
                 )
             }
+        case .note(let session):
+            FormattingToolbar(controller: session.controller)
+        case .screenshot(let session):
+            HStack(spacing: Toolbar.itemSpacing) {
+                if !session.capturedText.isEmpty {
+                    ToolButton(
+                        symbol: session.showsText ? "photo" : "text.alignleft",
+                        help: session.showsText ? "Show screenshot" : "Show captured text",
+                        isActive: session.showsText
+                    ) {
+                        session.showsText.toggle()
+                    }
+                    BarDivider()
+                }
+                if let file = session.entry.picture?.file {
+                    ToolButton(symbol: "photo", help: "Copy image") {
+                        bridge.copyImage(file)
+                        state.toast.show("Image copied")
+                    }
+                }
+                if !session.capturedText.isEmpty {
+                    ToolButton(symbol: "square.on.square", help: "Copy text") {
+                        Clipboard.copy(session.capturedText)
+                        state.toast.show("Text copied")
+                    }
+                }
+            }
+            .toolbarGroup()
+        }
+    }
 
+    @ViewBuilder private var sideTool: some View {
+        switch state.mode {
+        case .search:
             ToolButton(symbol: "square.and.pencil", help: "New note") {
                 onStartNewNote()
             }
             .toolbarGroup()
-
-            openButton
+        case .note(let session):
+            ToolButton(symbol: "square.on.square", help: "Copy text") {
+                Clipboard.copy(session.draft.text)
+                state.toast.show("Text copied")
+            }
+            .toolbarGroup()
+        case .screenshot:
+            EmptyView()
         }
-        .confirming(state.toast)
+    }
+
+    private var openButton: some View {
+        OpenInRiverButton(icon: bridge.riverAppIcon, action: onOpenInRiver)
+            .toolbarGroup()
     }
 
     private var searchReadiness: SearchReadiness {

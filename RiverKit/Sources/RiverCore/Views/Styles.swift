@@ -97,6 +97,84 @@ public enum Toolbar {
     public static let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
 }
 
+extension EnvironmentValues {
+    @Entry public var isToolbarBare = false
+}
+
+private struct ToolbarGroup: ViewModifier {
+    @Environment(\.isToolbarBare) private var isBare
+
+    func body(content: Content) -> some View {
+        if isBare {
+            content.padding(Toolbar.padding)
+        } else {
+            content.padding(Toolbar.padding).floating()
+        }
+    }
+}
+
+public struct MorphingBar<Key: Hashable, Content: View>: View {
+    private let key: Key
+    private let content: Content
+
+    public init(_ key: Key, @ViewBuilder content: () -> Content) {
+        self.key = key
+        self.content = content()
+    }
+
+    public var body: some View {
+        ShownSize(shown: key.hashValue) {
+            content
+                .layoutValue(key: ShownKey.self, value: key.hashValue)
+                .transition(.crossfade)
+                .id(key)
+        }
+        .environment(\.isToolbarBare, true)
+        .clipShape(Toolbar.shape)
+        .floating()
+        .animation(.bar, value: key)
+    }
+}
+
+private struct ShownKey: LayoutValueKey {
+    static let defaultValue: Int? = nil
+}
+
+private struct ShownSize: Layout {
+    let shown: Int
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let current = subviews.first { $0[ShownKey.self] == shown } ?? subviews.last
+        return current?.sizeThatFits(proposal) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews {
+            let fits = subview[ShownKey.self] == shown ? ProposedViewSize(bounds.size) : .unspecified
+            subview.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: fits)
+        }
+    }
+}
+
+extension AnyTransition {
+    public static var crossfade: AnyTransition {
+        .asymmetric(
+            insertion: .opacity.animation(.easeOut(duration: 0.18).delay(0.08)),
+            removal: .opacity.animation(.easeOut(duration: 0.1))
+        )
+    }
+
+    public static var leave: AnyTransition { .opacity.animation(.easeOut(duration: 0.08)) }
+
+    public static func bar(from anchor: UnitPoint = .bottom) -> AnyTransition {
+        .asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.96, anchor: anchor)), removal: .leave)
+    }
+}
+
+extension Animation {
+    public static var bar: Animation { .smooth(duration: 0.3) }
+}
+
 public struct ActionLabelStyle: LabelStyle {
     public init() {}
 
@@ -190,14 +268,17 @@ public struct IconButtonStyle: ButtonStyle {
     public var size: CGFloat = Control.height
     public var font: Font = Control.symbol
     public var corner: CGFloat = Control.corner
+    public var isWide = false
 
     public init(
-        isFilled: Bool = true, size: CGFloat = Control.height, font: Font = Control.symbol, corner: CGFloat = Control.corner
+        isFilled: Bool = true, size: CGFloat = Control.height, font: Font = Control.symbol, corner: CGFloat = Control.corner,
+        isWide: Bool = false
     ) {
         self.isFilled = isFilled
         self.size = size
         self.font = font
         self.corner = corner
+        self.isWide = isWide
     }
 
     public func makeBody(configuration: Configuration) -> some View {
@@ -207,7 +288,10 @@ public struct IconButtonStyle: ButtonStyle {
                 .labelStyle(.iconOnly)
                 .font(font)
                 .foregroundStyle(isHovered ? Palette.ink : Palette.body)
-                .frame(width: size, height: size)
+                .lineLimit(1)
+                .fixedSize(horizontal: isWide, vertical: false)
+                .padding(.horizontal, isWide ? 11 : 0)
+                .frame(width: isWide ? nil : size, height: size)
                 .background(isHovered ? Palette.hover : isFilled ? Palette.chip : .clear, in: shape)
                 .opacity(configuration.isPressed ? 0.6 : 1)
                 .contentShape(shape)
@@ -273,9 +357,10 @@ extension ButtonStyle where Self == IconButtonStyle {
     public static var icon: IconButtonStyle { IconButtonStyle() }
 
     public static func icon(
-        isFilled: Bool, size: CGFloat = Control.height, font: Font = Control.symbol, corner: CGFloat = Control.corner
+        isFilled: Bool, size: CGFloat = Control.height, font: Font = Control.symbol, corner: CGFloat = Control.corner,
+        isWide: Bool = false
     ) -> IconButtonStyle {
-        IconButtonStyle(isFilled: isFilled, size: size, font: font, corner: corner)
+        IconButtonStyle(isFilled: isFilled, size: size, font: font, corner: corner, isWide: isWide)
     }
 }
 
@@ -308,8 +393,7 @@ extension View {
     }
 
     public func toolbarGroup() -> some View {
-        padding(Toolbar.padding)
-            .floating()
+        modifier(ToolbarGroup())
     }
 
     public func plainTextInput(autocorrection: Bool = false) -> some View {

@@ -64,6 +64,7 @@ struct LibraryView: View {
 
     private static let margin: CGFloat = 32
     private static let detailBarHeight: CGFloat = 56
+    private static let discardWarning = 5
     nonisolated private static let swipeSpace = "library-swipe"
 
     let river: River
@@ -85,8 +86,11 @@ struct LibraryView: View {
     @State private var opening: Task<Void, Never>?
     @State private var isSearchOpen = false
     @State private var selected: Set<Item.ID> = []
+    @State private var isSelecting = false
+    @State private var barWidth: CGFloat?
     @State private var isTagPickerOpen = false
     @State private var pendingDelete: Set<Item.ID>?
+    @State private var isDiscarding = false
     @State private var searchClicks = ClickAway()
     @FocusState private var isSearching: Bool
 
@@ -145,8 +149,8 @@ struct LibraryView: View {
                 filterSwipeIndicator
             }
             .background(Palette.window.ignoresSafeArea())
-            .allowsHitTesting(opened == nil && pendingDelete == nil)
-            .accessibilityHidden(opened != nil || pendingDelete != nil)
+            .allowsHitTesting(opened == nil && !isConfirming)
+            .accessibilityHidden(opened != nil || isConfirming)
             if let page = opened ?? preview {
                 PageHost(content: detail(page).background(Palette.page.ignoresSafeArea()).environment(toast), swipe: swipe)
                     .ignoresSafeArea()
@@ -166,9 +170,22 @@ struct LibraryView: View {
                 .transition(.opacity)
                 .zIndex(2)
             }
+            if isDiscarding {
+                ConfirmDialog(
+                    title: "Discard selection?",
+                    detail: "\(selected.count) items are selected.",
+                    cancelTitle: "Keep Selecting",
+                    confirmTitle: "Discard",
+                    cancel: { isDiscarding = false },
+                    confirm: clearSelection
+                )
+                .background(EscapeKey(isEnabled: true) { isDiscarding = false })
+                .transition(.opacity)
+                .zIndex(2)
+            }
         }
         .coordinateSpace(name: Self.swipeSpace)
-        .animation(.easeOut(duration: 0.14), value: pendingDelete != nil)
+        .animation(.easeOut(duration: 0.14), value: isConfirming)
         .background {
             SwipeNavigation(
                 canGoBack: canSwipeBack,
@@ -199,11 +216,11 @@ struct LibraryView: View {
                 .disabled(!canUseGridShortcuts || (entries.isEmpty && similar.isEmpty))
                 .opacity(0)
                 .accessibilityHidden(true)
-            EscapeKey(isEnabled: isTagPickerOpen && pendingDelete == nil) {
+            EscapeKey(isEnabled: isTagPickerOpen && !isConfirming) {
                 isTagPickerOpen = false
             }
-            EscapeKey(isEnabled: canUseGridShortcuts && !selected.isEmpty, action: clearSelection)
-            EscapeKey(isEnabled: canUseGridShortcuts && selected.isEmpty && model.canUndoTag) {
+            EscapeKey(isEnabled: canUseGridShortcuts && (isSelecting || !selected.isEmpty), action: clearSelection)
+            EscapeKey(isEnabled: canUseGridShortcuts && !isSelecting && selected.isEmpty && model.canUndoTag) {
                 model.clearTagUndo()
             }
             Button("Clear Selection", action: clearSelection)
@@ -213,7 +230,7 @@ struct LibraryView: View {
                 .accessibilityHidden(true)
             Button("Close Tag Picker") { isTagPickerOpen = false }
                 .keyboardShortcut(.escape, modifiers: [])
-                .disabled(!isTagPickerOpen || pendingDelete != nil)
+                .disabled(!isTagPickerOpen || isConfirming)
                 .opacity(0)
                 .accessibilityHidden(true)
             Button("Tag Selected") { isTagPickerOpen = true }
@@ -317,11 +334,11 @@ struct LibraryView: View {
     }
 
     private var canSwipeBack: Bool {
-        sheet == nil && pendingDelete == nil && (opened != nil || model.canGoBackFilter)
+        sheet == nil && !isConfirming && (opened != nil || model.canGoBackFilter)
     }
 
     private var canSwipeForward: Bool {
-        sheet == nil && pendingDelete == nil && opened == nil && (forward != nil || model.canGoForwardFilter)
+        sheet == nil && !isConfirming && opened == nil && (forward != nil || model.canGoForwardFilter)
     }
 
     @ViewBuilder private var filterSwipeIndicator: some View {
@@ -386,13 +403,13 @@ struct LibraryView: View {
                             },
                             cancel: { isAddingTag = false }
                         )
-                        .transition(.opacity)
+                        .transition(.crossfade)
                     } else {
                         Button("New tag", systemImage: "plus") { isAddingTag = true }
                             .labelStyle(.iconOnly)
                             .buttonStyle(.tabGlyph)
                             .help("New tag")
-                            .transition(.opacity)
+                            .transition(.crossfade)
                     }
                     TagBar(
                         tags: model.userTags,
@@ -433,7 +450,7 @@ struct LibraryView: View {
                 .padding(.horizontal, Self.margin)
                 .padding(.top, 20)
                 .padding(.bottom, 16)
-                .animation(.easeOut(duration: 0.2), value: isAddingTag)
+                .animation(.bar, value: isAddingTag)
                 .animation(.easeOut(duration: 0.16), value: model.request.tag)
                 .animation(.easeOut(duration: 0.16), value: model.tagUndo != nil)
                 .animation(.easeOut(duration: 0.16), value: model.refreshableTag)
@@ -481,7 +498,7 @@ struct LibraryView: View {
     }
 
     private var canUseGridShortcuts: Bool {
-        opened == nil && sheet == nil && !isSearching && !isAddingTag && renaming == nil && !isTagPickerOpen && pendingDelete == nil
+        opened == nil && sheet == nil && !isSearching && !isAddingTag && renaming == nil && !isTagPickerOpen && !isConfirming
     }
 
     private var selectedEntries: [LibraryEntry] {
@@ -489,20 +506,17 @@ struct LibraryView: View {
         return (entries + similar).filter { selected.contains($0.id) }
     }
 
-    @ViewBuilder private var bottomBar: some View {
-        Group {
-            if selected.isEmpty {
-                searchBar
-            } else {
-                selectionBar
-            }
-        }
-        .animation(.easeOut(duration: 0.16), value: selected.isEmpty)
+    private var isPicking: Bool {
+        isSelecting || !selected.isEmpty
     }
 
-    private var selectionBar: some View {
+    private var isConfirming: Bool {
+        pendingDelete != nil || isDiscarding
+    }
+
+    private var bottomBar: some View {
         VStack(spacing: Toolbar.gap) {
-            if isTagPickerOpen {
+            if isPicking && isTagPickerOpen {
                 SelectionTagPicker(
                     tags: model.userTags,
                     selected: selectedEntries,
@@ -511,38 +525,50 @@ struct LibraryView: View {
                     close: { isTagPickerOpen = false }
                 )
                 .floating()
-                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
+                .transition(.bar())
             }
-            SelectionToolbar(
-                count: selected.count,
-                isTagPickerOpen: isTagPickerOpen,
-                toggleTagPicker: { isTagPickerOpen.toggle() },
-                deleteSelected: { requestDelete(selected) },
-                clearSelection: clearSelection
-            )
+            HStack(spacing: Toolbar.gap) {
+                MorphingBar(isPicking) {
+                    if isPicking {
+                        SelectionToolbar(
+                            count: selected.count,
+                            isTagPickerOpen: isTagPickerOpen,
+                            toggleTagPicker: { isTagPickerOpen.toggle() },
+                            deleteSelected: { requestDelete(selected) },
+                            clearSelection: nil
+                        )
+                        .frame(width: barWidth)
+                    } else {
+                        SearchGroup(focus: startSearch) {
+                            searchField
+                        } status: {
+                            SearchStatus(
+                                readiness: searchReadiness, count: model.request.isSearch ? entries.count + similar.count : nil
+                            ) {
+                                Task { await river.prepareModel() }
+                            }
+                        }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
+                    }
+                }
+                MorphingBar(isPicking) {
+                    if isPicking {
+                        ToolButton(symbol: "xmark", help: "Stop selecting (esc)", action: clearSelection)
+                            .toolbarGroup()
+                    } else {
+                        ToolButton(title: "Select", help: "Select items") { isSelecting = true }
+                            .toolbarGroup()
+                    }
+                }
+                ToolButton(symbol: "gearshape", help: "Settings") { sheet = .settings }
+                    .toolbarGroup()
+            }
             .confirming(toast)
         }
-        .padding(.bottom, 20)
-        .animation(.easeOut(duration: 0.14), value: isTagPickerOpen)
-    }
-
-    private var searchBar: some View {
-        HStack(spacing: Toolbar.gap) {
-            SearchGroup(focus: startSearch) {
-                searchField
-            } status: {
-                SearchStatus(
-                    readiness: searchReadiness, count: model.request.isSearch ? entries.count + similar.count : nil
-                ) {
-                    Task { await river.prepareModel() }
-                }
-            }
-            ToolButton(symbol: "gearshape", help: "Settings") { sheet = .settings }
-                .toolbarGroup()
-        }
-        .confirming(toast)
         .padding(.horizontal, 16)
         .padding(.bottom, 20)
+        .animation(.bar, value: isPicking)
+        .animation(.bar, value: isTagPickerOpen)
     }
 
     @ViewBuilder private var searchField: some View {
@@ -610,10 +636,10 @@ struct LibraryView: View {
             entries: entries, similar: similar, isSimilarLoading: model.isSearchingMeaning,
             isMatchesExpanded: isMatchesExpanded, library: model.library, query: model.request.query,
             tag: model.picked, loading: progress.loading,
-            selected: selected, userTags: model.userTags,
+            selected: selected, isSelecting: isSelecting, userTags: model.userTags,
             open: open,
             toggleSelect: toggleSelect,
-            clearSelection: clearSelection,
+            clearSelection: leaveSelection,
             pick: togglePick,
             pin: togglePin,
             move: movePin,
@@ -753,7 +779,7 @@ struct LibraryView: View {
     }
 
     private func goBack() {
-        guard sheet == nil, pendingDelete == nil else { return }
+        guard sheet == nil, !isConfirming else { return }
         if let page = opened {
             opening?.cancel()
             model.releaseUpdates()
@@ -770,7 +796,7 @@ struct LibraryView: View {
     }
 
     private func goForward() {
-        guard sheet == nil, pendingDelete == nil, opened == nil else { return }
+        guard sheet == nil, !isConfirming, opened == nil else { return }
         if let page = forward {
             edit(page.entry)
             return
@@ -915,7 +941,17 @@ struct LibraryView: View {
 
     private func clearSelection() {
         isTagPickerOpen = false
+        isSelecting = false
+        isDiscarding = false
         selected.removeAll()
+    }
+
+    private func leaveSelection() {
+        if selected.count >= Self.discardWarning {
+            isDiscarding = true
+        } else {
+            clearSelection()
+        }
     }
 
     private func pruneSelection() {
@@ -926,6 +962,7 @@ struct LibraryView: View {
             selected = kept
             if kept.isEmpty {
                 isTagPickerOpen = false
+                isDiscarding = false
             }
         }
     }
@@ -947,6 +984,7 @@ struct LibraryView: View {
                 selected.subtract(ids)
                 if selected.isEmpty {
                     isTagPickerOpen = false
+                    isSelecting = false
                 }
                 if let forward, ids.contains(forward.entry.id) {
                     self.forward = nil

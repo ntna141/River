@@ -159,6 +159,82 @@ public struct DetailBar<Info: View, Actions: View>: View {
     }
 }
 
+public struct ConfirmDialog: View {
+    public let title: String
+    public let detail: String
+    public let cancelTitle: String
+    public let confirmTitle: String
+    public let isDestructive: Bool
+    public let cancel: () -> Void
+    public let confirm: () -> Void
+    @State private var isShown = false
+
+    public init(
+        title: String,
+        detail: String,
+        cancelTitle: String = "Cancel",
+        confirmTitle: String,
+        isDestructive: Bool = false,
+        cancel: @escaping () -> Void,
+        confirm: @escaping () -> Void
+    ) {
+        self.title = title
+        self.detail = detail
+        self.cancelTitle = cancelTitle
+        self.confirmTitle = confirmTitle
+        self.isDestructive = isDestructive
+        self.cancel = cancel
+        self.confirm = confirm
+    }
+
+    public var body: some View {
+        ZStack {
+            Color.black.opacity(0.28)
+                .ignoresSafeArea()
+                .onTapGesture(perform: cancel)
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .kerning(-0.2)
+                        .foregroundStyle(Palette.ink)
+                    Text(detail)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.gray)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    Button(cancelTitle, action: cancel)
+                        .buttonStyle(.quiet)
+                        #if os(macOS)
+                        .keyboardShortcut(.cancelAction)
+                        #endif
+                    if isDestructive {
+                        Button(confirmTitle, action: confirm)
+                            .buttonStyle(.destructive)
+                    } else {
+                        Button(confirmTitle, action: confirm)
+                            .buttonStyle(.raised)
+                            #if os(macOS)
+                            .keyboardShortcut(.defaultAction)
+                            #endif
+                    }
+                }
+            }
+            .padding(20)
+            .frame(width: 320)
+            .surface(RoundedRectangle(cornerRadius: 14, style: .continuous), radius: 24, y: 10)
+            .scaleEffect(isShown ? 1 : 0.96)
+        }
+        .onAppear {
+            withAnimation(.bar) {
+                isShown = true
+            }
+        }
+    }
+}
+
 public struct DeleteConfirmDialog: View {
     public let count: Int
     public let cancel: () -> Void
@@ -171,35 +247,13 @@ public struct DeleteConfirmDialog: View {
     }
 
     public var body: some View {
-        ZStack {
-            Color.black.opacity(0.28)
-                .ignoresSafeArea()
-                .onTapGesture(perform: cancel)
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(count == 1 ? "Delete item?" : "Delete \(count) items?")
-                        .font(.system(size: 15, weight: .semibold))
-                        .kerning(-0.2)
-                        .foregroundStyle(Palette.ink)
-                    Text("This permanently removes them from your library.")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Palette.gray)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                HStack(spacing: 8) {
-                    Spacer(minLength: 0)
-                    Button("Cancel", action: cancel)
-                        .buttonStyle(.quiet)
-                        #if os(macOS)
-                        .keyboardShortcut(.cancelAction)
-                        #endif
-                    Button("Delete", action: confirm)
-                        .buttonStyle(.destructive)
-                }
-            }
-            .padding(20)
-            .frame(width: 320)
-            .surface(RoundedRectangle(cornerRadius: 14, style: .continuous), radius: 24, y: 10)
-        }
+        ConfirmDialog(
+            title: count == 1 ? "Delete item?" : "Delete \(count) items?",
+            detail: "This permanently removes them from your library.",
+            confirmTitle: "Delete",
+            isDestructive: true,
+            cancel: cancel,
+            confirm: confirm
+        )
     }
 }

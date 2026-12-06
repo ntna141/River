@@ -105,7 +105,7 @@ public struct TagList: View {
             .frame(minWidth: minWidth, alignment: .trailing)
         }
         .scrollIndicators(.never)
-        .animation(.easeOut(duration: 0.2), value: isAdding)
+        .animation(.bar, value: isAdding)
         .animation(.easeOut(duration: 0.15), value: names)
     }
 
@@ -119,13 +119,13 @@ public struct TagList: View {
         ZStack(alignment: isInline ? .trailing : .leading) {
             if isAdding {
                 NewTagField(isAdding: $isAdding, isGrowing: true, add: add)
-                    .transition(.opacity)
+                    .transition(.crossfade)
             } else {
                 Button("Add tag", systemImage: "plus") { isAdding = true }
                     .labelStyle(.iconOnly)
                     .buttonStyle(AddTagStyle())
                     .help("Add a tag")
-                    .transition(.opacity)
+                    .transition(.crossfade)
             }
         }
         .frame(width: isAdding ? nil : TagPill.height, alignment: isInline ? .trailing : .leading)
@@ -347,13 +347,13 @@ private struct TagEditor: View {
             ZStack(alignment: .trailing) {
                 if isAdding {
                     NewTagField(isAdding: $isAdding, add: add)
-                        .transition(.opacity)
+                        .transition(.crossfade)
                 } else {
                     Button("Add tag", systemImage: "plus") { isAdding = true }
                         .labelStyle(.iconOnly)
                         .buttonStyle(AddTagStyle())
                         .help("Add a tag")
-                        .transition(.opacity)
+                        .transition(.crossfade)
                 }
             }
             .frame(maxWidth: isAdding ? .infinity : TagPill.height, alignment: .trailing)
@@ -361,7 +361,7 @@ private struct TagEditor: View {
         }
         .frame(height: Control.small)
         .clipped()
-        .animation(.easeOut(duration: 0.2), value: isAdding)
+        .animation(.bar, value: isAdding)
     }
 }
 

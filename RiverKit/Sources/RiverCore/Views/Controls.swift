@@ -113,7 +113,7 @@ public struct Chip: View {
 
 public struct ToolButton: View {
     private enum Glyph {
-        case symbol(String), letter(String)
+        case symbol(String), letter(String), title(String)
     }
 
     private let glyph: Glyph
@@ -138,17 +138,29 @@ public struct ToolButton: View {
         self.action = action
     }
 
+    public init(title: String, help: String, weight: Font.Weight = .medium, isActive: Bool = false, action: @escaping () -> Void) {
+        glyph = .title(title)
+        self.help = help
+        self.weight = weight
+        self.isActive = isActive
+        self.action = action
+    }
+
+    private var isWide: Bool {
+        if case .title = glyph { true } else { false }
+    }
+
     public var body: some View {
         Button(action: action) {
             Group {
                 switch glyph {
                 case .symbol(let name): Image(systemName: name)
-                case .letter(let letter): Text(letter)
+                case .letter(let letter), .title(let letter): Text(letter)
                 }
             }
             .fontWeight(weight)
         }
-        .buttonStyle(.icon(isFilled: isActive, size: Toolbar.buttonSize, font: Toolbar.symbol, corner: Toolbar.buttonCorner))
+        .buttonStyle(.icon(isFilled: isActive, size: Toolbar.buttonSize, font: Toolbar.symbol, corner: Toolbar.buttonCorner, isWide: isWide))
         .help(help)
         .accessibilityLabel(help)
     }

@@ -186,14 +186,14 @@ public struct SelectionToolbar: View {
     public let isTagPickerOpen: Bool
     public let toggleTagPicker: () -> Void
     public let deleteSelected: () -> Void
-    public let clearSelection: () -> Void
+    public let clearSelection: (() -> Void)?
 
     public init(
         count: Int,
         isTagPickerOpen: Bool,
         toggleTagPicker: @escaping () -> Void,
         deleteSelected: @escaping () -> Void,
-        clearSelection: @escaping () -> Void
+        clearSelection: (() -> Void)?
     ) {
         self.count = count
         self.isTagPickerOpen = isTagPickerOpen
@@ -204,18 +204,28 @@ public struct SelectionToolbar: View {
 
     public var body: some View {
         HStack(spacing: Toolbar.itemSpacing) {
-            Text("\(count) selected")
+            Text(count == 0 ? "Select items" : "\(count) selected")
                 .font(Toolbar.strong)
                 .monospacedDigit()
                 .foregroundStyle(Palette.ink)
                 .lineLimit(1)
                 .fixedSize()
                 .padding(.horizontal, 12)
-            BarDivider()
-            ToolButton(letter: "#", help: "Tag selected items", weight: .semibold, isActive: isTagPickerOpen, action: toggleTagPicker)
-            ToolButton(symbol: "trash", help: "Delete selected items", action: deleteSelected)
-            BarDivider()
-            ToolButton(symbol: "xmark", help: "Clear selection", action: clearSelection)
+            if clearSelection == nil {
+                Spacer(minLength: 12)
+            } else {
+                BarDivider()
+            }
+            Group {
+                ToolButton(letter: "#", help: "Tag selected items", weight: .semibold, isActive: isTagPickerOpen, action: toggleTagPicker)
+                ToolButton(symbol: "trash", help: "Delete selected items", action: deleteSelected)
+            }
+            .disabled(count == 0)
+            .opacity(count == 0 ? 0.35 : 1)
+            if let clearSelection {
+                BarDivider()
+                ToolButton(symbol: "xmark", help: "Clear selection", action: clearSelection)
+            }
         }
         .toolbarGroup()
     }

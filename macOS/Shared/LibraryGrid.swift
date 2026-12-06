@@ -73,6 +73,7 @@ struct LibraryGrid: NSViewControllerRepresentable {
     let tag: String?
     let loading: Set<Item.ID>
     let selected: Set<Item.ID>
+    let isSelecting: Bool
     let userTags: [String]
     let allowsSelection: Bool
     let allowsPinDrag: Bool
@@ -106,6 +107,7 @@ struct LibraryGrid: NSViewControllerRepresentable {
         tag: String? = nil,
         loading: Set<Item.ID> = [],
         selected: Set<Item.ID> = [],
+        isSelecting: Bool = false,
         userTags: [String],
         allowsSelection: Bool = true,
         allowsPinDrag: Bool = true,
@@ -138,6 +140,7 @@ struct LibraryGrid: NSViewControllerRepresentable {
         self.tag = tag
         self.loading = loading
         self.selected = selected
+        self.isSelecting = isSelecting
         self.userTags = userTags
         self.allowsSelection = allowsSelection
         self.allowsPinDrag = allowsPinDrag
@@ -171,6 +174,7 @@ struct LibraryGrid: NSViewControllerRepresentable {
         tag: String?,
         loading: Set<Item.ID>,
         selected: Set<Item.ID>,
+        isSelecting: Bool,
         userTags: [String],
         open: @escaping (LibraryEntry) -> Void,
         toggleSelect: @escaping (Item.ID) -> Void,
@@ -200,6 +204,7 @@ struct LibraryGrid: NSViewControllerRepresentable {
             tag: tag,
             loading: loading,
             selected: selected,
+            isSelecting: isSelecting,
             userTags: userTags,
             allowsSelection: true,
             allowsPinDrag: true,
@@ -250,7 +255,7 @@ struct LibraryGrid: NSViewControllerRepresentable {
         controller.update(
             entries: entries, similar: similar, isSimilarLoading: isSimilarLoading,
             isMatchesExpanded: isMatchesExpanded, query: query, tag: tag, loading: loading,
-            selected: selected, userTags: userTags, showsCreate: create != nil, moreTitle: moreTitle
+            selected: selected, isSelecting: isSelecting, userTags: userTags, showsCreate: create != nil, moreTitle: moreTitle
         )
     }
 }
@@ -301,6 +306,7 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
     private var tag: String?
     private var loading: Set<Item.ID> = []
     private var selected: Set<Item.ID> = []
+    private var isSelecting = false
     private var userTags: [String] = []
     private var showsCreate = false
     private var moreTitle: String?
@@ -364,7 +370,7 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
         collectionView.register(SimilarHeaderGridItem.self, forItemWithIdentifier: SimilarHeaderGridItem.identifier)
         collectionView.delegate = self
         collectionView.onBackgroundClick = { [weak self] in
-            guard let self, !self.selected.isEmpty else { return }
+            guard let self, self.isSelecting || !self.selected.isEmpty else { return }
             self.clearSelection()
         }
 
@@ -455,7 +461,7 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
     func update(
         entries newEntries: [LibraryEntry], similar newSimilar: [LibraryEntry], isSimilarLoading: Bool,
         isMatchesExpanded: Bool, query: String, tag: String?, loading: Set<Item.ID>,
-        selected: Set<Item.ID>, userTags: [String], showsCreate: Bool, moreTitle: String? = nil
+        selected: Set<Item.ID>, isSelecting: Bool = false, userTags: [String], showsCreate: Bool, moreTitle: String? = nil
     ) {
         var seen = Set<Item.ID>()
         let uniqueEntries = newEntries.filter { seen.insert($0.id).inserted }
@@ -463,9 +469,10 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
         let gridChanged = uniqueEntries != entries || uniqueSimilar != similar || isSimilarLoading != self.isSimilarLoading
             || isMatchesExpanded != self.isMatchesExpanded || query != self.query || tag != self.tag
             || loading != self.loading || showsCreate != self.showsCreate || moreTitle != self.moreTitle
-        let selectionChanged = selected != self.selected || userTags != self.userTags
+        let selectionChanged = selected != self.selected || isSelecting != self.isSelecting || userTags != self.userTags
         guard gridChanged || selectionChanged else { return }
         self.selected = selected
+        self.isSelecting = isSelecting
         self.userTags = userTags
         if !gridChanged {
             reconfigureVisibleItems()
@@ -599,10 +606,17 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
         guard let entry = byID[id] else { return }
         item.configure(
             entry: entry, fetchImage: fetchImage, query: query, tag: tag, isLoading: loading.contains(id),
-            isSelected: selected.contains(id), hasSelection: !selected.isEmpty,
+            isSelected: selected.contains(id), hasSelection: isSelecting || !selected.isEmpty,
             open: { [weak self] in self?.open(entry) },
             select: allowsSelection ? { [weak self] in self?.toggleSelect(id) } : { [weak self] in self?.open(entry) },
-            clearSelection: { [weak self] in self?.clearSelection() },
+            clearSelection: { [weak self] in
+                guard let self else { return }
+                if self.isSelecting {
+                    self.toggleSelect(id)
+                } else {
+                    self.clearSelection()
+                }
+            },
             pick: { [weak self] in self?.pick($0) },
             pin: { [weak self] in self?.pin(entry) },
             drag: canDrag(entry) ? { [weak self] in self?.handle($0, of: id) } : nil,
@@ -836,7 +850,7 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
 
     override func mouseDown(with event: NSEvent) {
         super.mouseDown(with: event)
-        if !selected.isEmpty {
+        if isSelecting || !selected.isEmpty {
             clearSelection()
         }
     }
