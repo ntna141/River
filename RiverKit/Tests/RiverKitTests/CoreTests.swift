@@ -24,7 +24,7 @@ actor FakeModel {
             failures -= 1
             throw Oops()
         }
-        progress(.downloading(0.125))
+        progress(.downloading(completedBytes: 125, totalBytes: 1000))
         if let river {
             sawProgress = try await eventually { await river.model == .downloading(0.125) }
             progress(.preparing)

@@ -613,6 +613,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(RIVER_BUNDLE_PREFIX).river.mac.helper";
 				PRODUCT_NAME = RiverHelper;
 				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
 			};
 			name = Debug;
 		};
@@ -776,6 +777,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(RIVER_BUNDLE_PREFIX).river.mac.helper";
 				PRODUCT_NAME = RiverHelper;
 				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
 			};
 			name = Release;
 		};

@@ -58,7 +58,7 @@ final class FakeChrome: Sendable {
     }
 }
 
-@Suite(.timeLimit(.minutes(1))) struct ChromeLinkTests {
+@Suite(.enabled(if: Fixture.isAvailable), .timeLimit(.minutes(1))) struct ChromeLinkTests {
     static let pixels = Data("pixels".utf8)
     static let figure = Data("a figure".utf8)
     static let image = ChromePage.Image(url: "https://example.com/figure.png?size=2", type: "image/png", data: figure)
@@ -270,7 +270,7 @@ final class FakeChrome: Sendable {
     }
 }
 
-@Suite(.timeLimit(.minutes(1))) struct ChromeCatchTests {
+@Suite(.enabled(if: Fixture.isAvailable), .timeLimit(.minutes(1))) struct ChromeCatchTests {
     private static let markdown = "# Attention Is All You Need\n\n![Figure 1](https://example.com/figure.png?size=2)\n\nThe dominant sequence transduction models"
 
     private let chrome = CatchTarget(

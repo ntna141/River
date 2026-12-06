@@ -1,5 +1,11 @@
 // swift-tools-version: 6.0
+import Foundation
 import PackageDescription
+
+let sibling = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Gemmbeddings").standardizedFileURL
+let gemmbeddings: Package.Dependency = FileManager.default.fileExists(atPath: sibling.appendingPathComponent("Package.swift").path)
+    ? .package(path: "../../Gemmbeddings")
+    : .package(url: "https://github.com/ntna141/Gemmbeddings", branch: "main")
 
 let package = Package(
     name: "RiverKit",
@@ -13,7 +19,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift", from: "7.6.0"),
         .package(url: "https://github.com/loro-dev/loro-swift", exact: "1.19.1"),
-        .package(path: "../../Gemmbeddings"),
+        gemmbeddings,
     ],
     targets: [
         .target(

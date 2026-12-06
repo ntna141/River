@@ -5,7 +5,8 @@ build/
 xcuserdata/
 *.xcuserstate
 .DS_Store
-RiverKit/Tests/RiverMacKitTests/Fixtures/
+RiverKit/Tests/RiverMacKitTests/Fixtures/*
+!RiverKit/Tests/RiverMacKitTests/Fixtures/.gitkeep
 Local.xcconfig
 chrome/node_modules/
 chrome/dist/

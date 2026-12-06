@@ -71,6 +71,7 @@ targets:
         PRODUCT_NAME: RiverHelper
         ENABLE_HARDENED_RUNTIME: YES
         INFOPLIST_KEY_LSUIElement: YES
+        SKIP_INSTALL: YES
   RiverMac:
     type: application
     platform: macOS
