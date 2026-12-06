@@ -11,6 +11,7 @@ public actor Library {
     private let database: DatabasePool
     private let filesDirectory: URL
     private let thumbnailsDirectory: URL
+    private let thumbnailWriter = ThumbnailWriter()
     private var listeners: [AsyncStream<Void>.Continuation] = []
     var embeddingModel: String? { indexer?.embedder.model }
     var embedsPictures: Bool { indexer?.embedder.embedPictures != nil }
@@ -739,6 +740,21 @@ public actor Library {
         try await database.read { try Files.of($0, item: item, location: self.location) }
     }
 
+    public nonisolated func files(of items: [Item.ID]) async throws -> [Item.ID: [FileInfo]] {
+        guard !items.isEmpty else { return [:] }
+        return try await database.read { db in
+            var result: [Item.ID: [FileInfo]] = [:]
+            result.reserveCapacity(items.count)
+            for id in items {
+                let list = try Files.of(db, item: id, location: self.location)
+                if !list.isEmpty {
+                    result[id] = list
+                }
+            }
+            return result
+        }
+    }
+
     public func setText(_ text: String, of file: FileID, page: Int = 0) throws {
         try write { db in
             guard let stored = try Files.file(db, file) else {
@@ -784,13 +800,9 @@ public actor Library {
     @concurrent
     public nonisolated func thumbnail(of file: FileID, maxSide: Int) async throws -> CGImage? {
         guard maxSide > 0 else { return nil }
-        let (exists, crop) = try await database.read { db in (try Files.exists(db, file), try Files.crop(db, of: file)) }
+        let (exists, crop) = try await database.read { db in try Files.lookupCrop(db, of: file) }
         guard exists else {
             throw LibraryError.unknownFile(file)
-        }
-        let source = location(file)
-        if crop == nil, Thumbnails.fitsOriginal(source, maxSide: maxSide), let image = Thumbnails.image(at: source) {
-            return image
         }
         let region = crop.map { "\($0.x)-\($0.y)-\($0.width)-\($0.height)" } ?? "whole"
         let prefix = "\(file.rawValue)-\(maxSide)-"
@@ -798,10 +810,15 @@ public actor Library {
         let isCached = maxSide <= Thumbnails.largestCachedSide
         if isCached {
             for kind in Thumbnails.cached {
-                if let image = Thumbnails.image(at: stem.appendingPathExtension(kind.ending)) {
+                let candidate = stem.appendingPathExtension(kind.ending)
+                if FileManager.default.fileExists(atPath: candidate.path), let image = Thumbnails.image(at: candidate) {
                     return image
                 }
             }
+        }
+        let source = location(file)
+        if crop == nil, Thumbnails.fitsOriginal(source, maxSide: maxSide), let image = Thumbnails.image(at: source) {
+            return image
         }
         guard let image = Thumbnails.render(source, crop: crop, maxSide: maxSide) else {
             if FileManager.default.fileExists(atPath: source.path) {
@@ -811,20 +828,34 @@ public actor Library {
         }
         if isCached {
             let directory = thumbnailsDirectory
-            Task.detached(priority: .utility) { [weak self] in
-                guard let self else { return }
-                let stillMatches = (try? await self.database.read { db in
-                    try Files.exists(db, file) && Files.crop(db, of: file) == crop
-                }) == true
-                guard stillMatches, FileManager.default.fileExists(atPath: source.path),
-                      let encoded = Thumbnails.encode(image)
-                else { return }
-                let cached = stem.appendingPathExtension(Thumbnails.fileExtension(for: encoded.type))
-                for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-                where name.hasPrefix(prefix) && name != cached.lastPathComponent {
-                    try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+            let writer = thumbnailWriter
+            let db = database
+            Task(priority: .utility) {
+                await writer.enqueue {
+                    let stillMatches = (try? await db.read { db in
+                        let lookup = try Files.lookupCrop(db, of: file)
+                        return lookup.exists && lookup.crop == crop
+                    }) == true
+                    guard stillMatches, FileManager.default.fileExists(atPath: source.path),
+                          let encoded = autoreleasepool(invoking: { Thumbnails.encode(image) })
+                    else { return }
+                    let cached = stem.appendingPathExtension(Thumbnails.fileExtension(for: encoded.type))
+                    if crop != nil {
+                        for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+                        where name.hasPrefix(prefix) && name != cached.lastPathComponent {
+                            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+                        }
+                    } else {
+                        for kind in Thumbnails.cached {
+                            let other = stem.appendingPathExtension(kind.ending)
+                            if other.lastPathComponent != cached.lastPathComponent,
+                               FileManager.default.fileExists(atPath: other.path) {
+                                try? FileManager.default.removeItem(at: other)
+                            }
+                        }
+                    }
+                    try? encoded.data.write(to: cached, options: .atomic)
                 }
-                try? encoded.data.write(to: cached, options: .atomic)
             }
         }
         return image
@@ -1090,6 +1121,31 @@ public actor Library {
 
     nonisolated func location(_ file: FileID) -> URL {
         filesDirectory.appendingPathComponent(file.rawValue)
+    }
+}
+
+private actor ThumbnailWriter {
+    private var running = false
+    private var queue: [@Sendable () async -> Void] = []
+
+    func enqueue(_ work: @escaping @Sendable () async -> Void) {
+        if queue.count >= 2 {
+            queue.removeFirst()
+        }
+        queue.append(work)
+        guard !running else { return }
+        running = true
+        Task.detached(priority: .utility) {
+            await self.drain()
+        }
+    }
+
+    private func drain() async {
+        while !queue.isEmpty {
+            let next = queue.removeFirst()
+            await next()
+        }
+        running = false
     }
 }
 

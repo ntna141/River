@@ -5,16 +5,12 @@ import SwiftUI
 
 @MainActor
 public enum ImageCache {
-    private static let cache: NSCache<NSString, CGImage> = {
-        let cache = NSCache<NSString, CGImage>()
-        cache.totalCostLimit = 24 * 1024 * 1024
-        return cache
-    }()
-    private static var inflight: [NSString: Task<CGImage?, Never>] = [:]
-    private static let gate = DecodeGate(limit: 3)
+    private static let cache = ImageLRU(limit: 10 * 1024 * 1024)
+    private static var inflight: [String: Task<CGImage?, Never>] = [:]
+    private static let gate = DecodeGate(limit: 2)
 
     public static func image(for file: FileID, maxSide: Int) -> CGImage? {
-        cache.object(forKey: key(file, maxSide: maxSide))
+        cache.get(key(file, maxSide: maxSide))
     }
 
     public static func load(file: FileID, maxSide: Int, from library: Library) async -> CGImage? {
@@ -27,7 +23,7 @@ public enum ImageCache {
         file: FileID, maxSide: Int, fetch: @escaping @Sendable (FileID, Int) async -> CGImage?
     ) async -> CGImage? {
         let cacheKey = key(file, maxSide: maxSide)
-        if let cached = cache.object(forKey: cacheKey) {
+        if let cached = cache.get(cacheKey) {
             return cached
         }
         if let existing = inflight[cacheKey] {
@@ -44,7 +40,7 @@ public enum ImageCache {
         if inflight[cacheKey] == task {
             inflight[cacheKey] = nil
             if let made {
-                cache.setObject(made, forKey: cacheKey, cost: made.bytesPerRow * made.height)
+                cache.set(made, forKey: cacheKey, cost: made.bytesPerRow * made.height)
             }
         }
         return made
@@ -60,9 +56,9 @@ public enum ImageCache {
         file: FileID, maxSide: Int, fetch: @escaping @Sendable (FileID, Int) async -> CGImage?
     ) async {
         let cacheKey = key(file, maxSide: maxSide)
-        guard cache.object(forKey: cacheKey) == nil, inflight[cacheKey] == nil else { return }
+        guard cache.peek(cacheKey) == nil, inflight[cacheKey] == nil else { return }
         guard await gate.acquire(urgent: false) else { return }
-        if Task.isCancelled || cache.object(forKey: cacheKey) != nil || inflight[cacheKey] != nil {
+        if Task.isCancelled || cache.peek(cacheKey) != nil || inflight[cacheKey] != nil {
             await gate.release()
             return
         }
@@ -76,7 +72,7 @@ public enum ImageCache {
         if inflight[cacheKey] == task {
             inflight[cacheKey] = nil
             if let made {
-                cache.setObject(made, forKey: cacheKey, cost: made.bytesPerRow * made.height)
+                cache.set(made, forKey: cacheKey, cost: made.bytesPerRow * made.height)
             }
         }
     }
@@ -86,11 +82,113 @@ public enum ImageCache {
             task.cancel()
         }
         inflight.removeAll()
-        cache.removeAllObjects()
+        cache.removeAll()
     }
 
-    private static func key(_ file: FileID, maxSide: Int) -> NSString {
-        "\(file.rawValue)-\(maxSide)" as NSString
+    private static func key(_ file: FileID, maxSide: Int) -> String {
+        "\(file.rawValue)-\(maxSide)"
+    }
+}
+
+@MainActor
+private final class ImageLRU {
+    private final class Node {
+        let key: String
+        var image: CGImage
+        var cost: Int
+        var prev: Node?
+        var next: Node?
+
+        init(key: String, image: CGImage, cost: Int) {
+            self.key = key
+            self.image = image
+            self.cost = cost
+        }
+    }
+
+    private let limit: Int
+    private var totalCost = 0
+    private var nodes: [String: Node] = [:]
+    private var head: Node?
+    private var tail: Node?
+
+    init(limit: Int) {
+        self.limit = limit
+    }
+
+    func peek(_ key: String) -> CGImage? {
+        nodes[key]?.image
+    }
+
+    func get(_ key: String) -> CGImage? {
+        guard let node = nodes[key] else { return nil }
+        moveToFront(node)
+        return node.image
+    }
+
+    func set(_ image: CGImage, forKey key: String, cost: Int) {
+        if let existing = nodes[key] {
+            totalCost -= existing.cost
+            existing.image = image
+            existing.cost = cost
+            totalCost += cost
+            moveToFront(existing)
+        } else {
+            let node = Node(key: key, image: image, cost: cost)
+            nodes[key] = node
+            insertFront(node)
+            totalCost += cost
+        }
+        while totalCost > limit, let oldest = tail {
+            remove(oldest)
+            nodes.removeValue(forKey: oldest.key)
+            totalCost -= oldest.cost
+        }
+    }
+
+    func removeAll() {
+        var current = head
+        while let node = current {
+            let next = node.next
+            node.prev = nil
+            node.next = nil
+            current = next
+        }
+        head = nil
+        tail = nil
+        nodes.removeAll(keepingCapacity: false)
+        totalCost = 0
+    }
+
+    private func insertFront(_ node: Node) {
+        node.prev = nil
+        node.next = head
+        head?.prev = node
+        head = node
+        if tail == nil {
+            tail = node
+        }
+    }
+
+    private func moveToFront(_ node: Node) {
+        guard head !== node else { return }
+        remove(node)
+        insertFront(node)
+    }
+
+    private func remove(_ node: Node) {
+        if let prev = node.prev {
+            prev.next = node.next
+        } else {
+            head = node.next
+        }
+        if let next = node.next {
+            next.prev = node.prev
+        } else {
+            tail = node.prev
+        }
+        node.prev = nil
+        node.next = nil
     }
 }
 
@@ -145,7 +243,7 @@ private actor DecodeGate {
 
     func release() {
         if !urgentWaiters.isEmpty {
-            urgentWaiters.removeFirst().continuation.resume(returning: true)
+            urgentWaiters.removeLast().continuation.resume(returning: true)
         } else if !backgroundWaiters.isEmpty {
             backgroundWaiters.removeFirst().continuation.resume(returning: true)
         } else {

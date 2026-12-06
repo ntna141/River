@@ -214,6 +214,10 @@ struct SwipeNavigation: NSViewRepresentable {
             }
             var view = event.window?.contentView?.hitTest(event.locationInWindow)
             while let current = view {
+                if let card = current as? LibraryCardView,
+                   card.canScrollTags(at: event.locationInWindow, forward: direction == .forward) {
+                    return true
+                }
                 if let scroll = current as? NSScrollView, let document = scroll.documentView,
                    document.frame.width > scroll.contentView.bounds.width + 1 {
                     switch direction {
@@ -371,6 +375,10 @@ struct SwipeNavigation: NSViewRepresentable {
         context.coordinator.view = view
         context.coordinator.install()
         return view
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
     }
 
     func updateNSView(_ view: NSView, context: Context) {

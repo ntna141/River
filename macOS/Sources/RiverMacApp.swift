@@ -26,6 +26,12 @@ struct RiverMacApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 760)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") {
+                    appDelegate.updates.check()
+                }
+                .disabled(!appDelegate.updates.canCheck)
+            }
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") {
                     appDelegate.openSettings()
@@ -39,6 +45,7 @@ struct RiverMacApp: App {
             SettingsView()
                 .environment(appDelegate.shortcuts)
                 .environment(appDelegate.chrome)
+                .environment(appDelegate.updates)
         }
     }
 }
@@ -62,6 +69,7 @@ private struct MainHost: View {
         }
         .environment(appDelegate.shortcuts)
         .environment(appDelegate.chrome)
+        .environment(appDelegate.updates)
         .background(WindowBinder { window in
             appDelegate.registerMainWindow(window)
         })
@@ -106,6 +114,10 @@ private struct WindowBinder: NSViewRepresentable {
         let probe = Probe()
         probe.onWindow = onWindow
         return probe
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: Probe, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
     }
 
     func updateNSView(_ probe: Probe, context: Context) {
