@@ -91,6 +91,11 @@ struct ArticleView: View {
         }
     }
 
+    private var coverPicture: String? {
+        guard entry.kind == .screen, let fileID = entry.picture?.file else { return nil }
+        return pictures.first { $0.value.file.id == fileID }?.key
+    }
+
     private var editor: some View {
         ZStack(alignment: .top) {
             MarkdownEditor(
@@ -99,6 +104,7 @@ struct ArticleView: View {
                 isLoaded: draft.isLoaded,
                 arePicturesLoaded: arePicturesLoaded,
                 pictures: pictures,
+                coverPicture: coverPicture,
                 library: library,
                 controller: controller,
                 prepared: nil

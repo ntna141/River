@@ -69,15 +69,24 @@ final class NotchNoteSession {
 final class NotchScreenshotSession {
     let id = UUID()
     let entry: LibraryEntry
+    let draft: NotchDraft
     var image: CGImage?
-    var capturedText = ""
-    var isLoaded = false
+    var isImageLoaded = false
     var showsText = false
     var tags: [String]
     var isAddingTag = false
 
-    init(entry: LibraryEntry) {
+    var capturedText: String {
+        draft.capturedText
+    }
+
+    var isLoaded: Bool {
+        isImageLoaded && draft.isLoaded
+    }
+
+    init(bridge: NotchBridge, entry: LibraryEntry) {
         self.entry = entry
+        draft = NotchDraft(bridge: bridge, entry: entry)
         tags = entry.topics
     }
 }
@@ -293,7 +302,10 @@ struct NotchRootView: View {
         case .screenshot(let session):
             header(
                 entry: session.entry, tags: session.tags, isAddingTag: Bindable(session).isAddingTag, inset: 24,
-                origin: { session.entry },
+                origin: {
+                    await session.draft.flush()
+                    return session.entry
+                },
                 add: { tag in
                     guard !session.tags.contains(tag) else { return }
                     session.tags.insert(tag, at: 0)
@@ -813,6 +825,8 @@ private struct NotchScreenshotContent: View {
     let bridge: NotchBridge
     let session: NotchScreenshotSession
 
+    private static let stageHeight: CGFloat = 332
+
     var body: some View {
         Group {
             if !session.isLoaded {
@@ -829,47 +843,230 @@ private struct NotchScreenshotContent: View {
                         .padding(.horizontal, 26)
                         .padding(.vertical, 16)
                 }
-            } else if let image = session.image {
-                let isLong = PreparedScreenshot.isLong(session.entry.picture?.aspect ?? 1.5)
-                if isLong {
-                    ScrollView {
-                        Image(decorative: image, scale: 1)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .clipShape(.rect(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.edge))
-                            .padding(.horizontal, 24)
-                            .padding(.vertical, 14)
-                    }
-                } else {
-                    Image(decorative: image, scale: 1)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .clipShape(.rect(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.edge))
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 14)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
             } else {
-                ContentUnavailableView("Picture unavailable", systemImage: "photo")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        stage
+                        if !session.draft.isGone {
+                            notes
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollIndicators(.automatic)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
             guard !session.isLoaded else { return }
-            async let detailTask = bridge.loadItem(session.entry.id)
+            async let draftTask: Void = session.draft.loadExisting()
             let image: CGImage? = if let picture = session.entry.picture {
                 await bridge.fetchThumbnail(file: picture.file, maxSide: 1600)
             } else {
                 nil
             }
-            let detail = await detailTask
+            await draftTask
             session.image = image
-            session.capturedText = detail?.capturedText ?? ""
-            session.isLoaded = true
+            session.isImageLoaded = true
         }
+    }
+
+    @ViewBuilder private var stage: some View {
+        if let image = session.image {
+            let isLong = PreparedScreenshot.isLong(session.entry.picture?.aspect ?? 1.5)
+            if isLong {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .clipShape(.rect(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.edge))
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 14)
+                    .padding(.bottom, 18)
+            } else {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .clipShape(.rect(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.edge))
+                    .padding(.horizontal, 24)
+                    .padding(.top, 14)
+                    .padding(.bottom, 12)
+                    .frame(maxWidth: .infinity, minHeight: Self.stageHeight, maxHeight: Self.stageHeight)
+            }
+        } else {
+            ContentUnavailableView("Picture unavailable", systemImage: "photo")
+                .frame(maxWidth: .infinity)
+                .frame(height: 220)
+        }
+    }
+
+    private var notes: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Rectangle()
+                .fill(Palette.line)
+                .frame(height: 1)
+                .padding(.bottom, 8)
+            Text("Notes")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Palette.gray)
+            NotchNoteEditor(text: Bindable(session.draft).body, placeholder: "Add a note")
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 22)
+    }
+}
+
+private struct NotchNoteEditor: NSViewRepresentable {
+    private static let minHeight: CGFloat = 160
+
+    @Binding var text: String
+    let placeholder: String
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var text: Binding<String>
+        var isUpdating = false
+
+        init(text: Binding<String>) {
+            self.text = text
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard !isUpdating, let view = notification.object as? NoteTextView else { return }
+            let current = view.string
+            if text.wrappedValue != current {
+                text.wrappedValue = current
+            }
+            view.updatePlaceholderVisibility()
+            view.invalidateIntrinsicContentSize()
+        }
+    }
+
+    final class NoteTextView: NSTextView {
+        private let placeholderField = NSTextField(labelWithString: "")
+
+        init(placeholder: String) {
+            let storage = NSTextStorage()
+            let layout = NSLayoutManager()
+            storage.addLayoutManager(layout)
+            let container = NSTextContainer(size: NSSize(width: 200, height: CGFloat.greatestFiniteMagnitude))
+            container.widthTracksTextView = true
+            container.heightTracksTextView = false
+            container.lineFragmentPadding = 0
+            layout.addTextContainer(container)
+            super.init(frame: .zero, textContainer: container)
+
+            isEditable = true
+            isSelectable = true
+            isRichText = false
+            importsGraphics = false
+            drawsBackground = false
+            isVerticallyResizable = false
+            isHorizontallyResizable = false
+            allowsUndo = true
+            isAutomaticSpellingCorrectionEnabled = true
+            isAutomaticQuoteSubstitutionEnabled = false
+            isAutomaticDashSubstitutionEnabled = false
+            textContainerInset = .zero
+
+            placeholderField.stringValue = placeholder
+            placeholderField.font = .systemFont(ofSize: 14)
+            placeholderField.isBezeled = false
+            placeholderField.isBordered = false
+            placeholderField.drawsBackground = false
+            placeholderField.isEditable = false
+            placeholderField.isSelectable = false
+            placeholderField.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(placeholderField)
+            NSLayoutConstraint.activate([
+                placeholderField.leadingAnchor.constraint(equalTo: leadingAnchor),
+                placeholderField.topAnchor.constraint(equalTo: topAnchor),
+            ])
+
+            applyAppearance()
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            nil
+        }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+            true
+        }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            applyAppearance()
+        }
+
+        func applyAppearance() {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineSpacing = 5
+            defaultParagraphStyle = paragraph
+            font = .systemFont(ofSize: 14)
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                textColor = Palette.bodyColor
+                insertionPointColor = Palette.inkColor
+                placeholderField.textColor = Palette.grayColor.withAlphaComponent(0.6)
+                typingAttributes = [
+                    .font: NSFont.systemFont(ofSize: 14),
+                    .foregroundColor: Palette.bodyColor,
+                    .paragraphStyle: paragraph,
+                ]
+                if let storage = textStorage, storage.length > 0 {
+                    storage.addAttributes(typingAttributes, range: NSRange(location: 0, length: storage.length))
+                }
+            }
+        }
+
+        func updatePlaceholderVisibility() {
+            placeholderField.isHidden = !string.isEmpty
+        }
+
+        func measuredHeight(for width: CGFloat) -> CGFloat {
+            guard let container = textContainer, let layout = layoutManager else {
+                return NotchNoteEditor.minHeight
+            }
+            if abs(container.containerSize.width - width) > 0.5 {
+                container.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+            }
+            layout.ensureLayout(for: container)
+            let used = layout.usedRect(for: container).height
+            return ceil(used) + 12
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text)
+    }
+
+    func makeNSView(context: Context) -> NoteTextView {
+        let view = NoteTextView(placeholder: placeholder)
+        view.delegate = context.coordinator
+        view.string = text
+        view.applyAppearance()
+        view.updatePlaceholderVisibility()
+        return view
+    }
+
+    func updateNSView(_ view: NoteTextView, context: Context) {
+        context.coordinator.text = $text
+        if view.string != text {
+            context.coordinator.isUpdating = true
+            view.string = text
+            view.applyAppearance()
+            view.updatePlaceholderVisibility()
+            context.coordinator.isUpdating = false
+            view.invalidateIntrinsicContentSize()
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NoteTextView, context: Context) -> CGSize? {
+        let width = proposal.width ?? nsView.bounds.width
+        guard width > 0 else { return CGSize(width: 200, height: Self.minHeight) }
+        return CGSize(width: width, height: max(Self.minHeight, nsView.measuredHeight(for: width)))
     }
 }
 

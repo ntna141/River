@@ -979,7 +979,29 @@ function linkAt(pos) {
 }
 
 const title = document.getElementById("title")
+const cover = document.getElementById("cover")
+let coverName = null
 let shownHistory = ""
+
+function renderCover(name) {
+  coverName = name || null
+  if (!cover) return
+  cover.replaceChildren()
+  if (!coverName || !known.has(coverName)) return
+  const info = known.get(coverName)
+  let image = loadPicture(coverName)
+  if (image.isConnected) image = image.cloneNode()
+  const size = info?.size
+  if (size) {
+    const [width, height] = size
+    image.width = Math.round(width)
+    image.height = Math.round(height)
+    image.style.width = `min(100%, ${width}px, ${(tallestPicture * width) / height}px)`
+    image.style.aspectRatio = `${width} / ${height}`
+  }
+  image.addEventListener("click", () => post({ kind: "openCover" }))
+  cover.appendChild(image)
+}
 
 function reportHistory() {
   const inTitle = document.activeElement === title
@@ -1166,12 +1188,14 @@ function focus(atStart) {
   if (atStart) view.dispatch({ selection: EditorSelection.cursor(0), scrollIntoView: false })
 }
 
-function show(pictures) {
+function show(pictures, nextCover) {
   known = new Map(Object.entries(pictures).map(([name, value]) => [name, readPicture(value)]))
   for (const [name, image] of images) {
     const info = known.get(name)
     if (!info || image.dataset.key !== info.id) images.delete(name)
   }
+  if (nextCover !== undefined) coverName = nextCover || null
+  renderCover(coverName)
   view.dispatch({ effects: setPictures.of(null) })
 }
 
@@ -1222,6 +1246,7 @@ function reset() {
   shownHistory = ""
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   clearResources()
+  renderCover(null)
   title.value = ""
   fitTitle()
   view.setState(createState(""))
@@ -1229,7 +1254,7 @@ function reset() {
   reportHistory()
 }
 
-async function load({ pictures: picData, title: titleText, text }) {
+async function load({ pictures: picData, title: titleText, text, cover: coverPic }) {
   const token = ++generation
   version = 0
   titleVersion = 0
@@ -1238,11 +1263,12 @@ async function load({ pictures: picData, title: titleText, text }) {
   for (const [name, value] of Object.entries(picData)) known.set(name, readPicture(value))
   title.value = titleText
   fitTitle()
+  renderCover(coverPic)
   view.setState(createState(text))
   const parsedTo = view.viewport.to
   forceParsing(view, parsedTo, 50)
   window.scrollTo(0, 0)
-  const visible = [...view.contentDOM.querySelectorAll(".cm-picture img")]
+  const visible = [...document.querySelectorAll("#cover img, .cm-picture img")]
   const waits = visible.map((image) => image.decode().catch(() => {}))
   if (document.fonts && document.fonts.status !== "loaded") waits.push(document.fonts.ready.catch(() => {}))
   if (waits.length) {

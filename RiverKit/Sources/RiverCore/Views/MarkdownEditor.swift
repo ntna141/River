@@ -178,6 +178,7 @@ public struct MarkdownEditor {
         private var shownText: String?
         private var shownTitle: String?
         private var shownPictures: [String: EditorPicture]?
+        private var shownCover: String?
         private var textVersion = 0
         private var titleVersion = 0
 
@@ -191,6 +192,7 @@ public struct MarkdownEditor {
             view.navigationDelegate = self
             if let loaded = view.loaded {
                 shownPictures = loaded.pictures
+                shownCover = loaded.cover
                 shownTitle = loaded.title
                 shownText = loaded.text
                 textVersion = 0
@@ -235,6 +237,8 @@ public struct MarkdownEditor {
                     UIApplication.shared.open(link)
                     #endif
                 }
+            case "openCover":
+                editor.openCover?()
             case "error":
                 log.error("the editor page failed: \(body["message"] as? String ?? "", privacy: .public)")
             default:
@@ -265,15 +269,19 @@ public struct MarkdownEditor {
                 guard editor.isLoaded, editor.arePicturesLoaded, !isLoadingInitial else { return }
                 isLoadingInitial = true
                 let pictures = editor.pictures
+                let cover = editor.coverPicture
                 let title = editor.title
                 let text = editor.text
                 let library = editor.library
                 let loadThumbnail = editor.loadThumbnail
                 Task { @MainActor [weak self, weak view] in
                     guard let self, let view, self.view === view else { return }
-                    await view.load(pictures: pictures, title: title, text: text, library: library, loadThumbnail: loadThumbnail)
+                    await view.load(
+                        pictures: pictures, cover: cover, title: title, text: text, library: library, loadThumbnail: loadThumbnail
+                    )
                     guard self.view === view, view.isReady else { return }
                     self.shownPictures = pictures
+                    self.shownCover = cover
                     self.shownTitle = title
                     self.shownText = text
                     self.textVersion = 0
@@ -285,9 +293,13 @@ public struct MarkdownEditor {
                 }
                 return
             }
-            if editor.pictures != shownPictures {
+            if editor.pictures != shownPictures || editor.coverPicture != shownCover {
                 shownPictures = editor.pictures
-                view.call("river.show(pictures)", ["pictures": EditorWebView.picturePayload(editor.pictures)])
+                shownCover = editor.coverPicture
+                view.call(
+                    "river.show(pictures, cover)",
+                    ["pictures": EditorWebView.picturePayload(editor.pictures), "cover": editor.coverPicture ?? ""]
+                )
             }
             guard editor.isLoaded else { return }
             if editor.title != shownTitle {
@@ -304,6 +316,7 @@ public struct MarkdownEditor {
             shownText = nil
             shownTitle = nil
             shownPictures = nil
+            shownCover = nil
             textVersion = 0
             titleVersion = 0
             isShown = false
@@ -326,6 +339,8 @@ public struct MarkdownEditor {
     public let isLoaded: Bool
     public let arePicturesLoaded: Bool
     public let pictures: [String: EditorPicture]
+    public let coverPicture: String?
+    public let openCover: (() -> Void)?
     public let library: Library?
     public let loadThumbnail: (@Sendable (FileID, Int) async -> (data: Data, type: String)?)?
     public let controller: Controller
@@ -338,6 +353,8 @@ public struct MarkdownEditor {
         isLoaded: Bool,
         arePicturesLoaded: Bool,
         pictures: [String: EditorPicture],
+        coverPicture: String? = nil,
+        openCover: (() -> Void)? = nil,
         library: Library? = nil,
         loadThumbnail: (@Sendable (FileID, Int) async -> (data: Data, type: String)?)? = nil,
         controller: Controller,
@@ -349,6 +366,8 @@ public struct MarkdownEditor {
         self.isLoaded = isLoaded
         self.arePicturesLoaded = arePicturesLoaded
         self.pictures = pictures
+        self.coverPicture = coverPicture
+        self.openCover = openCover
         self.library = library
         self.loadThumbnail = loadThumbnail
         self.controller = controller
@@ -714,6 +733,7 @@ public final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDel
 public final class EditorWebView: WKWebView {
     public struct Loaded: Equatable {
         public let pictures: [String: EditorPicture]
+        public let cover: String?
         public let title: String
         public let text: String
     }
@@ -819,6 +839,7 @@ public final class EditorWebView: WKWebView {
 
     public func load(
         pictures: [String: EditorPicture],
+        cover: String? = nil,
         title: String,
         text: String,
         library: Library? = nil,
@@ -829,6 +850,7 @@ public final class EditorWebView: WKWebView {
         files.pictures = pictures
         let state: [String: Any] = [
             "pictures": Self.picturePayload(pictures),
+            "cover": cover ?? "",
             "title": title,
             "text": text,
         ]
@@ -856,7 +878,7 @@ public final class EditorWebView: WKWebView {
         if window != nil {
             isWarmed = true
         }
-        loaded = Loaded(pictures: pictures, title: title, text: text)
+        loaded = Loaded(pictures: pictures, cover: cover, title: title, text: text)
     }
 
     public func resetForReuse() {

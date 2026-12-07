@@ -274,6 +274,7 @@ final class NotchDraft {
     private(set) var itemID: Item.ID?
     private(set) var entry: LibraryEntry?
     private(set) var pictures: [String: EditorPicture] = [:]
+    private(set) var capturedText = ""
     private(set) var isLoaded = false
     private(set) var isGone = false
     private(set) var isSettled = true
@@ -312,6 +313,7 @@ final class NotchDraft {
             uniquingKeysWith: { first, _ in first }
         )
         version = detail.version
+        capturedText = detail.capturedText
         isGone = detail.isGone
         show(detail.text)
         isSettled = true

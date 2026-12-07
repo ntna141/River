@@ -9,6 +9,7 @@ struct ArticleView: View {
     let isEscapeOn: Bool
     let close: () -> Void
     let pick: (String) -> Void
+    let openScreenshot: (() -> Void)?
     private let preparedWebView: EditorWebView?
     @Environment(Toast.self) private var toast
     @State private var draft: Draft
@@ -22,7 +23,8 @@ struct ArticleView: View {
 
     init(
         library: Library, entry: LibraryEntry, prepared: PreparedArticle? = nil, tag: String?,
-        isEscapeOn: Bool = true, close: @escaping () -> Void, pick: @escaping (String) -> Void
+        isEscapeOn: Bool = true, close: @escaping () -> Void, pick: @escaping (String) -> Void,
+        openScreenshot: (() -> Void)? = nil
     ) {
         self.library = library
         self.entry = entry
@@ -30,6 +32,7 @@ struct ArticleView: View {
         self.isEscapeOn = isEscapeOn
         self.close = close
         self.pick = pick
+        self.openScreenshot = openScreenshot
         preparedWebView = prepared?.webView
         if let prepared {
             _draft = State(initialValue: Draft(library: library, id: entry.id, initial: prepared.initial, isGone: prepared.isGone))
@@ -85,11 +88,25 @@ struct ArticleView: View {
         }
     }
 
+    private var coverPicture: String? {
+        guard entry.kind == .screen, let fileID = entry.picture?.file else { return nil }
+        return pictures.first { $0.value.file.id == fileID }?.key
+    }
+
     private var page: some View {
         ZStack(alignment: .top) {
             MarkdownEditor(
                 text: Bindable(draft).body, title: Bindable(draft).title, isLoaded: draft.isLoaded,
                 arePicturesLoaded: arePicturesLoaded, pictures: pictures,
+                coverPicture: coverPicture,
+                openCover: openScreenshot.map { open in
+                    {
+                        Task {
+                            await draft.flush()
+                            open()
+                        }
+                    }
+                },
                 library: library, controller: controller, prepared: preparedWebView
             ) {
                 isEditorShown = true
