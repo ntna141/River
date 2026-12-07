@@ -328,8 +328,8 @@ struct LibraryView: View {
                                 initial: "",
                                 minWidth: 48,
                                 accessibilityLabel: "New tag",
+                                continuesOnSubmit: true,
                                 commit: { name in
-                                    isAddingTag = false
                                     model.add(name)
                                 },
                                 cancel: { isAddingTag = false }
@@ -361,6 +361,7 @@ struct LibraryView: View {
                     .animation(.easeOut(duration: 0.16), value: model.refreshableTag)
                 }
                 .onChange(of: activeTab) { _, next in
+                    guard !isAddingTag else { return }
                     withAnimation(.easeOut(duration: 0.2)) {
                         proxy.scrollTo(next, anchor: .center)
                     }

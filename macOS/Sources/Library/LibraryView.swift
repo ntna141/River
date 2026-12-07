@@ -397,8 +397,8 @@ struct LibraryView: View {
                             initial: "",
                             minWidth: 48,
                             accessibilityLabel: "New tag",
+                            continuesOnSubmit: true,
                             commit: { name in
-                                isAddingTag = false
                                 forward = nil
                                 model.add(name)
                             },
@@ -467,7 +467,7 @@ struct LibraryView: View {
                 tagBarRegion.frame = frame
             }
             .onChange(of: model.request.tag) { _, tag in
-                if let tag {
+                if let tag, !isAddingTag {
                     withAnimation(.easeOut(duration: 0.2)) {
                         proxy.scrollTo("tag:\(tag)", anchor: .center)
                     }

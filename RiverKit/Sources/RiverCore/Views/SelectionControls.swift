@@ -131,7 +131,7 @@ public struct TagPickerList: View {
             text: $draft,
             focusToken: focusToken,
             placeholder: placeholder,
-            fontSize: 12.5,
+            fontSize: 13,
             onSubmit: submit,
             onCancel: close,
             onMove: moveHighlight
@@ -257,7 +257,10 @@ public struct TagPickerList: View {
             }
         }
         let name = normalisedDraft
-        guard !name.isEmpty else { return }
+        guard !name.isEmpty else {
+            close()
+            return
+        }
         if tags.contains(name) {
             toggle(name, mark(name) != .all)
         } else {
@@ -273,7 +276,7 @@ public struct TagPickerList: View {
         #if os(macOS)
         focusToken += 1
         #else
-        isFocused = true
+        Task { isFocused = true }
         #endif
     }
 }

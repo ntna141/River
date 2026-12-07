@@ -500,6 +500,8 @@ struct MacTagTextField: NSViewRepresentable {
     let focusToken: Int
     var placeholder: String = ""
     var fontSize: CGFloat = 12
+    var fontWeight: NSFont.Weight = .regular
+    var accessibilityLabel: String = "New tag"
     let onSubmit: () -> Void
     let onCancel: () -> Void
     var onMove: ((Int) -> Void)? = nil
@@ -544,8 +546,11 @@ struct MacTagTextField: NSViewRepresentable {
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
                 onSubmit()
-                if let field = control as? NSTextField {
-                    field.stringValue = text.wrappedValue
+                let updated = text.wrappedValue
+                if textView.string != updated {
+                    textView.string = updated
+                    let end = (updated as NSString).length
+                    textView.selectedRange = NSRange(location: end, length: 0)
                 }
                 return true
             }
@@ -617,7 +622,7 @@ struct MacTagTextField: NSViewRepresentable {
                 window.makeFirstResponder(field)
             }
             if let editor = field.currentEditor() as? NSTextView {
-                let end = (field.stringValue as NSString).length
+                let end = (editor.string as NSString).length
                 editor.selectedRange = NSRange(location: end, length: 0)
             }
         }
@@ -636,8 +641,9 @@ struct MacTagTextField: NSViewRepresentable {
     func makeNSView(context: Context) -> ContainerView {
         let view = ContainerView(frame: .zero)
         view.field.delegate = context.coordinator
-        view.field.font = .systemFont(ofSize: fontSize)
+        view.field.font = .systemFont(ofSize: fontSize, weight: fontWeight)
         view.field.placeholderString = placeholder.isEmpty ? nil : placeholder
+        view.field.setAccessibilityLabel(accessibilityLabel)
         view.field.stringValue = text
         context.coordinator.lastFocusToken = focusToken
         return view
@@ -649,9 +655,16 @@ struct MacTagTextField: NSViewRepresentable {
         context.coordinator.onCancel = onCancel
         context.coordinator.onMove = onMove
         context.coordinator.onEndEditing = onEndEditing
-        view.field.font = .systemFont(ofSize: fontSize)
+        view.field.font = .systemFont(ofSize: fontSize, weight: fontWeight)
         view.field.placeholderString = placeholder.isEmpty ? nil : placeholder
-        if view.field.stringValue != text {
+        view.field.setAccessibilityLabel(accessibilityLabel)
+        if let editor = view.field.currentEditor() as? NSTextView {
+            if editor.string != text {
+                editor.string = text
+                let end = (text as NSString).length
+                editor.selectedRange = NSRange(location: end, length: 0)
+            }
+        } else if view.field.stringValue != text {
             view.field.stringValue = text
         }
         if context.coordinator.lastFocusToken != focusToken {

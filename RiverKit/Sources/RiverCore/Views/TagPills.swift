@@ -83,26 +83,31 @@ public struct TagDraftPill: View {
     public let initial: String
     public var minWidth: CGFloat = 24
     public let accessibilityLabel: String
+    public var continuesOnSubmit: Bool = false
     public let commit: (String) -> Void
     public let cancel: () -> Void
 
     @State private var draft = ""
     @State private var isHoveringPill = false
     #if os(macOS)
+    @State private var focusToken = 0
     @State private var clicks = ClickAway()
-    #endif
+    #else
     @FocusState private var isEditing: Bool
+    #endif
 
     public init(
         initial: String,
         minWidth: CGFloat = 24,
         accessibilityLabel: String,
+        continuesOnSubmit: Bool = false,
         commit: @escaping (String) -> Void,
         cancel: @escaping () -> Void
     ) {
         self.initial = initial
         self.minWidth = minWidth
         self.accessibilityLabel = accessibilityLabel
+        self.continuesOnSubmit = continuesOnSubmit
         self.commit = commit
         self.cancel = cancel
     }
@@ -125,20 +130,27 @@ public struct TagDraftPill: View {
                         .padding(.trailing, 4)
                         .opacity(0)
                         .accessibilityHidden(true)
+                    #if os(macOS)
+                    MacTagTextField(
+                        text: $draft,
+                        focusToken: focusToken,
+                        fontSize: 13,
+                        fontWeight: .semibold,
+                        accessibilityLabel: accessibilityLabel,
+                        onSubmit: submit,
+                        onCancel: cancelDraft
+                    )
+                    #else
                     TextField("", text: $draft)
                         .plainTextInput()
-                        #if os(iOS)
                         .textInputAutocapitalization(.never)
                         .submitLabel(.done)
-                        #endif
                         .font(Control.strong)
                         .foregroundStyle(Palette.ink)
                         .focused($isEditing)
                         .accessibilityLabel(accessibilityLabel)
-                        .onSubmit(accept)
-                        #if os(macOS)
-                        .onExitCommand(perform: cancelDraft)
-                        #endif
+                        .onSubmit(submit)
+                    #endif
                 }
                 .frame(minWidth: minWidth, maxWidth: 180, alignment: .leading)
             }
@@ -157,7 +169,7 @@ public struct TagDraftPill: View {
                     isActive: !normalisedDraft.isEmpty,
                     isEnabled: !normalisedDraft.isEmpty,
                     showTooltip: false,
-                    action: accept
+                    action: acceptAndClose
                 )
                 PillIconButton(symbol: "xmark", label: "Cancel", showTooltip: false, action: cancelDraft)
             }
@@ -168,13 +180,15 @@ public struct TagDraftPill: View {
         .onHover { isHoveringPill = $0 }
         .onAppear {
             draft = initial
-            Task { isEditing = true }
             #if os(macOS)
+            focusToken += 1
             clicks.start {
                 if !isHoveringPill {
-                    accept()
+                    acceptAndClose()
                 }
             }
+            #else
+            Task { isEditing = true }
             #endif
         }
         #if os(macOS)
@@ -182,24 +196,49 @@ public struct TagDraftPill: View {
         #endif
     }
 
-    private func accept() {
+    private func submit() {
+        let next = normalisedDraft
+        if next.isEmpty || next == initial {
+            cancelDraft()
+            return
+        }
+        if continuesOnSubmit {
+            draft = ""
+            commit(next)
+            #if os(macOS)
+            focusToken += 1
+            #else
+            Task { isEditing = true }
+            #endif
+        } else {
+            acceptAndClose()
+        }
+    }
+
+    private func acceptAndClose() {
         #if os(macOS)
         clicks.stop()
-        #endif
+        #else
         isEditing = false
+        #endif
         let next = normalisedDraft
+        draft = ""
         if next.isEmpty || next == initial {
             cancel()
         } else {
             commit(next)
+            if continuesOnSubmit {
+                cancel()
+            }
         }
     }
 
     private func cancelDraft() {
         #if os(macOS)
         clicks.stop()
-        #endif
+        #else
         isEditing = false
+        #endif
         draft = initial
         cancel()
     }
