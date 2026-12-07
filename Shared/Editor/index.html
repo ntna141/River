@@ -96,11 +96,27 @@ main {
   color: var(--gray);
   opacity: 0.6;
 }
+#cover:empty {
+  display: none;
+}
+#cover {
+  padding: 8px 0 18px;
+}
+#cover img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 460px;
+  border-radius: 8px;
+  cursor: pointer;
+}
 </style>
 </head>
 <body>
 <main>
 <textarea id="title" rows="1" placeholder="Untitled" spellcheck="true" autocomplete="off"></textarea>
+<div id="cover"></div>
 <div id="editor"></div>
 </main>
 <script src="editor.js"></script>

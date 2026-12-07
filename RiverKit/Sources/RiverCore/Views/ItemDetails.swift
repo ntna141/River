@@ -5,18 +5,18 @@ import RiverKit
 import SwiftUI
 
 public struct ItemFacts: View {
+    public let library: Library
     public let entry: LibraryEntry
     public let picked: String?
     @Binding public var isAddingTag: Bool
     public let pick: (String) -> Void
-    @State private var tags: EntryTags
 
     public init(library: Library, entry: LibraryEntry, picked: String?, isAddingTag: Binding<Bool>, pick: @escaping (String) -> Void) {
+        self.library = library
         self.entry = entry
         self.picked = picked
         _isAddingTag = isAddingTag
         self.pick = pick
-        _tags = State(initialValue: EntryTags(library: library, entry: entry))
     }
 
     public var body: some View {
@@ -26,7 +26,7 @@ public struct ItemFacts: View {
                     LinkValue(link: link, site: site)
                 }
             }
-            TagEditor(tags: tags.names, picked: picked, isAdding: $isAddingTag, pick: pick, add: tags.add, remove: tags.remove)
+            TagStrip(library: library, entry: entry, picked: picked, isAdding: $isAddingTag, pick: pick)
                 .padding(.top, entry.site == nil ? 0 : 12)
         }
     }
@@ -46,24 +46,43 @@ public struct TagStrip: View {
     }
 
     public var body: some View {
-        TagList(names: tags.names, picked: picked, isAdding: $isAdding, pick: pick, add: tags.add, remove: tags.remove)
+        TagList(
+            names: tags.names,
+            available: tags.available,
+            picked: picked,
+            isAdding: $isAdding,
+            pick: pick,
+            add: tags.add,
+            remove: tags.remove
+        )
+        .task {
+            await tags.follow()
+        }
     }
 }
 
 public struct TagList: View {
     public let names: [String]
+    public let available: [String]
     public let picked: String?
     @Binding public var isAdding: Bool
+    public let isInline: Bool
     public let pick: (String) -> Void
     public let add: (String) -> Void
     public let remove: (String) -> Void
-    public let isInline: Bool
 
     public init(
-        names: [String], picked: String?, isAdding: Binding<Bool>, isInline: Bool = false,
-        pick: @escaping (String) -> Void, add: @escaping (String) -> Void, remove: @escaping (String) -> Void
+        names: [String],
+        available: [String] = [],
+        picked: String?,
+        isAdding: Binding<Bool>,
+        isInline: Bool = false,
+        pick: @escaping (String) -> Void,
+        add: @escaping (String) -> Void,
+        remove: @escaping (String) -> Void
     ) {
         self.names = names
+        self.available = available
         self.picked = picked
         _isAdding = isAdding
         self.isInline = isInline
@@ -72,10 +91,18 @@ public struct TagList: View {
         self.remove = remove
     }
 
+    private var availableTags: [String] {
+        var merged = available
+        for name in names where !merged.contains(name) {
+            merged.append(name)
+        }
+        return merged
+    }
+
     public var body: some View {
         if isInline {
             GeometryReader { proxy in
-                strip(minWidth: proxy.size.width)
+                inlineStrip(minWidth: proxy.size.width)
                     .defaultScrollAnchor(.trailing)
             }
             .frame(height: Control.small)
@@ -85,21 +112,27 @@ public struct TagList: View {
                     .font(.system(size: 13))
                     .foregroundStyle(Palette.gray)
                     .fixedSize()
-                strip(minWidth: nil)
+                HStack(spacing: 5) {
+                    popoverAdder
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 5) {
+                            pills(TagNames.ordered(names, picked: picked))
+                        }
+                        .frame(height: Control.small)
+                    }
+                    .scrollIndicators(.never)
+                    .animation(.easeOut(duration: 0.15), value: names)
+                }
             }
+            .frame(height: Control.small)
         }
     }
 
-    private func strip(minWidth: CGFloat?) -> some View {
+    private func inlineStrip(minWidth: CGFloat) -> some View {
         ScrollView(.horizontal) {
             HStack(spacing: 5) {
-                if isInline {
-                    pills(Array(TagNames.ordered(names, picked: picked).reversed()))
-                    adder
-                } else {
-                    adder
-                    pills(TagNames.ordered(names, picked: picked))
-                }
+                pills(Array(TagNames.ordered(names, picked: picked).reversed()))
+                inlineAdder
             }
             .frame(height: Control.small)
             .frame(minWidth: minWidth, alignment: .trailing)
@@ -115,8 +148,32 @@ public struct TagList: View {
         }
     }
 
-    private var adder: some View {
-        ZStack(alignment: isInline ? .trailing : .leading) {
+    private var popoverAdder: some View {
+        Button("Add tag", systemImage: "plus") { isAdding.toggle() }
+            .labelStyle(.iconOnly)
+            .buttonStyle(AddTagStyle(isActive: isAdding))
+            .help("Add a tag")
+            .popover(isPresented: $isAdding, arrowEdge: .bottom) {
+                TagPickerList(
+                    tags: availableTags,
+                    mark: { names.contains($0) ? .all : .none },
+                    toggle: { tag, shouldAdd in
+                        if shouldAdd {
+                            add(tag)
+                        } else {
+                            remove(tag)
+                        }
+                    },
+                    create: add,
+                    close: { isAdding = false }
+                )
+                .presentationBackground(Palette.raised)
+                .presentationCompactAdaptation(.popover)
+            }
+    }
+
+    private var inlineAdder: some View {
+        ZStack(alignment: .trailing) {
             if isAdding {
                 NewTagField(isAdding: $isAdding, isGrowing: true, add: add)
                     .transition(.crossfade)
@@ -128,7 +185,7 @@ public struct TagList: View {
                     .transition(.crossfade)
             }
         }
-        .frame(width: isAdding ? nil : TagPill.height, alignment: isInline ? .trailing : .leading)
+        .frame(width: isAdding ? nil : TagPill.height, alignment: .trailing)
         .clipped()
     }
 }
@@ -300,80 +357,18 @@ public struct SourceAppBadge: View {
     }
 }
 
-private struct TagEditor: View {
-    let tags: [String]
-    let picked: String?
-    @Binding var isAdding: Bool
-    let pick: (String) -> Void
-    let add: (String) -> Void
-    let remove: (String) -> Void
-
-    private static let spacing: CGFloat = 5
-    private static let height = TagPill.height * 2 + spacing
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            header
-            ScrollView(.vertical) {
-                WrappingRow(spacing: Self.spacing) {
-                    ForEach(TagNames.ordered(tags, picked: picked), id: \.self) { tag in
-                        TagPill(tag: tag, pick: { pick(tag) }, remove: { remove(tag) })
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(height: Self.height)
-            .scrollIndicators(.automatic)
-            .scrollBounceBehavior(.basedOnSize)
-            .overlay(alignment: .topLeading) {
-                if tags.isEmpty {
-                    Text("No tags yet")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.gray.opacity(0.7))
-                        .frame(height: TagPill.height)
-                }
-            }
-        }
-        .animation(.easeOut(duration: 0.15), value: tags)
-    }
-
-    private var header: some View {
-        HStack(spacing: 12) {
-            Text("Tags")
-                .font(.system(size: 13))
-                .foregroundStyle(Palette.gray)
-                .fixedSize()
-            Spacer(minLength: 0)
-            ZStack(alignment: .trailing) {
-                if isAdding {
-                    NewTagField(isAdding: $isAdding, add: add)
-                        .transition(.crossfade)
-                } else {
-                    Button("Add tag", systemImage: "plus") { isAdding = true }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(AddTagStyle())
-                        .help("Add a tag")
-                        .transition(.crossfade)
-                }
-            }
-            .frame(maxWidth: isAdding ? .infinity : TagPill.height, alignment: .trailing)
-            .clipped()
-        }
-        .frame(height: Control.small)
-        .clipped()
-        .animation(.bar, value: isAdding)
-    }
-}
-
 private struct NewTagField: View {
     @Binding var isAdding: Bool
     var isGrowing = false
     let add: (String) -> Void
     @State private var draft = ""
     @State private var typedWidth: CGFloat = 0
-    @FocusState private var isFocused: Bool
     #if os(macOS)
+    @State private var isHovering = false
+    @State private var focusToken = 0
     @State private var clicks = ClickAway()
+    #else
+    @FocusState private var isFocused: Bool
     #endif
 
     var body: some View {
@@ -393,40 +388,65 @@ private struct NewTagField: View {
                 .padding(.bottom, 1)
         }
         .contentShape(.rect)
+        #if os(macOS)
+        .onHover { isHovering = $0 }
+        .onTapGesture { focusToken += 1 }
+        .onAppear {
+            draft = ""
+            focusToken += 1
+            clicks.start {
+                if !isHovering {
+                    commit()
+                    finish()
+                }
+            }
+        }
+        .onDisappear(perform: clicks.stop)
+        #else
         .onAppear {
             draft = ""
             Task { isFocused = true }
-            #if os(macOS)
-            clicks.start {
-                commit()
-                finish()
-            }
-            #endif
         }
-        #if os(macOS)
-        .onDisappear(perform: clicks.stop)
-        #endif
         .onChange(of: isFocused) { _, focused in
             if !focused {
                 commit()
                 finish()
             }
         }
+        #endif
     }
 
     private var field: some View {
+        #if os(macOS)
+        MacTagTextField(
+            text: $draft,
+            focusToken: focusToken,
+            onSubmit: submit,
+            onCancel: finish,
+            onEndEditing: {
+                commit()
+                finish()
+            }
+        )
+        .frame(width: isGrowing ? min(max(typedWidth + 10, 44), 136) : nil)
+        .frame(maxWidth: isGrowing ? nil : .infinity, alignment: .leading)
+        .background {
+            if isGrowing {
+                Text(draft)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .hidden()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { typedWidth = $0 }
+            }
+        }
+        #else
         TextField("", text: $draft)
             .plainTextInput()
-            #if os(iOS)
             .textInputAutocapitalization(.never)
-            #endif
             .foregroundStyle(Palette.ink)
             .focused($isFocused)
             .accessibilityLabel("New tag")
             .onSubmit(commit)
-            #if os(macOS)
-            .onExitCommand(perform: finish)
-            #endif
             .frame(width: isGrowing ? min(max(typedWidth + 10, 44), 136) : nil)
             .background {
                 if isGrowing {
@@ -437,6 +457,22 @@ private struct NewTagField: View {
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { typedWidth = $0 }
                 }
             }
+        #endif
+    }
+
+    private func submit() {
+        let name = TagNames.draft(draft)
+        draft = ""
+        guard !name.isEmpty else {
+            finish()
+            return
+        }
+        add(name)
+        #if os(macOS)
+        focusToken += 1
+        #else
+        isFocused = true
+        #endif
     }
 
     private func commit() {
@@ -444,23 +480,200 @@ private struct NewTagField: View {
         draft = ""
         guard !name.isEmpty else { return }
         add(name)
+        #if !os(macOS)
         isFocused = true
+        #endif
     }
 
     private func finish() {
+        #if os(macOS)
+        clicks.stop()
+        #endif
         draft = ""
         isAdding = false
     }
 }
 
+#if os(macOS)
+struct MacTagTextField: NSViewRepresentable {
+    @Binding var text: String
+    let focusToken: Int
+    var placeholder: String = ""
+    var fontSize: CGFloat = 12
+    let onSubmit: () -> Void
+    let onCancel: () -> Void
+    var onMove: ((Int) -> Void)? = nil
+    var onEndEditing: (() -> Void)? = nil
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var text: Binding<String>
+        var onSubmit: () -> Void
+        var onCancel: () -> Void
+        var onMove: ((Int) -> Void)?
+        var onEndEditing: (() -> Void)?
+        var lastFocusToken = -1
+        var isFinished = false
+
+        init(
+            text: Binding<String>,
+            onSubmit: @escaping () -> Void,
+            onCancel: @escaping () -> Void,
+            onMove: ((Int) -> Void)?,
+            onEndEditing: (() -> Void)?
+        ) {
+            self.text = text
+            self.onSubmit = onSubmit
+            self.onCancel = onCancel
+            self.onMove = onMove
+            self.onEndEditing = onEndEditing
+        }
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            if text.wrappedValue != field.stringValue {
+                text.wrappedValue = field.stringValue
+            }
+        }
+
+        func controlTextDidEndEditing(_ obj: Notification) {
+            guard let onEndEditing, !isFinished else { return }
+            isFinished = true
+            onEndEditing()
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                onSubmit()
+                if let field = control as? NSTextField {
+                    field.stringValue = text.wrappedValue
+                }
+                return true
+            }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                if onEndEditing != nil {
+                    isFinished = true
+                }
+                onCancel()
+                return true
+            }
+            if commandSelector == #selector(NSResponder.moveDown(_:)), let onMove {
+                onMove(1)
+                return true
+            }
+            if commandSelector == #selector(NSResponder.moveUp(_:)), let onMove {
+                onMove(-1)
+                return true
+            }
+            return false
+        }
+    }
+
+    final class ContainerView: NSView {
+        let field = NSTextField()
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            field.isBezeled = false
+            field.isBordered = false
+            field.drawsBackground = false
+            field.focusRingType = .none
+            field.usesSingleLineMode = true
+            field.lineBreakMode = .byTruncatingTail
+            field.font = .systemFont(ofSize: 12)
+            field.translatesAutoresizingMaskIntoConstraints = false
+            field.setAccessibilityLabel("New tag")
+            addSubview(field)
+            NSLayoutConstraint.activate([
+                field.leadingAnchor.constraint(equalTo: leadingAnchor),
+                field.trailingAnchor.constraint(equalTo: trailingAnchor),
+                field.centerYAnchor.constraint(equalTo: centerYAnchor),
+            ])
+            applyAppearance()
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            nil
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            applyAppearance()
+            if window != nil {
+                Task { @MainActor [weak self] in
+                    self?.focus()
+                }
+            }
+        }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            applyAppearance()
+        }
+
+        func focus() {
+            guard let window, window.canBecomeKey else { return }
+            if window.firstResponder !== field.currentEditor() {
+                window.makeFirstResponder(field)
+            }
+            if let editor = field.currentEditor() as? NSTextView {
+                let end = (field.stringValue as NSString).length
+                editor.selectedRange = NSRange(location: end, length: 0)
+            }
+        }
+
+        private func applyAppearance() {
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                field.textColor = Palette.inkColor
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text, onSubmit: onSubmit, onCancel: onCancel, onMove: onMove, onEndEditing: onEndEditing)
+    }
+
+    func makeNSView(context: Context) -> ContainerView {
+        let view = ContainerView(frame: .zero)
+        view.field.delegate = context.coordinator
+        view.field.font = .systemFont(ofSize: fontSize)
+        view.field.placeholderString = placeholder.isEmpty ? nil : placeholder
+        view.field.stringValue = text
+        context.coordinator.lastFocusToken = focusToken
+        return view
+    }
+
+    func updateNSView(_ view: ContainerView, context: Context) {
+        context.coordinator.text = $text
+        context.coordinator.onSubmit = onSubmit
+        context.coordinator.onCancel = onCancel
+        context.coordinator.onMove = onMove
+        context.coordinator.onEndEditing = onEndEditing
+        view.field.font = .systemFont(ofSize: fontSize)
+        view.field.placeholderString = placeholder.isEmpty ? nil : placeholder
+        if view.field.stringValue != text {
+            view.field.stringValue = text
+        }
+        if context.coordinator.lastFocusToken != focusToken {
+            context.coordinator.lastFocusToken = focusToken
+            Task { @MainActor in
+                view.focus()
+            }
+        }
+    }
+}
+#endif
+
 private struct AddTagStyle: ButtonStyle {
+    var isActive = false
+
     func makeBody(configuration: Configuration) -> some View {
         Hovering { isHovered, _ in
             configuration.label
                 .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(isHovered ? Palette.ink : Palette.gray)
+                .foregroundStyle(isActive || isHovered ? Palette.ink : Palette.gray)
                 .frame(width: TagPill.height, height: TagPill.height)
-                .background(isHovered ? Palette.chip : .clear, in: TagPill.shape)
+                .background(isActive || isHovered ? Palette.chip : .clear, in: TagPill.shape)
                 .overlay(TagPill.shape.strokeBorder(Palette.faint, style: StrokeStyle(lineWidth: 1, dash: [2.5, 2])))
                 .opacity(configuration.isPressed ? 0.6 : 1)
                 .contentShape(.rect)

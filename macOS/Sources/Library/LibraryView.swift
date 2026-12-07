@@ -698,8 +698,13 @@ struct LibraryView: View {
     private func detail(_ page: OpenPage) -> some View {
         ArticleView(
             library: model.library, entry: page.entry, prepared: page.prepared, tag: model.picked,
-            isEscapeOn: opened != nil, close: goBack,
-            pick: closeAndShow(tagged:)
+            isEscapeOn: opened != nil && sheet == nil, close: goBack,
+            pick: closeAndShow(tagged:),
+            openScreenshot: page.entry.kind == .screen ? {
+                if let picture = page.entry.picture {
+                    openScreenshot(page.entry, picture, overArticle: true)
+                }
+            } : nil
         )
         .id(page.id)
     }
@@ -724,12 +729,12 @@ struct LibraryView: View {
         }
     }
 
-    private func openScreenshot(_ entry: LibraryEntry, _ picture: LibraryEntry.Picture) {
+    private func openScreenshot(_ entry: LibraryEntry, _ picture: LibraryEntry.Picture, overArticle: Bool = false) {
         opening?.cancel()
         let scale = displayScale
         opening = Task {
             let prepared = await PreparedScreenshot.prepare(entry: entry, picture: picture, scale: scale, library: model.library)
-            guard !Task.isCancelled, sheet == nil, opened == nil else { return }
+            guard !Task.isCancelled, sheet == nil, (overArticle ? opened?.entry.id == entry.id : opened == nil) else { return }
             sheet = .screenshot(prepared)
         }
     }
@@ -774,8 +779,13 @@ struct LibraryView: View {
             return PreparedArticle(id: UUID(), entry: entry, initial: nil, isGone: true, pictures: pictures, webView: nil)
         }
         let titled = Titled(state.text)
+        let cover: String? = if entry.kind == .screen, let fileID = entry.picture?.file {
+            pictures.first { $0.value.file.id == fileID }?.key
+        } else {
+            nil
+        }
         await webView.load(
-            pictures: pictures, title: titled.title, text: titled.body, library: library
+            pictures: pictures, cover: cover, title: titled.title, text: titled.body, library: library
         )
         guard !Task.isCancelled else {
             stage.discard(webView)
@@ -1057,7 +1067,7 @@ struct LibraryView: View {
     }
 
     private func createAndApplyTag(_ raw: String, to ids: Set<Item.ID>) {
-        let name = raw.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: "-")
+        let name = TagNames.draft(raw)
         guard !name.isEmpty else { return }
         toggleTag(ids, tag: name, add: true)
     }
@@ -1151,6 +1161,10 @@ struct LibraryView: View {
                     }
                 },
                 openEditor: {
+                    if opened?.entry.id == entry.id {
+                        closeSheet()
+                        return
+                    }
                     guard isShowing(entry), let article = await prepareArticle(for: entry) else { return }
                     guard isShowing(entry) else {
                         if let webView = article.webView {

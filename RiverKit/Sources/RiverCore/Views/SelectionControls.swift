@@ -1,28 +1,34 @@
 import SwiftUI
 
-public struct SelectionTagPicker: View {
-    private enum Mark {
-        case none, some, all
-    }
+public enum TagPickerMark: Equatable, Sendable {
+    case none, some, all
+}
 
+public struct TagPickerList: View {
     public let tags: [String]
-    public let selected: [LibraryEntry]
+    public let mark: (String) -> TagPickerMark
     public let toggle: (String, Bool) -> Void
     public let create: (String) -> Void
     public let close: () -> Void
 
     @State private var draft = ""
+    @State private var highlighted: Int?
+    @State private var isPromptingNew = false
+    #if os(macOS)
+    @State private var focusToken = 0
+    #else
     @FocusState private var isFocused: Bool
+    #endif
 
     public init(
         tags: [String],
-        selected: [LibraryEntry],
+        mark: @escaping (String) -> TagPickerMark,
         toggle: @escaping (String, Bool) -> Void,
         create: @escaping (String) -> Void,
         close: @escaping () -> Void
     ) {
         self.tags = tags
-        self.selected = selected
+        self.mark = mark
         self.toggle = toggle
         self.create = create
         self.close = close
@@ -33,19 +39,21 @@ public struct SelectionTagPicker: View {
     }
 
     private var matchingTags: [String] {
-        let term = normalisedDraft
-        guard !term.isEmpty else { return tags }
-        return tags.filter { $0.localizedStandardContains(term) }
+        TagNames.matching(tags, for: draft)
     }
 
-    private var canCreate: Bool {
+    private var showsCreateRow: Bool {
         let name = normalisedDraft
-        return !name.isEmpty && !tags.contains(name)
+        return name.isEmpty || !tags.contains(name)
     }
 
-    private var listHeight: CGFloat {
-        let count = matchingTags.count + (canCreate ? 1 : 0)
-        return min(CGFloat(count) * Control.height + CGFloat(max(count - 1, 0)) * 2, 210)
+    private var totalRows: Int {
+        matchingTags.count + (showsCreateRow ? 1 : 0)
+    }
+
+    private var tagsHeight: CGFloat {
+        let count = matchingTags.count
+        return min(CGFloat(count) * Control.height + CGFloat(max(count - 1, 0)) * 2, 186)
     }
 
     public var body: some View {
@@ -54,63 +62,98 @@ public struct SelectionTagPicker: View {
                 Text("#")
                     .font(Control.strong)
                     .foregroundStyle(Palette.gray)
-                TextField("Find or create tag", text: $draft)
-                    .plainTextInput()
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    #endif
-                    .font(Control.label)
-                    .foregroundStyle(Palette.ink)
-                    .focused($isFocused)
-                    .onSubmit(submit)
-                    #if os(macOS)
-                    .onExitCommand(perform: close)
-                    #endif
+                inputField
             }
             .padding(.horizontal, 8)
             .frame(height: Control.height)
             .background(Palette.chip, in: Control.shape)
+            .overlay {
+                if isPromptingNew {
+                    Control.shape
+                        .strokeBorder(Palette.edge, lineWidth: 1)
+                }
+            }
 
-            if matchingTags.isEmpty && !canCreate {
-                Text("Type a name to create a tag")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Palette.gray)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-            } else {
-                ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(matchingTags, id: \.self) { tag in
-                            row(for: tag)
+            if !matchingTags.isEmpty {
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(Array(matchingTags.enumerated()), id: \.element) { index, tag in
+                                row(for: tag, index: index)
+                                    .id(index)
+                            }
                         }
-                        if canCreate {
-                            createRow(named: normalisedDraft)
+                    }
+                    .frame(height: tagsHeight)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .onChange(of: highlighted) { _, index in
+                        if let index, index < matchingTags.count {
+                            proxy.scrollTo(index, anchor: .center)
                         }
                     }
                 }
-                .frame(height: listHeight)
-                .scrollBounceBehavior(.basedOnSize)
+            }
+
+            if showsCreateRow {
+                if !matchingTags.isEmpty {
+                    Rectangle()
+                        .fill(Palette.line)
+                        .frame(height: 1)
+                        .padding(.horizontal, 4)
+                }
+                createRow(named: normalisedDraft, index: matchingTags.count)
             }
         }
         .padding(8)
         .frame(width: 224)
+        .onChange(of: draft) { _, next in
+            highlighted = nil
+            if !next.isEmpty {
+                isPromptingNew = false
+            }
+        }
         .onAppear {
+            #if os(macOS)
+            focusToken += 1
+            #else
             Task { isFocused = true }
+            #endif
         }
     }
 
-    private func mark(for tag: String) -> Mark {
-        let count = selected.filter { $0.topics.contains(tag) }.count
-        if count == 0 {
-            return .none
-        }
-        return count == selected.count ? .all : .some
+    private var placeholder: String {
+        isPromptingNew ? "New tag name" : "Find or create tag"
     }
 
-    private func row(for tag: String) -> some View {
-        let state = mark(for: tag)
+    @ViewBuilder private var inputField: some View {
+        #if os(macOS)
+        MacTagTextField(
+            text: $draft,
+            focusToken: focusToken,
+            placeholder: placeholder,
+            fontSize: 12.5,
+            onSubmit: submit,
+            onCancel: close,
+            onMove: moveHighlight
+        )
+        #else
+        TextField(placeholder, text: $draft)
+            .plainTextInput()
+            .textInputAutocapitalization(.never)
+            .font(Control.label)
+            .foregroundStyle(Palette.ink)
+            .focused($isFocused)
+            .onSubmit(submit)
+        #endif
+    }
+
+    private func row(for tag: String, index: Int) -> some View {
+        let state = mark(tag)
+        let isSelected = highlighted == index
         return Button {
+            isPromptingNew = false
             toggle(tag, state != .all)
+            refocus()
         } label: {
             Hovering { isHovered, _ in
                 HStack(spacing: 8) {
@@ -130,23 +173,24 @@ public struct SelectionTagPicker: View {
                     .frame(width: 12, height: 12)
                     Text("#\(tag)")
                         .font(Control.label)
-                        .foregroundStyle(state == .all || isHovered ? Palette.ink : Palette.body)
+                        .foregroundStyle(state == .all || isHovered || isSelected ? Palette.ink : Palette.body)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 8)
                 .frame(height: Control.height)
-                .background(isHovered ? Palette.chip : .clear, in: Control.shape)
+                .background(isHovered || isSelected ? Palette.chip : .clear, in: Control.shape)
                 .contentShape(.rect)
             }
         }
         .buttonStyle(.plain)
     }
 
-    private func createRow(named name: String) -> some View {
-        Button {
-            create(name)
-            draft = ""
+    private func createRow(named name: String, index: Int) -> some View {
+        let isSelected = highlighted == index
+        let title = name.isEmpty ? "Create new tag" : "Create #\(name)"
+        return Button {
+            activateCreate(name)
         } label: {
             Hovering { isHovered, _ in
                 HStack(spacing: 8) {
@@ -154,30 +198,123 @@ public struct SelectionTagPicker: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Palette.gray)
                         .frame(width: 12, height: 12)
-                    Text("Create #\(name)")
+                    Text(title)
                         .font(Control.label)
-                        .foregroundStyle(isHovered ? Palette.ink : Palette.body)
+                        .foregroundStyle(isHovered || isSelected ? Palette.ink : Palette.body)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 8)
                 .frame(height: Control.height)
-                .background(isHovered ? Palette.chip : .clear, in: Control.shape)
+                .background(isHovered || isSelected ? Palette.chip : .clear, in: Control.shape)
                 .contentShape(.rect)
             }
         }
         .buttonStyle(.plain)
     }
 
+    private func activateCreate(_ name: String) {
+        if name.isEmpty {
+            isPromptingNew = true
+            highlighted = nil
+            refocus()
+            return
+        }
+        create(name)
+        draft = ""
+        highlighted = nil
+        isPromptingNew = false
+        refocus()
+    }
+
+    private func moveHighlight(_ delta: Int) {
+        let count = totalRows
+        guard count > 0 else {
+            highlighted = nil
+            return
+        }
+        if let current = highlighted {
+            highlighted = (current + delta + count) % count
+        } else {
+            highlighted = delta > 0 ? 0 : count - 1
+        }
+    }
+
     private func submit() {
+        if let index = highlighted {
+            if index < matchingTags.count {
+                let tag = matchingTags[index]
+                isPromptingNew = false
+                toggle(tag, mark(tag) != .all)
+                draft = ""
+                highlighted = nil
+                refocus()
+                return
+            }
+            if index == matchingTags.count, showsCreateRow {
+                activateCreate(normalisedDraft)
+                return
+            }
+        }
         let name = normalisedDraft
         guard !name.isEmpty else { return }
         if tags.contains(name) {
-            toggle(name, mark(for: name) != .all)
+            toggle(name, mark(name) != .all)
         } else {
             create(name)
         }
         draft = ""
+        highlighted = nil
+        isPromptingNew = false
+        refocus()
+    }
+
+    private func refocus() {
+        #if os(macOS)
+        focusToken += 1
+        #else
+        isFocused = true
+        #endif
+    }
+}
+
+public struct SelectionTagPicker: View {
+    public let tags: [String]
+    public let selected: [LibraryEntry]
+    public let toggle: (String, Bool) -> Void
+    public let create: (String) -> Void
+    public let close: () -> Void
+
+    public init(
+        tags: [String],
+        selected: [LibraryEntry],
+        toggle: @escaping (String, Bool) -> Void,
+        create: @escaping (String) -> Void,
+        close: @escaping () -> Void
+    ) {
+        self.tags = tags
+        self.selected = selected
+        self.toggle = toggle
+        self.create = create
+        self.close = close
+    }
+
+    public var body: some View {
+        TagPickerList(
+            tags: tags,
+            mark: mark(for:),
+            toggle: toggle,
+            create: create,
+            close: close
+        )
+    }
+
+    private func mark(for tag: String) -> TagPickerMark {
+        let count = selected.filter { $0.topics.contains(tag) }.count
+        if count == 0 {
+            return .none
+        }
+        return count == selected.count ? .all : .some
     }
 }
 

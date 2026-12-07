@@ -101,6 +101,11 @@ struct ScreenshotSheet: View {
                 .focused($focus, equals: .sheet)
         }
         .defaultFocus($focus, .sheet)
+        .onChange(of: isAddingTag) { _, adding in
+            if adding {
+                focus = nil
+            }
+        }
         .background(EscapeKey(isEnabled: !isAddingTag, action: close))
         .task {
             if hasNotes {
