@@ -104,3 +104,9 @@ The store gives the extension its own ID, and River only accepts the ID it knows
 5. Rebuild River and run it once, so the helper is registered for the new ID.
 
 After that the folder loaded in developer mode and the store version have the same ID.
+
+## Automatic updates
+
+Increase `version` in `chrome/manifest.json` above the published version. When the change reaches `main`, GitHub Actions packages the extension and submits it for review. Google publishes the update after approval.
+
+The workflow uses a short-lived Google access token. The repository variables are `CHROME_IDENTITY_PROVIDER`, `CHROME_SERVICE_ACCOUNT`, and `CHROME_PUBLISHER_ID`. To check the store from a local shell, export the service account email and publisher ID, then run `script/publish_extension.sh --status`.
