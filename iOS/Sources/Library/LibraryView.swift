@@ -30,8 +30,8 @@ struct LibraryView: View {
 
     private struct OpenArticle: Hashable {
         let id: UUID
-        let entryID: Item.ID
-        let entry: LibraryEntry
+        let entry: LibraryEntry?
+        let initialTag: String?
         let focusTitle: Bool
 
         static func == (lhs: OpenArticle, rhs: OpenArticle) -> Bool {
@@ -143,6 +143,7 @@ struct LibraryView: View {
                 ArticleView(
                     library: model.library,
                     entry: open.entry,
+                    initialTag: open.initialTag,
                     activeTag: model.picked,
                     focusTitle: open.focusTitle,
                     pick: { tag in
@@ -678,12 +679,12 @@ struct LibraryView: View {
                 createNote: {
                     let note = try await model.note(from: picture, of: entry)
                     sheet = nil
-                    path.append(OpenArticle(id: UUID(), entryID: note.id, entry: note, focusTitle: false))
+                    path.append(OpenArticle(id: UUID(), entry: note, initialTag: nil, focusTitle: false))
                     toast.show("Note created", symbol: "doc.text")
                 },
                 openEditor: {
                     sheet = nil
-                    path.append(OpenArticle(id: UUID(), entryID: entry.id, entry: entry, focusTitle: false))
+                    path.append(OpenArticle(id: UUID(), entry: entry, initialTag: nil, focusTitle: false))
                 }
             )
             .environment(toast)
@@ -767,7 +768,7 @@ struct LibraryView: View {
                 sheet = .screenshot(prepared)
             }
         } else {
-            path.append(OpenArticle(id: UUID(), entryID: entry.id, entry: entry, focusTitle: false))
+            path.append(OpenArticle(id: UUID(), entry: entry, initialTag: nil, focusTitle: false))
         }
     }
 
@@ -775,14 +776,7 @@ struct LibraryView: View {
         isSearching = false
         clearSelection()
         let tag = model.request.tag
-        Task {
-            do {
-                let entry = try await model.newNote(tagged: tag)
-                path.append(OpenArticle(id: UUID(), entryID: entry.id, entry: entry, focusTitle: true))
-            } catch {
-                toast.show("Could not create a note", symbol: "exclamationmark.triangle")
-            }
-        }
+        path.append(OpenArticle(id: UUID(), entry: nil, initialTag: tag, focusTitle: true))
     }
 
     private func togglePin(_ entry: LibraryEntry) {

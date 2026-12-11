@@ -82,15 +82,16 @@ public actor Library {
 
     @discardableResult
     public func add(
-        _ text: EmbeddedText, kind: Item.Kind, title: String = "", source: Item.Source? = nil, tags: Set<String> = [],
-        at date: Date = Date(), attaching attachment: Attachment
+        _ text: EmbeddedText, kind: Item.Kind, title: String = "", source: Item.Source? = nil, sources: [SourceLink] = [],
+        tags: Set<String> = [], at date: Date = Date(), attaching attachment: Attachment
     ) throws -> (item: Item.ID, file: FileID) {
         let isText = kind != .picture
         let file = isText ? attachment : Attachment(
-            name: attachment.name, type: attachment.type, contents: attachment.contents, preview: attachment.preview, text: text.text
+            name: attachment.name, type: attachment.type, contents: attachment.contents, preview: attachment.preview,
+            crop: attachment.crop, text: text.text
         )
         let note = isText ? text.text : title.isEmpty ? "" : Titled(title: title, body: "").text
-        let added = try add(note: note, source: source, tags: tags, kind: kind, at: date, attaching: [file]) { db, item, _ in
+        let added = try add(note: note, source: source, sources: sources, tags: tags, kind: kind, at: date, attaching: [file]) { db, item, _ in
             if isText, !text.chunks.isEmpty {
                 let chunks = text.chunks
                 _ = try Vectors.set(db, item: item, model: text.model, chunks: chunks)
@@ -128,11 +129,11 @@ public actor Library {
     }
 
     private func add(
-        note: String, source: Item.Source?, tags: Set<String>, kind: Item.Kind?, at date: Date, attaching attachments: [Attachment],
-        then finish: (Database, Item.ID, [FileID]) throws -> Void
+        note: String, source: Item.Source?, sources: [SourceLink] = [], tags: Set<String>, kind: Item.Kind?, at date: Date,
+        attaching attachments: [Attachment], then finish: (Database, Item.ID, [FileID]) throws -> Void
     ) throws -> (item: Item.ID, files: [FileID]) {
         let doc = try ItemDoc(Item.ID(), author: author)
-        try doc.fill(text: note, source: source, kind: kind, at: date)
+        try doc.fill(text: note, source: source, sources: sources, kind: kind, at: date)
         let files = attachments.map { _ in FileID() }
         for (file, attachment) in zip(files, attachments) where !attachment.text.isEmpty {
             try doc.setFileText(attachment.text, of: file, page: 0)
@@ -146,7 +147,7 @@ public actor Library {
                     let size = try attachment.contents.map { try copy($0, to: location(file)) }
                     try Files.insert(
                         db, file, item: doc.id, name: attachment.name, type: attachment.type, size: size,
-                        preview: attachment.preview
+                        preview: attachment.preview, crop: attachment.crop
                     )
                     try CloudStore.markDirty(db, .file(file), parent: .item(doc.id))
                 }
@@ -554,6 +555,10 @@ public actor Library {
             throw LibraryError.unknownItem(id)
         }
         return item
+    }
+
+    public nonisolated func sources(of id: Item.ID) async throws -> [SourceLink] {
+        try await read { try Docs.load($0, id, author: self.author).doc.sources }
     }
 
     public nonisolated func items(

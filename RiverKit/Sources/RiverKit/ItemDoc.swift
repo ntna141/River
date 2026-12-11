@@ -63,9 +63,13 @@ struct ItemDoc {
         return ItemDoc(id, document: fork)
     }
 
-    func fill(text: String, source: Item.Source?, kind: Item.Kind? = nil, at date: Date) throws {
+    func fill(text: String, source: Item.Source?, sources: [SourceLink] = [], kind: Item.Kind? = nil, at date: Date) throws {
         let fields = document.getMap(id: "item")
         try fields.insert(key: "created", v: date.milliseconds)
+        if !sources.isEmpty {
+            let links = sources.map { LoroValue.map(value: ["title": .string(value: $0.title), "link": .string(value: $0.url.absoluteString)]) }
+            try fields.insert(key: "sources", v: LoroValue.list(value: links))
+        }
         let stored = source?.fields
         let values: [(key: String, value: String?)] = [
             ("link", stored?.link), ("app", stored?.app), ("bundleID", stored?.bundleID), ("window", stored?.window),
@@ -124,6 +128,18 @@ struct ItemDoc {
         if removed >= Self.smallestRewrite, removed * 3 >= before.length {
             let kept = (olderVersions + [before.version]).suffix(2).map { LoroValue.binary(value: $0) }
             try document.getMap(id: "item").insert(key: "olderVersions", v: LoroValue.list(value: kept))
+        }
+    }
+
+    var sources: [SourceLink] {
+        guard case let .list(values)? = document.getMap(id: "item").get(key: "sources")?.asValue() else { return [] }
+        return values.compactMap { value in
+            guard case let .map(fields) = value, case let .string(title)? = fields["title"], case let .string(link)? = fields["link"],
+                  let url = URL(string: link)
+            else {
+                return nil
+            }
+            return SourceLink(title: title, url: url)
         }
     }
 

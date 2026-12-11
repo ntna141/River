@@ -1,5 +1,5 @@
 {
-  "originHash" : "ab8827423194c644303b8f29437a5cbf2f1ab141ba0678ebddd4510e4f39661d",
+  "originHash" : "d6d36be143d4465f88d27847fc9313bf5ad2c291b0dd0d35adca9ef09928867b",
   "pins" : [
     {
       "identity" : "grdb.swift",
@@ -17,15 +17,6 @@
       "state" : {
         "revision" : "aad027ed856231c153fe2e6d428336c6d0a97405",
         "version" : "1.19.1"
-      }
-    },
-    {
-      "identity" : "sparkle",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sparkle-project/Sparkle",
-      "state" : {
-        "revision" : "ab7d71291238df6e0492143b120c9b696a35f603",
-        "version" : "2.10.1"
       }
     }
   ],

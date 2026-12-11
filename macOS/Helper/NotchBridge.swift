@@ -278,6 +278,7 @@ final class NotchDraft {
     private(set) var isLoaded = false
     private(set) var isGone = false
     private(set) var isSettled = true
+    var pendingTags: [String] = []
 
     private let bridge: NotchBridge
     private let quiet: Duration
@@ -378,9 +379,17 @@ final class NotchDraft {
         guard let detail = await bridge.createNote(text: initial), let createdVersion = detail.version else {
             return
         }
-        itemID = Item.ID(rawValue: detail.entry.id)
+        let createdID = Item.ID(rawValue: detail.entry.id)
+        itemID = createdID
         entry = LibraryEntry(helper: detail.entry)
         version = createdVersion
+        if !pendingTags.isEmpty {
+            let queued = pendingTags
+            pendingTags.removeAll()
+            for tag in queued {
+                bridge.toggleTag(createdID, tag: tag, add: true)
+            }
+        }
         if text == initial {
             show(detail.text)
             isSettled = true

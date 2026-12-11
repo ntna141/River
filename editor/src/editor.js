@@ -981,6 +981,12 @@ function linkAt(pos) {
 const title = document.getElementById("title")
 const cover = document.getElementById("cover")
 let coverName = null
+let bottomInset = 120
+
+function setBottomInset(value) {
+  bottomInset = Number.isFinite(value) && value >= 0 ? value : 120
+  document.documentElement.style.setProperty("--bottom-inset", `${bottomInset}px`)
+}
 let shownHistory = ""
 
 function renderCover(name) {
@@ -1070,7 +1076,7 @@ const editorExtensions = [
   math,
   tables,
   bridge,
-  EditorView.scrollMargins.of(() => ({ top: 40, bottom: 120 })),
+  EditorView.scrollMargins.of(() => ({ top: 40, bottom: bottomInset })),
   EditorView.mouseSelectionStyle.of((view, event) => {
     if (event.button !== 0 || event.detail !== 1) return null
     const down = { x: event.clientX, y: event.clientY }
@@ -1246,6 +1252,7 @@ function reset() {
   shownHistory = ""
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   clearResources()
+  setBottomInset(120)
   renderCover(null)
   title.value = ""
   fitTitle()
@@ -1254,12 +1261,13 @@ function reset() {
   reportHistory()
 }
 
-async function load({ pictures: picData, title: titleText, text, cover: coverPic }) {
+async function load({ pictures: picData, title: titleText, text, cover: coverPic, bottomInset: nextBottomInset }) {
   const token = ++generation
   version = 0
   titleVersion = 0
   shownHistory = ""
   clearResources()
+  setBottomInset(nextBottomInset)
   for (const [name, value] of Object.entries(picData)) known.set(name, readPicture(value))
   title.value = titleText
   fitTitle()

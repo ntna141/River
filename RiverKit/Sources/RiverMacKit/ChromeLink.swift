@@ -15,6 +15,8 @@ public struct ChromePage: Sendable {
     public let markdown: String
     public let words: Int
     public let offScreenWords: Int
+    public let posts: [SourceLink]
+    public let crop: Crop?
     public let picture: Data
     public let images: AsyncStream<Image>
 }
@@ -37,7 +39,7 @@ public actor ChromeLink {
         let images: AsyncStream<ChromePage.Image>
         let arriving: AsyncStream<ChromePage.Image>.Continuation
         let watchdog: Task<Void, Never>
-        var page: (CaughtPage, markdown: String, words: Int, offScreenWords: Int)?
+        var page: (CaughtPage, markdown: String, words: Int, offScreenWords: Int, posts: [SourceLink], crop: Crop?)?
         var picture: Data?
         var isAnswered = false
     }
@@ -141,8 +143,8 @@ public actor ChromeLink {
         }
         guard var asked = waiting[message.id] else { return }
         switch message.body {
-        case let .page(page, markdown, words, offScreenWords):
-            asked.page = (page, markdown, words, offScreenWords)
+        case let .page(page, markdown, words, offScreenWords, posts, crop):
+            asked.page = (page, markdown, words, offScreenWords, posts, crop)
         case let .image(image):
             asked.arriving.yield(image)
         case let .picture(picture):
@@ -152,11 +154,12 @@ public actor ChromeLink {
         case let .failed(reason):
             return end(message.id, Failure.refused(reason))
         }
-        if !asked.isAnswered, let (page, markdown, words, offScreenWords) = asked.page, let picture = asked.picture {
+        if !asked.isAnswered, let (page, markdown, words, offScreenWords, posts, crop) = asked.page, let picture = asked.picture {
             asked.isAnswered = true
             asked.answer.resume(
                 returning: ChromePage(
-                    page: page, markdown: markdown, words: words, offScreenWords: offScreenWords, picture: picture, images: asked.images
+                    page: page, markdown: markdown, words: words, offScreenWords: offScreenWords, posts: posts, crop: crop,
+                    picture: picture, images: asked.images
                 )
             )
         }
@@ -194,7 +197,7 @@ public actor ChromeLink {
 
 struct ChromeMessage: Decodable {
     enum Body {
-        case page(CaughtPage, markdown: String, words: Int, offScreenWords: Int)
+        case page(CaughtPage, markdown: String, words: Int, offScreenWords: Int, posts: [SourceLink], crop: Crop?)
         case image(ChromePage.Image)
         case picture(Data)
         case done
@@ -217,8 +220,21 @@ struct ChromeMessage: Decodable {
         }
     }
 
+    private struct Post: Decodable {
+        let url: String
+        let title: String
+        let frame: [Double]?
+
+        func crop(in view: [Double]) -> Crop? {
+            guard let frame, frame.count == 4, view[2] > 0, view[3] > 0 else { return nil }
+            let x = min(max((frame[0] - view[0]) / view[2], 0), 1)
+            let y = min(max((frame[1] - view[1]) / view[3], 0), 1)
+            return Crop(x: x, y: y, width: min(frame[2] / view[2], 1 - x), height: min(frame[3] / view[3], 1 - y))
+        }
+    }
+
     private enum Key: String, CodingKey {
-        case type, id, url, title, view, root, markdown, words, offScreenWords, spills, mime, data, reason
+        case type, id, url, title, view, root, markdown, words, offScreenWords, spills, posts, mime, data, reason
     }
 
     let id: String
@@ -246,7 +262,12 @@ struct ChromeMessage: Decodable {
                 let spills = try values.decodeIfPresent(Bool.self, forKey: .spills) ?? false
                 offScreenWords = spills ? words : 0
             }
-            body = .page(page, markdown: markdown, words: words, offScreenWords: offScreenWords)
+            let sent = try values.decodeIfPresent([Post].self, forKey: .posts) ?? []
+            let posts = sent.compactMap { post in
+                URL(string: post.url).map { SourceLink(title: post.title, url: $0) }
+            }
+            let crop = sent.count == 1 && posts.count == 1 ? sent[0].crop(in: view) : nil
+            body = .page(page, markdown: markdown, words: words, offScreenWords: offScreenWords, posts: posts, crop: crop)
         case "image":
             body = .image(ChromePage.Image(
                 url: try values.decode(String.self, forKey: .url), type: try values.decode(String.self, forKey: .mime),

@@ -15,6 +15,7 @@ final class NotchPanelController: NSObject {
     private var globalClickMonitor: Any?
     private var hideTask: Task<Void, Never>?
     private var cleanupTask: Task<Void, Never>?
+    private var notePrepareTask: Task<Void, Never>?
     private var isOpening = false
     private var isClosing = false
     private var left = Left.search
@@ -56,6 +57,13 @@ final class NotchPanelController: NSObject {
             name: NSWorkspace.didActivateApplicationNotification,
             object: nil
         )
+        if !isHidden {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                _ = self.ensurePanel(geometry: self.state.geometry)
+                EditorPool.shared.prepareDeferred()
+            }
+        }
     }
 
     deinit {
@@ -78,8 +86,8 @@ final class NotchPanelController: NSObject {
 
     func toggleNewNote() {
         bridge.interruptCatch()
-        if state.isExpanded && !isClosing {
-            if state.mode.isNewNote {
+        if (state.isExpanded || isOpening) && !isClosing {
+            if state.mode.isNewNote || (!state.isExpanded && notePrepareTask != nil) {
                 dismiss("new note shortcut")
             } else {
                 startNewNote(openedDirectly: false)
@@ -104,6 +112,8 @@ final class NotchPanelController: NSObject {
         case .search:
             openSearch(on: screen)
         case .screenshot(let entry, let tags):
+            notePrepareTask?.cancel()
+            notePrepareTask = nil
             bridge.interruptCatch()
             prepareToShow(on: screen)
             let session = NotchScreenshotSession(bridge: bridge, entry: entry)
@@ -111,15 +121,18 @@ final class NotchPanelController: NSObject {
             state.mode = .screenshot(session)
             presentPanel()
         case .note(let last):
-            Task { [weak self] in
+            notePrepareTask?.cancel()
+            notePrepareTask = Task { [weak self] in
                 await last.draft.flush()
-                guard let self, !self.state.isExpanded, !self.isOpening else { return }
+                guard let self, !Task.isCancelled, !self.state.isExpanded, !self.isOpening else { return }
                 self.resume(last, on: screen)
             }
         }
     }
 
     func openSearch(on screen: NSScreen? = nil) {
+        notePrepareTask?.cancel()
+        notePrepareTask = nil
         bridge.interruptCatch()
         let targetScreen = screen ?? Self.activeScreen()
         prepareToShow(on: targetScreen)
@@ -131,19 +144,46 @@ final class NotchPanelController: NSObject {
     }
 
     func openNewNote(on screen: NSScreen? = nil) {
+        notePrepareTask?.cancel()
         bridge.interruptCatch()
         let targetScreen = screen ?? Self.activeScreen()
         prepareToShow(on: targetScreen)
-        state.mode = .note(NotchNoteSession(bridge: bridge, openedDirectly: true))
         bridge.opened(note: true)
-        presentPanel()
+        notePrepareTask = Task { [weak self] in
+            guard let self else { return }
+            let webView = await self.prepareNoteWebView(title: "", text: "", pictures: [:], focusesTitle: true)
+            guard !Task.isCancelled, !self.isClosing else {
+                if let webView { EditorPool.shared.recycle(webView) }
+                return
+            }
+            self.notePrepareTask = nil
+            self.state.mode = .note(NotchNoteSession(bridge: self.bridge, openedDirectly: true, prepared: webView))
+            self.presentPanel()
+        }
     }
 
     func open(_ entry: LibraryEntry, on screen: NSScreen? = nil) {
+        notePrepareTask?.cancel()
         bridge.interruptCatch()
         prepareToShow(on: screen ?? Self.activeScreen())
-        openEntry(entry)
-        presentPanel()
+        if entry.kind == .screen {
+            notePrepareTask = nil
+            state.mode = .screenshot(NotchScreenshotSession(bridge: bridge, entry: entry))
+            presentPanel()
+            return
+        }
+        notePrepareTask = Task { [weak self] in
+            guard let self else { return }
+            let draft = NotchDraft(bridge: self.bridge, entry: entry)
+            let webView = await self.prepareExistingNote(draft: draft, focusesTitle: false)
+            guard !Task.isCancelled, !self.isClosing else {
+                if let webView { EditorPool.shared.recycle(webView) }
+                return
+            }
+            self.notePrepareTask = nil
+            self.state.mode = .note(NotchNoteSession(bridge: self.bridge, entry: entry, draft: draft, prepared: webView))
+            self.presentPanel()
+        }
     }
 
     #if DEBUG
@@ -159,6 +199,8 @@ final class NotchPanelController: NSObject {
         logger.info("Notch dismissed: \(reason, privacy: .public)")
         isClosing = true
         isOpening = false
+        notePrepareTask?.cancel()
+        notePrepareTask = nil
         hideTask?.cancel()
         stopGlobalClickMonitor()
         left = switch state.mode {
@@ -284,42 +326,152 @@ final class NotchPanelController: NSObject {
     }
 
     private func resume(_ last: NotchNoteSession, on screen: NSScreen) {
+        notePrepareTask?.cancel()
         bridge.interruptCatch()
         prepareToShow(on: screen)
         if let entry = last.draft.entry, !last.draft.isGone {
-            let session = NotchNoteSession(bridge: bridge, entry: entry, openedDirectly: true)
-            session.tags = last.tags
-            session.place = last.place
-            state.mode = .note(session)
+            let savedTags = last.tags
+            let savedPlace = last.place
+            notePrepareTask = Task { [weak self] in
+                guard let self else { return }
+                let draft = NotchDraft(bridge: self.bridge, entry: entry)
+                let webView = await self.prepareExistingNote(draft: draft, focusesTitle: false)
+                guard !Task.isCancelled, !self.isClosing else {
+                    if let webView { EditorPool.shared.recycle(webView) }
+                    return
+                }
+                self.notePrepareTask = nil
+                let session = NotchNoteSession(
+                    bridge: self.bridge, entry: entry, draft: draft, openedDirectly: true, prepared: webView
+                )
+                session.tags = savedTags
+                session.place = savedPlace
+                self.state.mode = .note(session)
+                self.presentPanel()
+            }
         } else {
-            state.mode = .note(NotchNoteSession(bridge: bridge, openedDirectly: true))
             bridge.opened(note: true)
+            notePrepareTask = Task { [weak self] in
+                guard let self else { return }
+                let webView = await self.prepareNoteWebView(title: "", text: "", pictures: [:], focusesTitle: true)
+                guard !Task.isCancelled, !self.isClosing else {
+                    if let webView { EditorPool.shared.recycle(webView) }
+                    return
+                }
+                self.notePrepareTask = nil
+                self.state.mode = .note(NotchNoteSession(bridge: self.bridge, openedDirectly: true, prepared: webView))
+                self.presentPanel()
+            }
         }
-        presentPanel()
     }
 
     private func startNewNote(openedDirectly: Bool) {
+        notePrepareTask?.cancel()
         let activeDraft = activeDraft()
-        Task { [weak self] in
+        notePrepareTask = Task { [weak self] in
             if let activeDraft {
                 await activeDraft.flush()
             }
-            guard let self, self.state.isExpanded, !self.isClosing else { return }
+            guard let self, !Task.isCancelled, self.state.isExpanded, !self.isClosing else { return }
+            let webView = await self.prepareNoteWebView(title: "", text: "", pictures: [:], focusesTitle: true)
+            guard !Task.isCancelled, self.state.isExpanded, !self.isClosing else {
+                if let webView { EditorPool.shared.recycle(webView) }
+                return
+            }
+            self.notePrepareTask = nil
             self.state.returnEntry = nil
-            self.state.mode = .note(NotchNoteSession(bridge: self.bridge, openedDirectly: openedDirectly))
+            self.state.mode = .note(NotchNoteSession(bridge: self.bridge, openedDirectly: openedDirectly, prepared: webView))
             self.bridge.opened(note: true)
         }
     }
 
     private func openEntry(_ entry: LibraryEntry) {
+        notePrepareTask?.cancel()
         if entry.kind == .screen {
+            notePrepareTask = nil
             state.mode = .screenshot(NotchScreenshotSession(bridge: bridge, entry: entry))
-        } else {
-            state.mode = .note(NotchNoteSession(bridge: bridge, entry: entry))
+            return
+        }
+        notePrepareTask = Task { [weak self] in
+            guard let self else { return }
+            let draft = NotchDraft(bridge: self.bridge, entry: entry)
+            let webView = await self.prepareExistingNote(draft: draft, focusesTitle: false)
+            guard !Task.isCancelled, self.state.isExpanded, !self.isClosing else {
+                if let webView { EditorPool.shared.recycle(webView) }
+                return
+            }
+            self.notePrepareTask = nil
+            self.state.mode = .note(NotchNoteSession(bridge: self.bridge, entry: entry, draft: draft, prepared: webView))
         }
     }
 
+    private func prepareExistingNote(draft: NotchDraft, focusesTitle: Bool) async -> EditorWebView? {
+        let webView = EditorPool.shared.take()
+        state.stage.stage(webView)
+        let draftTask = Task { @MainActor in
+            await draft.loadExisting()
+        }
+        await withTaskCancellationHandler {
+            await webView.waitUntilReady()
+            await draftTask.value
+        } onCancel: {
+            draftTask.cancel()
+        }
+        guard !Task.isCancelled else {
+            state.stage.discard(webView)
+            return nil
+        }
+        if draft.isGone {
+            state.stage.discard(webView)
+            return nil
+        }
+        await webView.load(
+            pictures: draft.pictures, title: draft.title, text: draft.body,
+            bottomInset: NotchNoteContent.bottomInset,
+            loadThumbnail: { [weak bridge] file, maxSide in
+                guard let data = await bridge?.fetchThumbnailData(file: file, maxSide: maxSide) else { return nil }
+                return (data, "image/png")
+            }
+        )
+        guard !Task.isCancelled else {
+            state.stage.discard(webView)
+            return nil
+        }
+        state.stage.release(webView)
+        webView.focusesTitle = focusesTitle
+        return webView
+    }
+
+    private func prepareNoteWebView(
+        title: String, text: String, pictures: [String: EditorPicture], focusesTitle: Bool
+    ) async -> EditorWebView? {
+        let webView = EditorPool.shared.take()
+        state.stage.stage(webView)
+        await webView.waitUntilReady()
+        guard !Task.isCancelled else {
+            state.stage.discard(webView)
+            return nil
+        }
+        await webView.load(
+            pictures: pictures, title: title, text: text,
+            bottomInset: NotchNoteContent.bottomInset,
+            loadThumbnail: { [weak bridge] file, maxSide in
+                guard let data = await bridge?.fetchThumbnailData(file: file, maxSide: maxSide) else { return nil }
+                return (data, "image/png")
+            }
+        )
+        guard !Task.isCancelled else {
+            state.stage.discard(webView)
+            return nil
+        }
+        state.stage.release(webView)
+        webView.focusesTitle = focusesTitle
+        return webView
+    }
+
     private func switchToSearch() {
+        notePrepareTask?.cancel()
+        notePrepareTask = nil
         let activeDraft = activeDraft()
         Task { [weak self] in
             if let activeDraft {
@@ -348,7 +500,8 @@ final class NotchPanelController: NSObject {
             bridge.openInApp(nil)
         case .note(let session):
             Task { [weak self] in
-                let id = await session.draft.ensureCreatedAndFlush()
+                await session.draft.flush()
+                let id = session.draft.itemID
                 guard let self else { return }
                 self.dismiss("open in River")
                 self.bridge.openInApp(id)
@@ -387,7 +540,6 @@ final class NotchPanelController: NSObject {
             try? await Task.sleep(for: .seconds(45))
             guard !Task.isCancelled, let self, !self.state.isExpanded else { return }
             ImageCache.clear()
-            EditorPool.shared.clear()
         }
     }
 

@@ -45,7 +45,8 @@ final class FakeChrome: Sendable {
     }
 
     static func page(
-        _ fixture: String, id: String, markdown: String, words: Int = 500, offScreenWords: Int = 250
+        _ fixture: String, id: String, markdown: String, words: Int = 500, offScreenWords: Int = 250,
+        posts: [[String: any Sendable]] = []
     ) -> [String: any Sendable] {
         let file = Bundle.module.url(forResource: "Fixtures/\(fixture).page.json", withExtension: nil)!
         var message = try! JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: any Sendable]
@@ -54,6 +55,7 @@ final class FakeChrome: Sendable {
         message["markdown"] = markdown
         message["words"] = words
         message["offScreenWords"] = offScreenWords
+        message["posts"] = posts
         return message
     }
 }
@@ -92,12 +94,19 @@ final class FakeChrome: Sendable {
         return false
     }
 
+    static let jane = SourceLink(title: "@jane: Shipping the new index", url: URL(string: "https://x.com/jane/status/111")!)
+    static let sam = SourceLink(title: "@sam: A photo from the harbour", url: URL(string: "https://x.com/sam/status/222")!)
+
     static func whole(
-        _ fixture: String, markdown: String, words: Int = 500, offScreenWords: Int = 250
+        _ fixture: String, markdown: String, words: Int = 500, offScreenWords: Int = 250, posts: [SourceLink] = [],
+        frame: [Double] = [0, 0, 1, 1]
     ) -> @Sendable (String) -> [[String: any Sendable]] {
         { id in
             [
-                FakeChrome.page(fixture, id: id, markdown: markdown, words: words, offScreenWords: offScreenWords),
+                FakeChrome.page(
+                    fixture, id: id, markdown: markdown, words: words, offScreenWords: offScreenWords,
+                    posts: posts.map { ["url": $0.url.absoluteString, "title": $0.title, "frame": frame] }
+                ),
                 ["type": "image", "id": id, "url": "https://example.com/figure.png?size=2", "mime": "image/png", "data": figure.base64EncodedString()],
                 ["type": "image", "id": "another catch", "url": "https://example.com/stray.png", "mime": "image/png", "data": ""],
                 ["type": "picture", "id": id, "data": pixels.base64EncodedString()],
@@ -123,8 +132,17 @@ final class FakeChrome: Sendable {
             let page = try await link.page(timeout: .seconds(10))
             #expect(page.page == fixture.asRead)
             #expect(page.markdown == "# Attention")
+            #expect(page.posts.isEmpty)
             #expect(page.picture == Self.pixels)
             #expect(await Self.all(page.images) == [Self.image])
+        }
+    }
+
+    @Test func thePostsOnScreenArriveWithThePage() async throws {
+        try await withLink(answering: Self.whole("arxiv", markdown: "# Attention", posts: [Self.jane, Self.sam])) { link in
+            let page = try await link.page(timeout: .seconds(10))
+            #expect(page.posts == [Self.jane, Self.sam])
+            #expect(page.crop == nil)
         }
     }
 
@@ -389,6 +407,58 @@ final class FakeChrome: Sendable {
                 try await Task.sleep(for: .milliseconds(25))
             }
             #expect(await progress.loading.isEmpty)
+        }
+    }
+
+    @Test func aFeedShowingOnePostIsSavedWithThatPostsLinkAndCroppedToIt() async throws {
+        let fixture = try Fixture("issue")
+        let view = fixture.page.view
+        let left: Double = view[0] + view[2] / 4
+        let top: Double = view[1] + view[3] / 2
+        let frame: [Double] = [left, top, view[2] / 2, view[3] / 4]
+        let answer = ChromeLinkTests.whole(
+            "issue", markdown: Self.markdown, words: 40, offScreenWords: 0, posts: [ChromeLinkTests.jane], frame: frame
+        )
+        try await withCatcher(fixture, answering: answer) { catcher, library, _, progress in
+            guard case .caught(let id) = try await catcher.catchWindow(chrome) else {
+                Issue.record("not caught")
+                return
+            }
+            let item = try await library.item(id)
+            #expect(item.kind == .picture)
+            #expect(item.source == .app(
+                name: "Google Chrome", bundleID: "com.google.Chrome", window: fixture.page.title, url: ChromeLinkTests.jane.url
+            ))
+            #expect(try await library.sources(of: id).isEmpty)
+            let crop = try #require(try await library.files(of: id).first?.crop)
+            let cropped: [Double] = [crop.x, crop.y, crop.width, crop.height]
+            let wanted: [Double] = [0.25, 0.5, 0.5, 0.25]
+            for (got, want) in zip(cropped, wanted) {
+                #expect(abs(got - want) < 0.001)
+            }
+            for _ in 0..<200 where await !progress.loading.isEmpty {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+        }
+    }
+
+    @Test func aFeedShowingSeveralPostsKeepsALinkToEach() async throws {
+        let fixture = try Fixture("issue")
+        let posts = [ChromeLinkTests.jane, ChromeLinkTests.sam]
+        let answer = ChromeLinkTests.whole("issue", markdown: Self.markdown, words: 40, offScreenWords: 0, posts: posts)
+        try await withCatcher(fixture, answering: answer) { catcher, library, _, progress in
+            guard case .caught(let id) = try await catcher.catchWindow(chrome) else {
+                Issue.record("not caught")
+                return
+            }
+            let item = try await library.item(id)
+            #expect(item.source == .app(name: "Google Chrome", bundleID: "com.google.Chrome", window: fixture.page.title, url: fixture.page.url))
+            #expect(try await library.sources(of: id) == posts)
+            #expect(try await library.files(of: id).first?.crop == nil)
+            for _ in 0..<200 where await !progress.loading.isEmpty {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            #expect(try await library.sources(of: id) == posts)
         }
     }
 

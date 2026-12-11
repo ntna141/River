@@ -4,13 +4,15 @@ import SwiftUI
 
 struct ArticleView: View {
     let library: Library
-    let entry: LibraryEntry
+    let entry: LibraryEntry?
+    let initialTags: [String]
     let tag: String?
     let isEscapeOn: Bool
     let close: () -> Void
     let pick: (String) -> Void
     let openScreenshot: (() -> Void)?
     private let preparedWebView: EditorWebView?
+    private let fallbackDay: String
     @Environment(Toast.self) private var toast
     @State private var draft: Draft
     @State private var controller = MarkdownEditor.Controller()
@@ -18,39 +20,62 @@ struct ArticleView: View {
     @State private var arePicturesLoaded: Bool
     @State private var isEditorShown: Bool
     @State private var isAddingTag = false
+    @State private var sources: [SourceLink] = []
 
     private static let column: CGFloat = 660
 
     init(
-        library: Library, entry: LibraryEntry, prepared: PreparedArticle? = nil, tag: String?,
+        library: Library, entry: LibraryEntry?, prepared: PreparedArticle? = nil,
+        preparedWebView: EditorWebView? = nil, initialTag: String? = nil, tag: String?,
         isEscapeOn: Bool = true, close: @escaping () -> Void, pick: @escaping (String) -> Void,
+        onCreated: ((LibraryEntry) -> Void)? = nil,
         openScreenshot: (() -> Void)? = nil
     ) {
         self.library = library
         self.entry = entry
+        let initialTags = entry?.topics ?? (initialTag.map { [$0] } ?? [])
+        self.initialTags = initialTags
         self.tag = tag
         self.isEscapeOn = isEscapeOn
         self.close = close
         self.pick = pick
         self.openScreenshot = openScreenshot
-        preparedWebView = prepared?.webView
+        self.fallbackDay = Date().formatted(.dateTime.hour().minute())
         if let prepared {
-            _draft = State(initialValue: Draft(library: library, id: entry.id, initial: prepared.initial, isGone: prepared.isGone))
+            self.preparedWebView = prepared.webView
+            _draft = State(initialValue: Draft(
+                library: library, id: prepared.entry.id, initial: prepared.initial, isGone: prepared.isGone
+            ))
             _pictures = State(initialValue: prepared.pictures)
             _arePicturesLoaded = State(initialValue: true)
             _isEditorShown = State(initialValue: prepared.webView != nil)
-        } else {
+        } else if let entry {
+            self.preparedWebView = preparedWebView
             _draft = State(initialValue: Draft(library: library, id: entry.id))
             _pictures = State(initialValue: [:])
             _arePicturesLoaded = State(initialValue: false)
             _isEditorShown = State(initialValue: false)
+        } else {
+            self.preparedWebView = preparedWebView
+            _draft = State(initialValue: Draft(library: library, initialTags: initialTags, onCreated: onCreated))
+            _pictures = State(initialValue: [:])
+            _arePicturesLoaded = State(initialValue: true)
+            _isEditorShown = State(initialValue: preparedWebView != nil)
         }
+    }
+
+    private var activeEntry: LibraryEntry? {
+        entry ?? draft.createdEntry
     }
 
     var body: some View {
         VStack(spacing: 0) {
             DetailBar(close: close, isEscapeOn: !isAddingTag) {
-                EntryTrail(entry: entry)
+                if let activeEntry {
+                    EntryTrail(entry: activeEntry, sources: sources)
+                } else {
+                    Text(fallbackDay)
+                }
             } actions: {
                 EmptyView()
             }
@@ -58,11 +83,14 @@ struct ArticleView: View {
                 ContentUnavailableView("This note is gone", systemImage: "trash")
                     .frame(maxHeight: .infinity)
             } else {
-                TagStrip(library: library, entry: entry, picked: tag, isAdding: $isAddingTag, pick: pick)
-                    .frame(maxWidth: Self.column, alignment: .leading)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 32)
-                    .padding(.top, 6)
+                TagStrip(
+                    library: library, draft: draft, initialTags: initialTags,
+                    picked: tag, isAdding: $isAddingTag, pick: pick
+                )
+                .frame(maxWidth: Self.column, alignment: .leading)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 32)
+                .padding(.top, 6)
                 page
             }
         }
@@ -75,6 +103,13 @@ struct ArticleView: View {
         }
         .task {
             await draft.follow()
+        }
+        .task(id: activeEntry?.id) {
+            guard let id = activeEntry?.id else {
+                sources = []
+                return
+            }
+            sources = (try? await library.sources(of: id)) ?? []
         }
         .task {
             var isFirst = arePicturesLoaded
@@ -89,7 +124,7 @@ struct ArticleView: View {
     }
 
     private var coverPicture: String? {
-        guard entry.kind == .screen, let fileID = entry.picture?.file else { return nil }
+        guard let entry = activeEntry, entry.kind == .screen, let fileID = entry.picture?.file else { return nil }
         return pictures.first { $0.value.file.id == fileID }?.key
     }
 
@@ -128,7 +163,11 @@ struct ArticleView: View {
     }
 
     private func loadPictures() async {
-        let found = await EditorPicture.pictures(of: entry.id, in: library)
+        guard let id = entry?.id ?? draft.id else {
+            arePicturesLoaded = true
+            return
+        }
+        let found = await EditorPicture.pictures(of: id, in: library)
         if found != pictures {
             pictures = found
         }

@@ -75,6 +75,16 @@ extension Date {
     }
 }
 
+public struct SourceLink: Equatable, Sendable {
+    public let title: String
+    public let url: URL
+
+    public init(title: String, url: URL) {
+        self.title = title
+        self.url = url
+    }
+}
+
 public struct FileID: RawRepresentable, Hashable, Sendable {
     public let rawValue: String
 
@@ -92,13 +102,15 @@ public struct Attachment: Equatable, Sendable {
     public let type: String
     public let contents: URL?
     public let preview: Data?
+    public let crop: Crop?
     public let text: String
 
-    public init(name: String, type: String, contents: URL? = nil, preview: Data? = nil, text: String = "") {
+    public init(name: String, type: String, contents: URL? = nil, preview: Data? = nil, crop: Crop? = nil, text: String = "") {
         self.name = name
         self.type = type
         self.contents = contents
         self.preview = preview
+        self.crop = crop
         self.text = text
     }
 }

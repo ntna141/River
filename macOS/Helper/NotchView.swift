@@ -45,22 +45,30 @@ final class NotchNoteSession {
     let openedDirectly: Bool
     let draft: NotchDraft
     let controller = MarkdownEditor.Controller()
-    var isEditorShown = false
+    let preparedWebView: EditorWebView?
+    var isEditorShown: Bool
     var tags: [String]
     var isAddingTag = false
     var place: MarkdownEditor.Controller.Place?
 
-    init(bridge: NotchBridge, openedDirectly: Bool) {
+    init(bridge: NotchBridge, openedDirectly: Bool, prepared: EditorWebView? = nil) {
         isNew = true
         self.openedDirectly = openedDirectly
         draft = NotchDraft(bridge: bridge)
+        preparedWebView = prepared
+        isEditorShown = prepared != nil
         tags = []
     }
 
-    init(bridge: NotchBridge, entry: LibraryEntry, openedDirectly: Bool = false) {
+    init(
+        bridge: NotchBridge, entry: LibraryEntry, draft: NotchDraft? = nil,
+        openedDirectly: Bool = false, prepared: EditorWebView? = nil
+    ) {
         isNew = false
         self.openedDirectly = openedDirectly
-        draft = NotchDraft(bridge: bridge, entry: entry)
+        self.draft = draft ?? NotchDraft(bridge: bridge, entry: entry)
+        preparedWebView = prepared
+        isEditorShown = prepared != nil
         tags = entry.topics
     }
 }
@@ -284,16 +292,18 @@ struct NotchRootView: View {
                 add: { tag in
                     guard !session.tags.contains(tag) else { return }
                     session.tags.insert(tag, at: 0)
-                    Task {
-                        if let id = await session.draft.ensureCreatedAndFlush() {
-                            bridge.toggleTag(id, tag: tag, add: true)
-                        }
+                    if let id = session.draft.itemID {
+                        bridge.toggleTag(id, tag: tag, add: true)
+                    } else {
+                        session.draft.pendingTags.append(tag)
                     }
                 },
                 remove: { tag in
                     session.tags.removeAll { $0 == tag }
                     if let id = session.draft.itemID {
                         bridge.toggleTag(id, tag: tag, add: false)
+                    } else {
+                        session.draft.pendingTags.removeAll { $0 == tag }
                     }
                 }
             )
@@ -774,7 +784,9 @@ private struct SwipeBack: NSViewRepresentable {
     }
 }
 
-private struct NotchNoteContent: View {
+struct NotchNoteContent: View {
+    static let bottomInset: CGFloat = 60
+
     let bridge: NotchBridge
     let session: NotchNoteSession
 
@@ -790,22 +802,17 @@ private struct NotchNoteContent: View {
                     isLoaded: session.draft.isLoaded,
                     arePicturesLoaded: session.draft.isLoaded,
                     pictures: session.draft.pictures,
+                    bottomInset: Self.bottomInset,
                     library: nil,
                     loadThumbnail: { [weak bridge] file, maxSide in
                         guard let data = await bridge?.fetchThumbnailData(file: file, maxSide: maxSide) else { return nil }
                         return (data, "image/png")
                     },
                     controller: session.controller,
-                    prepared: nil
+                    prepared: session.preparedWebView
                 ) {
                     session.isEditorShown = true
-                    if session.isNew {
-                        session.controller.focusTitle()
-                    } else if let place = session.place {
-                        session.controller.focus(at: place)
-                    } else if session.openedDirectly {
-                        session.controller.focusEnd()
-                    }
+                    focusEditor()
                 }
                 if !session.isEditorShown {
                     Palette.page
@@ -813,10 +820,27 @@ private struct NotchNoteContent: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            if session.preparedWebView != nil, !session.isNew {
+                Task { @MainActor in
+                    focusEditor()
+                }
+            }
+        }
         .task {
             if !session.isNew {
                 await session.draft.loadExisting()
             }
+        }
+    }
+
+    private func focusEditor() {
+        if session.isNew {
+            session.controller.focusTitle()
+        } else if let place = session.place {
+            session.controller.focus(at: place)
+        } else if session.openedDirectly {
+            session.controller.focusEnd()
         }
     }
 }

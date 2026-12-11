@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "River",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Gives River the page you capture: its text, images and a picture of the tab.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApVK6YckX9tjILEkqwB5mZe9CphlkZLk+E1P47cKavigw6jjZObNXqmgmQ7sc6YFrJ9La20EKuxZoAm5O3jIFQt5ge91Y2tJBIPbs7O4/thgk3Kj1SmWLSjnRhu9EtCLYyO4Dhn/0c4sLxQc9qMFy656qk3jojIIK81+VS/z/euzqBD+RSERhrNNepbzmrWhh5e6AUpu2JkjpFKeS0VfoD6n8Ep/KsSzp/hFYIlpXMh0y4v+fYAcFq5pVZcYX4QeLhy0GmwSqWGl85onEhjikxTlQdMaFxb8tnbGFQCKGEyqcU0ELWnuhc/e/NKXSLJQlfMHdpMYzzhmPAE08ve2+XQIDAQAB",
   "minimum_chrome_version": "120",

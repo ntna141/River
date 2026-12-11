@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="katex/katex.min.css">
 <style>
 :root {
+  --bottom-inset: 120px;
   --ink: #111111;
   --body: #2c2c2e;
   --gray: #6e6e73;
@@ -69,11 +70,11 @@ body {
 main {
   max-width: 660px;
   margin: 0 auto;
-  padding: 30px 32px 120px;
+  padding: 30px 32px var(--bottom-inset, 120px);
 }
 @media (max-width: 600px) {
   main {
-    padding: 18px 20px 120px;
+    padding: 18px 20px var(--bottom-inset, 120px);
   }
 }
 #title {

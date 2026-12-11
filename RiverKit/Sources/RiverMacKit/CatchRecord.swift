@@ -20,8 +20,8 @@ public struct CatchRecord: Equatable, Sendable {
         note("")
     }
 
-    public func attachment(_ encoded: EncodedCatch) -> Attachment {
-        Attachment(name: fileName, type: encoded.type.identifier, contents: encoded.file)
+    public func attachment(_ encoded: EncodedCatch, crop: Crop? = nil) -> Attachment {
+        Attachment(name: fileName, type: encoded.type.identifier, contents: encoded.file, crop: crop)
     }
 
     public func title(of article: String? = nil) -> String {

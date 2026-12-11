@@ -272,12 +272,14 @@ public struct MarkdownEditor {
                 let cover = editor.coverPicture
                 let title = editor.title
                 let text = editor.text
+                let bottomInset = editor.bottomInset
                 let library = editor.library
                 let loadThumbnail = editor.loadThumbnail
                 Task { @MainActor [weak self, weak view] in
                     guard let self, let view, self.view === view else { return }
                     await view.load(
-                        pictures: pictures, cover: cover, title: title, text: text, library: library, loadThumbnail: loadThumbnail
+                        pictures: pictures, cover: cover, title: title, text: text,
+                        bottomInset: bottomInset, library: library, loadThumbnail: loadThumbnail
                     )
                     guard self.view === view, view.isReady else { return }
                     self.shownPictures = pictures
@@ -341,6 +343,7 @@ public struct MarkdownEditor {
     public let pictures: [String: EditorPicture]
     public let coverPicture: String?
     public let openCover: (() -> Void)?
+    public let bottomInset: CGFloat
     public let library: Library?
     public let loadThumbnail: (@Sendable (FileID, Int) async -> (data: Data, type: String)?)?
     public let controller: Controller
@@ -355,6 +358,7 @@ public struct MarkdownEditor {
         pictures: [String: EditorPicture],
         coverPicture: String? = nil,
         openCover: (() -> Void)? = nil,
+        bottomInset: CGFloat = 120,
         library: Library? = nil,
         loadThumbnail: (@Sendable (FileID, Int) async -> (data: Data, type: String)?)? = nil,
         controller: Controller,
@@ -368,6 +372,7 @@ public struct MarkdownEditor {
         self.pictures = pictures
         self.coverPicture = coverPicture
         self.openCover = openCover
+        self.bottomInset = bottomInset
         self.library = library
         self.loadThumbnail = loadThumbnail
         self.controller = controller
@@ -693,7 +698,7 @@ public final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDel
 
     private var canRecycleSpare: Bool {
         #if os(macOS)
-        !NSApp.isHidden && NSApp.windows.contains(where: \.isVisible)
+        !NSApp.isHidden && (hostStage?.container?.window != nil || NSApp.windows.contains(where: \.isVisible))
         #else
         UIApplication.shared.applicationState == .active
         #endif
@@ -842,6 +847,7 @@ public final class EditorWebView: WKWebView {
         cover: String? = nil,
         title: String,
         text: String,
+        bottomInset: CGFloat = 120,
         library: Library? = nil,
         loadThumbnail: (@Sendable (FileID, Int) async -> (data: Data, type: String)?)? = nil
     ) async {
@@ -853,6 +859,7 @@ public final class EditorWebView: WKWebView {
             "cover": cover ?? "",
             "title": title,
             "text": text,
+            "bottomInset": Double(bottomInset),
         ]
         let id = UUID()
         await withTaskCancellationHandler {

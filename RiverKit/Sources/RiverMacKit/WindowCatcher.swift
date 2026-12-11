@@ -87,15 +87,18 @@ public struct WindowCatcher: Sendable {
     func catchPage(_ page: ChromePage, in target: CatchTarget, since start: ContinuousClock.Instant) async throws -> Outcome {
         let encoded = try await CatchEncoder.encode(data: page.picture)
         defer { try? FileManager.default.removeItem(at: encoded.file) }
-        let record = CatchRecord(target: target, url: page.page.url, window: page.page.title, type: encoded.type)
+        let onePost = page.posts.count == 1 ? page.posts[0].url : nil
+        let record = CatchRecord(target: target, url: onePost ?? page.page.url, window: page.page.title, type: encoded.type)
         let isNote = Declutter.isNote(words: page.words, offScreenWords: page.offScreenWords)
         let added = try await store(
             .unembedded(record.note(page.markdown)), as: isNote ? .doc : .picture, record: record,
-            title: record.title(of: page.markdown), picture: encoded, page: page.page
+            title: record.title(of: page.markdown), sources: page.posts.count > 1 ? page.posts : [],
+            picture: encoded, crop: page.crop, page: page.page
         )
         logger.notice(
             """
             Caught a page from Chrome's extension, \(page.markdown.count) chars, \(page.words) words (\(page.offScreenWords) off screen), \
+            \(page.posts.count) posts, \
             saved as \(isNote ? "a doc" : "a screenshot", privacy: .public), \
             total \((ContinuousClock().now - start).milliseconds) ms
             """
@@ -162,12 +165,12 @@ public struct WindowCatcher: Sendable {
     }
 
     private func store(
-        _ text: EmbeddedText, as kind: Item.Kind, record: CatchRecord, title: String,
-        picture: EncodedCatch, page: CaughtPage?
+        _ text: EmbeddedText, as kind: Item.Kind, record: CatchRecord, title: String, sources: [SourceLink] = [],
+        picture: EncodedCatch, crop: Crop? = nil, page: CaughtPage?
     ) async throws -> (item: Item.ID, file: FileID) {
         let added = try await library.add(
-            text, kind: kind, title: title, source: record.source,
-            attaching: record.attachment(picture)
+            text, kind: kind, title: title, source: record.source, sources: sources,
+            attaching: record.attachment(picture, crop: crop)
         )
         if let page {
             await keep(page, for: added.item)

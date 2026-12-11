@@ -5,33 +5,50 @@ import UIKit
 
 struct ArticleView: View {
     let library: Library
-    let entry: LibraryEntry
+    let entry: LibraryEntry?
+    let initialTags: [String]
     let activeTag: String?
     let focusTitle: Bool
     let pick: (String) -> Void
+    private let fallbackDay: String
 
     @Environment(\.dismiss) private var dismiss
     @Environment(Toast.self) private var toast
     @State private var draft: Draft
     @State private var controller = MarkdownEditor.Controller()
     @State private var pictures: [String: EditorPicture] = [:]
-    @State private var arePicturesLoaded = false
+    @State private var arePicturesLoaded: Bool
     @State private var isEditorShown = false
     @State private var isAddingTag = false
+    @State private var sources: [SourceLink] = []
 
     init(
         library: Library,
-        entry: LibraryEntry,
+        entry: LibraryEntry?,
+        initialTag: String? = nil,
         activeTag: String?,
         focusTitle: Bool = false,
         pick: @escaping (String) -> Void
     ) {
         self.library = library
         self.entry = entry
+        let initialTags = entry?.topics ?? (initialTag.map { [$0] } ?? [])
+        self.initialTags = initialTags
         self.activeTag = activeTag
         self.focusTitle = focusTitle
         self.pick = pick
-        _draft = State(initialValue: Draft(library: library, id: entry.id))
+        self.fallbackDay = Date().formatted(.dateTime.hour().minute())
+        if let entry {
+            _draft = State(initialValue: Draft(library: library, id: entry.id))
+            _arePicturesLoaded = State(initialValue: false)
+        } else {
+            _draft = State(initialValue: Draft(library: library, initialTags: initialTags))
+            _arePicturesLoaded = State(initialValue: true)
+        }
+    }
+
+    private var activeEntry: LibraryEntry? {
+        entry ?? draft.createdEntry
     }
 
     var body: some View {
@@ -51,10 +68,13 @@ struct ArticleView: View {
                 ContentUnavailableView("This note is gone", systemImage: "trash")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                TagStrip(library: library, entry: entry, picked: activeTag, isAdding: $isAddingTag, pick: pick)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 2)
-                    .padding(.bottom, 6)
+                TagStrip(
+                    library: library, draft: draft, initialTags: initialTags,
+                    picked: activeTag, isAdding: $isAddingTag, pick: pick
+                )
+                .padding(.horizontal, 20)
+                .padding(.top, 2)
+                .padding(.bottom, 6)
                 editor
             }
         }
@@ -69,6 +89,13 @@ struct ArticleView: View {
         .task {
             await draft.follow()
         }
+        .task(id: activeEntry?.id) {
+            guard let id = activeEntry?.id else {
+                sources = []
+                return
+            }
+            sources = (try? await library.sources(of: id)) ?? []
+        }
         .task {
             for await _ in await library.updates() {
                 await loadPictures()
@@ -79,20 +106,27 @@ struct ArticleView: View {
     private var trail: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                if let app = entry.app {
-                    SourceApp(name: app, link: entry.link)
-                }
-                Text(entry.day)
-                if let link = entry.link, let site = entry.site {
-                    Text("·")
-                    LinkValue(link: link, site: site)
+                if let activeEntry {
+                    if let app = activeEntry.app {
+                        SourceApp(name: app, link: activeEntry.link)
+                    }
+                    Text(activeEntry.day)
+                    if sources.count > 1 {
+                        Text("·")
+                        SourcesValue(sources: sources, page: activeEntry.link, site: activeEntry.site)
+                    } else if let link = activeEntry.link, let site = activeEntry.site {
+                        Text("·")
+                        LinkValue(link: link, site: site)
+                    }
+                } else {
+                    Text(fallbackDay)
                 }
             }
         }
     }
 
     private var coverPicture: String? {
-        guard entry.kind == .screen, let fileID = entry.picture?.file else { return nil }
+        guard let activeEntry, activeEntry.kind == .screen, let fileID = activeEntry.picture?.file else { return nil }
         return pictures.first { $0.value.file.id == fileID }?.key
     }
 
@@ -135,7 +169,11 @@ struct ArticleView: View {
     }
 
     private func loadPictures() async {
-        let found = await EditorPicture.pictures(of: entry.id, in: library)
+        guard let id = entry?.id ?? draft.id else {
+            arePicturesLoaded = true
+            return
+        }
+        let found = await EditorPicture.pictures(of: id, in: library)
         if found != pictures {
             pictures = found
         }

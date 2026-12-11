@@ -31,17 +31,21 @@ public final class Draft {
         }
     }
 
+    public private(set) var id: Item.ID?
+    public private(set) var createdEntry: LibraryEntry?
+    public var pendingTags: [String] = []
     public private(set) var isLoaded = false
     public private(set) var isGone = false
     public private(set) var isSettled = true
 
     private let library: Library
-    private let id: Item.ID
     private let quiet: Duration
+    private let onCreated: ((LibraryEntry) -> Void)?
     private var version: Data?
     private var timer: Task<Void, Never>?
     private var active: Task<Void, Never>?
     private var isShowing = false
+    private var isEditing = false
 
     public init(
         library: Library, id: Item.ID, initial: (text: String, version: Data)? = nil, isGone: Bool = false,
@@ -50,6 +54,7 @@ public final class Draft {
         self.library = library
         self.id = id
         self.quiet = quiet
+        self.onCreated = nil
         if let initial {
             text = initial.text
             version = initial.version
@@ -60,23 +65,45 @@ public final class Draft {
         }
     }
 
+    public init(
+        library: Library, initialTags: [String] = [], quiet: Duration = .milliseconds(600),
+        onCreated: ((LibraryEntry) -> Void)? = nil
+    ) {
+        self.library = library
+        self.id = nil
+        self.quiet = quiet
+        self.pendingTags = initialTags
+        self.onCreated = onCreated
+        self.isLoaded = true
+    }
+
     public func follow() async {
         guard !isGone else { return }
-        await library.beginEditing(id)
+        if let id {
+            await library.beginEditing(id)
+            isEditing = true
+        }
         let updates = await library.updates()
-        await serialize { await self.pull() }
+        if id != nil {
+            await serialize { await self.pull() }
+        }
         isLoaded = true
         if !isGone {
             for await _ in updates {
                 if Task.isCancelled { break }
-                await serialize { await self.pull() }
+                if id != nil {
+                    await serialize { await self.pull() }
+                }
                 if isGone { break }
             }
         }
         timer?.cancel()
         await Task {
             await flush()
-            await library.endEditing(id)
+            if isEditing, let id {
+                isEditing = false
+                await library.endEditing(id)
+            }
         }.value
     }
 
@@ -96,7 +123,35 @@ public final class Draft {
     }
 
     private func save() async {
-        while let base = version, !isSettled {
+        if id == nil {
+            let typed = text
+            guard !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                isSettled = true
+                return
+            }
+            let tags = Set(pendingTags)
+            do {
+                let added = try await library.add(typed, tags: tags, kind: .note)
+                guard let state = try await library.state(of: added) else { return }
+                let item = try await library.item(added)
+                id = added
+                version = state.version
+                pendingTags.removeAll()
+                await library.beginEditing(added)
+                isEditing = true
+                let entry = LibraryEntry(item: item, snippet: "", picture: nil)
+                createdEntry = entry
+                onCreated?(entry)
+                if text == typed {
+                    show(state.text)
+                    isSettled = true
+                    return
+                }
+            } catch {
+                return
+            }
+        }
+        while let id, let base = version, !isSettled {
             let typed = text
             do {
                 let saved = try await library.save(typed, of: id, basedOn: base)
@@ -114,6 +169,7 @@ public final class Draft {
     }
 
     private func pull() async {
+        guard let id else { return }
         do {
             if let version {
                 guard let current = try await library.version(of: id) else { return markGone() }

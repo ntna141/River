@@ -165,4 +165,44 @@ import Testing
             #expect(await draft.isGone)
         }
     }
+
+    @Test func newDraftDoesNotCreateItemWhenClosedEmpty() async throws {
+        try await withLibrary { library, _ in
+            let draft = await Draft(library: library, initialTags: ["ideas"], quiet: .milliseconds(50))
+            let following = Task { await draft.follow() }
+            await MainActor.run { draft.text = "   \n  " }
+            await draft.flush()
+            following.cancel()
+            await following.value
+
+            #expect(await draft.id == nil)
+            let items = try await library.items()
+            #expect(items.isEmpty)
+        }
+    }
+
+    @Test func newDraftCreatesItemWithPendingTagsOnceTextIsTyped() async throws {
+        try await withLibrary { library, _ in
+            let draft = await Draft(library: library, initialTags: ["ideas"], quiet: .milliseconds(50))
+            let tags = await EntryTags(library: library, draft: draft, initialTags: ["ideas"])
+            let following = Task { await draft.follow() }
+            defer { following.cancel() }
+
+            await MainActor.run {
+                tags.add("quick")
+                draft.title = "Plan"
+                draft.body = "first line"
+            }
+            await draft.flush()
+
+            let id = try #require(await draft.id)
+            let item = try await library.item(id)
+            #expect(item.text == "# Plan\n\nfirst line")
+            #expect(Set(item.tags) == Set(["ideas", "quick"]))
+
+            await MainActor.run { draft.body = "first line updated" }
+            await draft.flush()
+            #expect(try await library.item(id).text == "# Plan\n\nfirst line updated")
+        }
+    }
 }

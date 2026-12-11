@@ -34,26 +34,42 @@ struct LibraryView: View {
         }
     }
 
+    @MainActor
     private enum OpenPage {
         case prepared(PreparedArticle)
         case lazy(UUID, LibraryEntry)
+        case new(UUID, initialTag: String?, webView: EditorWebView?, created: LibraryEntry?)
 
         var id: UUID {
             switch self {
             case .prepared(let article): article.id
             case .lazy(let id, _): id
+            case .new(let id, _, _, _): id
             }
         }
 
-        var entry: LibraryEntry {
+        var entry: LibraryEntry? {
             switch self {
             case .prepared(let article): article.entry
             case .lazy(_, let entry): entry
+            case .new(_, _, _, let created): created
             }
         }
 
         var prepared: PreparedArticle? {
             if case .prepared(let article) = self { article } else { nil }
+        }
+
+        var preparedWebView: EditorWebView? {
+            switch self {
+            case .prepared(let article): article.webView
+            case .lazy: nil
+            case .new(_, _, let webView, _): webView
+            }
+        }
+
+        var initialTag: String? {
+            if case .new(_, let tag, _, _) = self { tag } else { nil }
         }
     }
 
@@ -697,14 +713,22 @@ struct LibraryView: View {
 
     private func detail(_ page: OpenPage) -> some View {
         ArticleView(
-            library: model.library, entry: page.entry, prepared: page.prepared, tag: model.picked,
+            library: model.library, entry: page.entry, prepared: page.prepared,
+            preparedWebView: page.preparedWebView, initialTag: page.initialTag, tag: model.picked,
             isEscapeOn: opened != nil && sheet == nil, close: goBack,
             pick: closeAndShow(tagged:),
-            openScreenshot: page.entry.kind == .screen ? {
-                if let picture = page.entry.picture {
-                    openScreenshot(page.entry, picture, overArticle: true)
+            onCreated: { created in
+                if case .new(let id, let tag, let webView, _) = opened, id == page.id {
+                    opened = .new(id, initialTag: tag, webView: webView, created: created)
                 }
-            } : nil
+            },
+            openScreenshot: page.entry.flatMap { entry in
+                entry.kind == .screen ? {
+                    if let picture = entry.picture {
+                        openScreenshot(entry, picture, overArticle: true)
+                    }
+                } : nil
+            }
         )
         .id(page.id)
     }
@@ -734,7 +758,7 @@ struct LibraryView: View {
         let scale = displayScale
         opening = Task {
             let prepared = await PreparedScreenshot.prepare(entry: entry, picture: picture, scale: scale, library: model.library)
-            guard !Task.isCancelled, sheet == nil, (overArticle ? opened?.entry.id == entry.id : opened == nil) else { return }
+            guard !Task.isCancelled, sheet == nil, (overArticle ? opened?.entry?.id == entry.id : opened == nil) else { return }
             sheet = .screenshot(prepared)
         }
     }
@@ -800,7 +824,7 @@ struct LibraryView: View {
         if let page = opened {
             opening?.cancel()
             model.releaseUpdates()
-            forward = ForwardPage(id: UUID(), entry: page.entry)
+            forward = page.entry.map { ForwardPage(id: UUID(), entry: $0) }
             swipe.release()
             withAnimation(.smooth(duration: 0.26)) {
                 opened = nil
@@ -827,7 +851,7 @@ struct LibraryView: View {
             transaction.disablesAnimations = true
             withTransaction(transaction) {
                 if direction == .back, let page = opened {
-                    forward = ForwardPage(id: UUID(), entry: page.entry)
+                    forward = page.entry.map { ForwardPage(id: UUID(), entry: $0) }
                     opened = nil
                 }
                 swipe.settle(open: opened != nil)
@@ -876,26 +900,13 @@ struct LibraryView: View {
                 stage.discard(webView)
                 return
             }
-            model.holdUpdates()
-            do {
-                let entry = try await model.newNote(tagged: tag)
-                let state = try? await model.library.state(of: entry.id)
-                guard !Task.isCancelled, sheet == nil, opened == nil else {
-                    stage.discard(webView)
-                    model.releaseUpdates()
-                    return
-                }
-                stage.release(webView)
-                webView.focusesTitle = state != nil
-                let prepared = PreparedArticle(
-                    id: UUID(), entry: entry, initial: state, isGone: state == nil, pictures: [:], webView: webView
-                )
-                present(prepared, duration: 0.18)
-                model.releaseUpdates(after: .milliseconds(220))
-            } catch {
-                stage.discard(webView)
-                model.releaseUpdates()
-                toast.show("Could not create a note", symbol: "exclamationmark.triangle")
+            stage.release(webView)
+            webView.focusesTitle = true
+            swipe.settle(open: true)
+            forward = nil
+            isSearching = false
+            withAnimation(.smooth(duration: 0.18)) {
+                opened = .new(UUID(), initialTag: tag, webView: webView, created: nil)
             }
         }
     }
@@ -1095,7 +1106,7 @@ struct LibraryView: View {
         opening?.cancel()
         clearSelection()
         sheet = nil
-        if opened?.entry.id == id {
+        if opened?.entry?.id == id {
             return
         }
         if opened != nil {
@@ -1161,7 +1172,7 @@ struct LibraryView: View {
                     }
                 },
                 openEditor: {
-                    if opened?.entry.id == entry.id {
+                    if opened?.entry?.id == entry.id {
                         closeSheet()
                         return
                     }

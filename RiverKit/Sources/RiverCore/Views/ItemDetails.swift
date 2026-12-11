@@ -10,6 +10,7 @@ public struct ItemFacts: View {
     public let picked: String?
     @Binding public var isAddingTag: Bool
     public let pick: (String) -> Void
+    @State private var sources: [SourceLink] = []
 
     public init(library: Library, entry: LibraryEntry, picked: String?, isAddingTag: Binding<Bool>, pick: @escaping (String) -> Void) {
         self.library = library
@@ -21,14 +22,142 @@ public struct ItemFacts: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let link = entry.link, let site = entry.site {
+            if sources.count > 1 {
+                SourcesRow(sources: sources)
+            } else if let link = entry.link, let site = entry.site {
                 FactRow(label: "Link") {
                     LinkValue(link: link, site: site)
                 }
             }
             TagStrip(library: library, entry: entry, picked: picked, isAdding: $isAddingTag, pick: pick)
-                .padding(.top, entry.site == nil ? 0 : 12)
+                .padding(.top, entry.site == nil && sources.count < 2 ? 0 : 12)
         }
+        .task(id: entry.id) {
+            sources = (try? await library.sources(of: entry.id)) ?? []
+        }
+    }
+}
+
+private struct SourcesRow: View {
+    let sources: [SourceLink]
+    @State private var isExpanded = false
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                Hovering { isHovered, _ in
+                    HStack(alignment: .center, spacing: 16) {
+                        Text("Sources")
+                            .foregroundStyle(Palette.gray)
+                            .fixedSize()
+                        Spacer(minLength: 0)
+                        HStack(spacing: 5) {
+                            Text("\(sources.count) posts")
+                                .foregroundStyle(isHovered ? Palette.ink : Palette.body)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(Palette.gray)
+                                .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                        }
+                    }
+                    .frame(minHeight: 20)
+                    .contentShape(.rect)
+                }
+            }
+            .buttonStyle(.plain)
+            .help(isExpanded ? "Hide post links" : "Show post links")
+
+            VStack(alignment: .leading, spacing: 0) {
+                if isExpanded {
+                    ScrollView(.vertical) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(sources.enumerated()), id: \.offset) { item in
+                                sourceLink(title: item.element.title, url: item.element.url)
+                            }
+                        }
+                        .padding(.top, 8)
+                    }
+                    .frame(maxHeight: 150)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .transition(.opacity)
+                }
+            }
+            .clipped()
+        }
+        .font(.system(size: 13))
+        .padding(.vertical, 9)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Palette.line)
+                .frame(height: 1)
+        }
+    }
+
+    private func sourceLink(title: String, url: URL) -> some View {
+        HStack(spacing: 4) {
+            Hovering { isHovered, _ in
+                Button {
+                    openURL(url)
+                } label: {
+                    Text(title)
+                        .font(.system(size: 12))
+                        .foregroundStyle(isHovered ? Palette.ink : Palette.body)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .underline(isHovered, color: Palette.gray.opacity(0.5))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(minHeight: 20)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help("Open \(url.absoluteString) in your browser")
+            }
+            CopyButton(text: url.absoluteString, help: "Copy link")
+                .padding(.trailing, -3)
+        }
+    }
+}
+
+public struct SourcesValue: View {
+    public let sources: [SourceLink]
+    public let page: URL?
+    public let site: String?
+    @Environment(\.openURL) private var openURL
+
+    public init(sources: [SourceLink], page: URL? = nil, site: String? = nil) {
+        self.sources = sources
+        self.page = page
+        self.site = site
+    }
+
+    public var body: some View {
+        Menu {
+            ForEach(Array(sources.enumerated()), id: \.offset) { source in
+                Button(source.element.title) {
+                    openURL(source.element.url)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text("\(sources.count) posts")
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Palette.gray)
+            }
+            .contentShape(.rect)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Open one of the posts in your browser")
     }
 }
 
@@ -43,6 +172,16 @@ public struct TagStrip: View {
         _isAdding = isAdding
         self.pick = pick
         _tags = State(initialValue: EntryTags(library: library, entry: entry))
+    }
+
+    public init(
+        library: Library, draft: Draft, initialTags: [String], picked: String?, isAdding: Binding<Bool>,
+        pick: @escaping (String) -> Void
+    ) {
+        self.picked = picked
+        _isAdding = isAdding
+        self.pick = pick
+        _tags = State(initialValue: EntryTags(library: library, draft: draft, initialTags: initialTags))
     }
 
     public var body: some View {

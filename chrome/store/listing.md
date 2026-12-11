@@ -104,3 +104,46 @@ The store gives the extension its own ID, and River only accepts the ID it knows
 5. Rebuild River and run it once, so the helper is registered for the new ID.
 
 After that the folder loaded in developer mode and the store version have the same ID.
+
+## Later releases: publish from the command line
+
+Once the item exists in the store, updates do not need the dashboard. Raise `version` in `chrome/manifest.json`, then:
+
+```bash
+script/publish_extension.sh
+```
+
+It builds the package, uploads it, and submits it for review. Google publishes it when the review passes.
+
+```bash
+script/publish_extension.sh --status
+```
+
+shows the version in the store, any version waiting for review, and the version in `manifest.json`. It changes nothing, so it is the way to check that sign-in works.
+
+```bash
+script/publish_extension.sh --upload-only
+```
+
+uploads the package as a draft without submitting it.
+
+The listing text, the screenshot and the privacy answers still have to be edited in the dashboard.
+
+### One-time setup
+
+1. In Google Cloud, create a project and enable the Chrome Web Store API.
+2. Create a service account in that project. It needs no roles.
+3. In the Web Store Developer Dashboard, open Account and add the service account's email. A publisher can have one.
+4. Copy the publisher ID from the dashboard's account page.
+
+### What the script reads
+
+- `CHROME_PUBLISHER_ID`: the publisher ID. Always needed.
+
+And one way to sign in:
+
+- `CHROME_SERVICE_ACCOUNT`: the service account's email. The script asks `gcloud` for a token as that account, so your own Google account needs the Service Account Token Creator role on it. Nothing secret is stored. Best on your own Mac.
+- `CHROME_SERVICE_ACCOUNT_KEY`: the contents of a JSON key for the service account. Best for CI, as a repository secret.
+- `CHROME_CLIENT_ID`, `CHROME_CLIENT_SECRET` and `CHROME_REFRESH_TOKEN`: an OAuth client and a refresh token for your own Google account, if you would rather not use a service account.
+
+The item ID comes from `ChromeLink.extensionID`.
