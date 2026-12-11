@@ -67,7 +67,9 @@ newer() {
 }
 
 access_token() {
-  if [[ -n "${CHROME_SERVICE_ACCOUNT_KEY:-}" ]]; then
+  if [[ -n "${CHROME_ACCESS_TOKEN:-}" ]]; then
+    printf '%s\n' "$CHROME_ACCESS_TOKEN"
+  elif [[ -n "${CHROME_SERVICE_ACCOUNT_KEY:-}" ]]; then
     SCOPE="$SCOPE" TOKENS="$TOKENS" node -e '
       const { createSign } = require("crypto");
       const key = JSON.parse(process.env.CHROME_SERVICE_ACCOUNT_KEY);
@@ -90,12 +92,13 @@ access_token() {
       }).toString());
     ' | checked curl -sS --fail-with-body "$TOKENS" -d @- | field access_token
   else
-    echo "Set CHROME_SERVICE_ACCOUNT_KEY, CHROME_SERVICE_ACCOUNT, or CHROME_CLIENT_ID with CHROME_CLIENT_SECRET and CHROME_REFRESH_TOKEN." >&2
+    echo "Set CHROME_ACCESS_TOKEN, CHROME_SERVICE_ACCOUNT_KEY, CHROME_SERVICE_ACCOUNT, or CHROME_CLIENT_ID with CHROME_CLIENT_SECRET and CHROME_REFRESH_TOKEN." >&2
     return 1
   fi
 }
 
 TOKEN="$(access_token)"
+unset CHROME_ACCESS_TOKEN
 if [[ -z "$TOKEN" ]]; then
   echo "Google did not return an access token." >&2
   exit 1

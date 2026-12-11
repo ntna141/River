@@ -147,3 +147,9 @@ And one way to sign in:
 - `CHROME_CLIENT_ID`, `CHROME_CLIENT_SECRET` and `CHROME_REFRESH_TOKEN`: an OAuth client and a refresh token for your own Google account, if you would rather not use a service account.
 
 The item ID comes from `ChromeLink.extensionID`.
+
+## Automatic updates
+
+Increase `version` in `chrome/manifest.json` above the published version. When the change reaches `main`, GitHub Actions packages the extension and submits it for review. Google publishes the update after approval.
+
+The workflow uses a short-lived Google access token. The repository variables are `CHROME_IDENTITY_PROVIDER`, `CHROME_SERVICE_ACCOUNT`, and `CHROME_PUBLISHER_ID`. To check the store from a local shell, export the service account email and publisher ID, then run `script/publish_extension.sh --status`.
