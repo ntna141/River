@@ -7,6 +7,7 @@ import { HighlightStyle, forceParsing, indentUnit, syntaxHighlighting, syntaxTre
 import { tags as t } from "@lezer/highlight"
 import katex from "katex"
 import { closeTag, drawingSize, hiddenToEnd, inlineTags, parseTable, readTag } from "./markup.js"
+import { endFind, find, findState } from "./find.js"
 
 const post = (body) => window.webkit?.messageHandlers?.river?.postMessage(body)
 const report = (error) => post({ kind: "error", message: String(error?.stack ?? error) })
@@ -68,8 +69,10 @@ const theme = EditorView.theme({
   ".cm-h2": { fontSize: "21px", lineHeight: "1.35", paddingTop: "12px", paddingBottom: "2px", letterSpacing: "-0.2px" },
   ".cm-h3": { fontSize: "18px", lineHeight: "1.4", paddingTop: "8px" },
   ".cm-h4, .cm-h5, .cm-h6": { paddingTop: "6px" },
-  ".cm-hangs": { position: "relative" },
-  ".cm-hanging": { position: "absolute", right: "100%", whiteSpace: "pre", color: "var(--gray)", fontWeight: "400" },
+  ".cm-hangs": { position: "relative", textIndent: "calc(-1 * var(--marker-gap, 0px))" },
+  ".cm-hangs-spaced": { "--marker-gap": "0.19em" },
+  ".cm-quote.cm-hangs-spaced": { "--marker-gap": "0.25em" },
+  ".cm-hanging": { position: "absolute", right: "calc(100% + var(--marker-gap, 0px))", textIndent: "0", whiteSpace: "pre", color: "var(--gray)", fontWeight: "400" },
   ".cm-quote": { borderLeft: "3px solid var(--faint)", paddingLeft: "14px" },
   ".cm-quote .cm-hanging": { marginRight: "17px" },
   ".cm-code": {
@@ -331,9 +334,10 @@ function livePreview(view) {
   }
   const hang = (from, to) => {
     const end = withSpace(to)
+    if (!onLine(from)) return add(from, end, hide)
     const line = state.doc.lineAt(from)
-    add(line.from, line.from, lineClass("cm-hangs"))
-    add(from, end, onLine(from) ? hanging : hide)
+    add(line.from, line.from, lineClass(end > to ? "cm-hangs cm-hangs-spaced" : "cm-hangs"))
+    add(from, to, hanging)
   }
 
   for (const { from, to } of view.visibleRanges) {
@@ -1075,6 +1079,7 @@ const editorExtensions = [
   drawingsAreAtomic,
   math,
   tables,
+  findState,
   bridge,
   EditorView.scrollMargins.of(() => ({ top: 40, bottom: bottomInset })),
   EditorView.mouseSelectionStyle.of((view, event) => {
@@ -1237,6 +1242,7 @@ const nextFrame = () => new Promise((resolve) => {
 })
 
 function clearResources() {
+  document.getElementById("titleMatches").replaceChildren()
   known.clear()
   images.clear()
   for (const url of drawings.values()) URL.revokeObjectURL(url)
@@ -1301,6 +1307,8 @@ function run(command) {
 
 window.river = {
   load, reset, set, setTitle, wrap, link, prefix, focus, show, painted, view,
+  find: (query, step, refresh, options) => find(view, title, query, step, refresh, options),
+  endFind: () => endFind(view, title),
   focusTitle: () => title.focus(),
   undo: () => inTitle("undo") || run(undo),
   redo: () => inTitle("redo") || run(redo),

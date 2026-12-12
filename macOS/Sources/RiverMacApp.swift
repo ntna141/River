@@ -42,7 +42,7 @@ struct RiverMacApp: App {
         }
 
         Settings {
-            SettingsView()
+            SettingsView(river: try? appDelegate.river.get())
                 .environment(appDelegate.shortcuts)
                 .environment(appDelegate.chrome)
                 .environment(appDelegate.updates)

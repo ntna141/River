@@ -132,9 +132,11 @@ actor FakeModel {
     @Test func syncStaysOffWithoutCloudKitContainer() async throws {
         try await withRiver(installed: true) { river, _ in
             #expect(river.sync == .off)
-            await river.startSync()
-            #expect(river.sync == .off)
             await river.syncNow()
+            #expect(river.sync == .off)
+            async let first: Void = river.syncNow()
+            async let second: Void = river.syncNow()
+            _ = await (first, second)
             #expect(river.sync == .off)
         }
     }

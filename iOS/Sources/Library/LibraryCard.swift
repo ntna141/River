@@ -7,6 +7,7 @@ struct LibraryCard: View {
     private static let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
     let entry: LibraryEntry
+    let isCompact: Bool
     let library: Library
     let query: String
     let activeTag: String?
@@ -26,7 +27,31 @@ struct LibraryCard: View {
     @State private var image: CGImage?
 
     private var maxSide: Int {
-        entry.isTall ? 900 : 600
+        isCompact ? (entry.isTall ? 900 : 600) : 1200
+    }
+
+    private var inset: CGFloat {
+        isCompact ? 14 : 18
+    }
+
+    private var titleFont: Font {
+        .system(size: isCompact ? 14 : 16, weight: .semibold)
+    }
+
+    private var excerptFont: Font {
+        .system(size: isCompact ? 13 : 15)
+    }
+
+    private var tagFont: Font {
+        .system(size: isCompact ? 11 : 12, weight: .medium)
+    }
+
+    private var chipHeight: CGFloat {
+        isCompact ? 20 : 22
+    }
+
+    private var fillsHeight: Bool {
+        isCompact || entry.kind == .screen
     }
 
     private var showsCaption: Bool {
@@ -53,6 +78,7 @@ struct LibraryCard: View {
             cardBody
         }
         .buttonStyle(CardPressStyle())
+        .contentShape(.contextMenuPreview, Self.shape)
         .contextMenu {
             contextMenuItems
         }
@@ -77,9 +103,14 @@ struct LibraryCard: View {
             case .screen:
                 screenContent
             }
-            tagFooter
+            if orderedTags.isEmpty {
+                Color.clear
+                    .frame(height: entry.kind == .text ? inset - 4 : 12)
+            } else {
+                tagFooter
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: fillsHeight ? .infinity : nil, alignment: .topLeading)
         .background(Palette.card)
         .clipShape(Self.shape)
         .overlay(Self.shape.strokeBorder(isSelected ? Palette.ink : Palette.line, lineWidth: isSelected ? 2 : 1))
@@ -92,7 +123,7 @@ struct LibraryCard: View {
                     .frame(width: 24, height: 24)
                     .background(Palette.raised, in: Circle())
                     .overlay(Circle().strokeBorder(Palette.edge))
-                    .padding(8)
+                    .offset(x: 6, y: -6)
             }
         }
         .overlay(alignment: .topLeading) {
@@ -100,35 +131,37 @@ struct LibraryCard: View {
                 Image(systemName: "checkmark")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(Palette.page)
-                    .frame(width: 22, height: 22)
+                    .frame(width: 24, height: 24)
                     .background(Palette.ink, in: Circle())
-                    .padding(8)
+                    .overlay(Circle().strokeBorder(Palette.page, lineWidth: 2))
+                    .offset(x: -6, y: -6)
             }
         }
     }
 
     private var textContent: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: isCompact ? 7 : 8) {
             Text(entry.title)
-                .font(.system(size: 14, weight: .semibold))
-                .kerning(-0.14)
+                .font(titleFont)
+                .kerning(-0.2)
                 .foregroundStyle(Palette.ink)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
             if !entry.excerpt.isEmpty {
-                Text(Highlight.text(entry.excerpt, query: query))
-                    .font(.system(size: 13))
+                excerptText
+                    .font(excerptFont)
                     .lineSpacing(4)
+                    .lineLimit(isCompact ? nil : 4)
                     .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            } else {
+                    .frame(maxWidth: .infinity, maxHeight: isCompact ? .infinity : nil, alignment: .topLeading)
+            } else if isCompact {
                 Spacer(minLength: 0)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 14)
-        .padding(.bottom, 6)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.horizontal, inset)
+        .padding(.top, inset)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity, maxHeight: isCompact ? .infinity : nil, alignment: .topLeading)
     }
 
     private var screenContent: some View {
@@ -156,53 +189,90 @@ struct LibraryCard: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(entry.title)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .kerning(-0.14)
+                    .font(titleFont)
+                    .kerning(-0.2)
                     .foregroundStyle(Palette.ink)
                     .lineLimit(1)
                 if showsCaption {
-                    Text(Highlight.text(entry.excerpt, query: query))
-                        .font(.system(size: 12))
+                    excerptText
+                        .font(.system(size: isCompact ? 12 : 13))
                         .lineSpacing(2.5)
                         .lineLimit(entry.isTall ? 4 : 2)
                         .multilineTextAlignment(.leading)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
-            .padding(.bottom, 4)
+            .padding(.horizontal, inset)
+            .padding(.top, isCompact ? 10 : 12)
+            .padding(.bottom, 2)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var tagFooter: some View {
-        let topics = Set(entry.topics)
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 5) {
-                ForEach(orderedTags, id: \.self) { tag in
-                    let isTopic = topics.contains(tag)
-                    Button {
-                        if hasSelection {
-                            toggleSelect()
-                        } else {
-                            pick(tag)
-                        }
-                    } label: {
-                        Text(isTopic ? "#\(tag)" : tag)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(isTopic ? Palette.body : Palette.gray)
-                            .lineLimit(1)
-                            .padding(.horizontal, isTopic ? 6 : 0)
-                            .frame(height: 20)
-                            .background(isTopic ? Palette.chip : .clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
+    private var excerptText: Text {
+        if query.allSatisfy(\.isWhitespace) {
+            Text(entry.excerpt).foregroundStyle(Palette.gray)
+        } else {
+            Text(Highlight.text(entry.excerpt, query: query))
+        }
+    }
+
+    @ViewBuilder private var tagFooter: some View {
+        if isCompact {
+            tagRow
+                .fixedSize()
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .frame(height: chipHeight + 2)
+                .clipped()
+                .overlay(alignment: .trailing) {
+                    LinearGradient(colors: [Palette.card.opacity(0), Palette.card], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: inset + 6)
+                        .allowsHitTesting(false)
+                }
+                .padding(.top, 4)
+                .padding(.bottom, 10)
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                tagRow
+            }
+            .frame(height: chipHeight + 2)
+            .mask {
+                HStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: inset - 4)
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: inset + 6)
                 }
             }
+            .padding(.top, 6)
+            .padding(.bottom, 12)
         }
-        .frame(height: 22)
-        .padding(.horizontal, 12)
-        .padding(.bottom, 10)
+    }
+
+    private var tagRow: some View {
+        let topics = Set(entry.topics)
+        return HStack(spacing: isCompact ? 6 : 8) {
+            ForEach(orderedTags, id: \.self) { tag in
+                let isTopic = topics.contains(tag)
+                Button {
+                    if hasSelection {
+                        toggleSelect()
+                    } else {
+                        pick(tag)
+                    }
+                } label: {
+                    Text(isTopic ? "#\(tag)" : tag)
+                        .font(tagFont)
+                        .foregroundStyle(isTopic ? Palette.body : Palette.gray)
+                        .lineLimit(1)
+                        .padding(.horizontal, isTopic ? 7 : 0)
+                        .frame(height: chipHeight)
+                        .background(isTopic ? Palette.chip : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, inset)
     }
 
     @ViewBuilder private var contextMenuItems: some View {
@@ -244,6 +314,18 @@ struct LibraryCard: View {
         Divider()
 
         Button("Delete", systemImage: "trash", role: .destructive, action: delete)
+    }
+}
+
+extension LibraryCard: Equatable {
+    nonisolated static func == (lhs: LibraryCard, rhs: LibraryCard) -> Bool {
+        lhs.entry == rhs.entry
+            && lhs.isCompact == rhs.isCompact
+            && lhs.query == rhs.query
+            && lhs.activeTag == rhs.activeTag
+            && lhs.isSelected == rhs.isSelected
+            && lhs.hasSelection == rhs.hasSelection
+            && lhs.userTags == rhs.userTags
     }
 }
 

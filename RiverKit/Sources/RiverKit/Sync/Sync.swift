@@ -5,12 +5,14 @@ import GRDB
 final class Sync: Sendable {
     private let engine: CKSyncEngine
     private let delegate: SyncDelegate
+    private let cloud: CKDatabase
 
     init(database: DatabasePool, containerID: String, automaticallySync: Bool = true, library: Library) throws {
         let saved = try database.read { try SyncState.load($0) }
         delegate = SyncDelegate(library: library)
+        cloud = CKContainer(identifier: containerID).privateCloudDatabase
         var configuration = CKSyncEngine.Configuration(
-            database: CKContainer(identifier: containerID).privateCloudDatabase,
+            database: cloud,
             stateSerialization: saved.flatMap { try? JSONDecoder().decode(CKSyncEngine.State.Serialization.self, from: $0) },
             delegate: delegate
         )
@@ -21,6 +23,7 @@ final class Sync: Sendable {
 
     func syncNow() async throws {
         try await engine.fetchChanges()
+        try await delegate.pull(from: cloud)
         try await sendNow()
     }
 
@@ -55,12 +58,100 @@ final class Sync: Sendable {
     }
 }
 
+struct CloudTag: Sendable {
+    let id: CKRecord.ID
+    let tag: String?
+}
+
 actor SyncDelegate: CKSyncEngineDelegate {
     private weak var library: Library?
     private var fetchFailed = false
 
     init(library: Library) {
         self.library = library
+    }
+
+    func pull(from cloud: CKDatabase) async throws {
+        guard let library else { return }
+        let saved = try await library.cloudPullToken().flatMap {
+            try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: $0)
+        }
+        do {
+            if let saved {
+                try await catchUp(library, with: cloud, since: saved)
+            } else {
+                try await compare(library, with: cloud)
+            }
+        } catch let error as CKError where error.code == .changeTokenExpired {
+            try await library.cloudSavePullToken(nil)
+            try await compare(library, with: cloud)
+        } catch let error as CKError where error.code == .zoneNotFound || error.code == .userDeletedZone {
+            try await library.cloudSavePullToken(nil)
+        }
+    }
+
+    private func catchUp(_ library: Library, with cloud: CKDatabase, since saved: CKServerChangeToken) async throws {
+        var token = saved
+        while true {
+            let page = try await cloud.recordZoneChanges(inZoneWith: Records.zone, since: token)
+            var modified: [CKRecord] = []
+            var failure: (any Error)?
+            for result in page.modificationResultsByID.values {
+                switch result {
+                case .success(let modification):
+                    modified.append(modification.record)
+                case .failure(let error):
+                    failure = error
+                }
+            }
+            try await library.cloudReceived(
+                modified: modified,
+                deleted: page.deletions.filter { Records.types.contains($0.recordType) }.map(\.recordID)
+            )
+            if let failure {
+                throw failure
+            }
+            token = page.changeToken
+            try await save(token, in: library)
+            if !page.moreComing {
+                return
+            }
+        }
+    }
+
+    private func compare(_ library: Library, with cloud: CKDatabase) async throws {
+        var token: CKServerChangeToken?
+        var listed: [CloudTag] = []
+        while true {
+            let page = try await cloud.recordZoneChanges(inZoneWith: Records.zone, since: token, desiredKeys: [])
+            for (id, result) in page.modificationResultsByID {
+                listed.append(CloudTag(id: id, tag: try result.get().record.recordChangeTag))
+            }
+            token = page.changeToken
+            if !page.moreComing {
+                break
+            }
+        }
+        let outdated = try await library.cloudOutdated(listed)
+        var modified: [CKRecord] = []
+        for start in stride(from: 0, to: outdated.count, by: 200) {
+            let batch = Array(outdated[start..<min(start + 200, outdated.count)])
+            for result in try await cloud.records(for: batch).values {
+                do {
+                    modified.append(try result.get())
+                } catch let error as CKError where error.code == .unknownItem {
+                    continue
+                }
+            }
+        }
+        try await library.cloudReceived(modified: modified, deleted: [])
+        if let token {
+            try await save(token, in: library)
+        }
+    }
+
+    private func save(_ token: CKServerChangeToken, in library: Library) async throws {
+        try await library.cloudSavePullToken(NSKeyedArchiver.archivedData(withRootObject: token, requiringSecureCoding: true))
     }
 
     func nextRecordZoneChangeBatch(

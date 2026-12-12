@@ -26,7 +26,7 @@ plutil -insert signingStyle -string automatic "$options"
 plutil -insert teamID -string "$team" "$options"
 plutil -insert iCloudContainerEnvironment -string Production "$options"
 plutil -insert manageAppVersionAndBuildNumber -bool YES "$options"
-plutil -insert testFlightInternalTestingOnly -bool YES "$options"
+plutil -insert testFlightInternalTestingOnly -bool NO "$options"
 
 xcodegen generate --quiet
 xcodebuild -project River.xcodeproj -scheme River -configuration Release \

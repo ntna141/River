@@ -37,6 +37,8 @@ public final class River {
     private let source: ModelSource
     private let cloudKitContainer: String?
     private var isSyncStarted = false
+    private var isSyncing = false
+    private var startingSync: Task<Void, Never>?
     private var preparing: Task<Void, Never>?
     private var addingPictures: Task<Void, Never>?
 
@@ -61,7 +63,18 @@ public final class River {
         ModelStore.handleBackgroundEvents(forSession: identifier, completionHandler: completionHandler)
     }
 
-    public func startSync() async {
+    private func startSync() async {
+        if isSyncStarted { return }
+        if startingSync == nil {
+            startingSync = Task {
+                await openSync()
+                startingSync = nil
+            }
+        }
+        await startingSync?.value
+    }
+
+    private func openSync() async {
         guard !isSyncStarted, let container = cloudKitContainer else { return }
         guard Self.hasCloudEntitlement(for: container) else {
             log.notice("iCloud sync skipped: missing entitlement for \(container, privacy: .public)")
@@ -77,17 +90,23 @@ public final class River {
         }
     }
 
-    public func syncNow() async {
-        if !isSyncStarted {
-            await startSync()
+    public func syncNow(quietly: Bool = false) async {
+        await startSync()
+        guard isSyncStarted, !isSyncing else { return }
+        isSyncing = true
+        defer { isSyncing = false }
+        if !quietly {
+            sync = .syncing
         }
-        guard isSyncStarted else { return }
-        sync = .syncing
         do {
             try await library.syncNow()
-            sync = .active
+            if sync != .active {
+                sync = .active
+            }
         } catch {
-            sync = .failed(error.localizedDescription)
+            if !quietly {
+                sync = .failed(error.localizedDescription)
+            }
             log.error("iCloud sync failed: \(String(describing: error), privacy: .public)")
         }
     }

@@ -5,6 +5,7 @@ struct SettingsView: View {
     let river: River
     @Environment(\.dismiss) private var dismiss
     @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
+    @AppStorage(LibraryLayout.storageKey) private var layout = LibraryLayout.grid
 
     var body: some View {
         VStack(spacing: 0) {
@@ -16,8 +17,13 @@ struct SettingsView: View {
                             .frame(width: 186)
                     }
                     SettingsDivider()
+                    SettingsRow("Layout", "Large cards in a list, or a denser grid.", symbol: "rectangle.grid.1x2", tint: .teal) {
+                        Segments(options: LibraryLayout.allCases.map { ($0, $0.title) }, selection: $layout)
+                            .frame(width: 124)
+                    }
+                    SettingsDivider()
                     SettingsRow("iCloud Sync", "Keeps your library in sync across devices.", symbol: "icloud", tint: .blue) {
-                        syncControl
+                        SyncControl(river: river)
                     }
                     SettingsDivider()
                     SettingsRow("Search Model", "Runs semantic search on device.", symbol: "sparkles", tint: .purple) {
@@ -29,28 +35,6 @@ struct SettingsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.raised.ignoresSafeArea())
-    }
-
-    @ViewBuilder private var syncControl: some View {
-        HStack(spacing: 8) {
-            switch river.sync {
-            case .off:
-                Chip(text: "Off")
-            case .active:
-                Button("Sync", systemImage: "arrow.clockwise") {
-                    Task { await river.syncNow() }
-                }
-                .buttonStyle(.raised)
-            case .syncing:
-                ProgressView()
-                    .controlSize(.small)
-            case .failed:
-                Button("Retry", systemImage: "arrow.clockwise") {
-                    Task { await river.syncNow() }
-                }
-                .buttonStyle(.raised)
-            }
-        }
     }
 
     @ViewBuilder private var modelControl: some View {

@@ -162,7 +162,11 @@ struct SwipeNavigation: NSViewRepresentable {
         }
 
         private func handle(_ event: NSEvent) -> Bool {
-            guard let window = view?.window, event.window === window else { return false }
+            guard let view, let window = view.window, event.window === window else { return false }
+            let x = view.convert(event.locationInWindow, from: nil).x
+            guard active != nil || consumeMomentum || (x >= view.bounds.minX && x <= view.bounds.maxX) else {
+                return false
+            }
             if event.type == .scrollWheel {
                 if !event.momentumPhase.isEmpty {
                     if consumeMomentum {

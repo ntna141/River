@@ -5,6 +5,8 @@ public enum PreferenceKey {
     public static let catchOnboarding = "catchOnboarding"
     public static let catchPracticed = "catchPracticed"
     public static let appearance = "appearance"
+    public static let besideNotes = "besideNotes"
+    public static let besideWidths = "besideWidths"
     public static let openShortcut = HotKey.preferenceKey
     public static let newNoteShortcut = HotKey.newNotePreferenceKey
 

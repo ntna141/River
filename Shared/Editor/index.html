@@ -77,7 +77,10 @@ main {
     padding: 18px 20px var(--bottom-inset, 120px);
   }
 }
-#title {
+#titleRow {
+  position: relative;
+}
+#title, #titleMatches {
   display: block;
   width: 100%;
   box-sizing: border-box;
@@ -92,6 +95,23 @@ main {
   caret-color: var(--ink);
   font: 700 28px/1.25 -apple-system, BlinkMacSystemFont, sans-serif;
   letter-spacing: -0.8px;
+}
+#titleMatches {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  color: transparent;
+  pointer-events: none;
+  user-select: none;
+}
+.find-match, .find-current {
+  background: rgba(255, 204, 0, 0.32);
+  border-radius: 2px;
+}
+.find-current {
+  background: rgba(255, 159, 10, 0.62);
 }
 #title::placeholder {
   color: var(--gray);
@@ -116,7 +136,10 @@ main {
 </head>
 <body>
 <main>
+<div id="titleRow">
+<div id="titleMatches" aria-hidden="true"></div>
 <textarea id="title" rows="1" placeholder="Untitled" spellcheck="true" autocomplete="off"></textarea>
+</div>
 <div id="cover"></div>
 <div id="editor"></div>
 </main>

@@ -57,7 +57,6 @@ final class LibraryCardView: NSView {
     private static let dragSlack: CGFloat = 4
     private static let cornerRadius: CGFloat = 14
     private static let horizontalInset: CGFloat = 20
-    private static let topInset: CGFloat = 20
     private static let bottomInset: CGFloat = 10
     private static let tagBarHeight: CGFloat = 24
     private static let tagSpacing: CGFloat = 10
@@ -116,8 +115,8 @@ final class LibraryCardView: NSView {
     private var hasSelection = false
     private var showsPin = true
     private var onOpen: () -> Void = {}
+    private var onOpenBeside: (() -> Void)?
     private var onSelect: () -> Void = {}
-    private var onClearSelection: () -> Void = {}
     private var onPick: (String) -> Void = { _ in }
     private var onPin: () -> Void = {}
     private var onDrag: ((Drag) -> Void)?
@@ -137,6 +136,7 @@ final class LibraryCardView: NSView {
     private var isPressingPin = false
     private var isPinHighlighted = false
     private var isPinPointed = false
+    private var canSelect = true
     private var pressedTagName: String?
     private var isHovered = false
     private var isDragging = false
@@ -156,6 +156,13 @@ final class LibraryCardView: NSView {
     private var textDirty = true
     private var tagsDirty = true
     private var cachedShowsCaption = false
+    var inset = LibraryCardView.horizontalInset {
+        didSet {
+            guard inset != oldValue else { return }
+            textDirty = true
+            needsLayout = true
+        }
+    }
     private var originIconImage: CGImage?
 
     static func trimCaches() {
@@ -312,8 +319,9 @@ final class LibraryCardView: NSView {
 
     func configure(
         entry: LibraryEntry, library: Library, query: String, tag: String?, isLoading: Bool,
-        isSelected: Bool, hasSelection: Bool, showsPin: Bool = true,
-        open: @escaping () -> Void, select: @escaping () -> Void, clearSelection: @escaping () -> Void,
+        isSelected: Bool, hasSelection: Bool, showsPin: Bool = true, canSelect: Bool = true,
+        open: @escaping () -> Void, openBeside: (() -> Void)? = nil,
+        select: @escaping () -> Void,
         pick: @escaping (String) -> Void, pin: @escaping () -> Void,
         drag: ((Drag) -> Void)?, delete: @escaping () -> Void,
         toggleTag: @escaping (String, Bool) -> Void,
@@ -324,8 +332,8 @@ final class LibraryCardView: NSView {
             entry: entry,
             fetchImage: { file, maxSide in try? await library.thumbnail(of: file, maxSide: maxSide) },
             query: query, tag: tag, isLoading: isLoading,
-            isSelected: isSelected, hasSelection: hasSelection, showsPin: showsPin,
-            open: open, select: select, clearSelection: clearSelection,
+            isSelected: isSelected, hasSelection: hasSelection, showsPin: showsPin, canSelect: canSelect,
+            open: open, openBeside: openBeside, select: select,
             pick: pick, pin: pin, drag: drag, delete: delete,
             toggleTag: toggleTag, copyText: copyText, copyImage: copyImage, copyLink: copyLink, menuState: menuState
         )
@@ -335,8 +343,9 @@ final class LibraryCardView: NSView {
         entry: LibraryEntry,
         fetchImage: @escaping @Sendable (FileID, Int) async -> CGImage?,
         query: String, tag: String?, isLoading: Bool,
-        isSelected: Bool, hasSelection: Bool, showsPin: Bool = true,
-        open: @escaping () -> Void, select: @escaping () -> Void, clearSelection: @escaping () -> Void,
+        isSelected: Bool, hasSelection: Bool, showsPin: Bool = true, canSelect: Bool = true,
+        open: @escaping () -> Void, openBeside: (() -> Void)? = nil,
+        select: @escaping () -> Void,
         pick: @escaping (String) -> Void, pin: @escaping () -> Void,
         drag: ((Drag) -> Void)?, delete: @escaping () -> Void,
         toggleTag: @escaping (String, Bool) -> Void,
@@ -345,8 +354,8 @@ final class LibraryCardView: NSView {
     ) {
         self.fetchImage = fetchImage
         onOpen = open
+        onOpenBeside = openBeside
         onSelect = select
-        onClearSelection = clearSelection
         onPick = pick
         onPin = pin
         onDrag = drag
@@ -361,6 +370,7 @@ final class LibraryCardView: NSView {
         self.isSelected = isSelected
         self.hasSelection = hasSelection
         self.showsPin = showsPin
+        self.canSelect = canSelect
         if selectionChanged {
             applySelection()
             applyPin()
@@ -462,8 +472,8 @@ final class LibraryCardView: NSView {
 
         let tagY = height - Self.bottomInset - Self.tagBarHeight
         let spinnerSize: CGFloat = 16
-        let tagWidth = max(0, width - Self.horizontalInset * 2 - (isLoading ? spinnerSize + Self.tagSpacing : 0))
-        tagClipLayer.frame = NSRect(x: Self.horizontalInset, y: tagY, width: tagWidth, height: Self.tagBarHeight)
+        let tagWidth = max(0, width - inset * 2 - (isLoading ? spinnerSize + Self.tagSpacing : 0))
+        tagClipLayer.frame = NSRect(x: inset, y: tagY, width: tagWidth, height: Self.tagBarHeight)
         pinLayer.frame = NSRect(
             x: width - Self.pinReach - Self.badgeSide / 2, y: Self.pinReach - Self.badgeSide / 2,
             width: Self.badgeSide, height: Self.badgeSide
@@ -474,7 +484,7 @@ final class LibraryCardView: NSView {
         )
         if isLoading, let spinner {
             spinner.frame = NSRect(
-                x: width - Self.horizontalInset - spinnerSize,
+                x: width - inset - spinnerSize,
                 y: tagY + (Self.tagBarHeight - spinnerSize) / 2,
                 width: spinnerSize, height: spinnerSize
             )
@@ -484,7 +494,7 @@ final class LibraryCardView: NSView {
         let contentHeight = max(0, tagY)
         contentLayer.frame = NSRect(x: 0, y: 0, width: width, height: contentHeight)
 
-        let textWidth = max(0, width - Self.horizontalInset * 2)
+        let textWidth = max(0, width - inset * 2)
         let sizeChanged = abs(textWidth - lastTextWidth) > 0.5 || abs(contentHeight - lastTextHeight) > 0.5
         if textDirty || sizeChanged {
             lastTextWidth = textWidth
@@ -507,7 +517,8 @@ final class LibraryCardView: NSView {
             showsCaption: cachedShowsCaption,
             textWidth: Int((textWidth * 2).rounded()),
             contentHeight: Int((contentHeight * 2).rounded()),
-            isDark: isDark
+            isDark: isDark,
+            inset: Int(inset)
         )
         let layout: CardTextLayoutCache.Entry
         if let cached = CardTextLayoutCache.get(key) {
@@ -527,7 +538,7 @@ final class LibraryCardView: NSView {
                 : nil
             switch entry.kind {
             case .text:
-                let areaHeight = max(0, contentHeight - Self.topInset - 8)
+                let areaHeight = max(0, contentHeight - inset - 8)
                 var drawn: [CardTextLayer.DrawnLine] = []
                 let titleLines = Self.makeLines(
                     from: titleAttr, width: textWidth, maxLines: 2,
@@ -552,7 +563,7 @@ final class LibraryCardView: NSView {
                     usedHeight = min(areaHeight, titleLines.height + 2)
                 }
                 layout = CardTextLayoutCache.Entry(
-                    lines: drawn, textY: Self.topInset, textHeight: usedHeight, imageHeight: 0
+                    lines: drawn, textY: inset, textHeight: usedHeight, imageHeight: 0
                 )
 
             case .screen:
@@ -588,7 +599,7 @@ final class LibraryCardView: NSView {
         if entry.kind == .screen {
             imageClipLayer.frame = NSRect(x: 0, y: 0, width: width, height: layout.imageHeight)
         }
-        textLayer.frame = NSRect(x: Self.horizontalInset, y: layout.textY, width: textWidth, height: layout.textHeight)
+        textLayer.frame = NSRect(x: inset, y: layout.textY, width: textWidth, height: layout.textHeight)
         textLayer.contentsScale = backingScale
         textLayer.update(lines: layout.lines, height: layout.textHeight)
         if entry.kind == .screen {
@@ -800,10 +811,8 @@ final class LibraryCardView: NSView {
         }
         isPressing = false
         if bounds.contains(local) {
-            if shouldSelect {
+            if shouldSelect || hasSelection {
                 onSelect()
-            } else if hasSelection {
-                onClearSelection()
             } else {
                 onOpen()
             }
@@ -814,6 +823,23 @@ final class LibraryCardView: NSView {
         guard !isLoading else { return nil }
         let state = menuState()
         let menu = NSMenu()
+        if !state.isBatch, onOpenBeside != nil {
+            let besideItem = NSMenuItem(title: "Open to the Side", action: #selector(openBeside), keyEquivalent: "")
+            besideItem.target = self
+            besideItem.image = NSImage(systemSymbolName: "rectangle.righthalf.inset.filled", accessibilityDescription: nil)
+            menu.addItem(besideItem)
+        }
+        if canSelect {
+            let selectItem = NSMenuItem(title: isSelected ? "Deselect" : "Select", action: #selector(toggleSelection), keyEquivalent: "")
+            selectItem.target = self
+            selectItem.image = NSImage(
+                systemSymbolName: isSelected ? "checkmark.circle.fill" : "checkmark.circle", accessibilityDescription: nil
+            )
+            menu.addItem(selectItem)
+        }
+        if menu.numberOfItems > 0 {
+            menu.addItem(.separator())
+        }
         if !state.tags.isEmpty {
             let tagItem = NSMenuItem(title: "Tag", action: nil, keyEquivalent: "")
             tagItem.image = NSImage(systemSymbolName: "number", accessibilityDescription: nil)
@@ -879,6 +905,16 @@ final class LibraryCardView: NSView {
     @objc private func toggleMenuTag(_ sender: NSMenuItem) {
         guard !isLoading, let tag = sender.representedObject as? String else { return }
         onToggleTag(tag, sender.state != .on)
+    }
+
+    @objc private func toggleSelection() {
+        guard !isLoading else { return }
+        onSelect()
+    }
+
+    @objc private func openBeside() {
+        guard !isLoading else { return }
+        onOpenBeside?()
     }
 
     @objc private func copyText() {
@@ -1246,6 +1282,7 @@ private enum CardTextLayoutCache {
         let textWidth: Int
         let contentHeight: Int
         let isDark: Bool
+        let inset: Int
     }
 
     struct Entry {

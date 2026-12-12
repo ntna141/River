@@ -8,6 +8,7 @@ let log = Logger(subsystem: "River", category: "Library")
 public actor Library {
     let author = UInt64.random(in: 0 ..< .max)
     let outbox: URL
+    let pullToken: URL
     private let database: DatabasePool
     private let filesDirectory: URL
     private let thumbnailsDirectory: URL
@@ -27,6 +28,7 @@ public actor Library {
         filesDirectory = directory.appendingPathComponent("files")
         thumbnailsDirectory = directory.appendingPathComponent("thumbnails")
         outbox = directory.appendingPathComponent("outbox")
+        pullToken = directory.appendingPathComponent("pull-token")
         try FileManager.default.createDirectory(at: filesDirectory, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: thumbnailsDirectory, withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: outbox)

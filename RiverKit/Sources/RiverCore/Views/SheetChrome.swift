@@ -113,6 +113,7 @@ public struct SettingsDivider: View {
 public struct DetailBar<Info: View, Actions: View>: View {
     public let close: () -> Void
     public var isEscapeOn = true
+    public var isBackOn = true
     public var horizontalPadding: CGFloat = 32
     @ViewBuilder public let info: Info
     @ViewBuilder public let actions: Actions
@@ -120,12 +121,14 @@ public struct DetailBar<Info: View, Actions: View>: View {
     public init(
         close: @escaping () -> Void,
         isEscapeOn: Bool = true,
+        isBackOn: Bool = true,
         horizontalPadding: CGFloat = 32,
         @ViewBuilder info: () -> Info,
         @ViewBuilder actions: () -> Actions
     ) {
         self.close = close
         self.isEscapeOn = isEscapeOn
+        self.isBackOn = isBackOn
         self.horizontalPadding = horizontalPadding
         self.info = info()
         self.actions = actions()
@@ -152,6 +155,7 @@ public struct DetailBar<Info: View, Actions: View>: View {
         .background {
             Button("Back", action: close)
                 .keyboardShortcut("[", modifiers: .command)
+                .disabled(!isBackOn)
                 .opacity(0)
                 .accessibilityHidden(true)
         }
