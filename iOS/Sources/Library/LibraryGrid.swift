@@ -3,11 +3,12 @@ import RiverKit
 import SwiftUI
 
 struct LibraryGrid: View {
-    private static let columns = 2
-    private static let rowHeight: CGFloat = 192
-    private static let gap: CGFloat = 12
+    private static let gap = GridPlan.gap
+    private static let screenHeight: CGFloat = 252
+    private static let tallHeight: CGFloat = 380
     private static let horizontalPadding: CGFloat = 16
 
+    let columns: Int
     let entries: [LibraryEntry]
     let similar: [LibraryEntry]
     let isSimilarLoading: Bool
@@ -31,49 +32,49 @@ struct LibraryGrid: View {
     let loadMore: () -> Void
     let toggleMatches: () -> Void
     let onScrollOffset: (CGFloat) -> Void
-    let onRefresh: () async -> Void
+    let onScrollDrag: (Bool) -> Void
 
     private var isSearch: Bool {
         !query.allSatisfy(\.isWhitespace)
     }
 
+    private var isCompact: Bool {
+        columns > 1
+    }
+
     private var collapsedCount: Int {
-        Self.twoRowCount(in: entries)
+        isCompact ? twoRowCount(in: entries) : min(entries.count, 3)
     }
 
     private var shownMatches: [LibraryEntry] {
         isSearch && !isMatchesExpanded ? Array(entries.prefix(collapsedCount)) : entries
     }
 
-    private var matchBands: [GridBand] {
-        GridPacking.bands(spans: shownMatches.map { $0.isTall ? 2 : 1 }, columns: Self.columns)
-    }
-
-    private var similarBands: [GridBand] {
-        GridPacking.bands(spans: similar.map { $0.isTall ? 2 : 1 }, columns: Self.columns)
-    }
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: Self.gap) {
-                if isSearch && entries.isEmpty {
-                    noMatchesCard
+            Group {
+                if isCompact {
+                    VStack(alignment: .leading, spacing: Self.gap) {
+                        sections
+                    }
                 } else {
-                    bandSection(bands: matchBands, items: shownMatches, prefix: "m")
-                }
-
-                if isSearch {
-                    similarHeader
-                    bandSection(bands: similarBands, items: similar, prefix: "s")
+                    LazyVStack(alignment: .leading, spacing: Self.gap) {
+                        sections
+                    }
                 }
             }
             .padding(.horizontal, Self.horizontalPadding)
-            .padding(.top, topInset)
             .padding(.bottom, bottomInset)
         }
-        .scrollDismissesKeyboard(.interactively)
-        .refreshable {
-            await onRefresh()
+        .safeAreaInset(edge: .top, spacing: 0) {
+            Color.clear
+                .frame(height: topInset)
+                .allowsHitTesting(false)
+        }
+        .scrollDismissesKeyboard(.immediately)
+        .onScrollPhaseChange { _, phase in
+            onScrollDrag(phase == .interacting)
         }
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             geometry.contentOffset.y + geometry.contentInsets.top
@@ -82,40 +83,70 @@ struct LibraryGrid: View {
         }
     }
 
+    @ViewBuilder private var sections: some View {
+        if isSearch && entries.isEmpty {
+            noMatchesCard
+        } else {
+            section(items: shownMatches, prefix: "m")
+        }
+
+        if isSearch {
+            similarHeader
+            section(items: similar, prefix: "s")
+        }
+    }
+
     @ViewBuilder
-    private func bandSection(bands: [GridBand], items: [LibraryEntry], prefix: String) -> some View {
-        ForEach(bands) { band in
-            BandLayout(columns: Self.columns, rowHeight: Self.rowHeight, gap: Self.gap, rows: band.rows, cells: band.cells) {
-                ForEach(band.cells, id: \.index) { cell in
-                    let entry = items[cell.index]
-                    LibraryCard(
-                        entry: entry,
-                        library: library,
-                        query: query,
-                        activeTag: activeTag,
-                        isSelected: selected.contains(entry.id),
-                        hasSelection: !selected.isEmpty,
-                        userTags: userTags,
-                        open: { open(entry) },
-                        toggleSelect: { toggleSelect(entry.id) },
-                        pick: pick,
-                        pin: { pin(entry) },
-                        delete: { delete(entry) },
-                        toggleTag: { tag, add in toggleTag(entry.id, tag, add) },
-                        copyText: { copyText(entry) },
-                        copyImage: { copyImage(entry) },
-                        copyLink: { copyLink(entry) }
-                    )
-                }
-            }
-            .id("\(prefix)-\(band.id)-\(band.cells.map { items[$0.index].id.rawValue }.joined(separator: "-"))")
-            .onAppear {
-                if prefix == "m", !isSearch || isMatchesExpanded,
-                   let last = band.cells.map(\.index).max(), last >= items.count - 6 {
-                    loadMore()
-                }
+    private func section(items: [LibraryEntry], prefix: String) -> some View {
+        if isCompact {
+            GridSection(
+                plan: GridPlan(items, columns: columns),
+                columns: columns,
+                reachedEnd: {
+                    if canLoadMore(prefix) {
+                        loadMore()
+                    }
+                },
+                card: card
+            )
+        } else {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, entry in
+                card(entry)
+                    .frame(height: entry.kind == .screen ? (entry.isTall ? Self.tallHeight : Self.screenHeight) : nil)
+                    .onAppear {
+                        if canLoadMore(prefix), index >= items.count - 6 {
+                            loadMore()
+                        }
+                    }
             }
         }
+    }
+
+    private func canLoadMore(_ prefix: String) -> Bool {
+        prefix == "m" && (!isSearch || isMatchesExpanded)
+    }
+
+    private func card(_ entry: LibraryEntry) -> EquatableView<LibraryCard> {
+        LibraryCard(
+            entry: entry,
+            isCompact: isCompact,
+            library: library,
+            query: query,
+            activeTag: activeTag,
+            isSelected: selected.contains(entry.id),
+            hasSelection: !selected.isEmpty,
+            userTags: userTags,
+            open: { open(entry) },
+            toggleSelect: { toggleSelect(entry.id) },
+            pick: pick,
+            pin: { pin(entry) },
+            delete: { delete(entry) },
+            toggleTag: { tag, add in toggleTag(entry.id, tag, add) },
+            copyText: { copyText(entry) },
+            copyImage: { copyImage(entry) },
+            copyLink: { copyLink(entry) }
+        )
+        .equatable()
     }
 
     private var noMatchesCard: some View {
@@ -162,7 +193,7 @@ struct LibraryGrid: View {
         .padding(.bottom, 2)
     }
 
-    private static func twoRowCount(in list: [LibraryEntry]) -> Int {
+    private func twoRowCount(in list: [LibraryEntry]) -> Int {
         var taken = Array(repeating: Array(repeating: false, count: columns), count: 2)
         var count = 0
         for entry in list {
@@ -183,28 +214,144 @@ struct LibraryGrid: View {
     }
 }
 
-private struct BandLayout: Layout {
+extension LibraryGrid: Equatable {
+    nonisolated static func == (lhs: LibraryGrid, rhs: LibraryGrid) -> Bool {
+        lhs.columns == rhs.columns
+            && lhs.entries == rhs.entries
+            && lhs.similar == rhs.similar
+            && lhs.isSimilarLoading == rhs.isSimilarLoading
+            && lhs.isMatchesExpanded == rhs.isMatchesExpanded
+            && lhs.query == rhs.query
+            && lhs.activeTag == rhs.activeTag
+            && lhs.selected == rhs.selected
+            && lhs.userTags == rhs.userTags
+            && lhs.topInset == rhs.topInset
+            && lhs.bottomInset == rhs.bottomInset
+    }
+}
+
+private struct SlotPlace: Equatable, Sendable {
+    let column: Int
+    let row: Int
+    let rows: Int
+}
+
+private struct SlotKey: LayoutValueKey {
+    static let defaultValue = SlotPlace(column: 0, row: 0, rows: 1)
+}
+
+private struct GridPlan: Sendable {
+    struct Slot: Identifiable, Sendable {
+        let entry: LibraryEntry
+        let place: SlotPlace
+
+        var id: Item.ID { entry.id }
+    }
+
+    static let gap: CGFloat = 12
+    static let rowHeight: CGFloat = 192
+    private static let ahead = 2
+    private static let pitch = rowHeight + gap
+
+    let rows: Int
+    private let slots: [Slot]
+    private let starts: [[Int]]
+
+    init(_ entries: [LibraryEntry], columns: Int) {
+        let bands = GridPacking.bands(spans: entries.map { $0.isTall ? 2 : 1 }, columns: columns)
+        let rows = bands.last.map { $0.id + $0.rows } ?? 0
+        var slots: [Slot] = []
+        var starts = Array(repeating: [Int](), count: rows)
+        slots.reserveCapacity(entries.count)
+        for band in bands {
+            for cell in band.cells {
+                let row = band.id + cell.row
+                starts[row].append(slots.count)
+                slots.append(Slot(entry: entries[cell.index], place: SlotPlace(column: cell.column, row: row, rows: cell.rows)))
+            }
+        }
+        self.rows = rows
+        self.slots = slots
+        self.starts = starts
+    }
+
+    static func window(showing bounds: CGRect?) -> ClosedRange<Int> {
+        guard let bounds, bounds.minY.isFinite, bounds.maxY.isFinite else {
+            return 0...(ahead * 3)
+        }
+        let first = max(Int((bounds.minY / pitch).rounded(.down)) - ahead, 0)
+        let last = max(Int((bounds.maxY / pitch).rounded(.down)) + ahead, first)
+        return first...last
+    }
+
+    func slots(in window: ClosedRange<Int>) -> [Slot] {
+        let first = max(window.lowerBound - 1, 0)
+        let last = min(window.upperBound, rows - 1)
+        guard first <= last else { return [] }
+        return (first...last).flatMap { row in
+            starts[row].compactMap { index in
+                let slot = slots[index]
+                return slot.place.row + slot.place.rows > window.lowerBound ? slot : nil
+            }
+        }
+    }
+}
+
+private struct GridSection: View {
+    let plan: GridPlan
     let columns: Int
+    let reachedEnd: () -> Void
+    let card: (LibraryEntry) -> EquatableView<LibraryCard>
+
+    @State private var window = GridPlan.window(showing: nil)
+
+    var body: some View {
+        SlotLayout(columns: columns, rows: plan.rows, rowHeight: GridPlan.rowHeight, gap: GridPlan.gap) {
+            ForEach(plan.slots(in: window)) { slot in
+                card(slot.entry)
+                    .layoutValue(key: SlotKey.self, value: slot.place)
+            }
+        }
+        .onGeometryChange(for: ClosedRange<Int>.self) { proxy in
+            GridPlan.window(showing: proxy.bounds(of: .scrollView))
+        } action: { shown in
+            window = shown
+            checkEnd()
+        }
+        .onChange(of: plan.rows) {
+            checkEnd()
+        }
+    }
+
+    private func checkEnd() {
+        if window.upperBound >= plan.rows - 3 {
+            reachedEnd()
+        }
+    }
+}
+
+private struct SlotLayout: Layout {
+    let columns: Int
+    let rows: Int
     let rowHeight: CGFloat
     let gap: CGFloat
-    let rows: Int
-    let cells: [GridBand.Cell]
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 0
         let height = CGFloat(rows) * rowHeight + CGFloat(max(rows - 1, 0)) * gap
-        return CGSize(width: width, height: height)
+        return CGSize(width: proposal.width ?? 0, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let count = max(columns, 1)
         let cellWidth = max(0, (bounds.width - gap * CGFloat(count - 1)) / CGFloat(count))
-        for (subview, cell) in zip(subviews, cells) {
-            let x = bounds.minX + CGFloat(cell.column) * (cellWidth + gap)
-            let y = bounds.minY + CGFloat(cell.row) * (rowHeight + gap)
-            let height = CGFloat(cell.rows) * rowHeight + CGFloat(max(cell.rows - 1, 0)) * gap
+        for subview in subviews {
+            let place = subview[SlotKey.self]
+            let height = CGFloat(place.rows) * rowHeight + CGFloat(max(place.rows - 1, 0)) * gap
             subview.place(
-                at: CGPoint(x: x, y: y),
+                at: CGPoint(
+                    x: bounds.minX + CGFloat(place.column) * (cellWidth + gap),
+                    y: bounds.minY + CGFloat(place.row) * (rowHeight + gap)
+                ),
                 anchor: .topLeading,
                 proposal: ProposedViewSize(width: cellWidth, height: height)
             )

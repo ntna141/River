@@ -52,6 +52,17 @@ enum Cloud {
         return outcome
     }
 
+    static func outdated(_ db: Database, _ listed: [CloudTag]) throws -> [CKRecord.ID] {
+        try listed.compactMap { record in
+            guard let key = CloudKey(record.id) else { return nil }
+            guard let info = try CloudStore.info(db, key) else { return record.id }
+            if info.deleted {
+                return nil
+            }
+            return info.cloud.flatMap(Records.changeTag) == record.tag ? nil : record.id
+        }
+    }
+
     static func sent(
         _ db: Database, saved: [CKRecord], failedSaves: [(CKRecord.ID, CKError)], deleted: [CKRecord.ID],
         failedDeletes: [(CKRecord.ID, CKError)], author: UInt64, model: String? = nil, pictures: Bool = false,

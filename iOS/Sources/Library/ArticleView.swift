@@ -15,6 +15,7 @@ struct ArticleView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(Toast.self) private var toast
     @State private var draft: Draft
+    @State private var isKeyboardUp = false
     @State private var controller = MarkdownEditor.Controller()
     @State private var pictures: [String: EditorPicture] = [:]
     @State private var arePicturesLoaded: Bool
@@ -81,7 +82,7 @@ struct ArticleView: View {
         .background(Palette.page.ignoresSafeArea())
         .background(InteractivePopEnabler())
         .toolbar(.hidden, for: .navigationBar)
-        .safeAreaInset(edge: .bottom) {
+        .overlay(alignment: .bottom) {
             if draft.isLoaded && !draft.isGone {
                 tools
             }
@@ -152,20 +153,35 @@ struct ArticleView: View {
                 Palette.page
             }
         }
+        .ignoresSafeArea(.container, edges: .bottom)
     }
 
     private var tools: some View {
         HStack(spacing: Toolbar.gap) {
             FormattingToolbar(controller: controller)
-            ToolButton(symbol: "square.on.square", help: "Copy text") {
-                Clipboard.copy(draft.text)
-                toast.show("Text copied")
+            Group {
+                if isKeyboardUp {
+                    ToolButton(symbol: "keyboard.chevron.compact.down", help: "Hide keyboard") {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
+                } else {
+                    ToolButton(symbol: "square.on.square", help: "Copy text") {
+                        Clipboard.copy(draft.text)
+                        toast.show("Text copied")
+                    }
+                }
             }
             .toolbarGroup()
         }
         .confirming(toast)
         .padding(.horizontal, 16)
-        .padding(.bottom, 10)
+        .docked()
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            isKeyboardUp = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            isKeyboardUp = false
+        }
     }
 
     private func loadPictures() async {

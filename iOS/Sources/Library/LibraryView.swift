@@ -56,6 +56,7 @@ struct LibraryView: View {
     }
 
     private static let margin: CGFloat = 16
+    private static let barWidth: CGFloat = 252
 
     let river: River
     @Environment(\.displayScale) private var displayScale
@@ -67,16 +68,14 @@ struct LibraryView: View {
     @State private var selected: Set<Item.ID> = []
     @State private var pendingDelete: Set<Item.ID>?
     @State private var opening: Task<Void, Never>?
-    @State private var primaryShown = Shown.all
-    @State private var isKindMenuOpen = false
-    @State private var isCreateMenuOpen = false
     @State private var isTagPickerOpen = false
     @State private var isAddingTag = false
     @State private var renaming: String?
-    @State private var headerHeight: CGFloat = 52
+    @State private var headerHeight: CGFloat = 84
     @State private var isHeaderHidden = false
-    @State private var lastScrollOffset: CGFloat = 0
-    @State private var scrollAccumulator: CGFloat = 0
+    @State private var scrolling = ScrollTrack()
+    @State private var pull = PullRefresh()
+    @AppStorage(LibraryLayout.storageKey) private var layout = LibraryLayout.grid
     @FocusState private var isSearching: Bool
 
     init(river: River) {
@@ -88,6 +87,25 @@ struct LibraryView: View {
         NavigationStack(path: $path) {
             ZStack(alignment: .top) {
                 gridContent
+                Color.clear
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 0)
+                    .background {
+                        Palette.window
+                            .opacity(0.96)
+                            .ignoresSafeArea(edges: .top)
+                    }
+                    .overlay(alignment: .top) {
+                        LinearGradient(
+                            colors: [Palette.window.opacity(0.96), Palette.window.opacity(0)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 12)
+                        .allowsHitTesting(false)
+                    }
+                PullIndicator(pull: pull)
+                    .padding(.top, headerHeight + 16)
                 topBar
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                         if height > 0 {
@@ -98,21 +116,13 @@ struct LibraryView: View {
                     .opacity(isHeaderHidden ? 0 : 1)
                     .animation(.easeOut(duration: 0.22), value: isHeaderHidden)
 
-                if isKindMenuOpen || isCreateMenuOpen || isTagPickerOpen {
+                if isTagPickerOpen {
                     Color.clear
                         .contentShape(.rect)
                         .ignoresSafeArea()
                         .onTapGesture {
                             dismissPopovers()
                         }
-                }
-
-                if isKindMenuOpen {
-                    kindDropdown
-                        .padding(.leading, Self.margin)
-                        .padding(.top, headerHeight)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
                 }
 
                 if let ids = pendingDelete {
@@ -128,8 +138,6 @@ struct LibraryView: View {
                     .zIndex(2)
                 }
             }
-            .animation(.spring(duration: 0.28, bounce: 0.16), value: isKindMenuOpen)
-            .animation(.spring(duration: 0.32, bounce: 0.2), value: isCreateMenuOpen)
             .animation(.easeOut(duration: 0.14), value: isTagPickerOpen)
             .animation(.easeOut(duration: 0.14), value: pendingDelete != nil)
             .background(Palette.window.ignoresSafeArea())
@@ -168,13 +176,10 @@ struct LibraryView: View {
             clearSelection()
             isHeaderHidden = false
         }
-        .onChange(of: model.request.kind) { _, kind in
+        .onChange(of: model.request.kind) {
             isMatchesExpanded = false
             clearSelection()
             isHeaderHidden = false
-            if let matched = Shown.allCases.first(where: { $0.kind == kind }) {
-                primaryShown = matched
-            }
         }
         .onChange(of: model.entries) { pruneSelection() }
         .onChange(of: model.similar) { pruneSelection() }
@@ -198,7 +203,7 @@ struct LibraryView: View {
     }
 
     private var orderedTabs: [TabItem] {
-        var list: [TabItem] = [.primary(primaryShown)] + model.userTags.map(TabItem.tag)
+        var list = Shown.allCases.map(TabItem.primary) + model.userTags.map(TabItem.tag)
         if let source = activeSource {
             list.append(.source(source))
         }
@@ -206,17 +211,13 @@ struct LibraryView: View {
     }
 
     private var activeTab: TabItem {
-        if let tag = model.request.tag, shown == .all {
+        if let tag = model.request.tag {
             return .tag(tag)
         }
-        if let origin = model.request.origin, shown == .all {
+        if let origin = model.request.origin {
             return .source(origin)
         }
         return .primary(shown)
-    }
-
-    private var isPrimaryActive: Bool {
-        if case .primary = activeTab { true } else { false }
     }
 
     private var selectedEntries: [LibraryEntry] {
@@ -226,6 +227,7 @@ struct LibraryView: View {
 
     private var gridContent: some View {
         LibraryGrid(
+            columns: layout.columns,
             entries: model.entries,
             similar: model.similar,
             isSimilarLoading: model.isSearchingMeaning,
@@ -235,8 +237,8 @@ struct LibraryView: View {
             activeTag: model.picked,
             selected: selected,
             userTags: model.userTags,
-            topInset: headerHeight + 16,
-            bottomInset: 92,
+            topInset: headerHeight + 10,
+            bottomInset: 52,
             open: open,
             toggleSelect: toggleSelect,
             pick: { model.togglePick($0) },
@@ -252,8 +254,9 @@ struct LibraryView: View {
             loadMore: model.loadMore,
             toggleMatches: { isMatchesExpanded.toggle() },
             onScrollOffset: handleScrollOffset,
-            onRefresh: { await river.syncNow() }
+            onScrollDrag: { pull.isDragging = $0 }
         )
+        .equatable()
         .overlay(alignment: .topLeading) {
             if let failure = model.failure {
                 notice("Unreadable", "River could not read the library. \(failure)")
@@ -304,111 +307,125 @@ struct LibraryView: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 8) {
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        Button {
-                            isCreateMenuOpen = false
-                            isTagPickerOpen = false
-                            isKindMenuOpen.toggle()
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text(primaryShown.rawValue)
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .rotationEffect(.degrees(isKindMenuOpen ? 180 : 0))
-                                    .animation(.easeOut(duration: 0.14), value: isKindMenuOpen)
-                            }
-                        }
-                        .buttonStyle(.tab(isOn: isPrimaryActive || isKindMenuOpen))
-                        .id(TabItem.primary(primaryShown))
-
-                        if isAddingTag {
-                            TagDraftPill(
-                                initial: "",
-                                minWidth: 48,
-                                accessibilityLabel: "New tag",
-                                continuesOnSubmit: true,
-                                commit: { name in
-                                    model.add(name)
-                                },
-                                cancel: { isAddingTag = false }
-                            )
-                            .id("new-tag-draft")
-                            .transition(.opacity)
-                        }
-
-                        ForEach(model.userTags, id: \.self) { tag in
-                            userTagPill(tag)
-                                .id(TabItem.tag(tag))
-                        }
-
-                        if let source = activeSource {
-                            Button(source) {
-                                selectTab(.source(source))
-                            }
-                            .buttonStyle(.tab(isOn: activeTab == .source(source)))
-                            .id(TabItem.source(source))
-                        }
+        VStack(spacing: 2) {
+            HStack(spacing: 6) {
+                ForEach(Shown.allCases) { item in
+                    Button(item.rawValue) {
+                        selectTab(.primary(item))
                     }
-                    .padding(.leading, Self.margin)
-                    .padding(.trailing, 8)
-                    .padding(.top, 12)
-                    .padding(.bottom, 10)
-                    .animation(.easeOut(duration: 0.2), value: isAddingTag)
-                    .animation(.easeOut(duration: 0.16), value: model.request.tag)
-                    .animation(.easeOut(duration: 0.16), value: model.tagUndo != nil)
-                    .animation(.easeOut(duration: 0.16), value: model.refreshableTag)
+                    .buttonStyle(.tab(isOn: shown == item && (item != .all || model.picked == nil)))
                 }
-                .onChange(of: activeTab) { _, next in
-                    guard !isAddingTag else { return }
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        proxy.scrollTo(next, anchor: .center)
-                    }
+                Spacer(minLength: 8)
+                Button("Settings", systemImage: "gearshape") {
+                    dismissPopovers()
+                    sheet = .settings
                 }
-                .onChange(of: isAddingTag) { _, adding in
-                    if adding {
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            proxy.scrollTo("new-tag-draft", anchor: .leading)
-                        }
-                    }
-                }
+                .buttonStyle(.icon(isFilled: false, size: 32, font: .system(size: 15, weight: .medium)))
             }
+            .padding(.horizontal, Self.margin)
+            .frame(height: 40)
 
-            Button("Settings", systemImage: "gearshape") {
-                dismissPopovers()
-                sheet = .settings
-            }
-            .buttonStyle(.icon(isFilled: false))
-            .padding(.trailing, Self.margin)
-            .padding(.top, 2)
+            tagRow
         }
+        .padding(.top, 4)
+        .padding(.bottom, 6)
         .background {
             Palette.window
-                .opacity(0.95)
+                .opacity(0.96)
                 .ignoresSafeArea(edges: .top)
+        }
+        .overlay(alignment: .bottom) {
+            LinearGradient(
+                colors: [Palette.window.opacity(0.96), Palette.window.opacity(0)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 14)
+            .offset(y: 14)
+            .allowsHitTesting(false)
         }
     }
 
-    private var kindDropdown: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(Shown.allCases) { item in
-                FloatingMenuRow(item.rawValue, isChecked: isPrimaryActive && shown == item) {
-                    primaryShown = item
-                    isKindMenuOpen = false
-                    model.navigate(kind: item.kind, tag: nil)
+    private var tagRow: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    if isAddingTag {
+                        TagDraftPill(
+                            initial: "",
+                            minWidth: 48,
+                            accessibilityLabel: "New tag",
+                            continuesOnSubmit: true,
+                            commit: { name in
+                                model.add(name)
+                            },
+                            cancel: { isAddingTag = false }
+                        )
+                        .id("new-tag-draft")
+                        .transition(.opacity)
+                    } else if model.userTags.isEmpty {
+                        Button("New tag", systemImage: "plus") {
+                            isAddingTag = true
+                        }
+                        .buttonStyle(.tab(isOn: false))
+                        .transition(.opacity)
+                    } else {
+                        Button("New tag", systemImage: "plus") {
+                            isAddingTag = true
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.tabGlyph)
+                        .transition(.opacity)
+                    }
+
+                    ForEach(model.userTags, id: \.self) { tag in
+                        userTagPill(tag)
+                            .id(TabItem.tag(tag))
+                    }
+
+                    if let source = activeSource {
+                        Button(source) {
+                            selectTab(.source(source))
+                        }
+                        .buttonStyle(.tab(isOn: activeTab == .source(source)))
+                        .id(TabItem.source(source))
+                    }
+                }
+                .padding(.horizontal, Self.margin)
+                .frame(height: 36)
+                .animation(.easeOut(duration: 0.2), value: isAddingTag)
+                .animation(.easeOut(duration: 0.16), value: model.request.tag)
+                .animation(.easeOut(duration: 0.16), value: model.tagUndo != nil)
+                .animation(.easeOut(duration: 0.16), value: model.refreshableTag)
+            }
+            .mask {
+                HStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: Self.margin)
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: Self.margin + 8)
+                }
+            }
+            .onChange(of: activeTab) { _, next in
+                guard !isAddingTag else { return }
+                withAnimation(.easeOut(duration: 0.2)) {
+                    proxy.scrollTo(next, anchor: .center)
+                }
+            }
+            .onChange(of: isAddingTag) { _, adding in
+                if adding {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        proxy.scrollTo("new-tag-draft", anchor: .leading)
+                    }
                 }
             }
         }
-        .padding(6)
-        .frame(width: 156)
-        .floating()
     }
 
     @ViewBuilder
     private func userTagPill(_ tag: String) -> some View {
-        let isActive = activeTab == .tag(tag)
+        let isActive = model.request.tag == tag
         let isRenaming = renaming == tag
         let isWorking = model.autoTaggingTag == tag
         let showRefresh = model.refreshableTag == tag
@@ -527,8 +544,12 @@ struct LibraryView: View {
                 selectionBar
             }
         }
+        .overlay(alignment: .top) {
+            ToastPill(toast: toast)
+                .alignmentGuide(.top) { $0[.bottom] + 12 }
+        }
         .padding(.horizontal, Self.margin)
-        .padding(.bottom, 12)
+        .docked()
         .animation(.easeOut(duration: 0.16), value: selected.isEmpty)
     }
 
@@ -552,94 +573,62 @@ struct LibraryView: View {
                 deleteSelected: { requestDelete(selected) },
                 clearSelection: clearSelection
             )
-            .confirming(toast)
         }
+    }
+
+    private var isSearchExpanded: Bool {
+        isSearching || !model.request.query.isEmpty
     }
 
     private var searchBar: some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            VStack(alignment: .trailing, spacing: 8) {
-                createActionPill("New tag", delay: isCreateMenuOpen ? 0.04 : 0) {
-                    isCreateMenuOpen = false
-                    isHeaderHidden = false
-                    isAddingTag = true
-                }
-                createActionPill("New note", delay: 0) {
-                    isCreateMenuOpen = false
-                    newNote()
-                }
-            }
-            .allowsHitTesting(isCreateMenuOpen)
+        HStack(spacing: Toolbar.gap) {
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass")
+                    .font(Toolbar.symbol)
+                    .foregroundStyle(Palette.gray)
+                    .padding(.leading, 13)
 
-            HStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(Palette.gray)
-                        .padding(.leading, 14)
-                        .contentShape(.rect)
-                        .onTapGesture { isSearching = true }
-
-                    TextField(
-                        "",
-                        text: Binding(get: { model.request.query }, set: { model.search($0) }),
-                        prompt: Text("Search").foregroundStyle(Palette.gray)
-                    )
-                    .plainTextInput()
-                    .textInputAutocapitalization(.never)
-                    .submitLabel(.search)
-                    .font(.system(size: 16))
-                    .foregroundStyle(Palette.ink)
-                    .focused($isSearching)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 48)
-
-                    if !model.request.query.isEmpty {
-                        Button("Clear search", systemImage: "xmark") {
-                            model.search("")
-                        }
-                        .buttonStyle(.icon(isFilled: false, size: 32, font: .system(size: 13, weight: .semibold), corner: Toolbar.buttonCorner))
-                        .padding(.trailing, 4)
-                    }
-
-                    searchStatus
-                        .font(.system(size: 13))
-                        .foregroundStyle(Palette.gray)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.trailing, 14)
-                }
-                .frame(height: 48)
+                TextField(
+                    "",
+                    text: Binding(get: { model.request.query }, set: { model.search($0) }),
+                    prompt: Text("Search").foregroundStyle(Palette.gray)
+                )
+                .plainTextInput()
+                .textInputAutocapitalization(.never)
+                .submitLabel(.search)
+                .font(.system(size: 15))
+                .foregroundStyle(Palette.ink)
+                .focused($isSearching)
                 .frame(maxWidth: .infinity)
-                .floating()
+                .frame(height: Toolbar.badgeSize)
 
-                Button {
-                    isKindMenuOpen = false
-                    isSearching = false
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    isCreateMenuOpen.toggle()
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 19, weight: .medium))
-                        .foregroundStyle(isCreateMenuOpen ? Palette.ink : Palette.body)
-                        .rotationEffect(.degrees(isCreateMenuOpen ? 45 : 0))
-                        .frame(width: 48, height: 48)
-                        .contentShape(Toolbar.shape)
+                if !model.request.query.isEmpty {
+                    Button("Clear search", systemImage: "xmark") {
+                        model.search("")
+                    }
+                    .buttonStyle(.icon(isFilled: true, size: 22, font: .system(size: 10, weight: .bold), corner: 11))
                 }
-                .buttonStyle(ActionToggleStyle(isActive: isCreateMenuOpen))
-                .accessibilityLabel(isCreateMenuOpen ? "Close menu" : "New")
-            }
-            .confirming(toast)
-        }
-    }
 
-    private func createActionPill(_ title: String, delay: Double, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .buttonStyle(FloatingActionPillStyle())
-            .scaleEffect(isCreateMenuOpen ? 1 : 0.78, anchor: .bottomTrailing)
-            .offset(y: isCreateMenuOpen ? 0 : 18)
-            .opacity(isCreateMenuOpen ? 1 : 0)
-            .animation(.spring(duration: 0.3, bounce: 0.22).delay(delay), value: isCreateMenuOpen)
+                searchStatus
+                    .font(Toolbar.status)
+                    .foregroundStyle(Palette.gray)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.trailing, 13)
+            }
+            .frame(height: Toolbar.badgeSize)
+            .frame(maxWidth: isSearchExpanded ? .infinity : Self.barWidth)
+            .contentShape(Toolbar.shape)
+            .onTapGesture { isSearching = true }
+            .floating()
+
+            ToolButton(symbol: "square.and.pencil", help: "New note") {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                newNote()
+            }
+            .toolbarGroup()
+        }
+        .animation(.bar, value: isSearchExpanded)
     }
 
     @ViewBuilder private var searchStatus: some View {
@@ -695,8 +684,6 @@ struct LibraryView: View {
     }
 
     private func dismissPopovers() {
-        isKindMenuOpen = false
-        isCreateMenuOpen = false
         isTagPickerOpen = false
     }
 
@@ -705,7 +692,6 @@ struct LibraryView: View {
         isHeaderHidden = false
         switch tab {
         case .primary(let shown):
-            primaryShown = shown
             model.navigate(kind: shown.kind, tag: nil)
         case .tag(let tag):
             model.navigate(kind: nil, tag: tag)
@@ -715,7 +701,7 @@ struct LibraryView: View {
     }
 
     private func handleHorizontalSwipe(_ translation: CGSize) {
-        guard selected.isEmpty, sheet == nil, pendingDelete == nil, !isKindMenuOpen, !isCreateMenuOpen, !isAddingTag, renaming == nil else {
+        guard selected.isEmpty, sheet == nil, pendingDelete == nil, !isAddingTag, renaming == nil else {
             return
         }
         let dx = translation.width
@@ -730,27 +716,28 @@ struct LibraryView: View {
     }
 
     private func handleScrollOffset(_ offset: CGFloat) {
+        pull.track(offset) { await river.syncNow() }
         if offset <= 8 {
-            scrollAccumulator = 0
-            lastScrollOffset = max(offset, 0)
+            scrolling.run = 0
+            scrolling.last = max(offset, 0)
             if isHeaderHidden {
                 isHeaderHidden = false
             }
             return
         }
-        let delta = offset - lastScrollOffset
-        lastScrollOffset = offset
+        let delta = offset - scrolling.last
+        scrolling.last = offset
         guard abs(delta) >= 0.5 else { return }
-        if (delta > 0) != (scrollAccumulator > 0) {
-            scrollAccumulator = 0
+        if (delta > 0) != (scrolling.run > 0) {
+            scrolling.run = 0
         }
-        scrollAccumulator += delta
-        if scrollAccumulator > 24, !isHeaderHidden, !isSearching, !isAddingTag, renaming == nil, !isKindMenuOpen, model.tagUndo == nil {
+        scrolling.run += delta
+        if scrolling.run > 24, !isHeaderHidden, !isSearching, !isAddingTag, renaming == nil, model.tagUndo == nil {
             isHeaderHidden = true
-            scrollAccumulator = 0
-        } else if scrollAccumulator < -14, isHeaderHidden {
+            scrolling.run = 0
+        } else if scrolling.run < -14, isHeaderHidden {
             isHeaderHidden = false
-            scrollAccumulator = 0
+            scrolling.run = 0
         }
     }
 
@@ -907,45 +894,97 @@ struct LibraryView: View {
     }
 }
 
-private struct ActionToggleStyle: ButtonStyle {
-    let isActive: Bool
+@MainActor
+private final class ScrollTrack {
+    var last: CGFloat = 0
+    var run: CGFloat = 0
+}
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background {
-                Toolbar.shape
-                    .fill(Palette.raised)
-                if isActive || configuration.isPressed {
-                    Toolbar.shape
-                        .fill(Palette.chip)
-                }
-            }
-            .overlay(Toolbar.shape.strokeBorder(Palette.line))
-            .scaleEffect(configuration.isPressed ? 0.94 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+@MainActor
+@Observable
+private final class PullRefresh {
+    private static let threshold: CGFloat = 76
+    private(set) var progress: CGFloat = 0
+    private(set) var isRefreshing = false
+    @ObservationIgnored var isDragging = false
+    @ObservationIgnored private var isArmed = true
+
+    func track(_ offset: CGFloat, refresh: @escaping () async -> Void) {
+        let distance = max(-offset, 0)
+        let reached = min(distance / Self.threshold, 1)
+        if reached != progress {
+            progress = reached
+        }
+        if distance < 4 {
+            isArmed = true
+        }
+        guard reached >= 1, isArmed, isDragging, !isRefreshing else { return }
+        isArmed = false
+        isRefreshing = true
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Task {
+            async let shown: Void? = try? Task.sleep(for: .milliseconds(700))
+            await refresh()
+            _ = await shown
+            isRefreshing = false
+        }
     }
 }
 
-private struct FloatingActionPillStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(Toolbar.strong)
-            .foregroundStyle(Palette.ink)
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, 16)
-            .frame(height: 40)
-            .background {
-                Toolbar.shape
-                    .fill(Palette.raised)
-                if configuration.isPressed {
-                    Toolbar.shape
-                        .fill(Palette.chip)
-                }
+private struct PullIndicator: View {
+    let pull: PullRefresh
+
+    private var reveal: CGFloat {
+        pull.isRefreshing ? 1 : pull.progress
+    }
+
+    var body: some View {
+        ZStack {
+            if pull.isRefreshing {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(Palette.gray)
+            } else {
+                Circle()
+                    .trim(from: 0, to: 0.08 + 0.8 * pull.progress)
+                    .stroke(Palette.gray, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .frame(width: 15, height: 15)
+                    .rotationEffect(.degrees(-90 + 180 * pull.progress))
             }
-            .overlay(Toolbar.shape.strokeBorder(Palette.line))
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-            .contentShape(Toolbar.shape)
+        }
+        .frame(width: 34, height: 34)
+        .floating(in: Circle())
+        .scaleEffect(0.6 + 0.4 * reveal)
+        .opacity(reveal)
+        .animation(.bar, value: pull.isRefreshing)
+        .allowsHitTesting(false)
+        .accessibilityHidden(!pull.isRefreshing)
+        .accessibilityLabel("Syncing")
+    }
+}
+
+private struct ToastPill: View {
+    let toast: Toast
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: toast.symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .contentTransition(.symbolEffect(.replace))
+            Text(toast.text)
+                .font(Toolbar.strong)
+                .lineLimit(1)
+        }
+        .foregroundStyle(Palette.ink)
+        .padding(.horizontal, 14)
+        .frame(height: 36)
+        .floating(in: Capsule())
+        .scaleEffect(toast.isShown ? 1 : 0.92)
+        .offset(y: toast.isShown ? 0 : 8)
+        .opacity(toast.isShown ? 1 : 0)
+        .animation(.spring(duration: 0.35, bounce: 0.3), value: toast.isShown)
+        .allowsHitTesting(false)
+        .accessibilityLabel(toast.text)
+        .accessibilityHidden(!toast.isShown)
     }
 }

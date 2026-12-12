@@ -81,6 +81,35 @@ public struct MarkdownEditor {
 
         public init() {}
 
+        #if os(macOS)
+        public struct FindQuery: Equatable {
+            public var text = ""
+            public var matchCase = false
+            public var wholeWord = false
+
+            public init() {}
+        }
+
+        public func find(_ query: FindQuery, step: Int, refresh: Bool, result: @escaping (Int, Int) -> Void) {
+            view?.callAsyncJavaScript(
+                "return river.find(query, step, refresh, options)",
+                arguments: [
+                    "query": query.text, "step": step, "refresh": refresh,
+                    "options": ["matchCase": query.matchCase, "wholeWord": query.wholeWord],
+                ], in: nil, in: .page
+            ) { response in
+                guard case .success(let value) = response, let counts = value as? [Int], counts.count == 2 else { return }
+                result(counts[0], counts[1])
+            }
+        }
+
+        public func endFind() {
+            guard let view else { return }
+            view.window?.makeFirstResponder(view)
+            view.call("river.endFind()")
+        }
+        #endif
+
         public func place() async -> Place? {
             guard let view else { return nil }
             let script = """
@@ -770,6 +799,12 @@ public final class EditorWebView: WKWebView {
         isOpaque = false
         backgroundColor = .clear
         scrollView.backgroundColor = .clear
+        scrollView.keyboardDismissMode = .interactive
+        scrollView.panGestureRecognizer.addTarget(self, action: #selector(pulled))
+        removeInputAccessory()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(revealSelection), name: UIResponder.keyboardDidShowNotification, object: nil
+        )
         #endif
         allowsBackForwardNavigationGestures = false
         #if DEBUG
@@ -793,6 +828,35 @@ public final class EditorWebView: WKWebView {
         }
     }
     #else
+    @objc private func pulled(_ pan: UIPanGestureRecognizer) {
+        guard pan.state == .changed, pan.translation(in: self).y > 150 else { return }
+        endEditing(true)
+    }
+
+    @objc private func revealSelection() {
+        guard isReady, window != nil else { return }
+        call("if (river.view.hasFocus) river.view.dispatch({ scrollIntoView: true })")
+    }
+
+    private func removeInputAccessory() {
+        guard let content = scrollView.subviews.first(where: { NSStringFromClass(type(of: $0)).hasPrefix("WKContent") })
+        else { return }
+        let base: AnyClass = type(of: content)
+        let name = NSStringFromClass(base) + "WithoutAccessory"
+        if let bare = NSClassFromString(name) {
+            object_setClass(content, bare)
+            return
+        }
+        let getter = #selector(getter: UIResponder.inputAccessoryView)
+        guard let bare = objc_allocateClassPair(base, name, 0),
+              let method = class_getInstanceMethod(UIResponder.self, getter)
+        else { return }
+        let none: @convention(block) (AnyObject) -> UIView? = { _ in nil }
+        class_addMethod(bare, getter, imp_implementationWithBlock(none), method_getTypeEncoding(method))
+        objc_registerClassPair(bare)
+        object_setClass(content, bare)
+    }
+
     public override func didMoveToWindow() {
         super.didMoveToWindow()
         guard focusesTitle, window != nil else { return }

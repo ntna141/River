@@ -7,6 +7,7 @@ import { HighlightStyle, forceParsing, indentUnit, syntaxHighlighting, syntaxTre
 import { tags as t } from "@lezer/highlight"
 import katex from "katex"
 import { closeTag, drawingSize, hiddenToEnd, inlineTags, parseTable, readTag } from "./markup.js"
+import { endFind, find, findState } from "./find.js"
 
 const post = (body) => window.webkit?.messageHandlers?.river?.postMessage(body)
 const report = (error) => post({ kind: "error", message: String(error?.stack ?? error) })
@@ -1075,6 +1076,7 @@ const editorExtensions = [
   drawingsAreAtomic,
   math,
   tables,
+  findState,
   bridge,
   EditorView.scrollMargins.of(() => ({ top: 40, bottom: bottomInset })),
   EditorView.mouseSelectionStyle.of((view, event) => {
@@ -1237,6 +1239,7 @@ const nextFrame = () => new Promise((resolve) => {
 })
 
 function clearResources() {
+  document.getElementById("titleMatches").replaceChildren()
   known.clear()
   images.clear()
   for (const url of drawings.values()) URL.revokeObjectURL(url)
@@ -1301,6 +1304,8 @@ function run(command) {
 
 window.river = {
   load, reset, set, setTitle, wrap, link, prefix, focus, show, painted, view,
+  find: (query, step, refresh, options) => find(view, title, query, step, refresh, options),
+  endFind: () => endFind(view, title),
   focusTitle: () => title.focus(),
   undo: () => inTitle("undo") || run(undo),
   redo: () => inTitle("redo") || run(redo),

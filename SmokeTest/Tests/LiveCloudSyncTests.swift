@@ -377,6 +377,56 @@ struct LiveCloudSyncTests {
         }
     }
 
+    @Test func manualSyncFetchesWithoutAPush() async throws {
+        try await resetCloudZone()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("river-live-sync-\(UUID().uuidString)")
+        do {
+            let phone = try Library(directory: root.appendingPathComponent("phone"))
+            let mac = try Library(directory: root.appendingPathComponent("mac"))
+            try await phone.startSync(cloudKitContainer: smokeContainerID, automaticallySync: false)
+            try await mac.startSync(cloudKitContainer: smokeContainerID)
+
+            let first = try await phone.add("first note", tags: ["manual"])
+            try await phone.syncNow()
+            for _ in 0..<40 {
+                try await mac.syncNow()
+                if (try? await mac.item(first)) != nil { break }
+                try await Task.sleep(for: .milliseconds(500))
+            }
+            #expect(try await mac.item(first).text == "first note")
+
+            let second = try await phone.add("second note")
+            try await phone.setText("first note, edited", of: first)
+            try await phone.syncNow()
+            try await mac.syncNow()
+            #expect(try await mac.item(second).text == "second note")
+            #expect(try await mac.item(first).text == "first note, edited")
+            #expect(try await mac.item(first).tags == ["manual"])
+
+            try await phone.delete(second)
+            try await phone.syncNow()
+            try await mac.syncNow()
+            #expect((try? await mac.item(second)) == nil)
+
+            let third = try await mac.add("from the mac")
+            try await mac.syncNow()
+            try await phone.syncNow()
+            #expect(try await phone.item(third).text == "from the mac")
+
+            let settled = try await fetchServerRecord(named: first.rawValue)?.recordChangeTag
+            #expect(settled != nil)
+            try await settle([mac, phone])
+            #expect(try await fetchServerRecord(named: first.rawValue)?.recordChangeTag == settled)
+            #expect(try await mac.item(first) == (try await phone.item(first)))
+            try? FileManager.default.removeItem(at: root)
+            try? await resetCloudZone()
+        } catch {
+            try? FileManager.default.removeItem(at: root)
+            try? await resetCloudZone()
+            throw error
+        }
+    }
+
     @Test func threeDevicesConcurrentChaosConvergesIdentically() async throws {
         try await withCloudDevices(3) { devices, root in
             let (phone, mac, ipad) = (devices[0], devices[1], devices[2])

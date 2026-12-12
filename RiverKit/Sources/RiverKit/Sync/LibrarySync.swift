@@ -69,4 +69,30 @@ extension Library {
     func cloudSaveState(_ data: Data) throws {
         try write(announcing: false, syncing: false) { try SyncState.save($0, data) }
     }
+
+    nonisolated func cloudOutdated(_ listed: [CloudTag]) async throws -> [CKRecord.ID] {
+        try await read { try Cloud.outdated($0, listed) }
+    }
+
+    nonisolated func cloudPullToken() async throws -> Data? {
+        guard let saved = try? Data(contentsOf: pullToken),
+              let stored = try? PropertyListDecoder().decode(PullToken.self, from: saved)
+        else { return nil }
+        let user = try await read { try SyncState.user($0) }
+        return stored.user == user ? stored.token : nil
+    }
+
+    nonisolated func cloudSavePullToken(_ token: Data?) async throws {
+        guard let token else {
+            try? FileManager.default.removeItem(at: pullToken)
+            return
+        }
+        let user = try await read { try SyncState.user($0) }
+        try PropertyListEncoder().encode(PullToken(user: user, token: token)).write(to: pullToken, options: .atomic)
+    }
+}
+
+private struct PullToken: Codable {
+    let user: String?
+    let token: Data
 }

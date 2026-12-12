@@ -20,6 +20,7 @@ struct ArticleView: View {
     @State private var arePicturesLoaded: Bool
     @State private var isEditorShown: Bool
     @State private var isAddingTag = false
+    @State private var isFindOpen = false
     @State private var sources: [SourceLink] = []
 
     private static let column: CGFloat = 660
@@ -70,7 +71,7 @@ struct ArticleView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            DetailBar(close: close, isEscapeOn: !isAddingTag) {
+            DetailBar(close: close, isEscapeOn: isEscapeOn && !isAddingTag && !isFindOpen) {
                 if let activeEntry {
                     EntryTrail(entry: activeEntry, sources: sources)
                 } else {
@@ -83,10 +84,13 @@ struct ArticleView: View {
                 ContentUnavailableView("This note is gone", systemImage: "trash")
                     .frame(maxHeight: .infinity)
             } else {
-                TagStrip(
-                    library: library, draft: draft, initialTags: initialTags,
-                    picked: tag, isAdding: $isAddingTag, pick: pick
-                )
+                VStack(spacing: 0) {
+                    noteHeader
+                    if isFindOpen {
+                        NoteFindBar(controller: controller, text: draft.text, close: closeFind)
+                            .transition(.bar(from: .top))
+                    }
+                }
                 .frame(maxWidth: Self.column, alignment: .leading)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 32)
@@ -95,7 +99,7 @@ struct ArticleView: View {
             }
         }
         .background(Palette.page.ignoresSafeArea())
-        .background(EscapeKey(isEnabled: isEscapeOn && !isAddingTag, action: close))
+        .background(EscapeKey(isEnabled: isEscapeOn && !isAddingTag, action: isFindOpen ? closeFind : close))
         .overlay(alignment: .bottom) {
             if draft.isLoaded && !draft.isGone {
                 tools
@@ -121,6 +125,32 @@ struct ArticleView: View {
                 await loadPictures()
             }
         }
+    }
+
+    private var noteHeader: some View {
+        HStack(spacing: 8) {
+            TagStrip(
+                library: library, draft: draft, initialTags: initialTags,
+                picked: tag, isAdding: $isAddingTag, pick: pick
+            )
+            Button("Find in note", systemImage: "magnifyingglass") {
+                if isFindOpen {
+                    closeFind()
+                } else {
+                    isAddingTag = false
+                    withAnimation(.bar) { isFindOpen = true }
+                }
+            }
+            .buttonStyle(.icon(isFilled: isFindOpen, size: 24))
+            .keyboardShortcut("f")
+            .help(isFindOpen ? "Close Find (⌘F)" : "Find in note (⌘F)")
+            .disabled(!isEscapeOn || !isEditorShown)
+        }
+    }
+
+    private func closeFind() {
+        withAnimation(.bar) { isFindOpen = false }
+        controller.endFind()
     }
 
     private var coverPicture: String? {

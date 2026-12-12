@@ -22,6 +22,7 @@ final class SettingsRequest {
 }
 
 struct SettingsView: View {
+    var river: River?
     var close: (() -> Void)?
     @Environment(ShortcutStore.self) private var shortcuts
     @Environment(ChromeExtension.self) private var chrome
@@ -85,6 +86,12 @@ struct SettingsView: View {
                 }
             }
             SettingsDivider()
+            if let river {
+                SettingsRow("iCloud Sync", "Keeps your library in sync across devices.", symbol: "icloud", tint: .blue) {
+                    SyncControl(river: river)
+                }
+                SettingsDivider()
+            }
             SettingsRow("Updates", updateDetail, symbol: "arrow.down.circle", tint: .cyan) {
                 if updates.availableVersion != nil {
                     Button("Update", action: updates.install).buttonStyle(.raised)

@@ -50,6 +50,12 @@ final class NotchNoteSession {
     var tags: [String]
     var isAddingTag = false
     var place: MarkdownEditor.Controller.Place?
+    var isFindOpen = false
+
+    func closeFind() {
+        withAnimation(.bar) { isFindOpen = false }
+        controller.endFind()
+    }
 
     init(bridge: NotchBridge, openedDirectly: Bool, prepared: EditorWebView? = nil) {
         isNew = true
@@ -237,16 +243,11 @@ struct NotchRootView: View {
                 .disabled(!state.isExpanded || !state.mode.isSearch)
                 .opacity(0)
                 .accessibilityHidden(true)
-            Button("Focus Search") {
-                if !state.mode.isSearch {
-                    onBackToSearch()
-                }
-                focusSearch()
-            }
-            .keyboardShortcut("f", modifiers: .command)
-            .disabled(!state.isExpanded)
-            .opacity(0)
-            .accessibilityHidden(true)
+            Button("Find", action: find)
+                .keyboardShortcut("f", modifiers: .command)
+                .disabled(!state.isExpanded)
+                .opacity(0)
+                .accessibilityHidden(true)
         }
         .animation(.spring(response: 0.36, dampingFraction: 0.76), value: state.isExpanded)
         .onChange(of: bridge.query) {
@@ -309,6 +310,14 @@ struct NotchRootView: View {
             )
             .opacity(session.draft.isGone ? 0 : 1)
             .allowsHitTesting(!session.draft.isGone)
+            if session.isFindOpen, !session.draft.isGone {
+                NoteFindBar(
+                    controller: session.controller, text: session.draft.text, close: session.closeFind
+                )
+                .id(session.id)
+                .padding(.horizontal, 20)
+                .transition(.bar(from: .top))
+            }
         case .screenshot(let session):
             header(
                 entry: session.entry, tags: session.tags, isAddingTag: Bindable(session).isAddingTag, inset: 24,
@@ -335,13 +344,16 @@ struct NotchRootView: View {
         add: @escaping (String) -> Void, remove: @escaping (String) -> Void
     ) -> some View {
         HStack(spacing: 8) {
-            BackChip(help: "Back to search (esc)", action: onBackToSearch)
+            BackChip(help: "Back to search (⌘[)", action: onBackToSearch)
             if let entry {
-                EntryTrail(entry: entry, showsLink: false)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Palette.gray)
-                    .lineLimit(1)
-                    .fixedSize()
+                ViewThatFits(in: .horizontal) {
+                    EntryTrail(entry: entry, showsLink: false)
+                        .fixedSize()
+                    Text(entry.day)
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.gray)
+                .lineLimit(1)
             }
             TagList(
                 names: tags, picked: nil, isAdding: isAddingTag, isInline: true,
@@ -354,6 +366,12 @@ struct NotchRootView: View {
                 },
                 add: add, remove: remove
             )
+            if case .note(let session) = state.mode {
+                Button(session.isFindOpen ? "Close Find" : "Find in note", systemImage: "magnifyingglass", action: find)
+                    .buttonStyle(.icon(isFilled: session.isFindOpen, size: 24))
+                    .help(session.isFindOpen ? "Close Find (⌘F)" : "Find in note (⌘F)")
+                    .disabled(!session.isEditorShown || session.draft.isGone)
+            }
         }
         .padding(EdgeInsets(top: 10, leading: inset, bottom: 0, trailing: inset))
         .frame(height: Height.bar)
@@ -562,7 +580,7 @@ struct NotchRootView: View {
         switch state.mode {
         case .search:
             SearchGroup(focus: focusSearch) {
-                NotchSearchField(
+                SearchTextField(
                     text: Bindable(bridge).query,
                     placeholder: "Search",
                     focusToken: state.searchFocusToken,
@@ -641,6 +659,23 @@ struct NotchRootView: View {
         state.searchFocusToken += 1
     }
 
+    private func find() {
+        switch state.mode {
+        case .note(let session):
+            guard session.isEditorShown, !session.draft.isGone else { return }
+            if session.isFindOpen {
+                session.closeFind()
+            } else {
+                session.isAddingTag = false
+                withAnimation(.bar) { session.isFindOpen = true }
+            }
+        case .search:
+            focusSearch()
+        case .screenshot:
+            onBackToSearch()
+        }
+    }
+
     private func handleEscape() {
         switch state.mode {
         case .search:
@@ -650,7 +685,9 @@ struct NotchRootView: View {
                 onDismiss()
             }
         case .note(let session):
-            if session.openedDirectly {
+            if session.isFindOpen {
+                session.closeFind()
+            } else if session.openedDirectly {
                 onDismiss()
             } else {
                 onBackToSearch()
@@ -1111,138 +1148,5 @@ private struct OpenInRiverButton: View {
         .buttonStyle(.icon(isFilled: false, size: Toolbar.buttonSize, font: Toolbar.symbol, corner: Toolbar.buttonCorner))
         .help("Open in River")
         .accessibilityLabel("Open in River")
-    }
-}
-
-private struct NotchSearchField: NSViewRepresentable {
-    @Binding var text: String
-    let placeholder: String
-    let focusToken: Int
-    let onEscape: () -> Void
-
-    final class Coordinator: NSObject, NSTextFieldDelegate {
-        var text: Binding<String>
-        var onEscape: () -> Void
-        var lastFocusToken = -1
-
-        init(text: Binding<String>, onEscape: @escaping () -> Void) {
-            self.text = text
-            self.onEscape = onEscape
-        }
-
-        func controlTextDidChange(_ obj: Notification) {
-            guard let field = obj.object as? NSTextField else { return }
-            if text.wrappedValue != field.stringValue {
-                text.wrappedValue = field.stringValue
-            }
-        }
-
-        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-                onEscape()
-                return true
-            }
-            return false
-        }
-    }
-
-    final class ContainerView: NSView {
-        let field = NSTextField()
-        private let placeholderText: String
-
-        init(placeholder: String) {
-            placeholderText = placeholder
-            super.init(frame: .zero)
-            field.isBezeled = false
-            field.isBordered = false
-            field.drawsBackground = false
-            field.focusRingType = .none
-            field.usesSingleLineMode = true
-            field.lineBreakMode = .byTruncatingTail
-            field.font = .systemFont(ofSize: 14)
-            field.translatesAutoresizingMaskIntoConstraints = false
-            field.setAccessibilityLabel(placeholder)
-            addSubview(field)
-            NSLayoutConstraint.activate([
-                field.leadingAnchor.constraint(equalTo: leadingAnchor),
-                field.trailingAnchor.constraint(equalTo: trailingAnchor),
-                field.centerYAnchor.constraint(equalTo: centerYAnchor),
-            ])
-            applyAppearance()
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) {
-            nil
-        }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            applyAppearance()
-            if window != nil {
-                Task { @MainActor [weak self] in
-                    self?.focus()
-                }
-            }
-        }
-
-        override func viewDidChangeEffectiveAppearance() {
-            super.viewDidChangeEffectiveAppearance()
-            applyAppearance()
-        }
-
-        func focus() {
-            guard let window, window.canBecomeKey else { return }
-            if !window.isKeyWindow {
-                NSApp.activate(ignoringOtherApps: true)
-                window.makeKeyAndOrderFront(nil)
-            }
-            if window.firstResponder !== field.currentEditor() {
-                window.makeFirstResponder(field)
-            }
-            if let editor = field.currentEditor() as? NSTextView {
-                let end = (field.stringValue as NSString).length
-                editor.selectedRange = NSRange(location: end, length: 0)
-            }
-        }
-
-        private func applyAppearance() {
-            effectiveAppearance.performAsCurrentDrawingAppearance {
-                field.textColor = Palette.inkColor
-                field.placeholderAttributedString = NSAttributedString(
-                    string: placeholderText,
-                    attributes: [
-                        .font: NSFont.systemFont(ofSize: 14),
-                        .foregroundColor: Palette.grayColor,
-                    ]
-                )
-            }
-        }
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text, onEscape: onEscape)
-    }
-
-    func makeNSView(context: Context) -> ContainerView {
-        let view = ContainerView(placeholder: placeholder)
-        view.field.delegate = context.coordinator
-        view.field.stringValue = text
-        context.coordinator.lastFocusToken = focusToken
-        return view
-    }
-
-    func updateNSView(_ view: ContainerView, context: Context) {
-        context.coordinator.text = $text
-        context.coordinator.onEscape = onEscape
-        if view.field.stringValue != text {
-            view.field.stringValue = text
-        }
-        if context.coordinator.lastFocusToken != focusToken {
-            context.coordinator.lastFocusToken = focusToken
-            Task { @MainActor in
-                view.focus()
-            }
-        }
     }
 }

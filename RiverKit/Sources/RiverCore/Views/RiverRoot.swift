@@ -15,13 +15,23 @@ public struct RiverRoot<Content: View>: View {
         case .success(let river):
             content(river)
                 .task {
-                    async let sync: Void = river.startSync()
+                    async let sync: Void = river.syncNow()
                     async let model: Void = river.prepareModel()
                     _ = await (sync, model)
                 }
+                #if targetEnvironment(simulator)
+                .task(id: scenePhase) {
+                    while scenePhase == .active, !Task.isCancelled {
+                        try? await Task.sleep(for: .seconds(3))
+                        await river.syncNow(quietly: true)
+                    }
+                }
+                #endif
                 .onChange(of: scenePhase) {
                     if scenePhase == .background {
                         Task { await river.enteredBackground() }
+                    } else if scenePhase == .active {
+                        Task { await river.syncNow() }
                     }
                 }
         case .failure(let error):

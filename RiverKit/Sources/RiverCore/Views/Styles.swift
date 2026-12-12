@@ -241,14 +241,9 @@ public struct ActionButtonStyle: ButtonStyle {
     @ViewBuilder private func face(isHovered: Bool, isEnabled: Bool) -> some View {
         switch tone {
         case .raised where isEnabled:
-            #if os(macOS)
             Control.shape
                 .fill(Palette.raised)
                 .shadow(color: Palette.lift, radius: 3, y: 1)
-            #else
-            Control.shape
-                .fill(Palette.raised)
-            #endif
             Control.shape
                 .fill(isHovered ? Palette.chip : .clear)
             Control.shape
@@ -376,14 +371,9 @@ extension View {
         radius: CGFloat, y: CGFloat
     ) -> some View {
         background {
-            #if os(macOS)
             shape
                 .fill(fill)
                 .shadow(color: shadow, radius: radius, y: y)
-            #else
-            shape
-                .fill(fill)
-            #endif
         }
         .overlay(shape.strokeBorder(line))
     }

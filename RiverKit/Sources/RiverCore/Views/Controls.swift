@@ -34,14 +34,9 @@ public struct Segments<Value: Hashable>: View {
                 .frame(height: Control.small)
                 .background {
                     if isOn {
-                        #if os(macOS)
                         Control.chip
                             .fill(Palette.knob)
                             .shadow(color: Palette.lift, radius: 2, y: 1)
-                        #else
-                        Control.chip
-                            .fill(Palette.knob)
-                        #endif
                     }
                 }
                 .opacity(configuration.isPressed ? 0.7 : 1)

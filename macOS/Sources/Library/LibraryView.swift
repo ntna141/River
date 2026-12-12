@@ -1188,7 +1188,7 @@ struct LibraryView: View {
                 }
             )
         case .settings:
-            SettingsView(close: closeSheet)
+            SettingsView(river: river, close: closeSheet)
         }
     }
 }

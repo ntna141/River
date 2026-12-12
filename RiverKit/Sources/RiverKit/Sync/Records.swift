@@ -310,6 +310,10 @@ enum Records {
         return coder.encodedData
     }
 
+    static func changeTag(_ cloud: Data) -> String? {
+        decode(cloud)?.recordChangeTag
+    }
+
     private static func decode(_ data: Data) -> CKRecord? {
         guard let coder = try? NSKeyedUnarchiver(forReadingFrom: data) else { return nil }
         coder.requiresSecureCoding = true
