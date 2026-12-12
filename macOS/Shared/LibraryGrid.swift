@@ -676,18 +676,10 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
         item.setInset(cardInset)
         item.configure(
             entry: entry, fetchImage: fetchImage, query: query, tag: tag, isLoading: loading.contains(id),
-            isSelected: selected.contains(id), hasSelection: isSelecting || !selected.isEmpty,
+            isSelected: selected.contains(id), hasSelection: isSelecting || !selected.isEmpty, canSelect: allowsSelection,
             open: { [weak self] in self?.open(entry) },
             openBeside: openBeside == nil ? nil : { [weak self] in self?.openBeside?(entry) },
             select: allowsSelection ? { [weak self] in self?.toggleSelect(id) } : { [weak self] in self?.open(entry) },
-            clearSelection: { [weak self] in
-                guard let self else { return }
-                if self.isSelecting {
-                    self.toggleSelect(id)
-                } else {
-                    self.clearSelection()
-                }
-            },
             pick: { [weak self] in self?.pick($0) },
             pin: { [weak self] in self?.pin(entry) },
             drag: canDrag(entry) ? { [weak self] in self?.handle($0, of: id) } : nil,
@@ -1409,9 +1401,9 @@ final class LibraryGridItem: NSCollectionViewItem {
         entry: LibraryEntry,
         fetchImage: @escaping @Sendable (FileID, Int) async -> CGImage?,
         query: String, tag: String?, isLoading: Bool,
-        isSelected: Bool, hasSelection: Bool,
+        isSelected: Bool, hasSelection: Bool, canSelect: Bool,
         open: @escaping () -> Void, openBeside: (() -> Void)?,
-        select: @escaping () -> Void, clearSelection: @escaping () -> Void,
+        select: @escaping () -> Void,
         pick: @escaping (String) -> Void, pin: @escaping () -> Void,
         drag: ((LibraryCardView.Drag) -> Void)?, delete: @escaping () -> Void,
         toggleTag: @escaping (String, Bool) -> Void,
@@ -1420,8 +1412,8 @@ final class LibraryGridItem: NSCollectionViewItem {
     ) {
         cardView.configure(
             entry: entry, fetchImage: fetchImage, query: query, tag: tag, isLoading: isLoading,
-            isSelected: isSelected, hasSelection: hasSelection,
-            open: open, openBeside: openBeside, select: select, clearSelection: clearSelection,
+            isSelected: isSelected, hasSelection: hasSelection, canSelect: canSelect,
+            open: open, openBeside: openBeside, select: select,
             pick: pick, pin: pin, drag: drag, delete: delete,
             toggleTag: toggleTag, copyText: copyText, copyImage: copyImage, copyLink: copyLink, menuState: menuState
         )

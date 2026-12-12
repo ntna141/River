@@ -338,8 +338,8 @@ struct LibraryView: View {
             EscapeKey(isEnabled: isTagPickerOpen && !isConfirming) {
                 isTagPickerOpen = false
             }
-            EscapeKey(isEnabled: canUseGridShortcuts && (isSelecting || !selected.isEmpty), action: clearSelection)
-            EscapeKey(isEnabled: canUseGridShortcuts && !isSelecting && selected.isEmpty && model.canUndoTag) {
+            EscapeKey(isEnabled: canUseGridShortcuts && isPicking, action: clearSelection)
+            EscapeKey(isEnabled: canUseGridShortcuts && !isPicking && model.canUndoTag) {
                 model.clearTagUndo()
             }
             Button("Clear Selection", action: clearSelection)
@@ -455,15 +455,26 @@ struct LibraryView: View {
                 HStack(spacing: 6) {
                     ForEach(Shown.allCases) { tab($0.rawValue, kind: $0, tag: nil) }
                     Spacer(minLength: 8)
-                    Button("Settings", systemImage: "gearshape") { sheet = .settings }
-                        .buttonStyle(.icon(isFilled: false))
-                        .help("Settings")
+                    settingsButton
                 }
                 .padding(.horizontal, margin)
                 .padding(.top, 20)
+                tagRow
+            } else {
+                HStack(alignment: .top, spacing: 0) {
+                    tagRow
+                    settingsButton
+                        .padding(.top, 20)
+                        .padding(.trailing, margin)
+                }
             }
-            tagRow
         }
+    }
+
+    private var settingsButton: some View {
+        Button("Settings", systemImage: "gearshape") { sheet = .settings }
+            .buttonStyle(.icon(isFilled: false))
+            .help("Settings")
     }
 
     private var tagRow: some View {
@@ -660,17 +671,12 @@ struct LibraryView: View {
                         ToolButton(symbol: "xmark", help: "Stop selecting (esc)", action: clearSelection)
                             .toolbarGroup()
                     } else {
-                        ToolButton(title: "Select", help: "Select items") { isSelecting = true }
+                        ToolButton(symbol: "checkmark.circle", help: "Select items") { isSelecting = true }
                             .toolbarGroup()
                     }
                 }
-                if isCompact {
-                    if showsNewNote, !isPicking {
-                        ToolButton(symbol: "square.and.pencil", help: "New note") { newNote() }
-                            .toolbarGroup()
-                    }
-                } else {
-                    ToolButton(symbol: "gearshape", help: "Settings") { sheet = .settings }
+                if isCompact, showsNewNote, !isPicking {
+                    ToolButton(symbol: "square.and.pencil", help: "New note") { newNote() }
                         .toolbarGroup()
                 }
                 if let version = updates.availableVersion {

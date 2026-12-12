@@ -117,7 +117,6 @@ final class LibraryCardView: NSView {
     private var onOpen: () -> Void = {}
     private var onOpenBeside: (() -> Void)?
     private var onSelect: () -> Void = {}
-    private var onClearSelection: () -> Void = {}
     private var onPick: (String) -> Void = { _ in }
     private var onPin: () -> Void = {}
     private var onDrag: ((Drag) -> Void)?
@@ -137,6 +136,7 @@ final class LibraryCardView: NSView {
     private var isPressingPin = false
     private var isPinHighlighted = false
     private var isPinPointed = false
+    private var canSelect = true
     private var pressedTagName: String?
     private var isHovered = false
     private var isDragging = false
@@ -319,9 +319,9 @@ final class LibraryCardView: NSView {
 
     func configure(
         entry: LibraryEntry, library: Library, query: String, tag: String?, isLoading: Bool,
-        isSelected: Bool, hasSelection: Bool, showsPin: Bool = true,
+        isSelected: Bool, hasSelection: Bool, showsPin: Bool = true, canSelect: Bool = true,
         open: @escaping () -> Void, openBeside: (() -> Void)? = nil,
-        select: @escaping () -> Void, clearSelection: @escaping () -> Void,
+        select: @escaping () -> Void,
         pick: @escaping (String) -> Void, pin: @escaping () -> Void,
         drag: ((Drag) -> Void)?, delete: @escaping () -> Void,
         toggleTag: @escaping (String, Bool) -> Void,
@@ -332,8 +332,8 @@ final class LibraryCardView: NSView {
             entry: entry,
             fetchImage: { file, maxSide in try? await library.thumbnail(of: file, maxSide: maxSide) },
             query: query, tag: tag, isLoading: isLoading,
-            isSelected: isSelected, hasSelection: hasSelection, showsPin: showsPin,
-            open: open, openBeside: openBeside, select: select, clearSelection: clearSelection,
+            isSelected: isSelected, hasSelection: hasSelection, showsPin: showsPin, canSelect: canSelect,
+            open: open, openBeside: openBeside, select: select,
             pick: pick, pin: pin, drag: drag, delete: delete,
             toggleTag: toggleTag, copyText: copyText, copyImage: copyImage, copyLink: copyLink, menuState: menuState
         )
@@ -343,9 +343,9 @@ final class LibraryCardView: NSView {
         entry: LibraryEntry,
         fetchImage: @escaping @Sendable (FileID, Int) async -> CGImage?,
         query: String, tag: String?, isLoading: Bool,
-        isSelected: Bool, hasSelection: Bool, showsPin: Bool = true,
+        isSelected: Bool, hasSelection: Bool, showsPin: Bool = true, canSelect: Bool = true,
         open: @escaping () -> Void, openBeside: (() -> Void)? = nil,
-        select: @escaping () -> Void, clearSelection: @escaping () -> Void,
+        select: @escaping () -> Void,
         pick: @escaping (String) -> Void, pin: @escaping () -> Void,
         drag: ((Drag) -> Void)?, delete: @escaping () -> Void,
         toggleTag: @escaping (String, Bool) -> Void,
@@ -356,7 +356,6 @@ final class LibraryCardView: NSView {
         onOpen = open
         onOpenBeside = openBeside
         onSelect = select
-        onClearSelection = clearSelection
         onPick = pick
         onPin = pin
         onDrag = drag
@@ -371,6 +370,7 @@ final class LibraryCardView: NSView {
         self.isSelected = isSelected
         self.hasSelection = hasSelection
         self.showsPin = showsPin
+        self.canSelect = canSelect
         if selectionChanged {
             applySelection()
             applyPin()
@@ -811,10 +811,8 @@ final class LibraryCardView: NSView {
         }
         isPressing = false
         if bounds.contains(local) {
-            if shouldSelect {
+            if shouldSelect || hasSelection {
                 onSelect()
-            } else if hasSelection {
-                onClearSelection()
             } else {
                 onOpen()
             }
@@ -830,6 +828,16 @@ final class LibraryCardView: NSView {
             besideItem.target = self
             besideItem.image = NSImage(systemSymbolName: "rectangle.righthalf.inset.filled", accessibilityDescription: nil)
             menu.addItem(besideItem)
+        }
+        if canSelect {
+            let selectItem = NSMenuItem(title: isSelected ? "Deselect" : "Select", action: #selector(toggleSelection), keyEquivalent: "")
+            selectItem.target = self
+            selectItem.image = NSImage(
+                systemSymbolName: isSelected ? "checkmark.circle.fill" : "checkmark.circle", accessibilityDescription: nil
+            )
+            menu.addItem(selectItem)
+        }
+        if menu.numberOfItems > 0 {
             menu.addItem(.separator())
         }
         if !state.tags.isEmpty {
@@ -897,6 +905,11 @@ final class LibraryCardView: NSView {
     @objc private func toggleMenuTag(_ sender: NSMenuItem) {
         guard !isLoading, let tag = sender.representedObject as? String else { return }
         onToggleTag(tag, sender.state != .on)
+    }
+
+    @objc private func toggleSelection() {
+        guard !isLoading else { return }
+        onSelect()
     }
 
     @objc private func openBeside() {
