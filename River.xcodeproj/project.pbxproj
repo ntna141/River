@@ -66,6 +66,8 @@
 		D36EE934456A9EAB37F09544 /* CatchPopup.swift in Sources */ = {isa = PBXBuildFile; fileRef = E32D217C11FC4B7BE82CBC30 /* CatchPopup.swift */; };
 		D380B34C936CCF001F598751 /* ChromeExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7175D321699E19F8F6838817 /* ChromeExtension.swift */; };
 		D4819E250C5AAE10DCA8ED2A /* RiverHelperApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C0EA7BC5901556A0042E9A6 /* RiverHelperApp.swift */; };
+		D4E419470AFE9B5B794AA031 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 63CB422B5984C744FC31FA82 /* PrivacyInfo.xcprivacy */; };
+		E6DB3544E6D0EF6774C997DD /* RiverIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = DBF83728953F67E8D1DC2DFF /* RiverIcon.icon */; };
 		E979B245A202A6FEADDD9E48 /* ItemDetails.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A883329499F7EC59C9EF2FC /* ItemDetails.swift */; };
 		F0E6A19DCD74191AC2E0E779 /* Catcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF983B5A329A24059A61ADCB /* Catcher.swift */; };
 		F27CA4530C8B831A09C81772 /* HelperEntryMapping.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD2FE79D13EC95C559A5D482 /* HelperEntryMapping.swift */; };
@@ -117,6 +119,7 @@
 		4D3298F50333D9E463DB5054 /* NotchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchService.swift; sourceTree = "<group>"; };
 		51C9C0D0D6AA8719F1A7C2DD /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		587B6DF774278F071C9EC7DE /* Appearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Appearance.swift; sourceTree = "<group>"; };
+		63CB422B5984C744FC31FA82 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		677523F64911B9B24B043E06 /* HelperBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelperBridge.swift; sourceTree = "<group>"; };
 		6D2F9C3223F746CB3F49CCF4 /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 		6FC728ECF975F56EC210AA01 /* Relaunch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Relaunch.swift; sourceTree = "<group>"; };
@@ -141,6 +144,7 @@
 		CE009503FD4000FF331A0343 /* NotchPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchPanel.swift; sourceTree = "<group>"; };
 		D799C65EDA978A65219BF11C /* NotchPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchPreview.swift; sourceTree = "<group>"; };
 		D7D2D57D660BDC78A03C7D6E /* LibraryCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryCard.swift; sourceTree = "<group>"; };
+		DBF83728953F67E8D1DC2DFF /* RiverIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = RiverIcon.icon; sourceTree = "<group>"; };
 		DD2FE79D13EC95C559A5D482 /* HelperEntryMapping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelperEntryMapping.swift; sourceTree = "<group>"; };
 		E046A412A185A20B64B96EAD /* NotchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchView.swift; sourceTree = "<group>"; };
 		E0AE0BEDC29A86F6FA6418E4 /* StatusItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusItem.swift; sourceTree = "<group>"; };
@@ -272,6 +276,7 @@
 			children = (
 				232504B10B482763B4B7F3E7 /* Editor */,
 				88028CFBD306516A9F67A889 /* Helper */,
+				F68000FF49096537248AD841 /* iOS Resources */,
 				E19228AC31A764FDECF620EB /* Packages */,
 				7E2563830A2C63E3AC16F05B /* Resources */,
 				12FE704C57F230F115B91FBF /* River */,
@@ -343,6 +348,16 @@
 			);
 			name = Sources;
 			path = macOS/Sources;
+			sourceTree = "<group>";
+		};
+		F68000FF49096537248AD841 /* iOS Resources */ = {
+			isa = PBXGroup;
+			children = (
+				63CB422B5984C744FC31FA82 /* PrivacyInfo.xcprivacy */,
+				DBF83728953F67E8D1DC2DFF /* RiverIcon.icon */,
+			);
+			name = "iOS Resources";
+			path = iOS/Resources;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -485,6 +500,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				83FCA542B42D9288A65BA5C5 /* Editor in Resources */,
+				D4E419470AFE9B5B794AA031 /* PrivacyInfo.xcprivacy in Resources */,
+				E6DB3544E6D0EF6774C997DD /* RiverIcon.icon in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -593,7 +610,7 @@
 		52409E7B192654B307C71088 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = RiverIcon;
 				CODE_SIGN_ENTITLEMENTS = iOS/River.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = iOS/Info.plist;
@@ -696,7 +713,7 @@
 		78F2ACC1F6952E935DFD337D /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = RiverIcon;
 				CODE_SIGN_ENTITLEMENTS = iOS/River.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = iOS/Info.plist;

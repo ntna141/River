@@ -55,8 +55,21 @@ jobs:
       - name: Build
         run: >
           xcodebuild -project River.xcodeproj -scheme River
-          -destination 'generic/platform=iOS'
+          -configuration Release -destination 'generic/platform=iOS'
           -derivedDataPath build CODE_SIGNING_ALLOWED=NO -quiet build
+      - name: Check iOS bundle
+        run: |
+          app=build/Build/Products/Release-iphoneos/River.app
+          plutil -lint "$app/PrivacyInfo.xcprivacy"
+          test -s "$app/Assets.car"
+          test -s "$app/Editor/index.html"
+          test "$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw "$app/Info.plist")" = RiverIcon
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = app.syncedvector.river
+          test "$(plutil -extract RiverCloudContainer raw "$app/Info.plist")" = iCloud.app.syncedvector.river
+          test "$(plutil -extract UIBackgroundModes.0 raw "$app/Info.plist")" = remote-notification
+          test "$(plutil -extract aps-environment raw iOS/River.entitlements)" = development
+          test "$(plutil -extract 'com\.apple\.developer\.icloud-services.0' raw iOS/River.entitlements)" = CloudKit
+          test "$(plutil -extract 'com\.apple\.developer\.icloud-container-identifiers.0' raw iOS/River.entitlements)" = '$(RIVER_CLOUD_CONTAINER)'
 
   editor:
     runs-on: ubuntu-latest

@@ -4,6 +4,16 @@ Screenshot, note, and webclip organizer with on-device semantic search powered b
 
 [abstractions.sh/river](https://abstractions.sh/river)
 
+## iOS
+
+Use the `River` scheme on an iPhone with iOS 18 or later. Sign in to iCloud on the phone. Set `DEVELOPMENT_TEAM` in `Local.xcconfig` to the team that owns `app.syncedvector.river`. Run `xcodegen generate` after changes to `project.yml`.
+
+GitHub Actions checks the unsigned Release app on pull requests and pushes to `main`. It does not upload builds.
+
+The local CloudKit schema is in [iOS/River.ckdb](iOS/River.ckdb). River uses the private database in `iCloud.app.syncedvector.river`. Compare the schema with the live development schema and [Records.swift](RiverKit/Sources/RiverKit/Sync/Records.swift) before deployment. Check `File.crop` for image crops and `Item.file` for documents larger than 500,000 bytes.
+
+For internal TestFlight, the app needs an App Store Connect record and the production CloudKit schema. Sign in to Xcode with the same team. Run `./script/testflight.sh --upload` to archive, sign, and upload the current checkout. Xcode manages the build number. The upload is for internal testers only.
+
 ## Keybinds
 
 ### Global (customizable in Settings)
