@@ -32,6 +32,7 @@ For TestFlight, the app needs an App Store Connect record and the production Clo
 | `⌘F` | Focus search |
 | `⌘N` | New note (in notch) |
 | `⌘[` / `⌘]` | Back / forward |
+| `⌘\` | Move the note to the side |
 | `⌘A` | Select all |
 | `T` | Tag selected |
 | `⌫` / `⌘⌫` | Delete selected |

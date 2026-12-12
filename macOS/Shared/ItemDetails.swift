@@ -157,6 +157,7 @@ enum AppIcons {
 struct NoteFindBar: View {
     let controller: MarkdownEditor.Controller
     let text: String
+    var isKey = true
     let close: () -> Void
     @State private var query = MarkdownEditor.Controller.FindQuery()
     @State private var current = 0
@@ -185,10 +186,10 @@ struct NoteFindBar: View {
             .background(Palette.chip, in: TagPill.shape)
             Group {
                 Button("Previous match", systemImage: "chevron.up") { find(step: -1) }
-                    .keyboardShortcut("g", modifiers: [.command, .shift])
+                    .keyboardShortcut(isKey ? KeyboardShortcut("g", modifiers: [.command, .shift]) : nil)
                     .help("Previous match (⇧⌘G)")
                 Button("Next match", systemImage: "chevron.down") { find(step: 1) }
-                    .keyboardShortcut("g")
+                    .keyboardShortcut(isKey ? KeyboardShortcut("g") : nil)
                     .help("Next match (⌘G)")
             }
             .disabled(total == 0)

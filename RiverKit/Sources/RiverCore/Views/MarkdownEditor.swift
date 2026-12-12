@@ -685,6 +685,13 @@ public final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDel
         return view
     }
 
+    public func keep(_ controller: MarkdownEditor.Controller) {
+        if let view = controller.view, active === view {
+            active = nil
+        }
+        prepareDeferred()
+    }
+
     public func recycle(_ view: EditorWebView) {
         if active === view {
             active = nil

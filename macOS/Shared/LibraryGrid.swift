@@ -28,11 +28,19 @@ struct LibraryGrid: NSViewControllerRepresentable {
             let headerTopGap: CGFloat
             let headerBottomGap: CGFloat
             let collapsedRows: Int
+            let cardInset: CGFloat
 
             static let library = Grid(
                 margin: 32, gap: 18, rowHeight: 228, minimumWidth: 240, topInset: 24, bottomInset: 82,
-                headerHeight: 66, headerTopGap: 14, headerBottomGap: 14, collapsedRows: 2
+                headerHeight: 66, headerTopGap: 14, headerBottomGap: 14, collapsedRows: 2, cardInset: 20
             )
+
+            static let compact = Grid(
+                margin: 16, gap: 12, rowHeight: 192, minimumWidth: 168, topInset: 10, bottomInset: 76,
+                headerHeight: 66, headerTopGap: 14, headerBottomGap: 14, collapsedRows: 2, cardInset: 14
+            )
+
+            static let compactWidth: CGFloat = 700
 
             func span(of entry: LibraryEntry) -> Int {
                 entry.isTall && collapsedRows > 1 ? 2 : 1
@@ -48,6 +56,10 @@ struct LibraryGrid: NSViewControllerRepresentable {
 
         var grid: Grid {
             .library
+        }
+
+        func grid(in width: CGFloat) -> Grid {
+            width < Grid.compactWidth ? .compact : .library
         }
 
         static let notchRow = Row(
@@ -78,6 +90,7 @@ struct LibraryGrid: NSViewControllerRepresentable {
     let allowsSelection: Bool
     let allowsPinDrag: Bool
     let open: (LibraryEntry) -> Void
+    let openBeside: ((LibraryEntry) -> Void)?
     let toggleSelect: (Item.ID) -> Void
     let clearSelection: () -> Void
     let pick: (String) -> Void
@@ -112,6 +125,7 @@ struct LibraryGrid: NSViewControllerRepresentable {
         allowsSelection: Bool = true,
         allowsPinDrag: Bool = true,
         open: @escaping (LibraryEntry) -> Void,
+        openBeside: ((LibraryEntry) -> Void)? = nil,
         toggleSelect: @escaping (Item.ID) -> Void = { _ in },
         clearSelection: @escaping () -> Void = {},
         pick: @escaping (String) -> Void = { _ in },
@@ -145,6 +159,7 @@ struct LibraryGrid: NSViewControllerRepresentable {
         self.allowsSelection = allowsSelection
         self.allowsPinDrag = allowsPinDrag
         self.open = open
+        self.openBeside = openBeside
         self.toggleSelect = toggleSelect
         self.clearSelection = clearSelection
         self.pick = pick
@@ -177,6 +192,7 @@ struct LibraryGrid: NSViewControllerRepresentable {
         isSelecting: Bool,
         userTags: [String],
         open: @escaping (LibraryEntry) -> Void,
+        openBeside: ((LibraryEntry) -> Void)?,
         toggleSelect: @escaping (Item.ID) -> Void,
         clearSelection: @escaping () -> Void,
         pick: @escaping (String) -> Void,
@@ -209,6 +225,7 @@ struct LibraryGrid: NSViewControllerRepresentable {
             allowsSelection: true,
             allowsPinDrag: true,
             open: open,
+            openBeside: openBeside,
             toggleSelect: toggleSelect,
             clearSelection: clearSelection,
             pick: pick,
@@ -243,6 +260,7 @@ struct LibraryGrid: NSViewControllerRepresentable {
         controller.allowsSelection = allowsSelection
         controller.allowsPinDrag = allowsPinDrag
         controller.open = open
+        controller.openBeside = openBeside
         controller.toggleSelect = toggleSelect
         controller.clearSelection = clearSelection
         controller.pick = pick
@@ -284,6 +302,7 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
     var allowsSelection = true
     var allowsPinDrag = true
     var open: (LibraryEntry) -> Void = { _ in }
+    var openBeside: ((LibraryEntry) -> Void)?
     var toggleSelect: (Item.ID) -> Void = { _ in }
     var clearSelection: () -> Void = {}
     var pick: (String) -> Void = { _ in }
@@ -459,6 +478,7 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
             scrollView.updateFade()
         } else {
             updateColumnCount()
+            fitCards()
         }
         prefetchNeighbors()
     }
@@ -653,10 +673,12 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
 
     private func configure(_ item: LibraryGridItem, id: Item.ID) {
         guard let entry = byID[id] else { return }
+        item.setInset(cardInset)
         item.configure(
             entry: entry, fetchImage: fetchImage, query: query, tag: tag, isLoading: loading.contains(id),
             isSelected: selected.contains(id), hasSelection: isSelecting || !selected.isEmpty,
             open: { [weak self] in self?.open(entry) },
+            openBeside: openBeside == nil ? nil : { [weak self] in self?.openBeside?(entry) },
             select: allowsSelection ? { [weak self] in self?.toggleSelect(id) } : { [weak self] in self?.open(entry) },
             clearSelection: { [weak self] in
                 guard let self else { return }
@@ -832,6 +854,19 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
             default:
                 continue
             }
+        }
+    }
+
+    private var cardInset: CGFloat {
+        presentation.row != nil
+            ? presentation.grid.cardInset
+            : presentation.grid(in: scrollView.contentSize.width).cardInset
+    }
+
+    private func fitCards() {
+        let inset = cardInset
+        for item in collectionView.visibleItems() {
+            (item as? LibraryGridItem)?.setInset(inset)
         }
     }
 
@@ -1111,7 +1146,7 @@ final class LibraryGridLayout: NSCollectionViewFlowLayout {
     }
 
     func columnCount(for width: CGFloat) -> Int {
-        let grid = presentation.grid
+        let grid = presentation.grid(in: width)
         let inner = max(width - grid.margin * 2, grid.minimumWidth)
         return max(1, Int((inner + grid.gap) / (grid.minimumWidth + grid.gap)))
     }
@@ -1291,7 +1326,7 @@ final class LibraryGridLayout: NSCollectionViewFlowLayout {
             return Placement(frames: frames, size: NSSize(width: totalWidth, height: row.height))
         }
 
-        let grid = presentation.grid
+        let grid = presentation.grid(in: width)
         let inner = max(width - grid.margin * 2, grid.minimumWidth)
         let itemWidth = (inner - grid.gap * CGFloat(columns - 1)) / CGFloat(columns)
         var frames = Array(repeating: CGRect.zero, count: spans.count)
@@ -1375,7 +1410,8 @@ final class LibraryGridItem: NSCollectionViewItem {
         fetchImage: @escaping @Sendable (FileID, Int) async -> CGImage?,
         query: String, tag: String?, isLoading: Bool,
         isSelected: Bool, hasSelection: Bool,
-        open: @escaping () -> Void, select: @escaping () -> Void, clearSelection: @escaping () -> Void,
+        open: @escaping () -> Void, openBeside: (() -> Void)?,
+        select: @escaping () -> Void, clearSelection: @escaping () -> Void,
         pick: @escaping (String) -> Void, pin: @escaping () -> Void,
         drag: ((LibraryCardView.Drag) -> Void)?, delete: @escaping () -> Void,
         toggleTag: @escaping (String, Bool) -> Void,
@@ -1385,7 +1421,7 @@ final class LibraryGridItem: NSCollectionViewItem {
         cardView.configure(
             entry: entry, fetchImage: fetchImage, query: query, tag: tag, isLoading: isLoading,
             isSelected: isSelected, hasSelection: hasSelection,
-            open: open, select: select, clearSelection: clearSelection,
+            open: open, openBeside: openBeside, select: select, clearSelection: clearSelection,
             pick: pick, pin: pin, drag: drag, delete: delete,
             toggleTag: toggleTag, copyText: copyText, copyImage: copyImage, copyLink: copyLink, menuState: menuState
         )
@@ -1393,6 +1429,10 @@ final class LibraryGridItem: NSCollectionViewItem {
 
     func setLifted(_ isLifted: Bool) {
         cardView.setLifted(isLifted)
+    }
+
+    func setInset(_ inset: CGFloat) {
+        cardView.inset = inset
     }
 
     func hover(at localPoint: NSPoint?) {
