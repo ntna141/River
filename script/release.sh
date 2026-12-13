@@ -7,7 +7,6 @@ ARCHIVE="$BUILD_DIR/River.xcarchive"
 BUCKET="${RIVER_BUCKET:-river-downloads}"
 DOWNLOAD_URL="${RIVER_DOWNLOAD_URL:-https://dl.abstractions.sh}"
 DOWNLOAD_URL="${DOWNLOAD_URL%/}"
-CLOUD_ENVIRONMENT="${RIVER_CLOUD_ENVIRONMENT:-}"
 
 RESUME=0
 UPLOAD=0
@@ -62,18 +61,15 @@ if [[ "$RESUME" == 0 ]]; then
   mkdir -p "$BUILD_DIR"
 
   SIGNING=()
-  CLOUD_OPTION=""
   CERTIFICATE_OPTION=""
   PROVISIONING=(-allowProvisioningUpdates)
   if [[ "$STYLE" == manual ]]; then
     SIGNING=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=Developer ID Application" "DEVELOPMENT_TEAM=$TEAM")
-    CERTIFICATE_OPTION="<key>signingCertificate</key><string>Developer ID Application</string>"
+    PROFILE="Mac Team Direct Provisioning Profile: app.syncedvector.river.mac"
+    SIGNING+=("RIVER_MAC_PROFILE=$PROFILE" RIVER_APS_ENVIRONMENT=production)
+    CERTIFICATE_OPTION="<key>signingCertificate</key><string>Developer ID Application</string>
+    <key>provisioningProfiles</key><dict><key>app.syncedvector.river.mac</key><string>$PROFILE</string></dict>"
     PROVISIONING=()
-  fi
-  if [[ -z "$CLOUD_ENVIRONMENT" ]]; then
-    SIGNING+=(CODE_SIGN_ENTITLEMENTS=)
-  else
-    CLOUD_OPTION="<key>iCloudContainerEnvironment</key><string>$CLOUD_ENVIRONMENT</string>"
   fi
   if [[ -n "${SPARKLE_PUBLIC_KEY:-}" ]]; then
     SIGNING+=("RIVER_SPARKLE_PUBLIC_KEY=$SPARKLE_PUBLIC_KEY")
@@ -94,7 +90,7 @@ if [[ "$RESUME" == 0 ]]; then
 	<key>signingStyle</key><string>$STYLE</string>
 	<key>teamID</key><string>$TEAM</string>
 	$CERTIFICATE_OPTION
-	$CLOUD_OPTION
+	<key>iCloudContainerEnvironment</key><string>Production</string>
 </dict>
 </plist>
 PLIST
@@ -126,6 +122,11 @@ else
 fi
 
 APP="$BUILD_DIR/notarized/River.app"
+ENTITLEMENTS="$BUILD_DIR/entitlements.plist"
+codesign -d --entitlements - --xml "$APP" > "$ENTITLEMENTS"
+test "$(plutil -extract 'com\.apple\.developer\.icloud-container-environment' raw "$ENTITLEMENTS")" = Production
+test "$(plutil -extract 'com\.apple\.developer\.icloud-container-identifiers.0' raw "$ENTITLEMENTS")" = iCloud.app.syncedvector.river
+test "$(plutil -extract 'com\.apple\.developer\.icloud-services.0' raw "$ENTITLEMENTS")" = CloudKit
 xcrun stapler validate "$APP"
 spctl --assess --type execute "$APP"
 

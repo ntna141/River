@@ -37,6 +37,15 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
           security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
           rm "$RUNNER_TEMP/developer-id.p12"
+      - name: Install CloudKit profile
+        env:
+          PROFILE: ${{ secrets.RIVER_MAC_PROVISIONING_PROFILE }}
+        run: |
+          directory="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          mkdir -p "$directory"
+          printf '%s' "$PROFILE" | base64 --decode > "$RUNNER_TEMP/river.provisionprofile"
+          uuid="$(security cms -D -i "$RUNNER_TEMP/river.provisionprofile" | plutil -extract UUID raw -)"
+          mv "$RUNNER_TEMP/river.provisionprofile" "$directory/$uuid.provisionprofile"
       - name: Build, notarize and upload
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
