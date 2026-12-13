@@ -99,11 +99,50 @@ export function parseTable(source) {
   return { headers, alignments, rows }
 }
 
+export function addTableRow(source) {
+  const table = parseTable(source)
+  if (!table) return null
+  const cols = table.headers.length
+  const outer = source.trimStart().startsWith("|")
+  const row = outer
+    ? `| ${Array(cols).fill("").join(" | ")} |`
+    : Array(cols).fill(" ").join("|")
+  const cursorOffset = source.length + 1 + (outer ? 2 : 0)
+  return { text: `${source}\n${row}`, cursorOffset }
+}
+
+export function addTableColumn(source) {
+  const table = parseTable(source)
+  if (!table) return null
+  const lines = source.split("\n")
+  const outer = source.trimStart().startsWith("|")
+  let cursorOffset = 0
+  const next = lines.map((line, index) => {
+    const trimmed = line.trimEnd()
+    if (!trimmed) return line
+    const cell = index === 1 ? "---" : (!outer && index === 0 ? "Col" : " ")
+    if (outer) {
+      const base = trimmed.endsWith("|") ? trimmed : `${trimmed} |`
+      if (index === 0) cursorOffset = base.length + 1
+      return `${base} ${cell} |`
+    }
+    if (index === 0) cursorOffset = trimmed.length + 3
+    return `${trimmed} | ${cell}`
+  })
+  return { text: next.join("\n"), cursorOffset }
+}
+
 export function hiddenToEnd(decorations, pos, lineFrom, lineTo, isHidden) {
   if (pos <= lineFrom || pos >= lineTo) return false
-  let covered = pos
+  const spans = []
   decorations.between(pos, lineTo, (from, to, value) => {
-    if (isHidden(value) && from <= covered && to > covered) covered = to
+    if (isHidden(value) && to > pos && from < lineTo) spans.push([from, to])
   })
+  spans.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  let covered = pos
+  for (const [from, to] of spans) {
+    if (from > covered) return false
+    if (to > covered) covered = to
+  }
   return covered >= lineTo
 }

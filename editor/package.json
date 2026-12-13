@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
+    "test:webkit": "swift ../script/fuzz_editor.swift",
     "build": "esbuild src/editor.js --bundle --minify --format=iife --target=safari17 --outfile=../Shared/Editor/editor.js && rm -rf ../Shared/Editor/katex && mkdir -p ../Shared/Editor/katex/fonts && cp node_modules/katex/dist/katex.min.css ../Shared/Editor/katex/ && cp node_modules/katex/dist/fonts/*.woff2 ../Shared/Editor/katex/fonts/"
   },
   "dependencies": {
