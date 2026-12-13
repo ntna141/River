@@ -65,10 +65,9 @@ if [[ "$RESUME" == 0 ]]; then
   PROVISIONING=(-allowProvisioningUpdates)
   if [[ "$STYLE" == manual ]]; then
     SIGNING=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=Developer ID Application" "DEVELOPMENT_TEAM=$TEAM")
-    PROFILE="Mac Team Direct Provisioning Profile: app.syncedvector.river.mac"
-    SIGNING+=("RIVER_MAC_PROFILE=$PROFILE" RIVER_APS_ENVIRONMENT=production)
-    CERTIFICATE_OPTION="<key>signingCertificate</key><string>Developer ID Application</string>
-    <key>provisioningProfiles</key><dict><key>app.syncedvector.river.mac</key><string>$PROFILE</string></dict>"
+    : "${RIVER_MAC_PROVISIONING_PROFILE:?Missing Developer ID provisioning profile}"
+    SIGNING+=(CODE_SIGN_ENTITLEMENTS=)
+    CERTIFICATE_OPTION="<key>signingCertificate</key><string>Developer ID Application</string>"
     PROVISIONING=()
   fi
   if [[ -n "${SPARKLE_PUBLIC_KEY:-}" ]]; then
@@ -104,6 +103,23 @@ if [[ "${#NOTARY[@]}" -gt 0 ]]; then
   rm -rf "$BUILD_DIR/notarized"
   mkdir -p "$BUILD_DIR/notarized"
   /usr/bin/ditto "$BUILD_DIR/export/River.app" "$BUILD_DIR/notarized/River.app"
+  if [[ "$STYLE" == manual ]]; then
+    APP="$BUILD_DIR/notarized/River.app"
+    PROFILE="$APP/Contents/embedded.provisionprofile"
+    printf '%s' "$RIVER_MAC_PROVISIONING_PROFILE" | base64 --decode > "$PROFILE"
+    ENTITLEMENTS="$BUILD_DIR/production.plist"
+    ID="$(plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist")"
+    test "$(plutil -extract RiverCloudContainer raw "$APP/Contents/Info.plist")" = iCloud.app.syncedvector.river
+    security cms -D -i "$PROFILE" > "$BUILD_DIR/profile.plist"
+    test "$(plutil -extract 'Entitlements.com\.apple\.application-identifier' raw "$BUILD_DIR/profile.plist")" = "$TEAM.$ID"
+    cp macOS/RiverMac.entitlements "$ENTITLEMENTS"
+    plutil -insert 'com\.apple\.application-identifier' -string "$TEAM.$ID" "$ENTITLEMENTS"
+    plutil -insert 'com\.apple\.developer\.team-identifier' -string "$TEAM" "$ENTITLEMENTS"
+    plutil -replace 'com\.apple\.developer\.aps-environment' -string production "$ENTITLEMENTS"
+    plutil -replace 'com\.apple\.developer\.icloud-container-identifiers' -json '["iCloud.app.syncedvector.river"]' "$ENTITLEMENTS"
+    codesign --force --options runtime --timestamp --sign "Developer ID Application" --entitlements "$ENTITLEMENTS" "$APP"
+    codesign --verify --deep --strict "$APP"
+  fi
   /usr/bin/ditto -c -k --keepParent "$BUILD_DIR/notarized/River.app" "$BUILD_DIR/River.zip"
   xcrun notarytool submit "$BUILD_DIR/River.zip" "${NOTARY[@]}" --wait
   xcrun stapler staple "$BUILD_DIR/notarized/River.app"
