@@ -1,4 +1,4 @@
-name: SmokeTest
+name: CloudKitLiveTest
 options:
   deploymentTarget:
     macOS: "15.0"
@@ -9,14 +9,14 @@ configFiles:
   Debug: ../Config.xcconfig
   Release: ../Config.xcconfig
 targets:
-  SmokeTest:
+  CloudKitLiveTest:
     type: application
     platform: macOS
     sources: [Sources]
     dependencies:
       - package: RiverKit
     entitlements:
-      path: SmokeTest.entitlements
+      path: CloudKitLiveTest.entitlements
       properties:
         com.apple.developer.icloud-container-identifiers: [iCloud.app.syncedvector.smoketest]
         com.apple.developer.icloud-services: [CloudKit]
@@ -28,12 +28,12 @@ targets:
         SWIFT_VERSION: "6.0"
         GENERATE_INFOPLIST_FILE: YES
         ENABLE_HARDENED_RUNTIME: NO
-  SmokeTestTests:
+  CloudKitLiveTestTests:
     type: bundle.unit-test
     platform: macOS
     sources: [Tests]
     dependencies:
-      - target: SmokeTest
+      - target: CloudKitLiveTest
       - package: RiverKit
     settings:
       base:
@@ -42,14 +42,14 @@ targets:
         CODE_SIGN_IDENTITY: Apple Development
         SWIFT_VERSION: "6.0"
         GENERATE_INFOPLIST_FILE: YES
-        TEST_HOST: $(BUILT_PRODUCTS_DIR)/SmokeTest.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/SmokeTest
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/CloudKitLiveTest.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/CloudKitLiveTest
         BUNDLE_LOADER: $(TEST_HOST)
 schemes:
-  SmokeTest:
+  CloudKitLiveTest:
     build:
       targets:
-        SmokeTest: all
-        SmokeTestTests: [test]
+        CloudKitLiveTest: all
+        CloudKitLiveTestTests: [test]
     test:
       targets:
-        - SmokeTestTests
+        - CloudKitLiveTestTests
