@@ -26,9 +26,9 @@ TEAM="${APPLE_TEAM_ID:-}"
 if [[ -z "$TEAM" && -f Local.xcconfig ]]; then
   TEAM="$(sed -nE 's/^DEVELOPMENT_TEAM *= *//p' Local.xcconfig | tr -d '[:space:]')"
 fi
-VERSION="$(sed -nE 's/^ *MARKETING_VERSION: *"?([^"]+)"?$/\1/p' project.yml)"
-if [[ -z "$TEAM" || -z "$VERSION" ]]; then
-  echo "Set DEVELOPMENT_TEAM in Local.xcconfig or APPLE_TEAM_ID, and MARKETING_VERSION in project.yml." >&2
+source script/release-version.sh
+if [[ -z "$TEAM" ]]; then
+  echo "Set DEVELOPMENT_TEAM in Local.xcconfig or APPLE_TEAM_ID." >&2
   exit 1
 fi
 
@@ -77,7 +77,8 @@ if [[ "$RESUME" == 0 ]]; then
   xcodegen generate --quiet
   xcodebuild -project River.xcodeproj -scheme RiverMac -configuration Release \
     -destination 'generic/platform=macOS' -derivedDataPath "$BUILD_DIR/derived" \
-    -archivePath "$ARCHIVE" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO ${SIGNING[@]+"${SIGNING[@]}"} -quiet archive
+    -archivePath "$ARCHIVE" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+    "${VERSION_SETTINGS[@]}" ${SIGNING[@]+"${SIGNING[@]}"} -quiet archive
 
   cat > "$BUILD_DIR/ExportOptions.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

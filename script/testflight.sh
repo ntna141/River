@@ -7,6 +7,7 @@ if [[ $# != 1 || "${1:-}" != --upload ]]; then
 fi
 
 cd "$(dirname "$0")/.."
+source script/release-version.sh
 team="${APPLE_TEAM_ID:-}"
 if [[ -z "$team" && -f Local.xcconfig ]]; then
   team="$(awk -F= '/^DEVELOPMENT_TEAM *=/ {gsub(/[[:space:]]/, "", $2); print $2}' Local.xcconfig)"
@@ -40,6 +41,6 @@ plutil -insert testFlightInternalTestingOnly -bool NO "$options"
 xcodegen generate --quiet
 xcodebuild -project River.xcodeproj -scheme River -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$output/River.xcarchive" \
-  "${signing[@]}" DEVELOPMENT_TEAM="$team" archive
+  "${signing[@]}" "${VERSION_SETTINGS[@]}" DEVELOPMENT_TEAM="$team" archive
 xcodebuild -exportArchive -archivePath "$output/River.xcarchive" \
   -exportOptionsPlist "$options" -exportPath "$output/export" "${signing[@]}"

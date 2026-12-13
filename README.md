@@ -8,7 +8,9 @@ Screenshot, note, and webclip organizer with on-device semantic search powered b
 
 Use the `River` scheme on an iPhone with iOS 18 or later. Sign in to iCloud on the phone. Set `DEVELOPMENT_TEAM` in `Local.xcconfig` to the team that owns `app.syncedvector.river`. Run `xcodegen generate` after changes to `project.yml`.
 
-GitHub Actions checks the unsigned iOS app on pull requests and pushes to `main`. To release both apps, update the version and build number in `project.yml`, regenerate the project, commit, and push a matching `v*` tag. The Release workflow publishes the Mac download and uploads iOS to TestFlight in separate jobs. For a manual release, select `mac`, `ios`, or `both` in the Release workflow.
+GitHub Actions checks the unsigned iOS app on pull requests and pushes to `main`. To release both apps, push a tag such as `v0.1.8`. The Release workflow uses `0.1.8` for both apps and the Mac download filename. It uses the workflow run number for the archive build number. No version edit or project regeneration is needed before tagging.
+
+The Release workflow publishes the Mac download and uploads iOS to TestFlight in separate jobs. For a manual release, select `mac`, `ios`, or `both`. Local runs and manual releases from a branch use the version and build number in `project.yml`.
 
 The iOS job uses the repository secret `APPLE_TEAM_ID`. Store `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_PRIVATE_KEY_BASE64` in the `testflight` GitHub environment. Allow deployments from `main` and `v*` tags. The last secret contains the base64-encoded App Store Connect team key (`.p8`). The key needs permission to sign and upload River.
 
