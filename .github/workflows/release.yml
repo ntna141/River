@@ -2,6 +2,13 @@ name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Release target
+        type: choice
+        options: [mac, ios, both]
+        default: mac
+        required: true
   push:
     tags: ["v*"]
 
@@ -13,7 +20,39 @@ permissions:
   contents: read
 
 jobs:
+  ios:
+    if: github.event_name == 'push' || inputs.platform == 'ios' || inputs.platform == 'both'
+    environment: testflight
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app
+      - name: Install xcodegen
+        run: brew install xcodegen
+      - name: Upload to TestFlight
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          : "${ASC_KEY_ID:?Missing ASC_KEY_ID}"
+          : "${ASC_ISSUER_ID:?Missing ASC_ISSUER_ID}"
+          : "${ASC_PRIVATE_KEY_BASE64:?Missing ASC_PRIVATE_KEY_BASE64}"
+          key_dir="$(mktemp -d "$RUNNER_TEMP/river-key.XXXXXXXX")"
+          trap 'rm -rf "$key_dir"' EXIT
+          export ASC_KEY_PATH="$key_dir/AuthKey_$ASC_KEY_ID.p8"
+          printf '%s' "$ASC_PRIVATE_KEY_BASE64" | base64 --decode > "$ASC_KEY_PATH"
+          unset ASC_PRIVATE_KEY_BASE64
+          ./script/testflight.sh --upload
+
   mac:
+    if: github.event_name == 'push' || inputs.platform == 'mac' || inputs.platform == 'both'
     runs-on: xcode-27
     timeout-minutes: 90
     steps:

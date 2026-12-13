@@ -8,7 +8,9 @@ Screenshot, note, and webclip organizer with on-device semantic search powered b
 
 Use the `River` scheme on an iPhone with iOS 18 or later. Sign in to iCloud on the phone. Set `DEVELOPMENT_TEAM` in `Local.xcconfig` to the team that owns `app.syncedvector.river`. Run `xcodegen generate` after changes to `project.yml`.
 
-GitHub Actions checks the unsigned Release app on pull requests and pushes to `main`. It does not upload builds.
+GitHub Actions checks the unsigned iOS app on pull requests and pushes to `main`. To release both apps, update the version and build number in `project.yml`, regenerate the project, commit, and push a matching `v*` tag. The Release workflow publishes the Mac download and uploads iOS to TestFlight in separate jobs. For a manual release, select `mac`, `ios`, or `both` in the Release workflow.
+
+The iOS job uses the repository secret `APPLE_TEAM_ID`. Store `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_PRIVATE_KEY_BASE64` in the `testflight` GitHub environment. Allow deployments from `main` and `v*` tags. The last secret contains the base64-encoded App Store Connect team key (`.p8`). The key needs permission to sign and upload River.
 
 The local CloudKit schema is in [iOS/River.ckdb](iOS/River.ckdb). River uses the private database in `iCloud.app.syncedvector.river`. Compare the schema with the live development schema and [Records.swift](RiverKit/Sources/RiverKit/Sync/Records.swift) before deployment. Check `File.crop` for image crops and `Item.file` for documents larger than 500,000 bytes.
 

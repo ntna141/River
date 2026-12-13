@@ -16,6 +16,15 @@ if [[ ! "$team" =~ ^[A-Z0-9]{10}$ ]]; then
   exit 1
 fi
 
+signing=(-allowProvisioningUpdates)
+if [[ -n "${ASC_KEY_PATH:-}" ]]; then
+  signing+=(
+    -authenticationKeyPath "$ASC_KEY_PATH"
+    -authenticationKeyID "${ASC_KEY_ID:?Missing ASC_KEY_ID}"
+    -authenticationKeyIssuerID "${ASC_ISSUER_ID:?Missing ASC_ISSUER_ID}"
+  )
+fi
+
 mkdir -p build
 output="$(mktemp -d "$PWD/build/testflight.XXXXXXXX")"
 options="$output/ExportOptions.plist"
@@ -31,6 +40,6 @@ plutil -insert testFlightInternalTestingOnly -bool NO "$options"
 xcodegen generate --quiet
 xcodebuild -project River.xcodeproj -scheme River -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$output/River.xcarchive" \
-  -allowProvisioningUpdates DEVELOPMENT_TEAM="$team" archive
+  "${signing[@]}" DEVELOPMENT_TEAM="$team" archive
 xcodebuild -exportArchive -archivePath "$output/River.xcarchive" \
-  -exportOptionsPlist "$options" -exportPath "$output/export" -allowProvisioningUpdates
+  -exportOptionsPlist "$options" -exportPath "$output/export" "${signing[@]}"
