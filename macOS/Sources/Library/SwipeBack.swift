@@ -1,4 +1,5 @@
 import AppKit
+import RiverCore
 import SwiftUI
 
 struct HorizontalScrollRegion: Equatable {
@@ -409,13 +410,30 @@ struct PageHost<Content: View>: NSViewRepresentable {
     }
 
     func updateNSView(_ container: PageContainer, context: Context) {
-        container.hosting.rootView = AnyView(content)
+        container.update(rootView: AnyView(content))
         swipe.attach(container)
     }
 
     static func dismantleNSView(_ container: PageContainer, coordinator: SwipeProgress) {
         coordinator.detach(container)
-        container.hosting.rootView = AnyView(EmptyView())
+        container.update(rootView: AnyView(EmptyView()))
+    }
+}
+
+@MainActor @Observable
+private final class PageInsets {
+    var top: CGFloat = 0
+}
+
+private struct PageInsetView: View {
+    let insets: PageInsets
+    let content: AnyView
+
+    var body: some View {
+        content
+            .padding(.top, insets.top)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Palette.page)
     }
 }
 
@@ -423,7 +441,8 @@ struct PageHost<Content: View>: NSViewRepresentable {
 final class PageContainer: NSView {
     private static let curve = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.23, y: 1), endControlPoint: UnitPoint(x: 0.32, y: 1))
 
-    let hosting: NSHostingView<AnyView>
+    private let insets = PageInsets()
+    private let hosting: NSHostingView<PageInsetView>
     private let edge = NSView()
     private let gradient = CAGradientLayer()
     private var displayLink: CADisplayLink?
@@ -442,11 +461,13 @@ final class PageContainer: NSView {
     }
 
     init(rootView: AnyView) {
-        hosting = NSHostingView(rootView: rootView)
+        hosting = NSHostingView(rootView: PageInsetView(insets: insets, content: rootView))
         hosting.sizingOptions = []
         super.init(frame: .zero)
         wantsLayer = true
+        clipsToBounds = true
         edge.wantsLayer = true
+        edge.isHidden = true
         gradient.startPoint = CGPoint(x: 0, y: 0.5)
         gradient.endPoint = CGPoint(x: 1, y: 0.5)
         gradient.colors = [NSColor.black.withAlphaComponent(0).cgColor, NSColor.black.withAlphaComponent(0.14).cgColor]
@@ -457,6 +478,15 @@ final class PageContainer: NSView {
 
     required init?(coder: NSCoder) {
         nil
+    }
+
+    func update(rootView: AnyView) {
+        hosting.rootView = PageInsetView(insets: insets, content: rootView)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        place()
     }
 
     override func layout() {
@@ -498,10 +528,22 @@ final class PageContainer: NSView {
         }
     }
 
+    private func topInset() -> CGFloat {
+        guard let window else { return 0 }
+        let topPoint = NSPoint(x: 0, y: isFlipped ? 0 : bounds.height)
+        let topInWindow = convert(topPoint, to: nil).y
+        return max(0, (topInWindow - window.contentLayoutRect.maxY).rounded())
+    }
+
     private func place() {
+        let top = topInset()
+        if insets.top != top {
+            insets.top = top
+        }
         let x = (shift * bounds.width).rounded()
         hosting.frame = NSRect(x: x, y: 0, width: bounds.width, height: bounds.height)
         edge.frame = NSRect(x: x - 16, y: 0, width: 16, height: bounds.height)
+        edge.isHidden = shift <= 0.001
         gradient.frame = edge.bounds
     }
 }

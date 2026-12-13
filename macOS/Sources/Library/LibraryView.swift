@@ -1,3 +1,4 @@
+import AppKit
 import RiverCore
 import RiverKit
 import RiverMacKit
@@ -78,6 +79,21 @@ struct LibraryView: View {
         let entry: LibraryEntry
     }
 
+    private enum GridMode: Equatable {
+        case browse(searchOpen: Bool)
+        case select(items: Set<Item.ID>, tagPickerOpen: Bool)
+    }
+
+    private enum TagEdit: Equatable {
+        case adding
+        case renaming(String)
+    }
+
+    private enum Dialog: Equatable {
+        case delete(Set<Item.ID>)
+        case discardSelection
+    }
+
     private enum ScreenshotOrigin {
         case grid, page, beside
     }
@@ -101,21 +117,17 @@ struct LibraryView: View {
     @State private var tagBarRegion = HorizontalScrollRegion()
     @State private var sheet: Sheet?
     @State private var isMatchesExpanded = false
-    @State private var isAddingTag = false
-    @State private var renaming: String?
+    @State private var tagEdit: TagEdit?
     @State private var stage = EditorStage()
     @State private var opening: Task<Void, Never>?
-    @State private var isSearchOpen = false
-    @State private var selected: Set<Item.ID> = []
-    @State private var isSelecting = false
+    @State private var gridMode: GridMode = .browse(searchOpen: false)
     @State private var barWidth: CGFloat?
-    @State private var isTagPickerOpen = false
-    @State private var pendingDelete: Set<Item.ID>?
-    @State private var isDiscarding = false
+    @State private var dialog: Dialog?
     @State private var searchClicks = ClickAway()
-    @State private var beside: [BesideNote] = []
-    @State private var keyPane: BesideNote.ID?
+    @State private var workspace = Workspace()
     @State private var mainWidth: CGFloat = 0
+    @State private var paneSettleToken = 0
+    @State private var paneEscapeMonitor: Any?
     @FocusState private var isSearching: Bool
 
     init(river: River, progress: CatchProgress, settings: SettingsRequest, openItem: OpenItemRequest) {
@@ -129,55 +141,28 @@ struct LibraryView: View {
     var body: some View {
         ZStack {
             SplitLayout {
-                main
-                ForEach(beside) { note in
-                    BesidePane(
-                        library: model.library, note: note, tag: model.picked,
-                        isKey: keyPane == note.id, isEscapeOn: sheet == nil && !isConfirming,
-                        maxWidth: maxWidth(of: note),
-                        close: { closeBeside(note.id) },
-                        pick: closeAndShow(tagged:),
-                        openScreenshot: note.entry.kind == .screen ? {
-                            if let picture = note.entry.picture {
-                                openScreenshot(note.entry, picture, from: .beside)
+                ForEach(Array(workspace.displayedPanes.enumerated()), id: \.element.id) { index, pane in
+                    let isLifted = workspace.reorder.liftedID == pane.id
+                    let isRaised = workspace.reorder.raisedID == pane.id
+                    paneView(for: pane, at: index)
+                        .layoutValue(key: SplitWidth.self, value: pane.width)
+                        .offset(x: PaneReorder.xOffset(index: index, phase: workspace.reorder))
+                        .zIndex(isRaised ? 1 : 0)
+                        .transaction { transaction in
+                            if isLifted {
+                                transaction.animation = nil
                             }
-                        } : nil,
-                        focus: { focus(note.id) },
-                        resize: { width in resizeBeside(note.id, to: width) },
-                        measure: { width in measureBeside(note.id, width) }
-                    )
-                    .layoutValue(key: SplitWidth.self, value: note.width)
-                    .transition(.move(edge: .trailing))
+                        }
                 }
             }
             .background(Palette.page.ignoresSafeArea())
             .allowsHitTesting(!isConfirming)
             .accessibilityHidden(isConfirming)
-            if let ids = pendingDelete {
-                DeleteConfirmDialog(
-                    count: ids.count,
-                    cancel: { pendingDelete = nil },
-                    confirm: {
-                        pendingDelete = nil
-                        deleteItems(ids)
-                    }
-                )
-                .background(EscapeKey(isEnabled: true) { pendingDelete = nil })
-                .transition(.opacity)
-                .zIndex(2)
-            }
-            if isDiscarding {
-                ConfirmDialog(
-                    title: "Discard selection?",
-                    detail: "\(selected.count) items are selected.",
-                    cancelTitle: "Keep Selecting",
-                    confirmTitle: "Discard",
-                    cancel: { isDiscarding = false },
-                    confirm: clearSelection
-                )
-                .background(EscapeKey(isEnabled: true) { isDiscarding = false })
-                .transition(.opacity)
-                .zIndex(2)
+            if let dialog {
+                dialogView(dialog)
+                    .background(EscapeKey(isEnabled: true) { self.dialog = nil })
+                    .transition(.opacity)
+                    .zIndex(2)
             }
         }
         .animation(.easeOut(duration: 0.14), value: isConfirming)
@@ -207,8 +192,8 @@ struct LibraryView: View {
                 }
             } else {
                 searchClicks.stop()
-                if model.request.query.isEmpty {
-                    isSearchOpen = false
+                if model.request.query.isEmpty, case .browse(true) = gridMode {
+                    gridMode = .browse(searchOpen: false)
                 }
             }
         }
@@ -227,8 +212,19 @@ struct LibraryView: View {
         .onChange(of: openItem.opens) {
             openItemIfPending()
         }
-        .onChange(of: beside.map(\.kept)) {
-            BesideNote.save(beside)
+        .onChange(of: workspace.panes.map(\.kept)) {
+            Pane.save(workspace.panes)
+        }
+        .onChange(of: workspace.panes.map(\.id)) { _, next in
+            guard let baseOrder = workspace.reorder.baseOrder, Set(next) != Set(baseOrder) else { return }
+            switch workspace.reorder {
+            case .dragging:
+                cancelPaneDrag(animated: false)
+            case .settling:
+                clearPaneSettling()
+            case .idle:
+                break
+            }
         }
         .onAppear {
             EditorPool.shared.prepareDeferred()
@@ -236,9 +232,10 @@ struct LibraryView: View {
             openItemIfPending()
         }
         .task {
-            await restoreBeside()
+            await restorePanes()
         }
         .onDisappear {
+            cancelPaneDrag(animated: false)
             opening?.cancel()
             searchClicks.stop()
             model.releaseUpdates()
@@ -246,6 +243,83 @@ struct LibraryView: View {
             EditorPool.shared.clear()
             river.library.releaseMemory()
         }
+    }
+
+    @ViewBuilder private func dialogView(_ dialog: Dialog) -> some View {
+        switch dialog {
+        case .delete(let ids):
+            DeleteConfirmDialog(
+                count: ids.count,
+                cancel: { self.dialog = nil },
+                confirm: {
+                    self.dialog = nil
+                    deleteItems(ids)
+                }
+            )
+        case .discardSelection:
+            ConfirmDialog(
+                title: "Discard selection?",
+                detail: "\(selected.count) items are selected.",
+                cancelTitle: "Keep Selecting",
+                confirmTitle: "Discard",
+                cancel: { self.dialog = nil },
+                confirm: clearSelection
+            )
+        }
+    }
+
+    private func paneView(for pane: Pane, at index: Int) -> some View {
+        PaneSlot(
+            width: pane.shownWidth,
+            limit: workspace.maxWidth(of: pane.id),
+            state: workspace.slotState(for: pane, at: index),
+            focus: { focus(pane.id) },
+            resize: { width in workspace.resize(pane.id, to: width) },
+            measure: { width in measurePane(pane.id, width) },
+            onDragBegan: { beginPaneDrag(of: pane.id, translation: $0) },
+            onDragChanged: { movePaneDrag(of: pane.id, translation: $0) },
+            onDragEnded: { endPaneDrag(of: pane.id) }
+        ) {
+            paneContent(for: pane, at: index)
+        }
+        .transition(.move(edge: pane.isLibrary ? .leading : .trailing))
+    }
+
+    @ViewBuilder private func paneContent(for pane: Pane, at index: Int) -> some View {
+        switch workspace.role(for: pane, at: index) {
+        case .soloLibrary, .splitLibrary:
+            main
+        case .soloNote(let note):
+            BesidePane(
+                library: model.library, note: note, tag: model.picked,
+                chrome: .detail(
+                    back: { returnToLibrary(from: note) },
+                    moveToSide: { _, _ in showLibraryPane() },
+                    closePane: nil
+                ),
+                isKey: workspace.isKey(pane.id),
+                isEscapeOn: sheet == nil && !isConfirming,
+                pick: closeAndShow(tagged:),
+                openScreenshot: screenshotOpener(for: note.entry, from: .beside)
+            )
+        case .splitNote(let note, let showsLibraryButton):
+            BesidePane(
+                library: model.library, note: note, tag: model.picked,
+                chrome: .beside(
+                    close: { closePane(pane.id) },
+                    showLibrary: showsLibraryButton ? { showLibraryPane() } : nil
+                ),
+                isKey: workspace.isKey(pane.id),
+                isEscapeOn: sheet == nil && !isConfirming,
+                pick: closeAndShow(tagged:),
+                openScreenshot: screenshotOpener(for: note.entry, from: .beside)
+            )
+        }
+    }
+
+    private func screenshotOpener(for entry: LibraryEntry, from origin: ScreenshotOrigin) -> (() -> Void)? {
+        guard entry.kind == .screen, let picture = entry.picture else { return nil }
+        return { openScreenshot(entry, picture, from: origin) }
     }
 
     private var main: some View {
@@ -285,7 +359,7 @@ struct LibraryView: View {
                 if isTagPickerOpen {
                     Color.clear
                         .contentShape(.rect)
-                        .onTapGesture { isTagPickerOpen = false }
+                        .onTapGesture { setTagPickerOpen(false) }
                 }
             }
             .overlay(alignment: .bottom) {
@@ -336,7 +410,7 @@ struct LibraryView: View {
                 .opacity(0)
                 .accessibilityHidden(true)
             EscapeKey(isEnabled: isTagPickerOpen && !isConfirming) {
-                isTagPickerOpen = false
+                setTagPickerOpen(false)
             }
             EscapeKey(isEnabled: canUseGridShortcuts && isPicking, action: clearSelection)
             EscapeKey(isEnabled: canUseGridShortcuts && !isPicking && model.canUndoTag) {
@@ -347,12 +421,12 @@ struct LibraryView: View {
                 .disabled(!canUseGridShortcuts || selected.isEmpty)
                 .opacity(0)
                 .accessibilityHidden(true)
-            Button("Close Tag Picker") { isTagPickerOpen = false }
+            Button("Close Tag Picker") { setTagPickerOpen(false) }
                 .keyboardShortcut(.escape, modifiers: [])
                 .disabled(!isTagPickerOpen || isConfirming)
                 .opacity(0)
                 .accessibilityHidden(true)
-            Button("Tag Selected") { isTagPickerOpen = true }
+            Button("Tag Selected") { setTagPickerOpen(true) }
                 .keyboardShortcut("t", modifiers: [])
                 .disabled(!canUseGridShortcuts || selected.isEmpty)
                 .opacity(0)
@@ -367,6 +441,11 @@ struct LibraryView: View {
                 .disabled(!canUseGridShortcuts || selected.isEmpty)
                 .opacity(0)
                 .accessibilityHidden(true)
+            Button("New Note", action: newNote)
+                .keyboardShortcut("n", modifiers: .command)
+                .disabled(!workspace.hasLibrary || !isMainKey || opened != nil || sheet != nil || isConfirming)
+                .opacity(0)
+                .accessibilityHidden(true)
             Button("Undo Auto-tag") { model.undoTagAction() }
                 .keyboardShortcut("z", modifiers: .command)
                 .disabled(!canUseGridShortcuts || !model.canUndoTag)
@@ -374,14 +453,12 @@ struct LibraryView: View {
                 .accessibilityHidden(true)
         }
         .background(Palette.window.ignoresSafeArea())
-        .frame(minWidth: beside.isEmpty ? BesideNote.soloWidth : BesideNote.minWidth, minHeight: 420)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { mainWidth = $0 }
-        .background(PaneClicks { focus(nil) })
-        .transaction(value: beside.map(\.id)) { $0.animation = nil }
+        .frame(minHeight: 420)
+        .transaction(value: workspace.panes.map(\.id)) { $0.animation = nil }
     }
 
     private var isMainKey: Bool {
-        keyPane == nil
+        workspace.isMainKey
     }
 
     private var preview: OpenPage? {
@@ -455,26 +532,30 @@ struct LibraryView: View {
                 HStack(spacing: 6) {
                     ForEach(Shown.allCases) { tab($0.rawValue, kind: $0, tag: nil) }
                     Spacer(minLength: 8)
-                    settingsButton
+                    if workspace.isSplit {
+                        closeLibraryButton
+                    }
                 }
                 .padding(.horizontal, margin)
-                .padding(.top, 20)
+                .padding(.top, 16)
                 tagRow
             } else {
                 HStack(alignment: .top, spacing: 0) {
                     tagRow
-                    settingsButton
-                        .padding(.top, 20)
-                        .padding(.trailing, margin)
+                    if workspace.isSplit {
+                        closeLibraryButton
+                            .padding(.top, 16)
+                            .padding(.trailing, margin)
+                    }
                 }
             }
         }
     }
 
-    private var settingsButton: some View {
-        Button("Settings", systemImage: "gearshape") { sheet = .settings }
-            .buttonStyle(.icon(isFilled: false))
-            .help("Settings")
+    private var closeLibraryButton: some View {
+        Button("Close", systemImage: "xmark") { closePane(.library) }
+            .buttonStyle(.icon)
+            .help("Close library")
     }
 
     private var tagRow: some View {
@@ -488,7 +569,7 @@ struct LibraryView: View {
                             .frame(width: 1, height: 14)
                             .padding(.horizontal, 6)
                     }
-                    if isAddingTag {
+                    if tagEdit == .adding {
                         TagDraftPill(
                             initial: "",
                             minWidth: 48,
@@ -498,11 +579,11 @@ struct LibraryView: View {
                                 forward = nil
                                 model.add(name)
                             },
-                            cancel: { isAddingTag = false }
+                            cancel: { tagEdit = nil }
                         )
                         .transition(.crossfade)
                     } else {
-                        Button("New tag", systemImage: "plus") { isAddingTag = true }
+                        Button("New tag", systemImage: "plus") { tagEdit = .adding }
                             .labelStyle(.iconOnly)
                             .buttonStyle(.tabGlyph)
                             .help("New tag")
@@ -511,7 +592,7 @@ struct LibraryView: View {
                     TagBar(
                         tags: model.userTags,
                         activeTag: shown == .all ? model.request.tag : nil,
-                        renaming: renaming,
+                        renaming: renamingTag,
                         autoTaggingTag: model.autoTaggingTag,
                         refreshableTag: model.refreshableTag,
                         tagUndo: model.tagUndo,
@@ -520,10 +601,10 @@ struct LibraryView: View {
                         select: { navigate(kind: nil, tag: $0) },
                         beginRename: startRenaming,
                         commitRename: { tag, next in
-                            renaming = nil
+                            tagEdit = nil
                             model.rename(tag, to: next)
                         },
-                        cancelRename: { renaming = nil },
+                        cancelRename: { tagEdit = nil },
                         autoTag: {
                             forward = nil
                             model.autoTag($0)
@@ -545,9 +626,9 @@ struct LibraryView: View {
                     }
                 }
                 .padding(.horizontal, margin)
-                .padding(.top, isCompact ? 4 : 20)
+                .padding(.top, isCompact ? 10 : 16)
                 .padding(.bottom, isCompact ? 8 : 16)
-                .animation(.bar, value: isAddingTag)
+                .animation(.bar, value: tagEdit == .adding)
                 .animation(.easeOut(duration: 0.16), value: model.request.tag)
                 .animation(.easeOut(duration: 0.16), value: model.tagUndo != nil)
                 .animation(.easeOut(duration: 0.16), value: model.refreshableTag)
@@ -572,7 +653,7 @@ struct LibraryView: View {
                 tagBarRegion.frame = frame
             }
             .onChange(of: model.request.tag) { _, tag in
-                if let tag, !isAddingTag {
+                if let tag, tagEdit != .adding {
                     withAnimation(.easeOut(duration: 0.2)) {
                         proxy.scrollTo("tag:\(tag)", anchor: .center)
                     }
@@ -600,7 +681,11 @@ struct LibraryView: View {
 
     private func startRenaming(_ tag: String) {
         navigate(kind: nil, tag: tag)
-        renaming = tag
+        tagEdit = .renaming(tag)
+    }
+
+    private var renamingTag: String? {
+        if case .renaming(let tag) = tagEdit { tag } else { nil }
     }
 
     private var isCompact: Bool {
@@ -612,8 +697,23 @@ struct LibraryView: View {
     }
 
     private var canUseGridShortcuts: Bool {
-        isMainKey && opened == nil && sheet == nil && !isSearching && !isAddingTag && renaming == nil && !isTagPickerOpen
-            && !isConfirming
+        isMainKey && opened == nil && sheet == nil && !isSearching && tagEdit == nil && !isTagPickerOpen && !isConfirming
+    }
+
+    private var selected: Set<Item.ID> {
+        if case .select(let items, _) = gridMode { items } else { [] }
+    }
+
+    private var isPicking: Bool {
+        if case .select = gridMode { true } else { false }
+    }
+
+    private var isTagPickerOpen: Bool {
+        if case .select(_, true) = gridMode { true } else { false }
+    }
+
+    private var isSearchOpen: Bool {
+        if case .browse(true) = gridMode { true } else { false }
     }
 
     private var selectedEntries: [LibraryEntry] {
@@ -621,23 +721,24 @@ struct LibraryView: View {
         return (entries + similar).filter { selected.contains($0.id) }
     }
 
-    private var isPicking: Bool {
-        isSelecting || !selected.isEmpty
+    private var isConfirming: Bool {
+        dialog != nil
     }
 
-    private var isConfirming: Bool {
-        pendingDelete != nil || isDiscarding
+    private func setTagPickerOpen(_ open: Bool) {
+        guard case .select(let items, _) = gridMode else { return }
+        gridMode = .select(items: items, tagPickerOpen: open && !items.isEmpty)
     }
 
     private var bottomBar: some View {
         VStack(spacing: Toolbar.gap) {
-            if isPicking && isTagPickerOpen {
+            if isTagPickerOpen {
                 SelectionTagPicker(
                     tags: model.userTags,
                     selected: selectedEntries,
                     toggle: { tag, add in toggleTag(selected, tag: tag, add: add) },
                     create: { tag in createAndApplyTag(tag, to: selected) },
-                    close: { isTagPickerOpen = false }
+                    close: { setTagPickerOpen(false) }
                 )
                 .floating()
                 .transition(.bar())
@@ -648,7 +749,7 @@ struct LibraryView: View {
                         SelectionToolbar(
                             count: selected.count,
                             isTagPickerOpen: isTagPickerOpen,
-                            toggleTagPicker: { isTagPickerOpen.toggle() },
+                            toggleTagPicker: { setTagPickerOpen(!isTagPickerOpen) },
                             deleteSelected: { requestDelete(selected) },
                             clearSelection: nil
                         )
@@ -671,12 +772,14 @@ struct LibraryView: View {
                         ToolButton(symbol: "xmark", help: "Stop selecting (esc)", action: clearSelection)
                             .toolbarGroup()
                     } else {
-                        ToolButton(symbol: "checkmark.circle", help: "Select items") { isSelecting = true }
-                            .toolbarGroup()
+                        ToolButton(symbol: "checkmark.circle", help: "Select items") {
+                            gridMode = .select(items: [], tagPickerOpen: false)
+                        }
+                        .toolbarGroup()
                     }
                 }
-                if isCompact, showsNewNote, !isPicking {
-                    ToolButton(symbol: "square.and.pencil", help: "New note") { newNote() }
+                if !isPicking {
+                    ToolButton(symbol: "gearshape", help: "Settings (⌘,)") { sheet = .settings }
                         .toolbarGroup()
                 }
                 if let version = updates.availableVersion {
@@ -735,11 +838,11 @@ struct LibraryView: View {
     }
 
     private func startSearch() {
-        clearSelection()
-        if isSearchOpen {
+        let wasOpen = isSearchOpen
+        dialog = nil
+        gridMode = .browse(searchOpen: true)
+        if wasOpen {
             isSearching = true
-        } else {
-            isSearchOpen = true
         }
     }
 
@@ -759,7 +862,7 @@ struct LibraryView: View {
             entries: entries, similar: similar, isSimilarLoading: model.isSearchingMeaning,
             isMatchesExpanded: isMatchesExpanded, library: model.library, query: model.request.query,
             tag: model.picked, loading: progress.loading,
-            selected: selected, isSelecting: isSelecting, userTags: model.userTags,
+            selected: selected, isSelecting: isPicking, userTags: model.userTags,
             open: open,
             openBeside: openBeside,
             toggleSelect: toggleSelect,
@@ -816,33 +919,41 @@ struct LibraryView: View {
         ArticleView(
             library: model.library, entry: page.entry, prepared: page.prepared,
             preparedWebView: page.preparedWebView, initialTag: page.initialTag, tag: model.picked,
-            isEscapeOn: opened != nil && sheet == nil && !isConfirming, isKey: isMainKey, close: goBack,
+            chrome: .detail(
+                back: goBack,
+                moveToSide: { entry, caret in keepBeside(entry, caret: caret) },
+                closePane: workspace.isSplit ? { closePane(.library) } : nil
+            ),
+            isEscapeOn: opened != nil && sheet == nil && !isConfirming,
+            isKey: isMainKey,
             pick: closeAndShow(tagged:),
             onCreated: { created in
                 if case .new(let id, let tag, let webView, _) = opened, id == page.id {
                     opened = .new(id, initialTag: tag, webView: webView, created: created)
                 }
             },
-            keepBeside: { entry, caret in keepBeside(entry, caret: caret) },
-            openScreenshot: page.entry.flatMap { entry in
-                entry.kind == .screen ? {
-                    if let picture = entry.picture {
-                        openScreenshot(entry, picture, from: .page)
-                    }
-                } : nil
-            }
+            openScreenshot: page.entry.flatMap { screenshotOpener(for: $0, from: .page) }
         )
         .id(page.id)
     }
 
     private func closeAndShow(tagged tag: String) {
-        if opened != nil {
+        if !workspace.hasLibrary {
+            cancelPaneDrag(animated: false)
+            clearPaneSettling()
+            withAnimation(.smooth(duration: 0.26)) {
+                workspace.showLibrary(replaceSolo: true)
+            }
+        } else if opened != nil {
             opening?.cancel()
             model.releaseUpdates()
             swipe.release()
             withAnimation(.smooth(duration: 0.26)) {
                 opened = nil
             }
+            _ = workspace.focus(.library)
+        } else {
+            _ = workspace.focus(.library)
         }
         navigate(kind: nil, tag: tag)
     }
@@ -871,12 +982,11 @@ struct LibraryView: View {
     }
 
     private func isBeside(_ id: Item.ID) -> Bool {
-        beside.contains { $0.entry.id == id }
+        workspace.containsNote(id)
     }
 
-    private func focus(_ pane: BesideNote.ID?) {
-        guard keyPane != pane, !isConfirming else { return }
-        keyPane = pane
+    private func focus(_ pane: PaneID) {
+        guard !isConfirming, workspace.focus(pane) else { return }
         NSApp.keyWindow?.makeFirstResponder(nil)
     }
 
@@ -886,7 +996,7 @@ struct LibraryView: View {
             forward = nil
         }
         withAnimation(.smooth(duration: 0.26)) {
-            place(entry)
+            workspace.place(entry)
         }
     }
 
@@ -898,89 +1008,203 @@ struct LibraryView: View {
         forward = nil
         withAnimation(.smooth(duration: 0.26)) {
             opened = nil
-            place(entry, caret: caret)
+            workspace.place(entry, caret: caret)
         }
     }
 
-    private func place(_ entry: LibraryEntry, caret: MarkdownEditor.Controller.Place? = nil) {
-        if let shown = beside.firstIndex(where: { $0.entry.id == entry.id }) {
-            keyPane = beside[shown].id
-            beside[shown].focusCount += 1
+    private func closePane(_ id: PaneID) {
+        guard workspace.isSplit else { return }
+        cancelPaneDrag(animated: false)
+        clearPaneSettling()
+        if id == .library {
+            opening?.cancel()
+            model.releaseUpdates()
+            swipe.release()
+            forward = nil
+            opened = nil
+        }
+        withAnimation(.smooth(duration: 0.26)) {
+            _ = workspace.close(id)
+        }
+    }
+
+    private func returnToLibrary(from note: BesideNote) {
+        cancelPaneDrag(animated: false)
+        clearPaneSettling()
+        forward = ForwardPage(id: UUID(), entry: note.entry)
+        withAnimation(.smooth(duration: 0.26)) {
+            workspace.returnToLibrary()
+        }
+    }
+
+    private func showLibraryPane() {
+        if workspace.hasLibrary {
+            focus(.library)
             return
         }
-        if beside.count == BesideNote.limit {
-            beside.remove(at: beside.lastIndex { $0.id != keyPane } ?? beside.count - 1)
-        }
-        var note = BesideNote(entry: entry)
-        note.caret = caret
-        beside.append(note)
-        keyPane = note.id
-    }
-
-    private func closeBeside(_ pane: BesideNote.ID) {
+        cancelPaneDrag(animated: false)
+        clearPaneSettling()
         withAnimation(.smooth(duration: 0.26)) {
-            beside.removeAll { $0.id == pane }
-            if keyPane == pane {
-                keyPane = nil
-            }
+            workspace.showLibrary()
         }
     }
 
     private func closeBeside(holding ids: Set<Item.ID>) {
-        let gone = beside.filter { ids.contains($0.entry.id) }.map(\.id)
-        guard !gone.isEmpty else { return }
-        beside.removeAll { gone.contains($0.id) }
-        if let keyPane, gone.contains(keyPane) {
-            self.keyPane = nil
-        }
+        guard workspace.panes.contains(where: { pane in
+            pane.note.map { ids.contains($0.entry.id) } ?? false
+        }) else { return }
+        cancelPaneDrag(animated: false)
+        clearPaneSettling()
+        _ = workspace.removeNotes(holding: ids)
     }
 
-    private func resizeBeside(_ pane: BesideNote.ID, to width: CGFloat?) {
-        guard let place = beside.firstIndex(where: { $0.id == pane }) else { return }
-        guard let width else {
-            for other in beside.indices {
-                beside[other].width = nil
+    private func measurePane(_ id: PaneID, _ width: CGFloat) {
+        if id == .library, mainWidth != width {
+            mainWidth = width
+        }
+        workspace.measure(id, width)
+    }
+
+    private func beginPaneDrag(of id: PaneID, translation: CGFloat) {
+        guard !workspace.reorder.isActive, !isConfirming, sheet == nil else { return }
+        guard let drag = PaneReorder.begin(id: id, panes: workspace.panes, translation: translation) else { return }
+        workspace.reorder = .dragging(drag)
+        installPaneEscapeMonitor()
+    }
+
+    private func movePaneDrag(of id: PaneID, translation: CGFloat) {
+        guard case .dragging(var current) = workspace.reorder, current.id == id else { return }
+        let changed = PaneReorder.update(&current, translation: translation)
+        if changed {
+            withAnimation(PaneReorder.animation) {
+                workspace.reorder = .dragging(current)
             }
-            return
+        } else {
+            workspace.reorder = .dragging(current)
         }
-        let change = width - beside[place].shownWidth
-        for other in beside.indices where other != place {
-            beside[other].width = beside[other].shownWidth - (other == place - 1 ? change : 0)
+    }
+
+    private func endPaneDrag(of id: PaneID) {
+        guard case .dragging(let current) = workspace.reorder, current.id == id else { return }
+        removePaneEscapeMonitor()
+        paneSettleToken += 1
+        let token = paneSettleToken
+        let targetOffset = current.slots[current.place] - current.homeX[current.origin]
+        let nextSettling = PaneReorder.Settle(
+            id: current.id,
+            origin: current.origin,
+            baseOrder: current.baseOrder,
+            widths: current.widths,
+            place: current.place,
+            targetOffset: targetOffset
+        )
+        withAnimation(PaneReorder.animation, completionCriteria: .removed) {
+            workspace.reorder = .settling(nextSettling)
+        } completion: {
+            guard paneSettleToken == token else { return }
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                if current.place != current.origin {
+                    workspace.commitOrder(from: current.origin, to: current.place, widths: current.widths)
+                }
+                workspace.reorder = .idle
+            }
         }
-        beside[place].width = width
     }
 
-    private func measureBeside(_ pane: BesideNote.ID, _ width: CGFloat) {
-        guard let place = beside.firstIndex(where: { $0.id == pane }), beside[place].shownWidth != width else { return }
-        beside[place].shownWidth = width
+    private func cancelPaneDrag(animated: Bool) {
+        guard case .dragging(let current) = workspace.reorder else { return }
+        removePaneEscapeMonitor()
+        if animated {
+            paneSettleToken += 1
+            let token = paneSettleToken
+            let nextSettling = PaneReorder.Settle(
+                id: current.id,
+                origin: current.origin,
+                baseOrder: current.baseOrder,
+                widths: current.widths,
+                place: current.origin,
+                targetOffset: 0
+            )
+            withAnimation(PaneReorder.animation, completionCriteria: .removed) {
+                workspace.reorder = .settling(nextSettling)
+            } completion: {
+                guard paneSettleToken == token else { return }
+                clearPaneSettling()
+            }
+        } else {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                workspace.reorder = .idle
+            }
+        }
     }
 
-    private func maxWidth(of note: BesideNote) -> CGFloat {
-        guard let place = beside.firstIndex(where: { $0.id == note.id }) else { return BesideNote.minWidth }
-        let neighbour = place == 0 ? mainWidth : beside[place - 1].shownWidth
-        return note.shownWidth + neighbour - BesideNote.minWidth
+    private func clearPaneSettling() {
+        paneSettleToken += 1
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            if case .settling = workspace.reorder {
+                workspace.reorder = .idle
+            }
+        }
     }
 
-    private func restoreBeside() async {
-        let saved = BesideNote.saved().prefix(BesideNote.limit)
-        guard beside.isEmpty, !saved.isEmpty else { return }
+    private func installPaneEscapeMonitor() {
+        removePaneEscapeMonitor()
+        paneEscapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.keyCode == 53 else { return event }
+            cancelPaneDrag(animated: true)
+            return nil
+        }
+    }
+
+    private func removePaneEscapeMonitor() {
+        if let paneEscapeMonitor {
+            NSEvent.removeMonitor(paneEscapeMonitor)
+        }
+        paneEscapeMonitor = nil
+    }
+
+    private func restorePanes() async {
+        let saved = Pane.saved().prefix(BesideNote.limit + 1)
+        guard !workspace.isSplit, workspace.hasLibrary, !saved.isEmpty else { return }
+        let itemIDs = saved.compactMap { kept -> Item.ID? in
+            if case .note(let id) = kept.kind { id } else { nil }
+        }
         let library = model.library
-        let pictures = await LibraryModel.pictures(of: saved.map(\.id), in: library)
-        var notes: [BesideNote] = []
+        let pictures = await LibraryModel.pictures(of: itemIDs, in: library)
+        var restored: [Pane] = []
+        var hasSavedLibrary = false
+        var noteCount = 0
         for kept in saved {
-            if let item = try? await library.item(kept.id) {
-                var note = BesideNote(entry: LibraryEntry(item: item, snippet: "", picture: pictures[kept.id]))
-                note.width = kept.width
-                notes.append(note)
+            switch kept.kind {
+            case .library:
+                guard !hasSavedLibrary else { continue }
+                hasSavedLibrary = true
+                var pane = Pane.library
+                pane.width = kept.width
+                restored.append(pane)
+            case .note(let id):
+                guard noteCount < BesideNote.limit, id != opened?.entry?.id,
+                      let item = try? await library.item(id)
+                else { continue }
+                noteCount += 1
+                let entry = LibraryEntry(item: item, snippet: "", picture: pictures[id])
+                restored.append(Pane.note(BesideNote(entry: entry), width: kept.width))
             }
         }
-        guard beside.isEmpty else { return }
-        beside = notes.filter { $0.entry.id != opened?.entry?.id }
+        if !hasSavedLibrary && restored.count == 1 {
+            restored.insert(.library, at: 0)
+        }
+        workspace.restore(restored)
     }
 
     private func edit(_ entry: LibraryEntry) {
-        if isBeside(entry.id) {
-            place(entry)
+        if workspace.focusNote(entry.id) {
             return
         }
         opening?.cancel()
@@ -1000,7 +1224,7 @@ struct LibraryView: View {
         swipe.settle(open: true)
         forward = nil
         isSearching = false
-        keyPane = nil
+        _ = workspace.focus(.library)
         withAnimation(.smooth(duration: duration)) {
             opened = .prepared(prepared)
         }
@@ -1084,7 +1308,7 @@ struct LibraryView: View {
             withTransaction(transaction) {
                 opened = .lazy(page.id, page.entry)
                 isSearching = false
-                keyPane = nil
+                _ = workspace.focus(.library)
                 swipe.settle(open: opened != nil)
             }
             return
@@ -1162,7 +1386,10 @@ struct LibraryView: View {
         Task {
             if await model.delete(entry) {
                 closeBeside(holding: [entry.id])
-                selected.remove(entry.id)
+                if case .select(var items, let open) = gridMode {
+                    items.remove(entry.id)
+                    gridMode = .select(items: items, tagPickerOpen: open && !items.isEmpty)
+                }
                 if forward?.entry.id == entry.id {
                     forward = nil
                 }
@@ -1174,56 +1401,60 @@ struct LibraryView: View {
     }
 
     private func toggleSelect(_ id: Item.ID) {
-        if selected.contains(id) {
-            selected.remove(id)
-            if selected.isEmpty {
-                isTagPickerOpen = false
+        var items = selected
+        var open = isTagPickerOpen
+        if items.contains(id) {
+            items.remove(id)
+            if items.isEmpty {
+                open = false
             }
         } else {
-            selected.insert(id)
+            items.insert(id)
         }
+        gridMode = .select(items: items, tagPickerOpen: open)
     }
 
     private func selectAll() {
-        let ids = (entries + similar).map(\.id).filter { !progress.loading.contains($0) }
-        selected = Set(ids)
+        let ids = Set((entries + similar).map(\.id).filter { !progress.loading.contains($0) })
+        gridMode = .select(items: ids, tagPickerOpen: isTagPickerOpen)
     }
 
     private func clearSelection() {
-        isTagPickerOpen = false
-        isSelecting = false
-        isDiscarding = false
-        selected.removeAll()
+        if dialog == .discardSelection {
+            dialog = nil
+        }
+        if case .select = gridMode {
+            gridMode = .browse(searchOpen: isSearching || !model.request.query.isEmpty)
+        }
     }
 
     private func leaveSelection() {
         if selected.count >= Self.discardWarning {
-            isDiscarding = true
+            dialog = .discardSelection
         } else {
             clearSelection()
         }
     }
 
     private func pruneSelection() {
-        guard !selected.isEmpty else { return }
+        guard case .select(let items, let open) = gridMode, !items.isEmpty else { return }
         let visible = Set(entries.map(\.id)).union(similar.map(\.id))
-        let kept = selected.intersection(visible)
-        if kept != selected {
-            selected = kept
-            if kept.isEmpty {
-                isTagPickerOpen = false
-                isDiscarding = false
+        let kept = items.intersection(visible)
+        if kept != items {
+            if kept.isEmpty, dialog == .discardSelection {
+                dialog = nil
             }
+            gridMode = .select(items: kept, tagPickerOpen: open && !kept.isEmpty)
         }
     }
 
     private func requestDelete(_ ids: Set<Item.ID>) {
         guard !ids.isEmpty else { return }
-        isTagPickerOpen = false
+        setTagPickerOpen(false)
         if ids.count == 1 {
             deleteItems(ids)
         } else {
-            pendingDelete = ids
+            dialog = .delete(ids)
         }
     }
 
@@ -1232,10 +1463,13 @@ struct LibraryView: View {
         Task {
             if await model.delete(ids) {
                 closeBeside(holding: ids)
-                selected.subtract(ids)
-                if selected.isEmpty {
-                    isTagPickerOpen = false
-                    isSelecting = false
+                if case .select(var items, let open) = gridMode {
+                    items.subtract(ids)
+                    if items.isEmpty {
+                        gridMode = .browse(searchOpen: !model.request.query.isEmpty)
+                    } else {
+                        gridMode = .select(items: items, tagPickerOpen: open)
+                    }
                 }
                 if let forward, ids.contains(forward.entry.id) {
                     self.forward = nil
@@ -1318,18 +1552,31 @@ struct LibraryView: View {
             opening?.cancel()
             clearSelection()
             sheet = nil
+            if !workspace.hasLibrary {
+                showLibraryPane()
+            }
             if opened != nil {
                 swipe.release()
                 opened = nil
             }
+            _ = workspace.focus(.library)
             model.search(query)
-            isSearchOpen = true
+            gridMode = .browse(searchOpen: true)
         }
         guard let id = openItem.consume() else { return }
         opening?.cancel()
         clearSelection()
         sheet = nil
+        if workspace.focusNote(id) {
+            return
+        }
+        if !workspace.hasLibrary {
+            cancelPaneDrag(animated: false)
+            clearPaneSettling()
+            workspace.showLibrary(replaceSolo: true)
+        }
         if opened?.entry?.id == id {
+            _ = workspace.focus(.library)
             return
         }
         if opened != nil {

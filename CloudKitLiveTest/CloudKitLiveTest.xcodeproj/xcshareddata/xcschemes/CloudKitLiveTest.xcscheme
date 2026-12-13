@@ -15,10 +15,10 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "1B5B080E7C88D404D2D8F21F"
-               BuildableName = "SmokeTest.app"
-               BlueprintName = "SmokeTest"
-               ReferencedContainer = "container:SmokeTest.xcodeproj">
+               BlueprintIdentifier = "5184D2A748A1FE4301B95B36"
+               BuildableName = "CloudKitLiveTest.app"
+               BlueprintName = "CloudKitLiveTest"
+               ReferencedContainer = "container:CloudKitLiveTest.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
          <BuildActionEntry
@@ -29,10 +29,10 @@
             buildForAnalyzing = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "9CA2E841DF585D0A28FF7C46"
-               BuildableName = "SmokeTestTests.xctest"
-               BlueprintName = "SmokeTestTests"
-               ReferencedContainer = "container:SmokeTest.xcodeproj">
+               BlueprintIdentifier = "BD40EC0397BDCA0186CD04F1"
+               BuildableName = "CloudKitLiveTestTests.xctest"
+               BlueprintName = "CloudKitLiveTestTests"
+               ReferencedContainer = "container:CloudKitLiveTest.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -46,10 +46,10 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "1B5B080E7C88D404D2D8F21F"
-            BuildableName = "SmokeTest.app"
-            BlueprintName = "SmokeTest"
-            ReferencedContainer = "container:SmokeTest.xcodeproj">
+            BlueprintIdentifier = "5184D2A748A1FE4301B95B36"
+            BuildableName = "CloudKitLiveTest.app"
+            BlueprintName = "CloudKitLiveTest"
+            ReferencedContainer = "container:CloudKitLiveTest.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
       <Testables>
@@ -58,10 +58,10 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "9CA2E841DF585D0A28FF7C46"
-               BuildableName = "SmokeTestTests.xctest"
-               BlueprintName = "SmokeTestTests"
-               ReferencedContainer = "container:SmokeTest.xcodeproj">
+               BlueprintIdentifier = "BD40EC0397BDCA0186CD04F1"
+               BuildableName = "CloudKitLiveTestTests.xctest"
+               BlueprintName = "CloudKitLiveTestTests"
+               ReferencedContainer = "container:CloudKitLiveTest.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>
@@ -82,10 +82,10 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "1B5B080E7C88D404D2D8F21F"
-            BuildableName = "SmokeTest.app"
-            BlueprintName = "SmokeTest"
-            ReferencedContainer = "container:SmokeTest.xcodeproj">
+            BlueprintIdentifier = "5184D2A748A1FE4301B95B36"
+            BuildableName = "CloudKitLiveTest.app"
+            BlueprintName = "CloudKitLiveTest"
+            ReferencedContainer = "container:CloudKitLiveTest.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -99,10 +99,10 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "1B5B080E7C88D404D2D8F21F"
-            BuildableName = "SmokeTest.app"
-            BlueprintName = "SmokeTest"
-            ReferencedContainer = "container:SmokeTest.xcodeproj">
+            BlueprintIdentifier = "5184D2A748A1FE4301B95B36"
+            BuildableName = "CloudKitLiveTest.app"
+            BlueprintName = "CloudKitLiveTest"
+            ReferencedContainer = "container:CloudKitLiveTest.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

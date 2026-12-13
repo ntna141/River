@@ -6,7 +6,7 @@ import { languages } from "./languages.js"
 import { HighlightStyle, forceParsing, indentUnit, syntaxHighlighting, syntaxTree } from "@codemirror/language"
 import { tags as t } from "@lezer/highlight"
 import katex from "katex"
-import { closeTag, drawingSize, hiddenToEnd, inlineTags, parseTable, readTag } from "./markup.js"
+import { addTableColumn, addTableRow, closeTag, drawingSize, hiddenToEnd, inlineTags, parseTable, readTag } from "./markup.js"
 import { endFind, find, findState } from "./find.js"
 
 const post = (body) => window.webkit?.messageHandlers?.river?.postMessage(body)
@@ -69,11 +69,9 @@ const theme = EditorView.theme({
   ".cm-h2": { fontSize: "21px", lineHeight: "1.35", paddingTop: "12px", paddingBottom: "2px", letterSpacing: "-0.2px" },
   ".cm-h3": { fontSize: "18px", lineHeight: "1.4", paddingTop: "8px" },
   ".cm-h4, .cm-h5, .cm-h6": { paddingTop: "6px" },
-  ".cm-hangs": { position: "relative", textIndent: "calc(-1 * var(--marker-gap, 0px))" },
-  ".cm-hangs-spaced": { "--marker-gap": "0.19em" },
-  ".cm-quote.cm-hangs-spaced": { "--marker-gap": "0.25em" },
-  ".cm-hanging": { position: "absolute", right: "calc(100% + var(--marker-gap, 0px))", textIndent: "0", whiteSpace: "pre", color: "var(--gray)", fontWeight: "400" },
+  ".cm-hangs": { textIndent: "calc(-1 * var(--hang, 0px))" },
   ".cm-quote": { borderLeft: "3px solid var(--faint)", paddingLeft: "14px" },
+  ".cm-quote.cm-hangs-quote": { textIndent: "calc(-1 * var(--hang, 0px) - 17px)" },
   ".cm-quote .cm-hanging": { marginRight: "17px" },
   ".cm-code": {
     position: "relative", fontFamily: "var(--mono)", fontSize: "13px", lineHeight: "1.6", color: "var(--code-text)",
@@ -117,7 +115,24 @@ const theme = EditorView.theme({
   ".cm-html-mark": { backgroundColor: "rgba(255, 214, 10, 0.35)", color: "inherit", borderRadius: "2px" },
   ".cm-html-code": { fontFamily: "var(--mono)", fontSize: "0.85em" },
   ".cm-svg img": { width: "100%", maxHeight: `${tallestDrawing}px`, objectFit: "contain", objectPosition: "left top" },
-  ".cm-table-wrap": { padding: "8px 0 12px", overflowX: "auto" },
+  ".cm-table-wrap": { position: "relative", padding: "8px 0 12px" },
+  ".cm-table-scroll": { overflowX: "auto" },
+  ".cm-table-actions": {
+    position: "absolute", top: "14px", right: "6px", display: "flex", alignItems: "center", gap: "2px",
+    padding: "2px", borderRadius: "7px", backgroundColor: "var(--page)", border: "1px solid var(--faint)",
+    boxShadow: "0 2px 8px rgba(0, 0, 0, 0.08)", opacity: "0", pointerEvents: "none",
+    transition: "opacity 0.14s ease", zIndex: "2",
+  },
+  ".cm-table-wrap:hover .cm-table-actions, .cm-table-wrap:focus-within .cm-table-actions": {
+    opacity: "1", pointerEvents: "auto",
+  },
+  ".cm-table-action": {
+    appearance: "none", border: "none", background: "transparent", color: "var(--gray)",
+    font: "500 11.5px/1 -apple-system, BlinkMacSystemFont, sans-serif",
+    padding: "5px 7px", borderRadius: "5px", cursor: "pointer", whiteSpace: "nowrap",
+  },
+  ".cm-table-action:hover": { backgroundColor: "var(--chip)", color: "var(--ink)" },
+  ".cm-table-action[data-action='delete']:hover": { backgroundColor: "rgba(255, 59, 48, 0.12)", color: "#d70015" },
   ".cm-table": {
     width: "100%", borderCollapse: "separate", borderSpacing: "0", fontSize: "14px", lineHeight: "1.5",
     fontVariantNumeric: "tabular-nums", border: "1px solid var(--faint)", borderRadius: "8px", overflow: "hidden",
@@ -318,6 +333,38 @@ function cursors(state) {
   return { heads, lines: new Set(heads.map((head) => state.doc.lineAt(head).number)) }
 }
 
+const markerWidths = new Map()
+let markerProbe = null
+
+function measureMarker(mark, hasSpace, level, isQuote = false) {
+  const key = `${level}:${isQuote ? 1 : 0}:${mark}:${hasSpace ? 1 : 0}`
+  const cached = markerWidths.get(key)
+  if (cached !== undefined) return cached
+  if (!markerProbe) {
+    markerProbe = document.createElement("span")
+    markerProbe.style.cssText = "position:fixed;top:-9999px;left:-9999px;visibility:hidden;white-space:pre;pointer-events:none;"
+    document.body.appendChild(markerProbe)
+  }
+  const sizes = { 1: ["28px", "-0.4px"], 2: ["21px", "-0.2px"], 3: ["18px", "0px"] }
+  const [size, tracking] = sizes[level] ?? ["16px", "0px"]
+  markerProbe.style.fontSize = size
+  markerProbe.style.letterSpacing = tracking
+  markerProbe.textContent = ""
+  const prefix = document.createElement("span")
+  prefix.style.fontWeight = "400"
+  prefix.textContent = mark
+  markerProbe.appendChild(prefix)
+  if (hasSpace) {
+    const space = document.createElement("span")
+    space.style.fontWeight = !isQuote && level > 0 ? "700" : "400"
+    space.textContent = " "
+    markerProbe.appendChild(space)
+  }
+  const width = markerProbe.getBoundingClientRect().width
+  markerWidths.set(key, width)
+  return width
+}
+
 function livePreview(view) {
   const { state } = view
   const { heads, lines } = cursors(state)
@@ -332,27 +379,38 @@ function livePreview(view) {
   const hideMarks = (node, mark) => {
     for (const child of node.node.getChildren(mark)) conceal(child.from, child.to)
   }
-  const hang = (from, to) => {
+  const hang = (from, to, level, isQuote = false) => {
     const end = withSpace(to)
     if (!onLine(from)) return add(from, end, hide)
     const line = state.doc.lineAt(from)
-    add(line.from, line.from, lineClass(end > to ? "cm-hangs cm-hangs-spaced" : "cm-hangs"))
-    add(from, to, hanging)
+    if (from !== line.from) return
+    const hasSpace = end > to
+    const width = measureMarker(state.sliceDoc(from, to), hasSpace, level, isQuote)
+    if (!isQuote) {
+      add(line.from, line.from, lineClass("cm-hangs", { style: `--hang: ${width}px` }))
+    } else if (hasSpace) {
+      add(line.from, line.from, lineClass("cm-hangs-quote", { style: `--hang: ${width}px` }))
+      add(from, to, hanging)
+    }
   }
 
   for (const { from, to } of view.visibleRanges) {
     const open = []
+    const headingLevels = new Map()
+    const quoteMarks = []
     syntaxTree(state).iterate({
       from, to,
       enter: (node) => {
         const name = node.name
         const heading = /^(ATXHeading|SetextHeading)(\d)$/.exec(name)
         if (heading) {
+          const level = Number(heading[2])
           const line = state.doc.lineAt(node.from)
-          add(line.from, line.from, lineClass(`cm-h${heading[2]}`))
+          headingLevels.set(line.number, level)
+          add(line.from, line.from, lineClass(`cm-h${level}`))
           if (name.startsWith("ATX")) {
             const mark = node.node.firstChild
-            if (mark?.name === "HeaderMark" && mark.from === line.from) hang(mark.from, mark.to)
+            if (mark?.name === "HeaderMark" && mark.from === line.from) hang(mark.from, mark.to, level)
           }
           return
         }
@@ -397,7 +455,7 @@ function livePreview(view) {
             return
           }
           case "QuoteMark":
-            hang(node.from, node.to)
+            quoteMarks.push([node.from, node.to])
             return
           case "ListMark": {
             const end = Math.min(node.to + 1, state.doc.lineAt(node.from).to)
@@ -465,6 +523,9 @@ function livePreview(view) {
         }
       },
     })
+    for (const [qFrom, qTo] of quoteMarks) {
+      hang(qFrom, qTo, headingLevels.get(state.doc.lineAt(qFrom).number) ?? 0, true)
+    }
   }
   return Decoration.set(found, true)
 }
@@ -809,17 +870,24 @@ function fillCell(element, text) {
 }
 
 class TableWidget extends WidgetType {
-  constructor(table, source, basePos) {
+  constructor(table, source, basePos, endPos, isEditing) {
     super()
     this.table = table
     this.source = source
     this.basePos = basePos
+    this.endPos = endPos
+    this.isEditing = isEditing
   }
-  eq(other) { return other.source === this.source && other.basePos === this.basePos }
+  eq(other) {
+    return other.source === this.source && other.basePos === this.basePos
+      && other.endPos === this.endPos && other.isEditing === this.isEditing
+  }
   get estimatedHeight() { return (1 + this.table.rows.length) * 37 + 20 }
   toDOM(view) {
     const wrap = document.createElement("div")
     wrap.className = "cm-table-wrap"
+    const scroll = document.createElement("div")
+    scroll.className = "cm-table-scroll"
     const el = document.createElement("table")
     el.className = "cm-table"
     const thead = document.createElement("thead")
@@ -856,10 +924,101 @@ class TableWidget extends WidgetType {
       event.stopPropagation()
       post({ kind: "open", url: anchor.dataset.href })
     })
-    wrap.appendChild(el)
+    scroll.appendChild(el)
+    wrap.appendChild(scroll)
+
+    const actions = document.createElement("div")
+    actions.className = "cm-table-actions"
+    actions.contentEditable = "false"
+    const buttons = [
+      { id: "add-row", label: "+ Row" },
+      { id: "add-col", label: "+ Col" },
+      { id: this.isEditing ? "done" : "edit", label: this.isEditing ? "Done" : "Edit" },
+      { id: "delete", label: "Delete" },
+    ]
+    for (const item of buttons) {
+      const button = document.createElement("button")
+      button.type = "button"
+      button.className = "cm-table-action"
+      button.dataset.action = item.id
+      button.textContent = item.label
+      button.addEventListener("pointerdown", (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        this.perform(view, item.id)
+      })
+      actions.appendChild(button)
+    }
+    wrap.appendChild(actions)
     return wrap
   }
-  ignoreEvent() { return false }
+  perform(view, action) {
+    const doc = view.state.doc
+    const from = this.basePos
+    const to = this.endPos
+    if (from < 0 || to > doc.length || doc.sliceString(from, to) !== this.source) return
+    if (action === "edit") {
+      const target = Math.min(from + (this.table.headers[0]?.offset ?? 0), doc.length)
+      view.dispatch({ selection: EditorSelection.cursor(target), scrollIntoView: true })
+      view.focus()
+      return
+    }
+    if (action === "done") {
+      if (to < doc.length) {
+        view.dispatch({ selection: EditorSelection.cursor(Math.min(to + 1, doc.length)), scrollIntoView: true })
+      } else {
+        view.dispatch({
+          changes: { from: to, to, insert: "\n" },
+          selection: EditorSelection.cursor(to + 1),
+          userEvent: "input",
+        })
+      }
+      view.focus()
+      return
+    }
+    if (action === "add-row") {
+      const updated = addTableRow(this.source)
+      if (!updated) return
+      view.dispatch({
+        changes: { from, to, insert: updated.text },
+        selection: EditorSelection.cursor(from + updated.cursorOffset),
+        userEvent: "input",
+        scrollIntoView: true,
+      })
+      view.focus()
+      return
+    }
+    if (action === "add-col") {
+      const updated = addTableColumn(this.source)
+      if (!updated) return
+      view.dispatch({
+        changes: { from, to, insert: updated.text },
+        selection: EditorSelection.cursor(from + updated.cursorOffset),
+        userEvent: "input",
+        scrollIntoView: true,
+      })
+      view.focus()
+      return
+    }
+    if (action === "delete") {
+      let delFrom = from
+      let delTo = to
+      if (delTo < doc.length && doc.sliceString(delTo, delTo + 1) === "\n") {
+        delTo += 1
+      } else if (delFrom > 0 && doc.sliceString(delFrom - 1, delFrom) === "\n") {
+        delFrom -= 1
+      }
+      view.dispatch({
+        changes: { from: delFrom, to: delTo, insert: "" },
+        selection: EditorSelection.cursor(Math.min(delFrom, doc.length - (delTo - delFrom))),
+        userEvent: "delete",
+      })
+      view.focus()
+    }
+  }
+  ignoreEvent(event) {
+    return event.target instanceof Element && Boolean(event.target.closest(".cm-table-actions"))
+  }
 }
 
 function tableDecorations(state) {
@@ -874,8 +1033,9 @@ function tableDecorations(state) {
         const source = state.sliceDoc(first.from, last.to)
         const parsed = parseTable(source)
         if (!parsed) return false
-        const widget = new TableWidget(parsed, source, first.from)
-        if (touches(first.from, last.to)) {
+        const isEditing = touches(first.from, last.to)
+        const widget = new TableWidget(parsed, source, first.from, last.to, isEditing)
+        if (isEditing) {
           for (let number = first.number; number <= last.number; number += 1) {
             found.push(Decoration.line({ class: "cm-table-source" }).range(state.doc.line(number).from))
           }
