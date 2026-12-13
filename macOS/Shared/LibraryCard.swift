@@ -140,7 +140,13 @@ final class LibraryCardView: NSView {
     private var pressedTagName: String?
     private var isHovered = false
     private var isDragging = false
-    private var pressSelects = false
+    private enum PressIntent {
+        case open
+        case openBeside
+        case select
+    }
+
+    private var pressIntent: PressIntent = .open
     private var pressPoint = NSPoint.zero
 
     private var isDark = false
@@ -281,7 +287,7 @@ final class LibraryCardView: NSView {
         pressedTagName = nil
         isHovered = false
         isDragging = false
-        pressSelects = false
+        pressIntent = .open
         isSelected = false
         hasSelection = false
         tagScrollOffset = 0
@@ -613,8 +619,8 @@ final class LibraryCardView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = superview.map { convert(point, from: $0) } ?? point
-        let selecting = Self.isSelectModifier(NSEvent.modifierFlags)
-        if !selecting, !pinLayer.isHidden, pinCovers(local) {
+        let modified = Self.isCardModifier(NSEvent.modifierFlags)
+        if !modified, !pinLayer.isHidden, pinCovers(local) {
             return self
         }
         return bounds.contains(local) ? self : nil
@@ -643,8 +649,18 @@ final class LibraryCardView: NSView {
         return forward ? tagScrollOffset < maxOffset - 0.5 : tagScrollOffset > 0.5
     }
 
-    private static func isSelectModifier(_ flags: NSEvent.ModifierFlags) -> Bool {
+    private static func isCardModifier(_ flags: NSEvent.ModifierFlags) -> Bool {
         flags.contains(.shift) || flags.contains(.command)
+    }
+
+    private func pressIntent(for flags: NSEvent.ModifierFlags) -> PressIntent {
+        if flags.contains(.shift) {
+            return .select
+        }
+        if flags.contains(.command), !hasSelection, onOpenBeside != nil {
+            return .openBeside
+        }
+        return .open
     }
 
     func hover(at localPoint: NSPoint?) {
@@ -714,20 +730,20 @@ final class LibraryCardView: NSView {
     override func mouseDown(with event: NSEvent) {
         guard !isLoading else { return }
         let local = convert(event.locationInWindow, from: nil)
-        let selecting = Self.isSelectModifier(event.modifierFlags)
-        if !selecting, !pinLayer.isHidden, pinCovers(local) {
+        let intent = pressIntent(for: event.modifierFlags)
+        if intent == .open, !pinLayer.isHidden, pinCovers(local) {
             isPressingPin = true
             isPinHighlighted = true
             updatePinContents()
             return
         }
-        if !selecting, !hasSelection, let tag = tagHit(at: local) {
+        if intent == .open, !hasSelection, let tag = tagHit(at: local) {
             pressedTagName = tag
             return
         }
         isPressing = true
         isPressedIn = true
-        pressSelects = selecting
+        pressIntent = intent
         pressPoint = event.locationInWindow
         showFace()
     }
@@ -751,7 +767,7 @@ final class LibraryCardView: NSView {
             onDrag?(.moved(point))
             return
         }
-        if !pressSelects, let onDrag, hypot(point.x - pressPoint.x, point.y - pressPoint.y) > Self.dragSlack {
+        if pressIntent == .open, let onDrag, hypot(point.x - pressPoint.x, point.y - pressPoint.y) > Self.dragSlack {
             isDragging = true
             isPressedIn = false
             showFace()
@@ -795,8 +811,9 @@ final class LibraryCardView: NSView {
             }
             return
         }
-        let shouldSelect = pressSelects || Self.isSelectModifier(event.modifierFlags)
-        pressSelects = false
+        let downIntent = pressIntent
+        let upIntent = pressIntent(for: event.modifierFlags)
+        pressIntent = .open
         isPressedIn = false
         showFace()
         if isDragging {
@@ -811,8 +828,10 @@ final class LibraryCardView: NSView {
         }
         isPressing = false
         if bounds.contains(local) {
-            if shouldSelect || hasSelection {
+            if downIntent == .select || upIntent == .select || hasSelection {
                 onSelect()
+            } else if (downIntent == .openBeside || upIntent == .openBeside), let onOpenBeside {
+                onOpenBeside()
             } else {
                 onOpen()
             }

@@ -3,18 +3,35 @@ import RiverKit
 import SwiftUI
 
 struct ArticleView: View {
+    enum Chrome {
+        case detail(
+            back: () -> Void,
+            moveToSide: ((LibraryEntry, MarkdownEditor.Controller.Place?) -> Void)?,
+            closePane: (() -> Void)?
+        )
+        case beside(
+            close: () -> Void,
+            showLibrary: (() -> Void)?
+        )
+    }
+
+    private enum InputMode {
+        case editor
+        case addingTag
+        case finding
+    }
+
     let library: Library
     let entry: LibraryEntry?
     let initialTags: [String]
     let tag: String?
+    let chrome: Chrome
+    let keepsEditor: Bool
     let isEscapeOn: Bool
-    let isBeside: Bool
     let isKey: Bool
-    let close: () -> Void
     let pick: (String) -> Void
     let caret: MarkdownEditor.Controller.Place?
     let focusCount: Int
-    let keepBeside: ((LibraryEntry, MarkdownEditor.Controller.Place?) -> Void)?
     let openScreenshot: (() -> Void)?
     private let preparedWebView: EditorWebView?
     private let fallbackDay: String
@@ -25,8 +42,7 @@ struct ArticleView: View {
     @State private var pictures: [String: EditorPicture]
     @State private var arePicturesLoaded: Bool
     @State private var isEditorShown: Bool
-    @State private var isAddingTag = false
-    @State private var isFindOpen = false
+    @State private var inputMode: InputMode = .editor
     @State private var sources: [SourceLink] = []
 
     private static let column: CGFloat = 660
@@ -35,11 +51,10 @@ struct ArticleView: View {
     init(
         library: Library, entry: LibraryEntry?, prepared: PreparedArticle? = nil,
         preparedWebView: EditorWebView? = nil, initialTag: String? = nil, tag: String?,
-        isEscapeOn: Bool = true, isBeside: Bool = false, isKey: Bool = true,
+        chrome: Chrome, keepsEditor: Bool = false, isEscapeOn: Bool = true, isKey: Bool = true,
         caret: MarkdownEditor.Controller.Place? = nil, focusCount: Int = 0,
-        close: @escaping () -> Void, pick: @escaping (String) -> Void,
+        pick: @escaping (String) -> Void,
         onCreated: ((LibraryEntry) -> Void)? = nil,
-        keepBeside: ((LibraryEntry, MarkdownEditor.Controller.Place?) -> Void)? = nil,
         openScreenshot: (() -> Void)? = nil
     ) {
         self.library = library
@@ -47,14 +62,13 @@ struct ArticleView: View {
         let initialTags = entry?.topics ?? (initialTag.map { [$0] } ?? [])
         self.initialTags = initialTags
         self.tag = tag
+        self.chrome = chrome
+        self.keepsEditor = keepsEditor
         self.isEscapeOn = isEscapeOn
-        self.isBeside = isBeside
         self.isKey = isKey
-        self.close = close
         self.pick = pick
         self.caret = caret
         self.focusCount = focusCount
-        self.keepBeside = keepBeside
         self.openScreenshot = openScreenshot
         self.fallbackDay = Date().formatted(.dateTime.hour().minute())
         if let prepared {
@@ -84,37 +98,49 @@ struct ArticleView: View {
         entry ?? draft.createdEntry
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            if isBeside {
-                besideBar
-            } else {
-                DetailBar(
-                    close: close, isEscapeOn: isEscapeOn && isKey && !isAddingTag && !isFindOpen, isBackOn: isKey,
-                    horizontalPadding: gutter
-                ) {
-                    trail
-                } actions: {
-                    if let keepBeside, let activeEntry, !draft.isGone {
-                        Button("Move to the side", systemImage: "rectangle.righthalf.inset.filled") {
-                            Task {
-                                await draft.flush()
-                                keepBeside(activeEntry, await controller.place())
-                            }
-                        }
-                        .buttonStyle(.icon)
-                        .keyboardShortcut(isKey ? KeyboardShortcut("\\") : nil)
-                        .help("Move to the side (⌘\\)")
+    private var isAddingTagBinding: Binding<Bool> {
+        Binding(
+            get: { inputMode == .addingTag },
+            set: { adding in
+                if adding {
+                    if inputMode == .finding {
+                        controller.endFind()
                     }
+                    inputMode = .addingTag
+                } else if inputMode == .addingTag {
+                    inputMode = .editor
                 }
             }
+        )
+    }
+
+    private var escapeAction: (() -> Void)? {
+        guard isEscapeOn && isKey else { return nil }
+        switch inputMode {
+        case .finding:
+            return closeFind
+        case .addingTag:
+            return nil
+        case .editor:
+            switch chrome {
+            case .detail(let back, _, _):
+                return back
+            case .beside:
+                return nil
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            topBar
             if draft.isGone {
                 ContentUnavailableView("This note is gone", systemImage: "trash")
                     .frame(maxHeight: .infinity)
             } else {
                 VStack(spacing: 0) {
                     noteHeader
-                    if isFindOpen {
+                    if inputMode == .finding {
                         NoteFindBar(controller: controller, text: draft.text, isKey: isKey, close: closeFind)
                             .transition(.bar(from: .top))
                     }
@@ -122,7 +148,6 @@ struct ArticleView: View {
                 .frame(maxWidth: Self.column, alignment: .leading)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, gutter)
-                .padding(.top, 6)
                 page
             }
         }
@@ -133,8 +158,8 @@ struct ArticleView: View {
         .background(Palette.page.ignoresSafeArea())
         .background(
             EscapeKey(
-                isEnabled: isEscapeOn && isKey && !isAddingTag && (isFindOpen || !isBeside),
-                action: isFindOpen ? closeFind : close
+                isEnabled: escapeAction != nil,
+                action: { escapeAction?() }
             )
         )
         .overlay(alignment: .bottom) {
@@ -170,6 +195,39 @@ struct ArticleView: View {
         width > 0 && width <= Self.narrow ? 20 : 32
     }
 
+    @ViewBuilder private var topBar: some View {
+        switch chrome {
+        case .detail(let back, let moveToSide, let closePane):
+            DetailBar(
+                close: back,
+                isEscapeOn: isEscapeOn && isKey && inputMode == .editor,
+                isBackOn: isKey,
+                horizontalPadding: gutter
+            ) {
+                trail
+            } actions: {
+                if let moveToSide, let activeEntry, !draft.isGone {
+                    Button("Move to the side", systemImage: "rectangle.righthalf.inset.filled") {
+                        Task {
+                            await draft.flush()
+                            moveToSide(activeEntry, await controller.place())
+                        }
+                    }
+                    .buttonStyle(.icon)
+                    .keyboardShortcut(isKey ? KeyboardShortcut("\\") : nil)
+                    .help("Move to the side (⌘\\)")
+                }
+                if let closePane {
+                    Button("Close", systemImage: "xmark", action: closePane)
+                        .buttonStyle(.icon)
+                        .help("Close this pane")
+                }
+            }
+        case .beside(let close, let showLibrary):
+            besideBar(close: close, showLibrary: showLibrary)
+        }
+    }
+
     @ViewBuilder private var trail: some View {
         if let activeEntry {
             EntryTrail(entry: activeEntry, sources: sources)
@@ -178,46 +236,63 @@ struct ArticleView: View {
         }
     }
 
-    private var besideBar: some View {
-        let spare = max(0, (width - gutter * 2 - Self.column) / 2)
-        return trail
-            .font(.system(size: 12))
-            .foregroundStyle(Palette.gray)
-            .lineLimit(1)
-            .padding(.trailing, max(0, Control.height + 12 - spare))
-            .frame(maxWidth: Self.column, minHeight: Control.height, alignment: .leading)
-            .frame(maxWidth: .infinity)
-            .overlay(alignment: .trailing) {
+    @ViewBuilder private func besideBar(close: @escaping () -> Void, showLibrary: (() -> Void)?) -> some View {
+        if let showLibrary {
+            HStack(spacing: 8) {
+                Button("Library", systemImage: "sidebar.left", action: showLibrary)
+                    .buttonStyle(.soft)
+                    .help("Show library")
+                trail
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.gray)
+                    .lineLimit(1)
+                    .padding(.leading, 5)
+                Spacer(minLength: 12)
                 Button("Close", systemImage: "xmark", action: close)
                     .buttonStyle(.icon)
                     .help("Close this note")
             }
             .padding(EdgeInsets(top: 16, leading: gutter, bottom: 12, trailing: gutter))
+        } else {
+            let spare = max(0, (width - gutter * 2 - Self.column) / 2)
+            trail
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.gray)
+                .lineLimit(1)
+                .padding(.trailing, max(0, Control.height + 12 - spare))
+                .frame(maxWidth: Self.column, minHeight: Control.height, alignment: .leading)
+                .frame(maxWidth: .infinity)
+                .overlay(alignment: .trailing) {
+                    Button("Close", systemImage: "xmark", action: close)
+                        .buttonStyle(.icon)
+                        .help("Close this note")
+                }
+                .padding(EdgeInsets(top: 16, leading: gutter, bottom: 12, trailing: gutter))
+        }
     }
 
     private var noteHeader: some View {
         HStack(spacing: 8) {
             TagStrip(
                 library: library, draft: draft, initialTags: initialTags,
-                picked: tag, isAdding: $isAddingTag, pick: pick
+                picked: tag, isAdding: isAddingTagBinding, pick: pick
             )
             Button("Find in note", systemImage: "magnifyingglass") {
-                if isFindOpen {
+                if inputMode == .finding {
                     closeFind()
                 } else {
-                    isAddingTag = false
-                    withAnimation(.bar) { isFindOpen = true }
+                    withAnimation(.bar) { inputMode = .finding }
                 }
             }
-            .buttonStyle(.icon(isFilled: isFindOpen, size: 24))
+            .buttonStyle(.icon(isFilled: inputMode == .finding, size: 24))
             .keyboardShortcut(isKey ? KeyboardShortcut("f") : nil)
-            .help(isFindOpen ? "Close Find (⌘F)" : "Find in note (⌘F)")
+            .help(inputMode == .finding ? "Close Find (⌘F)" : "Find in note (⌘F)")
             .disabled(!isEscapeOn || !isEditorShown)
         }
     }
 
     private func closeFind() {
-        withAnimation(.bar) { isFindOpen = false }
+        withAnimation(.bar) { inputMode = .editor }
         controller.endFind()
     }
 
@@ -243,7 +318,7 @@ struct ArticleView: View {
                 library: library, controller: controller, prepared: preparedWebView
             ) {
                 isEditorShown = true
-                if isBeside {
+                if keepsEditor {
                     EditorPool.shared.keep(controller)
                     if let caret {
                         controller.focus(at: caret)
