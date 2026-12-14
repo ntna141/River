@@ -6,7 +6,7 @@ on:
       platform:
         description: Release target
         type: choice
-        options: [mac, ios, both]
+        options: [mac, ios, both, ios-check]
         default: mac
         required: true
   push:
@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   ios:
-    if: github.event_name == 'push' || inputs.platform == 'ios' || inputs.platform == 'both'
+    if: github.event_name == 'push' || inputs.platform == 'ios' || inputs.platform == 'ios-check' || inputs.platform == 'both'
     environment: testflight
     runs-on: xcode-27
     timeout-minutes: 60
@@ -33,23 +33,52 @@ jobs:
         run: sudo xcode-select -s /Applications/Xcode_27.2.app
       - name: Install xcodegen
         run: brew install xcodegen
-      - name: Upload to TestFlight
+      - name: Sign iOS app and optionally upload to TestFlight
         env:
+          RELEASE_TARGET: ${{ inputs.platform }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+          ASC_PRIVATE_KEY_BASE64: ${{ inputs.platform != 'ios-check' && secrets.ASC_PRIVATE_KEY_BASE64 || '' }}
+          IOS_DISTRIBUTION_P12: ${{ secrets.IOS_DISTRIBUTION_P12 }}
+          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_APP_STORE_PROFILE: ${{ secrets.IOS_APP_STORE_PROFILE }}
         run: |
           set -euo pipefail
-          : "${ASC_KEY_ID:?Missing ASC_KEY_ID}"
-          : "${ASC_ISSUER_ID:?Missing ASC_ISSUER_ID}"
-          : "${ASC_PRIVATE_KEY_BASE64:?Missing ASC_PRIVATE_KEY_BASE64}"
+          umask 077
           key_dir="$(mktemp -d "$RUNNER_TEMP/river-key.XXXXXXXX")"
-          trap 'rm -rf "$key_dir"' EXIT
-          export ASC_KEY_PATH="$key_dir/AuthKey_$ASC_KEY_ID.p8"
-          printf '%s' "$ASC_PRIVATE_KEY_BASE64" | base64 --decode > "$ASC_KEY_PATH"
-          unset ASC_PRIVATE_KEY_BASE64
-          ./script/testflight.sh --upload
+          keychain="$key_dir/signing.keychain-db"
+          cleanup() {
+            if [[ -n "${profile:-}" ]]; then rm -f "$profile"; fi
+            security delete-keychain "$keychain" || true
+            rm -rf "$key_dir"
+          }
+          trap cleanup EXIT
+          password="$(openssl rand -hex 32)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "${IOS_DISTRIBUTION_P12:?Missing IOS_DISTRIBUTION_P12}" | base64 --decode > "$key_dir/signing.p12"
+          security import "$key_dir/signing.p12" -k "$keychain" -P "${IOS_DISTRIBUTION_P12_PASSWORD:?Missing IOS_DISTRIBUTION_P12_PASSWORD}" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          rm "$key_dir/signing.p12"
+          printf '%s' "${IOS_APP_STORE_PROFILE:?Missing IOS_APP_STORE_PROFILE}" | base64 --decode > "$key_dir/app.mobileprovision"
+          security cms -D -i "$key_dir/app.mobileprovision" > "$key_dir/profile.plist"
+          IOS_PROFILE_UUID="$(plutil -extract UUID raw "$key_dir/profile.plist")"
+          export IOS_PROFILE_UUID
+          profile="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$IOS_PROFILE_UUID.mobileprovision"
+          mkdir -p "$(dirname "$profile")"
+          mv "$key_dir/app.mobileprovision" "$profile"
+          unset IOS_DISTRIBUTION_P12 IOS_DISTRIBUTION_P12_PASSWORD IOS_APP_STORE_PROFILE
+          if [[ "$RELEASE_TARGET" == ios-check ]]; then
+            ./script/testflight.sh --verify
+          else
+            export ASC_KEY_PATH="$key_dir/AuthKey_${ASC_KEY_ID:?Missing ASC_KEY_ID}.p8"
+            printf '%s' "${ASC_PRIVATE_KEY_BASE64:?Missing ASC_PRIVATE_KEY_BASE64}" | base64 --decode > "$ASC_KEY_PATH"
+            unset ASC_PRIVATE_KEY_BASE64
+            ./script/testflight.sh --upload
+          fi
 
   mac:
     if: github.event_name == 'push' || inputs.platform == 'mac' || inputs.platform == 'both'
