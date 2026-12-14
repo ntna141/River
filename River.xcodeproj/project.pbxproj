@@ -623,6 +623,7 @@
 					"@executable_path/Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(RIVER_BUNDLE_PREFIX).river";
+				PROVISIONING_PROFILE_SPECIFIER = "$(RIVER_IOS_PROFILE_UUID)";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -726,6 +727,7 @@
 					"@executable_path/Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(RIVER_BUNDLE_PREFIX).river";
+				PROVISIONING_PROFILE_SPECIFIER = "$(RIVER_IOS_PROFILE_UUID)";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
 			};

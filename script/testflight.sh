@@ -38,7 +38,7 @@ plutil -insert method -string app-store-connect "$options"
 plutil -insert destination -string "$destination" "$options"
 archive_signing=("DEVELOPMENT_TEAM=$team")
 if [[ -n "${IOS_PROFILE_UUID:-}" ]]; then
-  archive_signing+=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=Apple Distribution" "PROVISIONING_PROFILE_SPECIFIER=$IOS_PROFILE_UUID")
+  archive_signing+=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=Apple Distribution" "RIVER_IOS_PROFILE_UUID=$IOS_PROFILE_UUID")
   plutil -insert signingStyle -string manual "$options"
   plutil -insert signingCertificate -string "Apple Distribution" "$options"
   plutil -insert provisioningProfiles -dictionary "$options"
