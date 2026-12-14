@@ -37,6 +37,7 @@ targets:
     info:
       path: iOS/Info.plist
       properties:
+        CADisableMinimumFrameDurationOnPhone: true
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false

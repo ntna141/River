@@ -24,10 +24,8 @@ struct LibraryCard: View {
     let copyImage: () -> Void
     let copyLink: () -> Void
 
-    @State private var image: CGImage?
-
-    private var maxSide: Int {
-        isCompact ? (entry.isTall ? 900 : 600) : 1200
+    static func thumbnailSize(for entry: LibraryEntry, compact: Bool) -> Int {
+        compact ? (entry.isTall ? 900 : 600) : 1200
     }
 
     private var inset: CGFloat {
@@ -59,12 +57,8 @@ struct LibraryCard: View {
     }
 
     private var orderedTags: [String] {
-        let topics = Set(entry.topics)
-        let hasLeadingOrigin = entry.tags.first.map { !topics.contains($0) } ?? false
-        if let activeTag, topics.contains(activeTag) {
-            return TagNames.ordered(entry.tags, picked: activeTag, keepingLeading: hasLeadingOrigin)
-        }
-        return entry.tags
+        guard let activeTag, entry.topics.contains(activeTag) else { return entry.tags }
+        return TagNames.ordered(entry.tags, picked: activeTag, keepingLeading: entry.tags.count > entry.topics.count)
     }
 
     var body: some View {
@@ -76,22 +70,12 @@ struct LibraryCard: View {
             }
         } label: {
             cardBody
+                .contentShape(.interaction, Self.shape)
         }
         .buttonStyle(CardPressStyle())
         .contentShape(.contextMenuPreview, Self.shape)
         .contextMenu {
             contextMenuItems
-        }
-        .task(id: entry.picture.map { "\($0.file.rawValue)-\(maxSide)" }) {
-            guard entry.kind == .screen, let file = entry.picture?.file else {
-                image = nil
-                return
-            }
-            if let cached = ImageCache.image(for: file, maxSide: maxSide) {
-                image = cached
-            } else {
-                image = await ImageCache.load(file: file, maxSide: maxSide, from: library)
-            }
         }
     }
 
@@ -103,7 +87,7 @@ struct LibraryCard: View {
             case .screen:
                 screenContent
             }
-            if orderedTags.isEmpty {
+            if entry.tags.isEmpty {
                 Color.clear
                     .frame(height: entry.kind == .text ? inset - 4 : 12)
             } else {
@@ -166,26 +150,20 @@ struct LibraryCard: View {
 
     private var screenContent: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ZStack(alignment: .top) {
-                Palette.chip
-                if let loaded = image ?? entry.picture.flatMap({ ImageCache.image(for: $0.file, maxSide: maxSide) }) {
-                    Color.clear
-                        .overlay(alignment: .top) {
-                            Image(decorative: loaded, scale: 1)
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                        }
-                        .clipped()
+            Palette.chip
+                .overlay(alignment: .top) {
+                    if let picture = entry.picture {
+                        Thumbnail(library: library, file: picture.file, maxSide: Self.thumbnailSize(for: entry, compact: isCompact))
+                    }
                 }
-                Palette.dim
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(Palette.line)
-                    .frame(height: 1)
-            }
+                .clipped()
+                .overlay(Palette.dim)
+                .allowsHitTesting(false)
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(Palette.line)
+                        .frame(height: 1)
+                }
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(entry.title)
@@ -222,6 +200,7 @@ struct LibraryCard: View {
                 .fixedSize()
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .frame(height: chipHeight + 2)
+                .contentShape(.rect)
                 .clipped()
                 .overlay(alignment: .trailing) {
                     LinearGradient(colors: [Palette.card.opacity(0), Palette.card], startPoint: .leading, endPoint: .trailing)

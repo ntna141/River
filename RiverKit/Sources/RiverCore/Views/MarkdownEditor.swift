@@ -807,7 +807,6 @@ public final class EditorWebView: WKWebView {
         backgroundColor = .clear
         scrollView.backgroundColor = .clear
         scrollView.keyboardDismissMode = .interactive
-        scrollView.panGestureRecognizer.addTarget(self, action: #selector(pulled))
         removeInputAccessory()
         NotificationCenter.default.addObserver(
             self, selector: #selector(revealSelection), name: UIResponder.keyboardDidShowNotification, object: nil
@@ -835,13 +834,8 @@ public final class EditorWebView: WKWebView {
         }
     }
     #else
-    @objc private func pulled(_ pan: UIPanGestureRecognizer) {
-        guard pan.state == .changed, pan.translation(in: self).y > 150 else { return }
-        endEditing(true)
-    }
-
     @objc private func revealSelection() {
-        guard isReady, window != nil else { return }
+        guard isReady, window != nil, !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating else { return }
         call("if (river.view.hasFocus) river.view.dispatch({ scrollIntoView: true })")
     }
 

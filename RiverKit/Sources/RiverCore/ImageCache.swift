@@ -24,28 +24,7 @@ public enum ImageCache {
     public static func load(
         file: FileID, maxSide: Int, fetch: @escaping @Sendable (FileID, Int) async -> CGImage?
     ) async -> CGImage? {
-        let cacheKey = key(file, maxSide: maxSide)
-        if let cached = cache.get(cacheKey) {
-            return cached
-        }
-        if let existing = inflight[cacheKey] {
-            return await existing.value
-        }
-        let task = Task<CGImage?, Never> {
-            guard await gate.acquire(urgent: true) else { return nil }
-            let image = await fetch(file, maxSide)
-            await gate.release()
-            return image
-        }
-        inflight[cacheKey] = task
-        let made = await task.value
-        if inflight[cacheKey] == task {
-            inflight[cacheKey] = nil
-            if let made {
-                cache.set(made, forKey: cacheKey, cost: made.bytesPerRow * made.height)
-            }
-        }
-        return made
+        await request(file: file, maxSide: maxSide, urgent: true, fetch: fetch)
     }
 
     public static func prefetch(file: FileID, maxSide: Int, from library: Library) async {
@@ -57,18 +36,34 @@ public enum ImageCache {
     public static func prefetch(
         file: FileID, maxSide: Int, fetch: @escaping @Sendable (FileID, Int) async -> CGImage?
     ) async {
+        _ = await request(file: file, maxSide: maxSide, urgent: false, fetch: fetch)
+    }
+
+    private static func request(
+        file: FileID, maxSide: Int, urgent: Bool, fetch: @escaping @Sendable (FileID, Int) async -> CGImage?
+    ) async -> CGImage? {
+        guard !Task.isCancelled else { return nil }
         let cacheKey = key(file, maxSide: maxSide)
-        guard cache.peek(cacheKey) == nil, inflight[cacheKey] == nil else { return }
-        guard await gate.acquire(urgent: false) else { return }
-        if Task.isCancelled || cache.peek(cacheKey) != nil || inflight[cacheKey] != nil {
-            await gate.release()
-            return
+        if let image = urgent ? cache.get(cacheKey) : cache.peek(cacheKey) { return image }
+        if let task = inflight[cacheKey] {
+            return urgent ? await task.value : nil
         }
-        let task = Task<CGImage?, Never> {
-            let image = await fetch(file, maxSide)
+
+        guard await gate.acquire(urgent: urgent) else { return nil }
+        if Task.isCancelled {
+            await gate.release()
+            return nil
+        }
+        if let image = cache.peek(cacheKey) {
             await gate.release()
             return image
         }
+        if let task = inflight[cacheKey] {
+            await gate.release()
+            return urgent ? await task.value : nil
+        }
+
+        let task = Task { await fetch(file, maxSide) }
         inflight[cacheKey] = task
         let made = await task.value
         if inflight[cacheKey] == task {
@@ -77,6 +72,8 @@ public enum ImageCache {
                 cache.set(made, forKey: cacheKey, cost: made.bytesPerRow * made.height)
             }
         }
+        await gate.release()
+        return made
     }
 
     public static func trimToIdle() {
@@ -218,7 +215,7 @@ private actor DecodeGate {
     }
 
     func acquire(urgent: Bool) async -> Bool {
-        if !urgent && Task.isCancelled {
+        if Task.isCancelled {
             return false
         }
         if active < limit {
@@ -228,7 +225,7 @@ private actor DecodeGate {
         let id = UUID()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                if !urgent && Task.isCancelled {
+                if Task.isCancelled {
                     continuation.resume(returning: false)
                     return
                 }
@@ -245,9 +242,7 @@ private actor DecodeGate {
                 }
             }
         } onCancel: {
-            if !urgent {
-                Task { await self.cancelBackground(id) }
-            }
+            Task { await self.cancel(id) }
         }
     }
 
@@ -261,10 +256,12 @@ private actor DecodeGate {
         }
     }
 
-    private func cancelBackground(_ id: UUID) {
-        guard let index = backgroundWaiters.firstIndex(where: { $0.id == id }) else { return }
-        let waiter = backgroundWaiters.remove(at: index)
-        waiter.continuation.resume(returning: false)
+    private func cancel(_ id: UUID) {
+        if let index = urgentWaiters.firstIndex(where: { $0.id == id }) {
+            urgentWaiters.remove(at: index).continuation.resume(returning: false)
+        } else if let index = backgroundWaiters.firstIndex(where: { $0.id == id }) {
+            backgroundWaiters.remove(at: index).continuation.resume(returning: false)
+        }
     }
 }
 
@@ -272,7 +269,6 @@ public struct Thumbnail: View {
     public let library: Library
     public let file: FileID
     public let maxSide: Int
-    @State private var image: CGImage?
 
     public init(library: Library, file: FileID, maxSide: Int) {
         self.library = library
@@ -281,17 +277,30 @@ public struct Thumbnail: View {
     }
 
     public var body: some View {
-        Group {
-            if let image = image ?? ImageCache.image(for: file, maxSide: maxSide) {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            } else {
-                Palette.chip
-            }
-        }
-        .task(id: "\(file.rawValue)-\(maxSide)") {
-            image = await ImageCache.load(file: file, maxSide: maxSide, from: library)
+        ThumbnailContent(library: library, file: file, maxSide: maxSide)
+            .id(file)
+            .id(maxSide)
+    }
+}
+
+private struct ThumbnailContent: View {
+    let library: Library
+    let file: FileID
+    let maxSide: Int
+    @State private var image: CGImage?
+
+    var body: some View {
+        if let displayed = image ?? ImageCache.image(for: file, maxSide: maxSide) {
+            Image(decorative: displayed, scale: 1)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .onDisappear { image = nil }
+        } else {
+            Palette.chip
+                .task {
+                    let loaded = await ImageCache.load(file: file, maxSide: maxSide, from: library)
+                    if !Task.isCancelled { image = loaded }
+                }
         }
     }
 }
