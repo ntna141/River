@@ -245,6 +245,7 @@ private struct ArticleTagPicker: View {
     let tags: EntryTags
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    @FocusState private var isFinding: Bool
 
     var body: some View {
         let selected = Set(tags.names)
@@ -252,51 +253,72 @@ private struct ArticleTagPicker: View {
         let choices = tags.available + tags.names.filter { !known.contains($0) }
         let name = TagNames.draft(query)
 
-        NavigationStack {
-            VStack(spacing: 0) {
-                TextField("Find or create tag", text: $query)
-                    .textFieldStyle(.roundedBorder)
+        VStack(spacing: 0) {
+            SheetHeader(title: "Tags", close: { dismiss() })
+
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass")
+                    .font(Toolbar.symbol)
+                    .foregroundStyle(Palette.gray)
+                    .accessibilityHidden(true)
+                TextField("", text: $query, prompt: Text("Find or create tag").foregroundStyle(Palette.gray))
+                    .plainTextInput()
                     .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
                     .submitLabel(.done)
+                    .font(.system(size: 15))
+                    .foregroundStyle(Palette.ink)
+                    .focused($isFinding)
                     .onSubmit {
                         if !name.isEmpty { toggle(name) }
                     }
-                    .padding(.horizontal)
-                    .padding(.vertical, 8)
+                    .accessibilityLabel("Find or create tag")
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 44)
+            .background(Palette.chip, in: Control.shape)
+            .contentShape(Control.shape)
+            .onTapGesture { isFinding = true }
+            .padding(EdgeInsets(top: 4, leading: 24, bottom: 8, trailing: 24))
 
-                List {
+            ScrollView {
+                LazyVStack(spacing: 0) {
                     if !name.isEmpty && !choices.contains(name) {
-                        Button("Create #\(name)", systemImage: "plus") { toggle(name) }
+                        Button {
+                            toggle(name)
+                        } label: {
+                            TagPickerRow {
+                                Label("Create #\(name)", systemImage: "plus")
+                                    .foregroundStyle(Palette.body)
+                            }
+                        }
                     }
                     ForEach(TagNames.matching(choices, for: query), id: \.self) { tag in
                         Button {
                             toggle(tag)
                         } label: {
-                            HStack {
+                            TagPickerRow {
                                 Text("#\(tag)")
                                     .foregroundStyle(Palette.ink)
-                                Spacer()
+                                    .lineLimit(1)
+                                Spacer(minLength: 12)
                                 if selected.contains(tag) {
                                     Image(systemName: "checkmark")
+                                        .font(Control.symbol)
+                                        .foregroundStyle(Palette.ink)
                                 }
                             }
-                            .contentShape(.rect)
                         }
                         .accessibilityAddTraits(selected.contains(tag) ? .isSelected : [])
                     }
                 }
-                .listStyle(.plain)
-                .scrollDismissesKeyboard(.interactively)
+                .buttonStyle(TagPickerRowStyle())
+                .padding(.horizontal, 24)
+                .padding(.bottom, 24)
             }
-            .navigationTitle("Tags")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
+            .scrollDismissesKeyboard(.interactively)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Palette.raised.ignoresSafeArea())
     }
 
     private func toggle(_ tag: String) {
@@ -306,6 +328,31 @@ private struct ArticleTagPicker: View {
             tags.add(tag)
         }
         query = ""
+    }
+}
+
+private struct TagPickerRow<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(spacing: 8) {
+            content
+        }
+        .font(.system(size: 15))
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Palette.line)
+                .frame(height: 1)
+        }
+        .contentShape(.rect)
+    }
+}
+
+private struct TagPickerRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
 
