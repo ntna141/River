@@ -1310,6 +1310,21 @@ view = new EditorView({
   state: createState(""),
 })
 
+if (navigator.maxTouchPoints > 0) {
+  const content = view.contentDOM
+  let tapStart
+  content.addEventListener("touchstart", (event) => {
+    tapStart = event.touches.length === 1 && event.target.isContentEditable && !view.hasFocus ? event.timeStamp : null
+  }, { passive: true })
+  content.addEventListener("touchmove", () => { tapStart = null }, { passive: true })
+  content.addEventListener("touchend", (event) => {
+    if (tapStart != null && event.timeStamp - tapStart < 350 && !event.defaultPrevented && !view.hasFocus) {
+      content.focus({ preventScroll: true })
+    }
+    tapStart = null
+  }, { passive: true })
+}
+
 const release = () => {
   if (view.state.field(held)) view.dispatch({ effects: hold.of(null) })
 }

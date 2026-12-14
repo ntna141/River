@@ -77,7 +77,8 @@ struct LibraryGrid: View {
             onScrollDrag(phase == .interacting)
         }
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
-            geometry.contentOffset.y + geometry.contentInsets.top
+            let offset = geometry.contentOffset.y + geometry.contentInsets.top
+            return offset <= 0 ? offset : (offset / 4).rounded(.down) * 4
         } action: { _, offset in
             onScrollOffset(offset)
         }
@@ -102,6 +103,7 @@ struct LibraryGrid: View {
             GridSection(
                 plan: GridPlan(items, columns: columns),
                 columns: columns,
+                library: library,
                 reachedEnd: {
                     if canLoadMore(prefix) {
                         loadMore()
@@ -110,11 +112,11 @@ struct LibraryGrid: View {
                 card: card
             )
         } else {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, entry in
+            ForEach(items, id: \.id) { entry in
                 card(entry)
                     .frame(height: entry.kind == .screen ? (entry.isTall ? Self.tallHeight : Self.screenHeight) : nil)
                     .onAppear {
-                        if canLoadMore(prefix), index >= items.count - 6 {
+                        if canLoadMore(prefix), items.suffix(6).contains(where: { $0.id == entry.id }) {
                             loadMore()
                         }
                     }
@@ -250,7 +252,7 @@ private struct GridPlan: Sendable {
 
     static let gap: CGFloat = 12
     static let rowHeight: CGFloat = 192
-    private static let ahead = 2
+    private static let ahead = 1
     private static let pitch = rowHeight + gap
 
     let rows: Int
@@ -277,7 +279,7 @@ private struct GridPlan: Sendable {
 
     static func window(showing bounds: CGRect?) -> ClosedRange<Int> {
         guard let bounds, bounds.minY.isFinite, bounds.maxY.isFinite else {
-            return 0...(ahead * 3)
+            return 0...5
         }
         let first = max(Int((bounds.minY / pitch).rounded(.down)) - ahead, 0)
         let last = max(Int((bounds.maxY / pitch).rounded(.down)) + ahead, first)
@@ -295,17 +297,29 @@ private struct GridPlan: Sendable {
             }
         }
     }
+
+    func upcoming(after window: ClosedRange<Int>, movingUp: Bool) -> [LibraryEntry] {
+        let edge = movingUp ? window.lowerBound : window.upperBound
+        return (1...2).flatMap { distance -> [LibraryEntry] in
+            let row = edge + (movingUp ? -distance : distance)
+            guard starts.indices.contains(row) else { return [] }
+            return starts[row].map { slots[$0].entry }
+        }
+    }
 }
 
 private struct GridSection: View {
     let plan: GridPlan
     let columns: Int
+    let library: Library
     let reachedEnd: () -> Void
     let card: (LibraryEntry) -> EquatableView<LibraryCard>
 
     @State private var window = GridPlan.window(showing: nil)
+    @State private var movingUp = false
 
     var body: some View {
+        let upcoming = plan.upcoming(after: window, movingUp: movingUp)
         SlotLayout(columns: columns, rows: plan.rows, rowHeight: GridPlan.rowHeight, gap: GridPlan.gap) {
             ForEach(plan.slots(in: window)) { slot in
                 card(slot.entry)
@@ -314,9 +328,20 @@ private struct GridSection: View {
         }
         .onGeometryChange(for: ClosedRange<Int>.self) { proxy in
             GridPlan.window(showing: proxy.bounds(of: .scrollView))
-        } action: { shown in
+        } action: { previous, shown in
+            movingUp = shown.lowerBound < previous.lowerBound || shown.upperBound < previous.upperBound
             window = shown
             checkEnd()
+        }
+        .task(id: upcoming, priority: .utility) {
+            for entry in upcoming where entry.kind == .screen {
+                guard !Task.isCancelled else { return }
+                if let picture = entry.picture {
+                    await ImageCache.prefetch(
+                        file: picture.file, maxSide: LibraryCard.thumbnailSize(for: entry, compact: true), from: library
+                    )
+                }
+            }
         }
         .onChange(of: plan.rows) {
             checkEnd()

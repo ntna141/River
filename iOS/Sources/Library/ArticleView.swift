@@ -6,7 +6,6 @@ import UIKit
 struct ArticleView: View {
     let library: Library
     let entry: LibraryEntry?
-    let initialTags: [String]
     let activeTag: String?
     let focusTitle: Bool
     let pick: (String) -> Void
@@ -15,6 +14,7 @@ struct ArticleView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(Toast.self) private var toast
     @State private var draft: Draft
+    @State private var tags: EntryTags
     @State private var isKeyboardUp = false
     @State private var controller = MarkdownEditor.Controller()
     @State private var pictures: [String: EditorPicture] = [:]
@@ -34,18 +34,14 @@ struct ArticleView: View {
         self.library = library
         self.entry = entry
         let initialTags = entry?.topics ?? (initialTag.map { [$0] } ?? [])
-        self.initialTags = initialTags
         self.activeTag = activeTag
         self.focusTitle = focusTitle
         self.pick = pick
         self.fallbackDay = Date().formatted(.dateTime.hour().minute())
-        if let entry {
-            _draft = State(initialValue: Draft(library: library, id: entry.id))
-            _arePicturesLoaded = State(initialValue: false)
-        } else {
-            _draft = State(initialValue: Draft(library: library, initialTags: initialTags))
-            _arePicturesLoaded = State(initialValue: true)
-        }
+        let draft = entry.map { Draft(library: library, id: $0.id) } ?? Draft(library: library, initialTags: initialTags)
+        _draft = State(initialValue: draft)
+        _tags = State(initialValue: EntryTags(library: library, draft: draft, initialTags: initialTags))
+        _arePicturesLoaded = State(initialValue: entry == nil)
     }
 
     private var activeEntry: LibraryEntry? {
@@ -69,13 +65,11 @@ struct ArticleView: View {
                 ContentUnavailableView("This note is gone", systemImage: "trash")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                TagStrip(
-                    library: library, draft: draft, initialTags: initialTags,
-                    picked: activeTag, isAdding: $isAddingTag, pick: pick
-                )
-                .padding(.horizontal, 20)
-                .padding(.top, 2)
-                .padding(.bottom, 6)
+                tagBar
+                    .task { await tags.follow() }
+                    .sheet(isPresented: $isAddingTag) {
+                        ArticleTagPicker(tags: tags)
+                    }
                 editor
             }
         }
@@ -102,6 +96,54 @@ struct ArticleView: View {
                 await loadPictures()
             }
         }
+    }
+
+    private var tagBar: some View {
+        HStack(spacing: 8) {
+            Button {
+                hideKeyboard()
+                isAddingTag = true
+            } label: {
+                Label("Tags", systemImage: "plus")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Palette.body)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Add tag")
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(TagNames.ordered(tags.names, picked: activeTag), id: \.self) { tag in
+                        HStack(spacing: 0) {
+                            Button { pick(tag) } label: {
+                                Text("#\(tag)")
+                                    .padding(.leading, 10)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(.rect)
+                            }
+                            Button { tags.remove(tag) } label: {
+                                Image(systemName: "xmark")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Palette.gray)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(.rect)
+                            }
+                            .accessibilityLabel("Remove \(tag)")
+                        }
+                        .buttonStyle(.plain)
+                        .font(.subheadline)
+                        .foregroundStyle(Palette.body)
+                        .background {
+                            Control.shape.fill(Palette.chip).padding(.vertical, 6)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(height: 44)
+        .padding(.horizontal, 20)
     }
 
     private var trail: some View {
@@ -145,7 +187,7 @@ struct ArticleView: View {
                 prepared: nil
             ) {
                 isEditorShown = true
-                if focusTitle {
+                if focusTitle && !isAddingTag {
                     controller.focusTitle()
                 }
             }
@@ -161,9 +203,7 @@ struct ArticleView: View {
             FormattingToolbar(controller: controller)
             Group {
                 if isKeyboardUp {
-                    ToolButton(symbol: "keyboard.chevron.compact.down", help: "Hide keyboard") {
-                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                    }
+                    ToolButton(symbol: "keyboard.chevron.compact.down", help: "Hide keyboard", action: hideKeyboard)
                 } else {
                     ToolButton(symbol: "square.on.square", help: "Copy text") {
                         Clipboard.copy(draft.text)
@@ -184,6 +224,10 @@ struct ArticleView: View {
         }
     }
 
+    private func hideKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
     private func loadPictures() async {
         guard let id = entry?.id ?? draft.id else {
             arePicturesLoaded = true
@@ -194,6 +238,74 @@ struct ArticleView: View {
             pictures = found
         }
         arePicturesLoaded = true
+    }
+}
+
+private struct ArticleTagPicker: View {
+    let tags: EntryTags
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    var body: some View {
+        let selected = Set(tags.names)
+        let known = Set(tags.available)
+        let choices = tags.available + tags.names.filter { !known.contains($0) }
+        let name = TagNames.draft(query)
+
+        NavigationStack {
+            VStack(spacing: 0) {
+                TextField("Find or create tag", text: $query)
+                    .textFieldStyle(.roundedBorder)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit {
+                        if !name.isEmpty { toggle(name) }
+                    }
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+
+                List {
+                    if !name.isEmpty && !choices.contains(name) {
+                        Button("Create #\(name)", systemImage: "plus") { toggle(name) }
+                    }
+                    ForEach(TagNames.matching(choices, for: query), id: \.self) { tag in
+                        Button {
+                            toggle(tag)
+                        } label: {
+                            HStack {
+                                Text("#\(tag)")
+                                    .foregroundStyle(Palette.ink)
+                                Spacer()
+                                if selected.contains(tag) {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                            .contentShape(.rect)
+                        }
+                        .accessibilityAddTraits(selected.contains(tag) ? .isSelected : [])
+                    }
+                }
+                .listStyle(.plain)
+                .scrollDismissesKeyboard(.interactively)
+            }
+            .navigationTitle("Tags")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func toggle(_ tag: String) {
+        if tags.names.contains(tag) {
+            tags.remove(tag)
+        } else {
+            tags.add(tag)
+        }
+        query = ""
     }
 }
 

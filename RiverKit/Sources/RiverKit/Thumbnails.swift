@@ -162,7 +162,11 @@ enum Thumbnails {
 
     static func image(at url: URL) -> CGImage? {
         autoreleasepool {
+            #if os(iOS)
+            let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+            #else
             let options = [kCGImageSourceShouldCacheImmediately: false, kCGImageSourceShouldCache: false] as CFDictionary
+            #endif
             return CGImageSourceCreateWithURL(url as CFURL, nil)
                 .flatMap { CGImageSourceCreateImageAtIndex($0, 0, options) }
                 .map(decodedForDisplay)

@@ -238,7 +238,7 @@ struct LibraryView: View {
             selected: selected,
             userTags: model.userTags,
             topInset: headerHeight + 10,
-            bottomInset: 52,
+            bottomInset: 68,
             open: open,
             toggleSelect: toggleSelect,
             pick: { model.togglePick($0) },
@@ -622,11 +622,19 @@ struct LibraryView: View {
             .onTapGesture { isSearching = true }
             .floating()
 
-            ToolButton(symbol: "square.and.pencil", help: "New note") {
+            Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 newNote()
+            } label: {
+                Image(systemName: "square.and.pencil")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(Palette.body)
+                    .frame(width: 48, height: 48)
+                    .floating()
+                    .contentShape(.rect)
             }
-            .toolbarGroup()
+            .buttonStyle(.plain)
+            .accessibilityLabel("New note")
         }
         .animation(.bar, value: isSearchExpanded)
     }
@@ -742,10 +750,10 @@ struct LibraryView: View {
     }
 
     private func open(_ entry: LibraryEntry) {
+        opening?.cancel()
         dismissPopovers()
         isSearching = false
         if entry.kind == .screen, let picture = entry.picture {
-            opening?.cancel()
             let scale = displayScale
             opening = Task {
                 let prepared = await PreparedScreenshot.prepare(
@@ -760,6 +768,7 @@ struct LibraryView: View {
     }
 
     private func newNote() {
+        opening?.cancel()
         isSearching = false
         clearSelection()
         let tag = model.request.tag
