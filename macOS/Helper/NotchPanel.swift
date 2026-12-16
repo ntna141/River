@@ -14,6 +14,7 @@ final class NotchPanelController: NSObject {
     private var panel: NotchWindow?
     private var globalClickMonitor: Any?
     private var hideTask: Task<Void, Never>?
+    private var presentTask: Task<Void, Never>?
     private var cleanupTask: Task<Void, Never>?
     private var notePrepareTask: Task<Void, Never>?
     private var isOpening = false
@@ -202,6 +203,8 @@ final class NotchPanelController: NSObject {
         notePrepareTask?.cancel()
         notePrepareTask = nil
         hideTask?.cancel()
+        presentTask?.cancel()
+        presentTask = nil
         stopGlobalClickMonitor()
         left = switch state.mode {
         case .search: .search
@@ -234,6 +237,8 @@ final class NotchPanelController: NSObject {
     private func prepareToShow(on screen: NSScreen) {
         hideTask?.cancel()
         hideTask = nil
+        presentTask?.cancel()
+        presentTask = nil
         cleanupTask?.cancel()
         cleanupTask = nil
         isClosing = false
@@ -257,20 +262,27 @@ final class NotchPanelController: NSObject {
             panel.makeKeyAndOrderFront(nil)
             startGlobalClickMonitor()
         }
-        Task { @MainActor [weak self] in
+        presentTask?.cancel()
+        presentTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(16))
-            guard let self, !self.isClosing else { return }
+            guard let self, !Task.isCancelled, !self.isClosing else { return }
             self.state.isExpanded = true
+            if !self.isPinned {
+                self.panel?.makeKeyAndOrderFront(nil)
+            }
             if self.state.mode.isSearch {
-                self.panel?.makeKeyAndOrderFront(nil)
-                self.state.searchFocusToken += 1
-                try? await Task.sleep(for: .milliseconds(60))
-                guard !self.isClosing, self.state.isExpanded, self.state.mode.isSearch else { return }
-                self.panel?.makeKeyAndOrderFront(nil)
                 self.state.searchFocusToken += 1
             }
-            try? await Task.sleep(for: .milliseconds(220))
-            guard !self.isClosing else { return }
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled, !self.isClosing, self.state.isExpanded else { return }
+            if !self.isPinned {
+                self.panel?.makeKeyAndOrderFront(nil)
+            }
+            if self.state.mode.isSearch {
+                self.state.searchFocusToken += 1
+            }
+            try? await Task.sleep(for: .milliseconds(160))
+            guard !Task.isCancelled, !self.isClosing else { return }
             self.isOpening = false
         }
     }

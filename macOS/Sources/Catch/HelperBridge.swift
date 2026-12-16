@@ -158,6 +158,10 @@ final class HelperBridge {
     }
 
     func press(_ action: ShortcutAction) {
+        if NSApp.isActive, action != .capture, let pid = process?.processIdentifier,
+           let helper = NSRunningApplication(processIdentifier: pid) {
+            NSApp.yieldActivation(to: helper)
+        }
         send(.press(action))
     }
 

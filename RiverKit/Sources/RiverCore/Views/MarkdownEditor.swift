@@ -823,6 +823,10 @@ public final class EditorWebView: WKWebView {
     }
 
     #if os(macOS)
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard focusesTitle, window != nil else { return }
