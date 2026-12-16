@@ -57,6 +57,7 @@ struct LibraryView: View {
 
     private static let margin: CGFloat = 16
     private static let barWidth: CGFloat = 252
+    private static let barHeight: CGFloat = 48
 
     let river: River
     @Environment(\.displayScale) private var displayScale
@@ -600,7 +601,7 @@ struct LibraryView: View {
                 .foregroundStyle(Palette.ink)
                 .focused($isSearching)
                 .frame(maxWidth: .infinity)
-                .frame(height: Toolbar.badgeSize)
+                .frame(height: Self.barHeight)
 
                 if !model.request.query.isEmpty {
                     Button("Clear search", systemImage: "xmark") {
@@ -616,9 +617,9 @@ struct LibraryView: View {
                     .fixedSize()
                     .padding(.trailing, 13)
             }
-            .frame(height: Toolbar.badgeSize)
+            .frame(height: Self.barHeight)
             .frame(maxWidth: isSearchExpanded ? .infinity : Self.barWidth)
-            .contentShape(Toolbar.shape)
+            .contentShape(.rect)
             .onTapGesture { isSearching = true }
             .floating()
 
@@ -629,7 +630,7 @@ struct LibraryView: View {
                 Image(systemName: "square.and.pencil")
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(Palette.body)
-                    .frame(width: 48, height: 48)
+                    .frame(width: Self.barHeight, height: Self.barHeight)
                     .floating()
                     .contentShape(.rect)
             }

@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import RiverCore
 import RiverHelperKit
 import RiverKit
@@ -164,6 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if case .success(let river) = river {
                 river.library.releaseMemory()
             }
+            malloc_zone_pressure_relief(nil, 0)
         }
     }
 
@@ -184,6 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if case .success(let river) = river {
             river.library.releaseMemory()
         }
+        malloc_zone_pressure_relief(nil, 0)
     }
 
     func applicationDidUnhide(_ notification: Notification) {

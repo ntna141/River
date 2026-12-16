@@ -135,7 +135,7 @@ struct LibraryCard: View {
                 excerptText
                     .font(excerptFont)
                     .lineSpacing(4)
-                    .lineLimit(isCompact ? nil : 4)
+                    .lineLimit(isCompact ? nil : 3)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, maxHeight: isCompact ? .infinity : nil, alignment: .topLeading)
             } else if isCompact {
@@ -175,7 +175,7 @@ struct LibraryCard: View {
                     excerptText
                         .font(.system(size: isCompact ? 12 : 13))
                         .lineSpacing(2.5)
-                        .lineLimit(entry.isTall ? 4 : 2)
+                        .lineLimit(entry.isTall ? (isCompact ? 4 : 3) : 2)
                         .multilineTextAlignment(.leading)
                 }
             }

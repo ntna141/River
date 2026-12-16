@@ -18,6 +18,7 @@ public actor Library {
     var embedsPictures: Bool { indexer?.embedder.embedPictures != nil }
 
     private var indexer: Indexer?
+    private var queryEmbeddings: [(model: String, query: String, vector: [Float])] = []
     private var tagProfiles: [String: AutoTagger.TagProfile] = [:]
     private var tagProfileModel: String?
     private var editors: [Item.ID: Int] = [:]
@@ -590,7 +591,7 @@ public actor Library {
         var meaning: [Float]?
         if let embedder, !query.allSatisfy(\.isWhitespace) {
             do {
-                meaning = try await embedder.embedQuery(query)
+                meaning = try await embedSearchQuery(query, with: embedder)
             } catch {
                 log.error("could not embed the search: \(String(describing: error), privacy: .public)")
             }
@@ -614,7 +615,7 @@ public actor Library {
         guard limit > 0, !query.allSatisfy(\.isWhitespace), let embedder = indexer?.embedder else { return [] }
         let meaning: [Float]
         do {
-            meaning = try await embedder.embedQuery(query)
+            meaning = try await embedSearchQuery(query, with: embedder)
         } catch {
             log.error("could not embed the search: \(String(describing: error), privacy: .public)")
             return []
@@ -631,6 +632,22 @@ public actor Library {
             }
             return hits
         }
+    }
+
+    private func embedSearchQuery(_ query: String, with embedder: TextEmbedder) async throws -> [Float] {
+        let key = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let index = queryEmbeddings.firstIndex(where: { $0.model == embedder.model && $0.query == key }) {
+            let entry = queryEmbeddings.remove(at: index)
+            queryEmbeddings.append(entry)
+            return entry.vector
+        }
+        let vector = try await embedder.embedQuery(key)
+        queryEmbeddings.removeAll { $0.model == embedder.model && $0.query == key }
+        queryEmbeddings.append((model: embedder.model, query: key, vector: vector))
+        if queryEmbeddings.count > 16 {
+            queryEmbeddings.removeFirst(queryEmbeddings.count - 16)
+        }
+        return vector
     }
 
     private nonisolated func searchDatabase(
@@ -691,6 +708,7 @@ public actor Library {
             tagProfiles.removeAll()
             tagProfileModel = embedder.model
         }
+        queryEmbeddings.removeAll()
         await old?.stop()
         guard indexer === next else {
             await next.stop()

@@ -634,4 +634,38 @@ import Testing
             #expect(Set(try await library.searchMeaning("flight").map(\.id)) == [word, related])
         }
     }
+
+    @Test func repeatedSearchesReuseTheCachedQueryVector() async throws {
+        try await withLibrary { library, _ in
+            let queries = Embedded()
+            let embedder = TextEmbedder(
+                model: "fake", maxTokens: 500, minimumScore: 0.25,
+                countTokens: { $0.split(whereSeparator: \.isWhitespace).count },
+                embedDocuments: { texts in texts.map { .success(meaning($0)) } },
+                embedQuery: { text in
+                    await queries.add([text])
+                    return meaning(text)
+                }
+            )
+            await library.startEmbedding(with: embedder, quiet: .seconds(3600))
+            let trip = try await library.add("receipt from the airport", tags: ["travel"])
+            let garden = try await library.add("ideas for the garden")
+            await library.flushEmbedding()
+            await queries.clear()
+
+            #expect(try await library.searchMeaning("plane invoice").map(\.id) == [trip])
+            #expect(try await library.searchMeaning("  plane invoice  ", tagged: "travel").map(\.id) == [trip])
+            #expect(try await library.search("plane invoice").map(\.id) == [trip])
+            try await library.add("unrelated note")
+            #expect(try await library.searchMeaning("plane invoice").map(\.id) == [trip])
+            #expect(await queries.all == ["plane invoice"])
+
+            #expect(try await library.searchMeaning("flower").map(\.id) == [garden])
+            #expect(await queries.all == ["plane invoice", "flower"])
+
+            await library.startEmbedding(with: embedder, quiet: .seconds(3600))
+            #expect(try await library.searchMeaning("plane invoice").map(\.id) == [trip])
+            #expect(await queries.all == ["plane invoice", "flower", "plane invoice"])
+        }
+    }
 }
