@@ -3,6 +3,11 @@ export const inlineTags = new Set([
   "mark", "kbd", "small", "code", "q", "cite", "abbr", "var", "span",
 ])
 
+export const palette = new Map([
+  ["mark", ["yellow", "green", "blue", "purple", "pink"]],
+  ["span", ["orange", "green", "blue", "purple", "red"]],
+])
+
 const tagPattern = /^<(\/?)([a-zA-Z][a-zA-Z0-9]*)(?=[\s/>])[^>]*?(\/?)>$/
 
 export function readTag(text) {
@@ -10,7 +15,12 @@ export function readTag(text) {
   if (!match) return null
   const name = match[2].toLowerCase()
   if (name !== "a" && !inlineTags.has(name)) return null
-  return { name, closes: match[1] === "/", empty: match[3] === "/" }
+  const tag = { name, closes: match[1] === "/", empty: match[3] === "/" }
+  if (palette.has(name)) {
+    const color = /^<\w+\s+data-color=(["'])([a-z]+)\1\s*>$/i.exec(text)?.[2]?.toLowerCase()
+    if (palette.get(name).includes(color)) tag.color = color
+  }
+  return tag
 }
 
 export function closeTag(open, name, block) {

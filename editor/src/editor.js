@@ -6,7 +6,8 @@ import { languages } from "./languages.js"
 import { HighlightStyle, forceParsing, indentUnit, syntaxHighlighting, syntaxTree } from "@codemirror/language"
 import { tags as t } from "@lezer/highlight"
 import katex from "katex"
-import { addTableColumn, addTableRow, closeTag, drawingSize, hiddenToEnd, inlineTags, parseTable, readTag } from "./markup.js"
+import { addTableColumn, addTableRow, closeTag, drawingSize, hiddenToEnd, inlineTags, palette, parseTable, readTag } from "./markup.js"
+import { colorTransaction, highlightSyntax } from "./colors.js"
 import { endFind, find, findState } from "./find.js"
 
 const post = (body) => window.webkit?.messageHandlers?.river?.postMessage(body)
@@ -112,7 +113,16 @@ const theme = EditorView.theme({
     fontFamily: "var(--mono)", fontSize: "0.82em", padding: "1px 5px", borderRadius: "4px",
     border: "1px solid var(--faint)", backgroundColor: "var(--code-background)",
   },
-  ".cm-html-mark": { backgroundColor: "rgba(255, 214, 10, 0.35)", color: "inherit", borderRadius: "2px" },
+  ".cm-html-mark": { backgroundColor: "light-dark(#ffeb99, #50441b)", color: "inherit", borderRadius: "2px" },
+  ".cm-html-mark.green": { backgroundColor: "light-dark(#c5f2d0, #17472f)" },
+  ".cm-html-mark.blue": { backgroundColor: "light-dark(#cce5ff, #173e60)" },
+  ".cm-html-mark.purple": { backgroundColor: "light-dark(#ead9ff, #432960)" },
+  ".cm-html-mark.pink": { backgroundColor: "light-dark(#ffd8e4, #5b263b)" },
+  ".cm-html-span.orange": { color: "light-dark(#8f4000, #ffbf7a)" },
+  ".cm-html-span.green": { color: "light-dark(#066137, #82e9a5)" },
+  ".cm-html-span.blue": { color: "light-dark(#104e9c, #98d1ff)" },
+  ".cm-html-span.purple": { color: "light-dark(#69269c, #dfb7ff)" },
+  ".cm-html-span.red": { color: "light-dark(#a1162e, #ffa6a6)" },
   ".cm-html-code": { fontFamily: "var(--mono)", fontSize: "0.85em" },
   ".cm-svg img": { width: "100%", maxHeight: `${tallestDrawing}px`, objectFit: "contain", objectPosition: "left top" },
   ".cm-table-wrap": { position: "relative", padding: "8px 0 12px" },
@@ -321,8 +331,14 @@ const inlineCode = Decoration.mark({ class: "cm-inline-code" })
 const fence = Decoration.mark({ class: "cm-code-fence" })
 const done = Decoration.mark({ class: "cm-task-done" })
 const htmlTag = Decoration.mark({ class: "cm-html-tag" })
-const htmlWrap = new Map([...inlineTags].map((name) => [name, Decoration.mark({ tagName: name, class: `cm-html-${name}` })]))
-htmlWrap.set("a", Decoration.mark({ class: "cm-html-link" }))
+const htmlClass = (name, color) => name === "a" ? "cm-html-link" : `cm-html-${name}${color ? " " + color : ""}`
+const htmlWrap = new Map()
+for (const name of [...inlineTags, "a"]) {
+  for (const color of [null, ...(palette.get(name) ?? [])]) {
+    const cls = htmlClass(name, color)
+    htmlWrap.set(cls, Decoration.mark({ tagName: name === "a" ? "span" : name, class: cls }))
+  }
+}
 
 const lineClass = (name, attributes) => Decoration.line(attributes ? { class: name, attributes } : { class: name })
 
@@ -419,6 +435,10 @@ function livePreview(view) {
           case "StrongEmphasis":
             if (!touches(node.from, node.to)) hideMarks(node, "EmphasisMark")
             return
+          case "Highlight":
+            add(node.from + 2, node.to - 2, htmlWrap.get("cm-html-mark"))
+            if (!touches(node.from, node.to)) hideMarks(node, "HighlightMark")
+            return
           case "Strikethrough":
             if (!touches(node.from, node.to)) hideMarks(node, "StrikethroughMark")
             return
@@ -504,12 +524,12 @@ function livePreview(view) {
             const parent = node.node.parent
             const block = parent ? `${parent.name}:${parent.from}` : ""
             if (!tag.closes) {
-              open.push({ name: tag.name, block, from: node.from, to: node.to })
+              open.push({ name: tag.name, color: tag.color, block, from: node.from, to: node.to })
               return
             }
             const start = closeTag(open, tag.name, block)
             if (!start) return
-            if (node.from > start.to) add(start.to, node.from, htmlWrap.get(tag.name))
+            if (node.from > start.to) add(start.to, node.from, htmlWrap.get(htmlClass(tag.name, start.color)))
             const shown = touches(start.from, node.to)
             if (shown) {
               add(start.from, start.to, htmlTag)
@@ -722,7 +742,7 @@ const math = StateField.define({
   provide: (field) => EditorView.decorations.from(field),
 })
 
-const inlineParser = markdownLanguage.parser.configure([mathSyntax])
+const inlineParser = markdownLanguage.parser.configure([mathSyntax, highlightSyntax])
 
 function renderInlineRange(text, parent, from, to, node) {
   let cursor = from
@@ -731,37 +751,16 @@ function renderInlineRange(text, parent, from, to, node) {
   const appendText = (end) => {
     if (end > cursor) current().appendChild(document.createTextNode(text.slice(cursor, end)))
   }
-  const emitChildren = (container, el, skip) => {
-    let at = container.from
-    for (let child = container.firstChild; child; child = child.nextSibling) {
-      if (skip(child)) {
-        if (child.from > at) el.appendChild(document.createTextNode(text.slice(at, child.from)))
-        at = child.to
-      } else {
-        if (child.from > at) el.appendChild(document.createTextNode(text.slice(at, child.from)))
-        renderInlineNode(text, el, child)
-        at = child.to
-      }
-    }
-    if (container.to > at) el.appendChild(document.createTextNode(text.slice(at, container.to)))
-  }
   const renderInlineNode = (src, target, item) => {
     switch (item.name) {
-      case "StrongEmphasis": {
-        const el = document.createElement("strong")
-        emitChildren(item, el, (child) => child.name === "EmphasisMark")
-        target.appendChild(el)
-        return
-      }
-      case "Emphasis": {
-        const el = document.createElement("em")
-        emitChildren(item, el, (child) => child.name === "EmphasisMark")
-        target.appendChild(el)
-        return
-      }
-      case "Strikethrough": {
-        const el = document.createElement("del")
-        emitChildren(item, el, (child) => child.name === "StrikethroughMark")
+      case "StrongEmphasis":
+      case "Emphasis":
+      case "Strikethrough":
+      case "Highlight": {
+        const tags = { StrongEmphasis: "strong", Emphasis: "em", Strikethrough: "del", Highlight: "mark" }
+        const el = document.createElement(tags[item.name])
+        if (item.name === "Highlight") el.className = "cm-html-mark"
+        renderInlineRange(src, el, item.firstChild.to, item.lastChild.from, item)
         target.appendChild(el)
         return
       }
@@ -783,15 +782,7 @@ function renderInlineRange(text, parent, from, to, node) {
         if (urlNode) el.dataset.href = src.slice(urlNode.from, urlNode.to)
         const closeBracket = marks.length >= 2 ? marks[1].from : item.to
         const openEnd = marks[0] ? marks[0].to : item.from
-        let at = openEnd
-        for (let child = item.firstChild; child; child = child.nextSibling) {
-          if (child.from < openEnd) continue
-          if (child.from >= closeBracket) break
-          if (child.from > at) el.appendChild(document.createTextNode(src.slice(at, child.from)))
-          renderInlineNode(src, el, child)
-          at = child.to
-        }
-        if (closeBracket > at) el.appendChild(document.createTextNode(src.slice(at, closeBracket)))
+        renderInlineRange(src, el, openEnd, closeBracket, item)
         target.appendChild(el)
         return
       }
@@ -822,6 +813,7 @@ function renderInlineRange(text, parent, from, to, node) {
     }
   }
   for (let child = node.firstChild; child; child = child.nextSibling) {
+    if (child.to <= from || child.from >= to) continue
     if (child.name === "HTMLTag") {
       const raw = text.slice(child.from, child.to)
       if (/^<br\s*\/?>$/i.test(raw)) {
@@ -835,7 +827,7 @@ function renderInlineRange(text, parent, from, to, node) {
         appendText(child.from)
         if (!tag.closes) {
           const el = document.createElement(tag.name === "a" ? "span" : tag.name)
-          el.className = tag.name === "a" ? "cm-html-link" : `cm-html-${tag.name}`
+          el.className = htmlClass(tag.name, tag.color)
           current().appendChild(el)
           stack.push({ el, name: tag.name })
         } else {
@@ -1071,6 +1063,12 @@ const drawingsAreAtomic = EditorView.atomicRanges.of((view) => {
   return Decoration.set(ranges)
 })
 
+function color(kind, color) {
+  const transaction = colorTransaction(view.state, kind, color)
+  if (transaction) view.dispatch({ ...transaction, userEvent: "input" })
+  view.focus()
+}
+
 function wrap(mark) {
   const { state } = view
   const range = state.selection.main
@@ -1230,7 +1228,7 @@ const editorExtensions = [
     ...historyKeymap,
     ...defaultKeymap,
   ]),
-  markdown({ base: markdownLanguage, codeLanguages: languages, extensions: [mathSyntax] }),
+  markdown({ base: markdownLanguage, codeLanguages: languages, extensions: [mathSyntax, highlightSyntax] }),
   syntaxHighlighting(style),
   theme,
   preview,
@@ -1481,7 +1479,7 @@ function run(command) {
 }
 
 window.river = {
-  load, reset, set, setTitle, wrap, link, prefix, focus, show, painted, view,
+  load, reset, set, setTitle, wrap, color, link, prefix, focus, show, painted, view,
   find: (query, step, refresh, options) => find(view, title, query, step, refresh, options),
   endFind: () => endFind(view, title),
   focusTitle: () => title.focus(),
