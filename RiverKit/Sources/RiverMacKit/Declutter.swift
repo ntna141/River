@@ -1,4 +1,5 @@
 import Foundation
+import RiverCore
 import RiverKit
 
 struct Declutter: Sendable {

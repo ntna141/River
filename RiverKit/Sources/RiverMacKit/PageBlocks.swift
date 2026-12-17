@@ -1,4 +1,5 @@
 import Foundation
+import RiverCore
 
 struct PageBlock: Sendable, Equatable {
     enum Kind: Sendable, CaseIterable {

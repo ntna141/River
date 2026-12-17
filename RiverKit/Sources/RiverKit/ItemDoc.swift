@@ -63,7 +63,10 @@ struct ItemDoc {
         return ItemDoc(id, document: fork)
     }
 
-    func fill(text: String, source: Item.Source?, sources: [SourceLink] = [], kind: Item.Kind? = nil, at date: Date) throws {
+    func fill(
+        text: String, source: Item.Source?, sources: [SourceLink] = [], kind: Item.Kind? = nil, asset: String? = nil,
+        cloudAsset: String? = nil, at date: Date
+    ) throws {
         let fields = document.getMap(id: "item")
         try fields.insert(key: "created", v: date.milliseconds)
         if !sources.isEmpty {
@@ -73,6 +76,7 @@ struct ItemDoc {
         let stored = source?.fields
         let values: [(key: String, value: String?)] = [
             ("link", stored?.link), ("app", stored?.app), ("bundleID", stored?.bundleID), ("window", stored?.window),
+            ("asset", asset), ("cloudAsset", cloudAsset),
         ]
         for (key, value) in values {
             if let value {
@@ -188,7 +192,8 @@ struct ItemDoc {
                 id: id, createdAt: Date(milliseconds: created), text: document.getText(id: "note").description, tags: [],
                 source: Item.Source(.init(link: string("link"), app: string("app"), bundleID: string("bundleID"), window: string("window"))),
                 origin: Tags.origin(link: string("link"), app: string("app")),
-                kind: string("kind").flatMap(Item.Kind.init(rawValue:)), pin: pin
+                kind: string("kind").flatMap(Item.Kind.init(rawValue:)), pin: pin, asset: string("asset"),
+                cloudAsset: string("cloudAsset")
             )
         }
     }

@@ -371,6 +371,71 @@ public struct SelectionToolbar: View {
     }
 }
 
+#if os(iOS)
+private struct EditorColorButton: View {
+    let controller: MarkdownEditor.Controller
+    @State private var isOpen = false
+
+    var body: some View {
+        ToolButton(symbol: "highlighter", help: "Highlight and text color", isActive: isOpen) {
+            isOpen.toggle()
+        }
+        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 8) {
+                row("Highlight", kind: "mark", colors: [
+                    ("yellow", .yellow), ("green", .green), ("blue", .blue), ("purple", .purple), ("pink", .pink),
+                ])
+                Divider()
+                row("Text color", kind: "span", colors: [
+                    ("orange", .orange), ("green", .green), ("blue", .blue), ("purple", .purple), ("red", .red),
+                ])
+            }
+            .padding(12)
+            .fixedSize()
+            .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    private func row(_ title: String, kind: String, colors: [(String, Color)]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(Toolbar.strong)
+                .padding(.leading, 8)
+            HStack(spacing: 0) {
+                ForEach(colors, id: \.0) { name, color in
+                    Button {
+                        apply(kind, name)
+                    } label: {
+                        Circle()
+                            .fill(color)
+                            .frame(width: 26, height: 26)
+                            .frame(width: 44, height: 44)
+                            .contentShape(.rect)
+                    }
+                    .accessibilityLabel("\(title), \(name)")
+                }
+                Button {
+                    apply(kind, "")
+                } label: {
+                    Image(systemName: "xmark.circle")
+                        .font(.title2)
+                        .foregroundStyle(Palette.gray)
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
+                }
+                .accessibilityLabel(kind == "mark" ? "Clear highlight" : "Default text color")
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func apply(_ kind: String, _ name: String) {
+        isOpen = false
+        controller.color(kind, name)
+    }
+}
+#endif
+
 public struct FormattingToolbar: View {
     public let controller: MarkdownEditor.Controller
 
@@ -382,6 +447,9 @@ public struct FormattingToolbar: View {
         HStack(spacing: Toolbar.itemSpacing) {
             ToolButton(symbol: "bold", help: "Bold", weight: .regular) { controller.wrap("**") }
             ToolButton(symbol: "italic", help: "Italic") { controller.wrap("*") }
+            #if os(iOS)
+            EditorColorButton(controller: controller)
+            #endif
             ToolButton(symbol: "chevron.left.forwardslash.chevron.right", help: "Code") { controller.wrap("`") }
             ToolButton(symbol: "link", help: "Link") { controller.link() }
             BarDivider()

@@ -189,6 +189,12 @@ public struct MarkdownEditor {
             view?.call("river.wrap(mark)", ["mark": mark])
         }
 
+        #if os(iOS)
+        func color(_ kind: String, _ color: String) {
+            view?.call("river.color(kind, color)", ["kind": kind, "color": color])
+        }
+        #endif
+
         public func link() {
             view?.call("river.link()")
         }

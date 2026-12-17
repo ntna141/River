@@ -1,19 +1,20 @@
-#if os(macOS)
 import Foundation
-import RiverCore
 import RiverKit
 import UniformTypeIdentifiers
 
 public struct CatchRecord: Equatable, Sendable {
-    public let source: Item.Source
+    public let source: Item.Source?
     public let fileName: String
 
-    public init(target: CatchTarget, url: URL?, window: String? = nil, type: UTType = .heic) {
-        let app = target.appName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let window = window ?? target.title
+    public init(source: Item.Source?, type: UTType = .heic) {
         let ending = type.preferredFilenameExtension ?? "heic"
-        fileName = "\(app.isEmpty ? "Window" : app).\(ending)"
-        source = .app(name: target.appName, bundleID: target.bundleID, window: window.isEmpty ? nil : window, url: url)
+        if case .app(let name, _, _, _)? = source {
+            let app = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            fileName = "\(app.isEmpty ? "Window" : app).\(ending)"
+        } else {
+            fileName = "Screenshot.\(ending)"
+        }
+        self.source = source
     }
 
     public var header: String {
@@ -29,7 +30,7 @@ public struct CatchRecord: Equatable, Sendable {
         if !heading.isEmpty {
             return heading
         }
-        if case .app(_, _, let window?, _) = source {
+        if case .app(_, _, let window?, _)? = source {
             return window
         }
         return ""
@@ -41,4 +42,3 @@ public struct CatchRecord: Equatable, Sendable {
         return Titled(title: title(of: article), body: [picture, words].filter { !$0.isEmpty }.joined(separator: "\n\n")).text
     }
 }
-#endif

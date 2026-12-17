@@ -1,6 +1,7 @@
 #if os(macOS)
 import ApplicationServices
 import Foundation
+import RiverCore
 
 public struct CaughtText: Sendable {
     public enum Method: String, Sendable {

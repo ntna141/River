@@ -3,7 +3,9 @@ import SwiftUI
 
 struct SettingsView: View {
     let river: River
+    let importer: ScreenshotImporter
     @Environment(\.dismiss) private var dismiss
+    @State private var isImporting = false
     @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
     @AppStorage(LibraryLayout.storageKey) private var layout = LibraryLayout.grid
 
@@ -29,12 +31,31 @@ struct SettingsView: View {
                     SettingsRow("Search Model", "Runs semantic search on device.", symbol: "sparkles", tint: .purple) {
                         modelControl
                     }
+                    SettingsDivider()
+                    SettingsRow(
+                        "Screenshots", "Import from your photo library.", symbol: "photo.on.rectangle", tint: .orange
+                    ) {
+                        Button(importTitle, systemImage: "square.and.arrow.down") { isImporting = true }
+                            .buttonStyle(.raised)
+                    }
                 }
                 .padding(EdgeInsets(top: 10, leading: 24, bottom: 24, trailing: 24))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.raised.ignoresSafeArea())
+        .sheet(isPresented: $isImporting) {
+            ImportScreenshotsView(importer: importer)
+                .presentationDetents([.medium])
+        }
+    }
+
+    private var importTitle: String {
+        if case .running(let done, let total) = importer.state, total > 0 {
+            "\(done) of \(total)"
+        } else {
+            "Import"
+        }
     }
 
     @ViewBuilder private var modelControl: some View {
