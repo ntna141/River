@@ -82,14 +82,6 @@ struct ImportScreenshotsView: View {
                         SettingsRow(status.title, status.detail, symbol: "square.and.arrow.down", tint: .green) {
                             control
                         }
-                        SettingsDivider()
-                        SettingsRow(
-                            "Import Automatically", "Adds new screenshots when you open River.",
-                            symbol: "arrow.triangle.2.circlepath", tint: .blue
-                        ) {
-                            Toggle("Import Automatically", isOn: Bindable(importer).isAutomatic)
-                                .labelsHidden()
-                        }
                         if access == .limited {
                             SettingsDivider()
                             SettingsRow(

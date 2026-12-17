@@ -10,10 +10,9 @@ enum PhotoScreenshots {
     enum Failure: Error {
         case missing
         case unreadable
-        case unavailable
     }
 
-    static let reader = ScreenshotReader(list: candidates, changes: changes, load: data)
+    static let reader = ScreenshotReader(list: candidates, load: data)
 
     private static let listing = DispatchQueue(label: "River.PhotoScreenshots.listing", qos: .userInitiated)
     private static let loading = DispatchQueue(
@@ -41,41 +40,13 @@ enum PhotoScreenshots {
         }
     }
 
-    static func changes(mark: Data?, since: Date) async throws -> ScreenshotChanges {
-        try await withCheckedThrowingContinuation { continuation in
-            listing.async { continuation.resume(with: Result { try changed(mark: mark, since: since) }) }
-        }
-    }
-
-    static func watch(_ changed: @escaping @Sendable () -> Void) -> AnyObject {
-        Watcher(changed)
-    }
-
     static func data(of id: String) async throws -> Data {
         try await withCheckedThrowingContinuation { continuation in
             loading.async { continuation.resume(with: Result { try read(id) }) }
         }
     }
 
-    private final class Watcher: NSObject, PHPhotoLibraryChangeObserver {
-        private let changed: @Sendable () -> Void
-
-        init(_ changed: @escaping @Sendable () -> Void) {
-            self.changed = changed
-            super.init()
-            PHPhotoLibrary.shared().register(self)
-        }
-
-        deinit {
-            PHPhotoLibrary.shared().unregisterChangeObserver(self)
-        }
-
-        func photoLibraryDidChange(_ change: PHChange) {
-            changed()
-        }
-    }
-
-    private static func screenshots(taken: DateInterval? = nil) -> PHFetchOptions {
+    private static func screenshots(taken: DateInterval?) -> PHFetchOptions {
         let options = PHFetchOptions()
         options.includeHiddenAssets = false
         var filters = [
@@ -93,41 +64,6 @@ enum PhotoScreenshots {
 
     private static func list(taken: DateInterval?) -> [ScreenshotCandidate] {
         candidates(in: PHAsset.fetchAssets(with: .image, options: screenshots(taken: taken)))
-    }
-
-    private static func changed(mark: Data?, since: Date) throws -> ScreenshotChanges {
-        guard [.full, .limited].contains(access), PHPhotoLibrary.shared().unavailabilityReason == nil else {
-            throw Failure.unavailable
-        }
-        let current = try? NSKeyedArchiver.archivedData(
-            withRootObject: PHPhotoLibrary.shared().currentChangeToken, requiringSecureCoding: true
-        )
-        if let mark,
-           let token = try? NSKeyedUnarchiver.unarchivedObject(ofClass: PHPersistentChangeToken.self, from: mark),
-           let added = try added(since: token)
-        {
-            let found = added.isEmpty
-                ? []
-                : candidates(in: PHAsset.fetchAssets(withLocalIdentifiers: added, options: screenshots()))
-            return ScreenshotChanges(candidates: found, mark: current)
-        }
-        return ScreenshotChanges(candidates: list(taken: DateInterval(start: since, end: .distantFuture)), mark: current)
-    }
-
-    private static func added(since token: PHPersistentChangeToken) throws -> [String]? {
-        do {
-            var added: Set<String> = []
-            for change in try PHPhotoLibrary.shared().fetchPersistentChanges(since: token) {
-                let details = try change.changeDetails(for: .asset)
-                added.formUnion(details.insertedLocalIdentifiers)
-                added.subtract(details.deletedLocalIdentifiers)
-            }
-            return Array(added)
-        } catch let error as PHPhotosError
-            where [.persistentChangeTokenExpired, .persistentChangeDetailsUnavailable].contains(error.code)
-        {
-            return nil
-        }
     }
 
     private static func candidates(in assets: PHFetchResult<PHAsset>) -> [ScreenshotCandidate] {

@@ -6,39 +6,19 @@ import UIKit
 struct RiverApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
-    @Environment(\.scenePhase) private var scenePhase
-    private let river: Result<River, any Error>
-    private let importer: ScreenshotImporter?
-
-    init() {
-        let river = Result { try River() }
-        self.river = river
-        importer = (try? river.get()).map { ScreenshotImporter(library: $0.library, reader: PhotoScreenshots.reader) }
-    }
+    private let river = Result { try River() }
 
     var body: some Scene {
         WindowGroup {
             RiverRoot(river) { river in
-                if let importer {
-                    LibraryView(river: river, importer: importer)
-                        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
-                            ImageCache.clear()
-                            EditorPool.shared.clear()
-                            river.library.releaseMemory()
-                        }
-                }
+                LibraryView(river: river)
+                    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                        ImageCache.clear()
+                        EditorPool.shared.clear()
+                        river.library.releaseMemory()
+                    }
             }
             .preferredColorScheme(appearance.colorScheme)
-            .onChange(of: scenePhase) {
-                if scenePhase == .background, let importer {
-                    BackgroundImport.enteredBackground(importer)
-                }
-            }
-        }
-        .backgroundTask(.appRefresh(BackgroundImport.identifier)) { [river, importer] in
-            if let importer, let river = try? river.get() {
-                await BackgroundImport.wake(importer, river: river)
-            }
         }
     }
 }

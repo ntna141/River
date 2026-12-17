@@ -61,10 +61,8 @@ struct LibraryView: View {
 
     let river: River
     @Environment(\.displayScale) private var displayScale
-    @Environment(\.scenePhase) private var scenePhase
     @State private var model: LibraryModel
-    private let importer: ScreenshotImporter
-    @State private var photoWatcher: AnyObject?
+    @State private var importer: ScreenshotImporter
     @State private var toast = Toast()
     @State private var path: [OpenArticle] = []
     @State private var sheet: ActiveSheet?
@@ -82,10 +80,10 @@ struct LibraryView: View {
     @AppStorage(LibraryLayout.storageKey) private var layout = LibraryLayout.grid
     @FocusState private var isSearching: Bool
 
-    init(river: River, importer: ScreenshotImporter) {
+    init(river: River) {
         self.river = river
-        self.importer = importer
         _model = State(initialValue: LibraryModel(library: river.library))
+        _importer = State(initialValue: ScreenshotImporter(library: river.library, reader: PhotoScreenshots.reader))
     }
 
     var body: some View {
@@ -196,14 +194,6 @@ struct LibraryView: View {
         }
         .sheet(item: $sheet) { active in
             sheetContent(active)
-        }
-        .onChange(of: importer.isAutomatic, initial: true) {
-            watchPhotos()
-        }
-        .onChange(of: scenePhase) {
-            if scenePhase == .active {
-                watchPhotos()
-            }
         }
     }
 
@@ -702,20 +692,6 @@ struct LibraryView: View {
             SettingsView(river: river, importer: importer)
                 .presentationDetents([.medium])
         }
-    }
-
-    private func watchPhotos() {
-        guard importer.isAutomatic, [.full, .limited].contains(PhotoScreenshots.access) else {
-            photoWatcher = nil
-            return
-        }
-        if photoWatcher == nil {
-            let importer = importer
-            photoWatcher = PhotoScreenshots.watch {
-                Task { @MainActor in importer.catchUp() }
-            }
-        }
-        importer.catchUp()
     }
 
     private func dismissPopovers() {

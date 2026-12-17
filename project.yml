@@ -40,11 +40,10 @@ targets:
         CADisableMinimumFrameDurationOnPhone: true
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        BGTaskSchedulerPermittedIdentifiers: [$(PRODUCT_BUNDLE_IDENTIFIER).screenshots]
         ITSAppUsesNonExemptEncryption: false
         NSPhotoLibraryUsageDescription: River reads your screenshots to add them to your library.
         RiverCloudContainer: $(RIVER_CLOUD_CONTAINER)
-        UIBackgroundModes: [remote-notification, fetch]
+        UIBackgroundModes: [remote-notification]
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
