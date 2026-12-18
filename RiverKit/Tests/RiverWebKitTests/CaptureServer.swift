@@ -8,7 +8,7 @@ final class CaptureServer: Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "CaptureServer")
 
-    init() throws {
+    init(respondAfter ready: DispatchGroup = DispatchGroup()) throws {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
@@ -22,8 +22,7 @@ final class CaptureServer: Sendable {
                 let status = path == "/missing" ? "404 Not Found" : "200 OK"
                 let length = path == "/oversize" ? 40 * 1024 * 1024 : body.count
                 let header = "HTTP/1.1 \(status)\r\nContent-Type: \(mime)\r\nContent-Length: \(length)\r\nConnection: close\r\n\r\n"
-                let delay: DispatchTimeInterval = path == "/slow-paper" ? .milliseconds(300) : .milliseconds(0)
-                queue.asyncAfter(deadline: .now() + delay) {
+                ready.notify(queue: queue) {
                     connection.send(content: Data(header.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
                 }
             }
@@ -58,7 +57,7 @@ final class CaptureServer: Sendable {
             CGImageDestinationAddImage(encoder, image, nil)
             CGImageDestinationFinalize(encoder)
             return ("image/png", data as Data)
-        case "/paper", "/slow-paper":
+        case "/paper":
             let data = NSMutableData()
             let context = CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: nil, nil)!
             context.beginPDFPage(nil)

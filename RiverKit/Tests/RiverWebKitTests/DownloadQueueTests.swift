@@ -134,8 +134,9 @@ import Testing
     }
 
     @Test func reconnectsToAnExistingTaskInsteadOfReplacingIt() async throws {
-        let server = try CaptureServer()
-        let url = try await server.start().appending(path: "slow-paper")
+        let ready = DispatchGroup()
+        let server = try CaptureServer(respondAfter: ready)
+        let url = try await server.start().appending(path: "paper")
         defer { server.stop() }
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try Library(directory: root)
@@ -148,10 +149,14 @@ import Testing
         let session = await queue.ownSession
         let task = session.downloadTask(with: url)
         task.taskDescription = job.ticket.uuidString
-        task.resume()
-        try #require(await session.allTasks.contains { $0.taskDescription == job.ticket.uuidString })
-        await queue.resume()
-        #expect(try await library.download(ticket: job.ticket)?.state == .downloading)
+        do {
+            ready.enter()
+            defer { ready.leave() }
+            task.resume()
+            try #require(await session.allTasks.contains { $0.taskDescription == job.ticket.uuidString })
+            await queue.resume()
+            #expect(try await library.download(ticket: job.ticket)?.state == .downloading)
+        }
         try await settle(queue)
         #expect(try await queue.jobs().isEmpty)
         #expect(try await library.items().count == 1)
