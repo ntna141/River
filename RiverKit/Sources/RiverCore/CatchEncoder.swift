@@ -22,6 +22,10 @@ public struct RecognizedLine: Equatable, Sendable {
         self.text = text
         self.box = box
     }
+
+    package init(text: String, visionBox: CGRect) {
+        self.init(text: text, box: CGRect(x: visionBox.minX, y: 1 - visionBox.maxY, width: visionBox.width, height: visionBox.height))
+    }
 }
 
 public enum CatchEncoder {
@@ -62,8 +66,7 @@ public enum CatchEncoder {
         guard let observations = try? await request.perform(on: image) else { return [] }
         return observations.compactMap { observation in
             guard let text = observation.topCandidates(1).first?.string else { return nil }
-            let box = observation.boundingBox.cgRect
-            return RecognizedLine(text: text, box: CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height))
+            return RecognizedLine(text: text, visionBox: observation.boundingBox.cgRect)
         }
     }
 

@@ -4,10 +4,10 @@ import Foundation
 import GRDB
 import ImageIO
 import Loro
-import Metal
 import RiverCore
 import Testing
 import UniformTypeIdentifiers
+import Vision
 @testable import RiverKit
 
 @Suite(.timeLimit(.minutes(2))) struct ScreenshotImportTests {
@@ -56,7 +56,20 @@ import UniformTypeIdentifiers
         #expect(try size(of: whole.file) == (300, 600))
     }
 
-    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "Vision text recognition requires a Metal device on the runner"))
+    @Test func visionCoordinatesStartAtTheBottomOfTheImage() {
+        let top = RecognizedLine(text: "Morning harbour", visionBox: CGRect(x: 0.125, y: 0.75, width: 0.5, height: 0.125))
+        let bottom = RecognizedLine(text: "Evening lantern", visionBox: CGRect(x: 0.25, y: 0, width: 0.625, height: 0.125))
+        #expect(top.box == CGRect(x: 0.125, y: 0.125, width: 0.5, height: 0.125))
+        #expect(bottom.box == CGRect(x: 0.25, y: 0.875, width: 0.625, height: 0.125))
+    }
+
+    private static func visionAvailable() async throws -> Bool {
+        let image = try ScreenshotImportTests().screenshot(top: "Text recognition")
+        let observations = try? await RecognizeTextRequest().perform(on: image)
+        return observations?.isEmpty == false
+    }
+
+    @Test(.enabled("Vision could not read the control image on this machine") { try await visionAvailable() })
     func recognisedLinesSayWhereTheyAre() async throws {
         let lines = await CatchEncoder.recognizeLines(in: try screenshot(top: "Morning harbour", bottom: "Evening lantern"))
         let top = try #require(lines.first { $0.text.contains("harbour") })
