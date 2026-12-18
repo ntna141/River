@@ -34,14 +34,20 @@ public enum ScreenshotImport {
         SHA256.hash(data: original).map { String(format: "%02x", $0) }.joined()
     }
 
-    @concurrent
     public static func prepare(_ original: Data, taken: Date, cloudAsset: String?) async throws -> PreparedImport {
+        try await prepare(original, taken: taken, cloudAsset: cloudAsset, recognize: CatchEncoder.recognizeText(in:))
+    }
+
+    @concurrent
+    package static func prepare(
+        _ original: Data, taken: Date, cloudAsset: String?, recognize: @Sendable (CGImage) async -> String
+    ) async throws -> PreparedImport {
         guard let source = CGImageSourceCreateWithData(original as CFData, nil), let image = upright(source) else {
             throw Failure.unreadable
         }
-        async let lines = CatchEncoder.recognizeLines(in: image)
+        async let words = recognize(image)
         let picture = try await CatchEncoder.encode(image, scale: scale, quality: quality)
-        let text = PageText.clean(await lines.map(\.text).joined(separator: "\n"))
+        let text = PageText.clean(await words)
         return PreparedImport(
             record: CatchRecord(source: nil, type: picture.type), picture: picture, text: text, taken: taken,
             asset: key(of: original), cloudAsset: cloudAsset

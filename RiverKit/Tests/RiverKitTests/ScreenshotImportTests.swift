@@ -4,6 +4,7 @@ import Foundation
 import GRDB
 import ImageIO
 import Loro
+import Metal
 import RiverCore
 import Testing
 import UniformTypeIdentifiers
@@ -55,14 +56,18 @@ import UniformTypeIdentifiers
         #expect(try size(of: whole.file) == (300, 600))
     }
 
-    @Test func recognisedLinesSayWhereTheyAre() async throws {
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "Vision text recognition requires a Metal device on the runner"))
+    func recognisedLinesSayWhereTheyAre() async throws {
         let lines = await CatchEncoder.recognizeLines(in: try screenshot(top: "Morning harbour", bottom: "Evening lantern"))
         let top = try #require(lines.first { $0.text.contains("harbour") })
         let bottom = try #require(lines.first { $0.text.contains("lantern") })
         #expect(top.box.midY < 0.3)
         #expect(bottom.box.midY > 0.7)
         #expect(lines.allSatisfy { CGRect(x: 0, y: 0, width: 1, height: 1).contains($0.box) })
-        #expect(await CatchEncoder.recognizeText(in: try screenshot(top: "Morning harbour")) == "Morning harbour")
+        let original = try png(try screenshot(top: "Morning harbour", bottom: "Evening lantern"))
+        let prepared = try await ScreenshotImport.prepare(original, taken: Self.day, cloudAsset: nil)
+        defer { try? FileManager.default.removeItem(at: prepared.picture.file) }
+        #expect(prepared.text == "Morning harbour\nEvening lantern")
     }
 
     @Test func aRecordWithNoSourceIsNamedScreenshot() {
@@ -76,7 +81,10 @@ import UniformTypeIdentifiers
         try await withLibrary { library, _ in
             let original = try png(try screenshot(top: "Morning harbour", bottom: "Evening lantern"))
             let key = ScreenshotImport.key(of: original)
-            let prepared = try await ScreenshotImport.prepare(original, taken: Self.day, cloudAsset: "cloud-1")
+            let prepared = try await ScreenshotImport.prepare(original, taken: Self.day, cloudAsset: "cloud-1") { image in
+                #expect(image.width == 600 && image.height == 900)
+                return "Morning harbour\nEvening lantern"
+            }
             #expect(key.count == 64)
             #expect(prepared.asset == key)
             #expect(prepared.text == "Morning harbour\nEvening lantern")
@@ -96,7 +104,7 @@ import UniformTypeIdentifiers
             #expect(stored.cloudAsset == "cloud-1")
             #expect(try await library.importedAssets() == [key])
             #expect(try await library.importedCloudAssets() == ["cloud-1"])
-            #expect(try await library.text(of: added.file)[0] == "![](Screenshot.heic)\n\nMorning harbour\nEvening lantern")
+            #expect(try await library.text(of: added.file)[0] == "![](\(prepared.record.fileName))\n\nMorning harbour\nEvening lantern")
             #expect(try await library.search("lantern").map(\.id) == [added.item])
             let picture = LibraryEntry.Picture(file: added.file, aspect: nil)
             let entry = LibraryEntry(item: item, snippet: "", picture: picture)

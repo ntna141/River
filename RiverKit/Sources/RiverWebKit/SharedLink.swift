@@ -65,7 +65,7 @@ public struct SharedLink: Sendable {
         return document
     }
 
-    public static func read(_ items: [NSExtensionItem]) async -> SharedLink? {
+    public nonisolated(nonsending) static func read(_ items: [NSExtensionItem]) async -> SharedLink? {
         let providers = items.flatMap { $0.attachments ?? [] }
         for type in [UTType.propertyList, .url, .plainText, .text] {
             for provider in providers where provider.hasItemConformingToTypeIdentifier(type.identifier) {
