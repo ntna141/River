@@ -19,7 +19,9 @@ public struct Item: Identifiable, Equatable, Sendable {
     }
 
     public enum Kind: String, Equatable, Sendable {
-        case note, doc, picture
+        case note, doc, picture, link
+
+        public var isCapture: Bool { self == .picture || self == .link }
     }
 
     public static let previewLength = 1500
@@ -32,6 +34,8 @@ public struct Item: Identifiable, Equatable, Sendable {
     public let origin: String?
     public let kind: Kind?
     public let pin: Double?
+    public let asset: String?
+    public let cloudAsset: String?
 
     public var isPinned: Bool { pin != nil }
 }

@@ -2,6 +2,7 @@
 import Foundation
 import Network
 import OSLog
+import RiverCore
 import RiverKit
 
 public struct ChromePage: Sendable {

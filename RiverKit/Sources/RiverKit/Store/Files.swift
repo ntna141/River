@@ -1,6 +1,5 @@
 import Foundation
 import GRDB
-import UniformTypeIdentifiers
 
 struct StoredFile: Equatable {
     let id: FileID
@@ -55,18 +54,31 @@ enum Files {
         ])
     }
 
-    static func picture(_ db: Database, of item: Item.ID) throws -> (file: FileID, crop: Crop?)? {
+    private static func primaryImageRow(_ db: Database, of item: Item.ID, localOnly: Bool) throws -> Row? {
         let statement = try db.cachedStatement(
             sql: """
-                SELECT id, name, type, crop_x, crop_y, crop_width, crop_height
-                FROM files WHERE item_id = ? AND size IS NOT NULL ORDER BY rowid
+                SELECT f.id, f.name, f.type, f.size, f.crop_x, f.crop_y, f.crop_width, f.crop_height, i.kind,
+                       CASE WHEN :localOnly THEN NULL ELSE f.preview END AS preview
+                FROM files f JOIN items i ON i.id = f.item_id
+                WHERE f.item_id = :item AND (NOT :localOnly OR f.size IS NOT NULL)
+                ORDER BY f.rowid
                 """
         )
-        let images = try Row.fetchAll(statement, arguments: [item.rawValue]).filter {
-            UTType($0["type"] as String)?.conforms(to: .image) == true
-        }
-        let shown = images.first { ($0["name"] as String).wholeMatch(of: #/image-\d+\..+/#) == nil } ?? images.first
-        return shown.map { (FileID(rawValue: $0["id"]), crop($0)) }
+        let rows = try Row.fetchAll(statement, arguments: ["item": item.rawValue, "localOnly": localOnly])
+        guard let first = rows.first else { return nil }
+        let kind = (first["kind"] as String?).flatMap(Item.Kind.init(rawValue:))
+        guard let index = rows.primaryImageIndex(for: kind, { ($0["name"], $0["type"]) }) else { return nil }
+        return rows[index]
+    }
+
+    static func picture(_ db: Database, of item: Item.ID) throws -> (file: FileID, crop: Crop?)? {
+        guard let row = try primaryImageRow(db, of: item, localOnly: true) else { return nil }
+        return (FileID(rawValue: row["id"]), crop(row))
+    }
+
+    static func primaryImage(_ db: Database, of item: Item.ID, location: (FileID) -> URL) throws -> FileInfo? {
+        guard let row = try primaryImageRow(db, of: item, localOnly: false) else { return nil }
+        return info(row, item: item, location: location)
     }
 
     static func of(_ db: Database, item: Item.ID, location: (FileID) -> URL) throws -> [FileInfo] {
@@ -77,13 +89,17 @@ enum Files {
                 """
         )
         return try Row.fetchAll(statement, arguments: [item.rawValue]).map { row in
-            let id = FileID(rawValue: row["id"])
-            let size: Int64? = row["size"]
-            return FileInfo(
-                id: id, item: item, name: row["name"], type: row["type"], preview: row["preview"], crop: crop(row),
-                contents: size.map { .local(location(id), size: $0) } ?? .previewOnly
-            )
+            info(row, item: item, location: location)
         }
+    }
+
+    private static func info(_ row: Row, item: Item.ID, location: (FileID) -> URL) -> FileInfo {
+        let id = FileID(rawValue: row["id"])
+        let size: Int64? = row["size"]
+        return FileInfo(
+            id: id, item: item, name: row["name"], type: row["type"], preview: row["preview"], crop: crop(row),
+            contents: size.map { .local(location(id), size: $0) } ?? .previewOnly
+        )
     }
 
     static func crop(_ row: Row) -> Crop? {

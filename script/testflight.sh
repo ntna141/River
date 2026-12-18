@@ -39,10 +39,12 @@ plutil -insert destination -string "$destination" "$options"
 archive_signing=("DEVELOPMENT_TEAM=$team")
 if [[ -n "${IOS_PROFILE_UUID:-}" ]]; then
   archive_signing+=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=Apple Distribution" "RIVER_IOS_PROFILE_UUID=$IOS_PROFILE_UUID")
+  archive_signing+=("RIVER_SHARE_PROFILE_UUID=${IOS_SHARE_PROFILE_UUID:?Missing IOS_SHARE_PROFILE_UUID}")
   plutil -insert signingStyle -string manual "$options"
   plutil -insert signingCertificate -string "Apple Distribution" "$options"
   plutil -insert provisioningProfiles -dictionary "$options"
   plutil -insert 'provisioningProfiles.app\.syncedvector\.river' -string "$IOS_PROFILE_UUID" "$options"
+  plutil -insert 'provisioningProfiles.app\.syncedvector\.river\.share' -string "$IOS_SHARE_PROFILE_UUID" "$options"
 else
   plutil -insert signingStyle -string automatic "$options"
 fi
@@ -66,6 +68,12 @@ if [[ "$destination" == export ]]; then
   test "$(plutil -extract application-identifier raw "$output/entitlements.plist")" = "$team.app.syncedvector.river"
   test "$(plutil -extract beta-reports-active raw "$output/entitlements.plist")" = true
   test "$(plutil -extract aps-environment raw "$output/entitlements.plist")" = production
+  test "$(plutil -extract 'com\.apple\.security\.application-groups.0' raw "$output/entitlements.plist")" = group.app.syncedvector.river
   test "$(plutil -extract 'com\.apple\.developer\.icloud-container-environment' raw "$output/entitlements.plist")" = Production
-  echo "Verified River's TestFlight signature and production entitlements."
+  share="$app/PlugIns/RiverShare.appex"
+  codesign --verify --strict "$share"
+  codesign -d --entitlements - --xml "$share" > "$output/share-entitlements.plist"
+  test "$(plutil -extract application-identifier raw "$output/share-entitlements.plist")" = "$team.app.syncedvector.river.share"
+  test "$(plutil -extract 'com\.apple\.security\.application-groups.0' raw "$output/share-entitlements.plist")" = group.app.syncedvector.river
+  echo "Verified TestFlight signatures and entitlements for River and RiverShare."
 fi

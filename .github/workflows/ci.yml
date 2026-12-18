@@ -63,15 +63,37 @@ jobs:
         run: |
           app=build/Build/Products/Release-iphoneos/River.app
           plutil -lint "$app/PrivacyInfo.xcprivacy"
+          share="$app/PlugIns/RiverShare.appex"
+          test -x "$share/RiverShare"
+          test -s "$share/RiverPage.js"
+          test "$(plutil -extract CFBundleIdentifier raw "$share/Info.plist")" = app.syncedvector.river.share
+          test "$(plutil -extract RiverAppGroup raw "$share/Info.plist")" = group.app.syncedvector.river
+          test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$share/Info.plist")" = com.apple.share-services
           test -s "$app/Assets.car"
           test -s "$app/Editor/index.html"
           test "$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw "$app/Info.plist")" = RiverIcon
           test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = app.syncedvector.river
           test "$(plutil -extract RiverCloudContainer raw "$app/Info.plist")" = iCloud.app.syncedvector.river
+          test "$(plutil -extract RiverAppGroup raw "$app/Info.plist")" = group.app.syncedvector.river
+          test "$(plutil -extract 'com\.apple\.security\.application-groups.0' raw iOS/River.entitlements)" = '$(RIVER_APP_GROUP)'
           test "$(plutil -extract UIBackgroundModes.0 raw "$app/Info.plist")" = remote-notification
           test "$(plutil -extract aps-environment raw iOS/River.entitlements)" = development
           test "$(plutil -extract 'com\.apple\.developer\.icloud-services.0' raw iOS/River.entitlements)" = CloudKit
           test "$(plutil -extract 'com\.apple\.developer\.icloud-container-identifiers.0' raw iOS/River.entitlements)" = '$(RIVER_CLOUD_CONTAINER)'
+
+  extractor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify Chrome uses the shared extractor
+        run: |
+          archive=$(./script/package_extension.sh)
+          git diff --exit-code RiverKit/Sources/RiverWebKit/Resources/extractor.js
+          unzip -p "$archive" dist/extractor.js | cmp - RiverKit/Sources/RiverWebKit/Resources/extractor.js
 
   editor:
     runs-on: ubuntu-latest

@@ -43,13 +43,15 @@ jobs:
           IOS_DISTRIBUTION_P12: ${{ secrets.IOS_DISTRIBUTION_P12 }}
           IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
           IOS_APP_STORE_PROFILE: ${{ secrets.IOS_APP_STORE_PROFILE }}
+          IOS_SHARE_STORE_PROFILE: ${{ secrets.IOS_SHARE_STORE_PROFILE }}
         run: |
           set -euo pipefail
           umask 077
           key_dir="$(mktemp -d "$RUNNER_TEMP/river-key.XXXXXXXX")"
           keychain="$key_dir/signing.keychain-db"
           cleanup() {
-            if [[ -n "${profile:-}" ]]; then rm -f "$profile"; fi
+            if [[ -n "${IOS_PROFILE_UUID:-}" ]]; then rm -f "$profiles/$IOS_PROFILE_UUID.mobileprovision"; fi
+            if [[ -n "${IOS_SHARE_PROFILE_UUID:-}" ]]; then rm -f "$profiles/$IOS_SHARE_PROFILE_UUID.mobileprovision"; fi
             security delete-keychain "$keychain" || true
             rm -rf "$key_dir"
           }
@@ -63,14 +65,23 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
           security list-keychains -d user -s "$keychain" login.keychain-db
           rm "$key_dir/signing.p12"
-          printf '%s' "${IOS_APP_STORE_PROFILE:?Missing IOS_APP_STORE_PROFILE}" | base64 --decode > "$key_dir/app.mobileprovision"
-          security cms -D -i "$key_dir/app.mobileprovision" > "$key_dir/profile.plist"
-          IOS_PROFILE_UUID="$(plutil -extract UUID raw "$key_dir/profile.plist")"
-          export IOS_PROFILE_UUID
-          profile="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$IOS_PROFILE_UUID.mobileprovision"
-          mkdir -p "$(dirname "$profile")"
-          mv "$key_dir/app.mobileprovision" "$profile"
-          unset IOS_DISTRIBUTION_P12 IOS_DISTRIBUTION_P12_PASSWORD IOS_APP_STORE_PROFILE
+          profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          mkdir -p "$profiles"
+          install_profile() {
+            set -e
+            local uuid
+            printf '%s' "$1" | base64 --decode > "$key_dir/app.mobileprovision"
+            security cms -D -i "$key_dir/app.mobileprovision" > "$key_dir/profile.plist"
+            uuid="$(plutil -extract UUID raw "$key_dir/profile.plist")"
+            test "$(plutil -extract Entitlements.application-identifier raw "$key_dir/profile.plist")" = "$APPLE_TEAM_ID.$2"
+            test "$(plutil -extract 'Entitlements.com\.apple\.security\.application-groups.0' raw "$key_dir/profile.plist")" = group.app.syncedvector.river
+            mv "$key_dir/app.mobileprovision" "$profiles/$uuid.mobileprovision"
+            printf '%s' "$uuid"
+          }
+          IOS_PROFILE_UUID="$(install_profile "${IOS_APP_STORE_PROFILE:?Missing IOS_APP_STORE_PROFILE}" app.syncedvector.river)"
+          IOS_SHARE_PROFILE_UUID="$(install_profile "${IOS_SHARE_STORE_PROFILE:?Missing IOS_SHARE_STORE_PROFILE}" app.syncedvector.river.share)"
+          export IOS_PROFILE_UUID IOS_SHARE_PROFILE_UUID
+          unset IOS_DISTRIBUTION_P12 IOS_DISTRIBUTION_P12_PASSWORD IOS_APP_STORE_PROFILE IOS_SHARE_STORE_PROFILE
           if [[ "$RELEASE_TARGET" == ios-check ]]; then
             ./script/testflight.sh --verify
           else

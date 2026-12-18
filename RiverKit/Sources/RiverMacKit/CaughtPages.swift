@@ -1,6 +1,7 @@
 #if os(macOS)
 import Foundation
 import OSLog
+import RiverCore
 import RiverKit
 
 public actor CaughtPages {

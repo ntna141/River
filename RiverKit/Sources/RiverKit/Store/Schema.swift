@@ -1,9 +1,15 @@
+import Foundation
 import GRDB
+import Loro
 
 enum Schema {
-    static func open(path: String) throws -> DatabasePool {
+    static func open(path: String, access: Library.Access = .application) throws -> DatabasePool {
+        if access == .appExtension && !FileManager.default.fileExists(atPath: path) {
+            throw SharedLibrary.Failure.needsApp
+        }
         var configuration = Configuration()
         configuration.maximumReaderCount = 4
+        configuration.busyMode = .timeout(5)
         configuration.prepareDatabase { db in
             try db.execute(sql: "PRAGMA cache_size = -1024")
         }
@@ -12,14 +18,65 @@ enum Schema {
         if try pool.read(migrator.hasBeenSuperseded) {
             throw LibraryError.newerFormat
         }
-        try migrator.migrate(pool)
+        switch access {
+        case .application:
+            try migrator.migrate(pool)
+        case .appExtension:
+            guard try pool.read(migrator.hasCompletedMigrations) else { throw SharedLibrary.Failure.needsApp }
+        }
         return pool
     }
 
-    private static var migrator: DatabaseMigrator {
+    static var migrator: DatabaseMigrator {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("library") { db in
             try db.execute(sql: tables)
+        }
+        migrator.registerMigration("asset") { db in
+            try db.execute(
+                sql: """
+                    ALTER TABLE items ADD COLUMN asset TEXT;
+                    ALTER TABLE items ADD COLUMN cloud_asset TEXT;
+                    CREATE INDEX items_by_asset ON items(asset) WHERE asset IS NOT NULL;
+                    CREATE INDEX items_by_cloud_asset ON items(cloud_asset) WHERE cloud_asset IS NOT NULL;
+                    """
+            )
+            let edits = try db.makeStatement(sql: "SELECT bytes FROM edits WHERE item_id = ? ORDER BY seq")
+            let update = try db.makeStatement(sql: "UPDATE items SET asset = ?, cloud_asset = ? WHERE id = ?")
+            let rows = try Row.fetchCursor(db, sql: "SELECT id, snapshot FROM items")
+            while let row = try rows.next() {
+                let id: String = row["id"]
+                let document = LoroDoc()
+                guard (try? document.import(bytes: row["snapshot"] as Data)) != nil else { continue }
+                for edit in try Data.fetchAll(edits, arguments: [id]) {
+                    _ = try? document.import(bytes: edit)
+                }
+                let fields = document.getMap(id: "item")
+                let keys = ["asset", "cloudAsset"].map { key -> String? in
+                    if case let .string(stored)? = fields.get(key: key)?.asValue() { stored } else { nil }
+                }
+                if keys.contains(where: { $0 != nil }) {
+                    try update.execute(arguments: [keys[0], keys[1], id])
+                }
+            }
+        }
+        migrator.registerMigration("20261217222047_link_downloads") { db in
+            try db.execute(sql: """
+                CREATE TABLE link_downloads (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    url TEXT NOT NULL,
+                    page BLOB,
+                    notes TEXT NOT NULL,
+                    created INTEGER NOT NULL,
+                    updated INTEGER NOT NULL,
+                    state TEXT NOT NULL,
+                    attempts INTEGER NOT NULL,
+                    ticket TEXT NOT NULL
+                )
+                """)
+        }
+        migrator.registerMigration("20261217223752_link_download_session") { db in
+            try db.execute(sql: "ALTER TABLE link_downloads ADD COLUMN session_id TEXT")
         }
         return migrator
     }

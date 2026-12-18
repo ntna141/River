@@ -21,10 +21,17 @@ public struct CaughtPage: Sendable, Equatable, Codable {
     public let view: CGRect
     public let title: String
     public let url: URL?
+
+    public init(root: PageNode, view: CGRect, title: String, url: URL?) {
+        self.root = root
+        self.view = view
+        self.title = title
+        self.url = url
+    }
 }
 
 extension PageNode {
-    var read: [PageNode] {
+    package var read: [PageNode] {
         role == "AXTable" ? children.filter { $0.role != "AXColumn" && $0.role != "AXGroup" } : children
     }
 }
@@ -41,7 +48,7 @@ public enum PageText {
     ]
     static let inlineRoles: Set<String> = ["AXStaticText"]
 
-    static func isSkipped(role: String, subrole: String?) -> Bool {
+    package static func isSkipped(role: String, subrole: String?) -> Bool {
         skippedRoles.contains(role) || subrole.map(skippedLandmarks.contains) ?? false
     }
     static let lineRoles: Set<String> = ["AXHeading", "AXTextArea", "AXTextField", "AXComboBox"]

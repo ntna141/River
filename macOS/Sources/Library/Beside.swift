@@ -464,7 +464,7 @@ struct BesidePane: View {
     let isKey: Bool
     let isEscapeOn: Bool
     let pick: (String) -> Void
-    let openScreenshot: (() -> Void)?
+    let openCapture: (() -> Void)?
     @State private var toast = Toast()
 
     var body: some View {
@@ -472,7 +472,7 @@ struct BesidePane: View {
             library: library, entry: note.entry, tag: tag,
             chrome: chrome, keepsEditor: true, isEscapeOn: isEscapeOn, isKey: isKey,
             caret: note.caret, focusCount: note.focusCount,
-            pick: pick, openScreenshot: openScreenshot
+            pick: pick, openCapture: openCapture
         )
         .environment(toast)
         .background(Palette.page.ignoresSafeArea())

@@ -1039,7 +1039,7 @@ final class LibraryGridController: NSViewController, NSCollectionViewDelegate {
                   let indexPath = attributes.indexPath,
                   case .entry(let id) = dataSource?.itemIdentifier(for: indexPath),
                   let entry = byID[id],
-                  entry.kind == .screen,
+                  entry.hasPreview,
                   let file = entry.picture?.file
             else { continue }
             let maxSide = entry.isTall ? 900 : 600

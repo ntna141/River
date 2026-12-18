@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import RiverCore
 import Testing
 import UniformTypeIdentifiers
 @testable import RiverKit
@@ -36,6 +37,45 @@ import UniformTypeIdentifiers
         try await library.add(
             .unembedded(text), kind: .picture, title: "Spring", attaching: Attachment(name: "Window.png", type: "public.png", contents: contents)
         )
+    }
+
+    @Test(arguments: [Item.Kind.link, .picture, .note, .doc, nil])
+    func primaryImageMatchesTheLibraryPreview(_ kind: Item.Kind?) async throws {
+        try await withLibrary { library, directory in
+            let item = try await library.add("Story", kind: kind)
+            for (name, type, expected) in [
+                ("preview.pdf", "com.adobe.pdf", nil),
+                ("image-1.png", "public.png", "image-1.png"),
+                ("Screenshot.png", "public.png", "Screenshot.png"),
+                ("preview.png", "public.png", kind == .link ? "preview.png" : "Screenshot.png"),
+            ] {
+                try await library.addFile(
+                    to: item, name: name, type: type, contents: try picture(width: 30, height: 20, in: directory)
+                )
+                let files = try await library.files(of: item)
+                let shown = await LibraryModel.pictures(of: [item], in: library)[item]
+                let stored = try await library.read { try Files.picture($0, of: item)?.file }
+                #expect(files.primaryImage(for: kind)?.name == expected)
+                #expect(shown?.file == files.primaryImage(for: kind)?.id)
+                #expect(stored == shown?.file)
+            }
+        }
+    }
+
+    @Test func primaryImageCanShowAPreviewBeforeTheFullImageArrives() async throws {
+        try await withLibrary { library, directory in
+            let image = try picture(width: 30, height: 20, in: directory)
+            let preview = try Data(contentsOf: image)
+            let added = try await library.add("Story", kind: .link, attaching: [
+                Attachment(name: "image-1.png", type: "public.png", contents: image),
+                Attachment(name: "preview.png", type: "public.png", preview: preview),
+            ])
+            let shown = await LibraryModel.pictures(of: [added.item], in: library)[added.item]
+            let stored = try await library.read { try Files.picture($0, of: added.item)?.file }
+            #expect(shown?.file == added.files[1])
+            #expect(try await library.primaryImages(of: [added.item])[added.item]?.preview == preview)
+            #expect(stored == added.files[0])
+        }
     }
 
     @Test func aScreenshotsPictureIsEmbeddedOnceAndFoundByMeaning() async throws {

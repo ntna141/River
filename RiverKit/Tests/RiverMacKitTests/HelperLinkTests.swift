@@ -76,7 +76,7 @@ import Testing
             appID: "com.apple.Safari",
             pictureFileID: nil,
             pictureAspect: nil,
-            isScreen: false,
+            kind: "link",
             title: "Design Notes",
             excerpt: "Notch panel with matches and similar rows",
             tags: ["Safari", "design"],

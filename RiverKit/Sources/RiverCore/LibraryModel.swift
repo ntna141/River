@@ -2,13 +2,14 @@ import Foundation
 import Observation
 import OSLog
 import RiverKit
-import UniformTypeIdentifiers
 
 private let log = Logger(subsystem: "River", category: "LibraryModel")
 
 public struct LibraryEntry: Identifiable, Equatable, Sendable {
-    public enum Kind: Equatable, Sendable {
-        case text, screen
+    public enum Kind: String, Sendable {
+        case text, screen, link
+
+        public var isCapture: Bool { self == .screen || self == .link }
     }
 
     public struct Picture: Equatable, Sendable {
@@ -36,7 +37,8 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
     public let topics: [String]
     public let isPinned: Bool
 
-    public var isTall: Bool { kind == .screen && (picture?.aspect ?? 1.5) < 0.8 }
+    public var hasPreview: Bool { kind.isCapture && picture != nil }
+    public var isTall: Bool { hasPreview && (picture?.aspect ?? 1.5) < 0.8 }
 
     public init(
         id: Item.ID,
@@ -90,6 +92,7 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
         let note = Titled(String(item.text.prefix(Item.previewLength)))
         kind = switch item.kind {
         case .note, .doc: .text
+        case .link: .link
         case .picture where picture != nil: .screen
         default: note.body.isEmpty && picture != nil ? .screen : .text
         }
@@ -100,6 +103,8 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
             title = heading
         } else if case .app(_, _, let window?, _) = item.source, !window.isEmpty {
             title = window
+        } else if kind == .link {
+            title = item.sourceName ?? "Link"
         } else if kind == .screen {
             title = item.sourceName ?? "Screenshot"
         } else {
@@ -454,6 +459,7 @@ public final class LibraryModel {
         case .note: return "Notes"
         case .doc: return "Docs"
         case .picture: return "Screens"
+        case .link: return "Links"
         }
     }
 
@@ -856,9 +862,9 @@ public final class LibraryModel {
         }
     }
 
-    public func note(from picture: LibraryEntry.Picture, of entry: LibraryEntry) async throws -> LibraryEntry {
+    public func note(from file: FileID, of entry: LibraryEntry) async throws -> LibraryEntry {
         do {
-            let added = try await library.note(from: picture.file)
+            let added = try await library.note(from: file)
             return LibraryEntry(item: try await library.item(added), snippet: "", picture: nil)
         } catch {
             log.error("could not make a note from \(entry.id.rawValue, privacy: .public): \(String(describing: error), privacy: .public)")
@@ -1023,17 +1029,10 @@ public final class LibraryModel {
     @concurrent
     public static func pictures(of items: [Item.ID], in library: Library) async -> [Item.ID: LibraryEntry.Picture] {
         guard !items.isEmpty else { return [:] }
-        let grouped = (try? await library.files(of: items)) ?? [:]
-        var found: [Item.ID: LibraryEntry.Picture] = [:]
-        found.reserveCapacity(grouped.count)
-        for item in items {
-            guard let files = grouped[item] else { continue }
-            let images = files.filter { UTType($0.type)?.conforms(to: .image) == true }
-            if let file = images.first(where: { $0.name.wholeMatch(of: /image-\d+\..+/) == nil }) ?? images.first {
-                let size = file.imageShape()?.size
-                found[item] = LibraryEntry.Picture(file: file.id, aspect: size.map { $0.width / $0.height })
-            }
+        let images = (try? await library.primaryImages(of: items)) ?? [:]
+        return images.mapValues { file in
+            let size = file.imageShape()?.size
+            return LibraryEntry.Picture(file: file.id, aspect: size.map { $0.width / $0.height })
         }
-        return found
     }
 }

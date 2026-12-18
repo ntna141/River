@@ -24,7 +24,7 @@ final class NotchPanelController: NSObject {
     private enum Left {
         case search
         case note(NotchNoteSession)
-        case screenshot(LibraryEntry, tags: [String])
+        case capture(LibraryEntry, tags: [String])
     }
 
     init(bridge: NotchBridge, isPinned: Bool = false, isHidden: Bool = false) {
@@ -112,14 +112,14 @@ final class NotchPanelController: NSObject {
         switch left {
         case .search:
             openSearch(on: screen)
-        case .screenshot(let entry, let tags):
+        case .capture(let entry, let tags):
             notePrepareTask?.cancel()
             notePrepareTask = nil
             bridge.interruptCatch()
             prepareToShow(on: screen)
-            let session = NotchScreenshotSession(bridge: bridge, entry: entry)
+            let session = NotchCaptureSession(bridge: bridge, entry: entry)
             session.tags = tags
-            state.mode = .screenshot(session)
+            state.mode = .capture(session)
             presentPanel()
         case .note(let last):
             notePrepareTask?.cancel()
@@ -167,9 +167,9 @@ final class NotchPanelController: NSObject {
         notePrepareTask?.cancel()
         bridge.interruptCatch()
         prepareToShow(on: screen ?? Self.activeScreen())
-        if entry.kind == .screen {
+        if entry.kind.isCapture {
             notePrepareTask = nil
-            state.mode = .screenshot(NotchScreenshotSession(bridge: bridge, entry: entry))
+            state.mode = .capture(NotchCaptureSession(bridge: bridge, entry: entry))
             presentPanel()
             return
         }
@@ -209,17 +209,17 @@ final class NotchPanelController: NSObject {
         left = switch state.mode {
         case .search: .search
         case .note(let session): .note(session)
-        case .screenshot(let session): .screenshot(session.entry, tags: session.tags)
+        case .capture(let session): .capture(session.entry, tags: session.tags)
         }
 
         let activeNote: NotchNoteSession? = if case .note(let session) = state.mode { session } else { nil }
-        let activeScreenshot: NotchScreenshotSession? = if case .screenshot(let session) = state.mode { session } else { nil }
+        let activeCapture: NotchCaptureSession? = if case .capture(let session) = state.mode { session } else { nil }
         hideTask = Task { [weak self] in
             if let activeNote {
                 activeNote.place = await activeNote.controller.place()
                 await activeNote.draft.flush()
-            } else if let activeScreenshot {
-                await activeScreenshot.draft.flush()
+            } else if let activeCapture {
+                await activeCapture.draft.flush()
             }
             guard let self, !Task.isCancelled else { return }
             self.state.isExpanded = false
@@ -399,9 +399,9 @@ final class NotchPanelController: NSObject {
 
     private func openEntry(_ entry: LibraryEntry) {
         notePrepareTask?.cancel()
-        if entry.kind == .screen {
+        if entry.kind.isCapture {
             notePrepareTask = nil
-            state.mode = .screenshot(NotchScreenshotSession(bridge: bridge, entry: entry))
+            state.mode = .capture(NotchCaptureSession(bridge: bridge, entry: entry))
             return
         }
         notePrepareTask = Task { [weak self] in
@@ -501,7 +501,7 @@ final class NotchPanelController: NSObject {
         switch state.mode {
         case .search: nil
         case .note(let session): session.draft
-        case .screenshot(let session): session.draft
+        case .capture(let session): session.draft
         }
     }
 
@@ -518,7 +518,7 @@ final class NotchPanelController: NSObject {
                 self.dismiss("open in River")
                 self.bridge.openInApp(id)
             }
-        case .screenshot(let session):
+        case .capture(let session):
             Task { [weak self] in
                 await session.draft.flush()
                 guard let self else { return }

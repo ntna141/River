@@ -246,6 +246,19 @@ import Testing
         #expect(try await b.isIdle())
     }
 
+    @Test func failedBackgroundUploadSurvivesARelaunch() async throws {
+        let (_, a, b) = try await pair()
+        let id = try await a.library.add("Saved offline")
+        let record = CloudKey.item(id).recordID
+        try await a.library.cloudSent(
+            saved: [], failedSaves: [(record, CKError(.networkFailure))], deleted: [], failedDeletes: []
+        )
+        #expect(try await a.library.cloudPending().saveRecords == [record])
+        try await a.relaunch()
+        try await settle([a, b])
+        #expect(try await b.library.items().map(\.id) == [id])
+    }
+
     @Test func workThatWasNotSentSurvivesARelaunch() async throws {
         let (cloud, a, b) = try await pair()
         let synced = try await a.library.add("synced")

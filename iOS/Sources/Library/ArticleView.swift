@@ -169,7 +169,7 @@ struct ArticleView: View {
     }
 
     private var coverPicture: String? {
-        guard let activeEntry, activeEntry.kind == .screen, let fileID = activeEntry.picture?.file else { return nil }
+        guard let activeEntry, activeEntry.kind.isCapture, let fileID = activeEntry.picture?.file else { return nil }
         return pictures.first { $0.value.file.id == fileID }?.key
     }
 

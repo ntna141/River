@@ -1,0 +1,15 @@
+{
+  "name": "river-extractor",
+  "type": "module",
+  "exports": "./src/index.js",
+  "private": true,
+  "scripts": {
+    "build": "esbuild src/index.js --bundle --format=iife --global-name=RiverExtractor --minify --target=chrome120,safari18 --outfile=../RiverKit/Sources/RiverWebKit/Resources/extractor.js"
+  },
+  "dependencies": {
+    "defuddle": "0.19.13"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

@@ -9,6 +9,7 @@ struct LibraryView: View {
         case notes = "Notes"
         case docs = "Docs"
         case screens = "Screens"
+        case links = "Links"
 
         var id: Self { self }
 
@@ -18,6 +19,7 @@ struct LibraryView: View {
             case .notes: .note
             case .docs: .doc
             case .screens: .picture
+            case .links: .link
             }
         }
     }
@@ -44,12 +46,12 @@ struct LibraryView: View {
     }
 
     private enum ActiveSheet: Identifiable {
-        case screenshot(PreparedScreenshot)
+        case capture(PreparedCapture)
         case settings
 
         var id: String {
             switch self {
-            case .screenshot(let prepared): "screenshot-\(prepared.entry.id.rawValue)"
+            case .capture(let prepared): "capture-\(prepared.entry.id.rawValue)"
             case .settings: "settings"
             }
         }
@@ -62,6 +64,7 @@ struct LibraryView: View {
     let river: River
     @Environment(\.displayScale) private var displayScale
     @State private var model: LibraryModel
+    @State private var importer: ScreenshotImporter
     @State private var toast = Toast()
     @State private var path: [OpenArticle] = []
     @State private var sheet: ActiveSheet?
@@ -82,6 +85,7 @@ struct LibraryView: View {
     init(river: River) {
         self.river = river
         _model = State(initialValue: LibraryModel(library: river.library))
+        _importer = State(initialValue: ScreenshotImporter(library: river.library, reader: PhotoScreenshots.reader))
     }
 
     var body: some View {
@@ -310,13 +314,21 @@ struct LibraryView: View {
     private var topBar: some View {
         VStack(spacing: 2) {
             HStack(spacing: 6) {
-                ForEach(Shown.allCases) { item in
-                    Button(item.rawValue) {
-                        selectTab(.primary(item))
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(Shown.allCases) { item in
+                                Button(item.rawValue) { selectTab(.primary(item)) }
+                                    .buttonStyle(.tab(isOn: shown == item && (item != .all || model.picked == nil)))
+                                    .id(item)
+                            }
+                        }
                     }
-                    .buttonStyle(.tab(isOn: shown == item && (item != .all || model.picked == nil)))
+                    .scrollBounceBehavior(.basedOnSize)
+                    .onChange(of: shown) {
+                        withAnimation { proxy.scrollTo(shown) }
+                    }
                 }
-                Spacer(minLength: 8)
                 Button("Settings", systemImage: "gearshape") {
                     dismissPopovers()
                     sheet = .settings
@@ -663,10 +675,9 @@ struct LibraryView: View {
     @ViewBuilder
     private func sheetContent(_ active: ActiveSheet) -> some View {
         switch active {
-        case .screenshot(let prepared):
+        case .capture(let prepared):
             let entry = prepared.entry
-            let picture = prepared.picture
-            ScreenshotSheet(
+            CaptureSheet(
                 library: model.library,
                 prepared: prepared,
                 activeTag: model.picked,
@@ -674,8 +685,8 @@ struct LibraryView: View {
                     sheet = nil
                     model.navigate(kind: nil, tag: tag)
                 },
-                createNote: {
-                    let note = try await model.note(from: picture, of: entry)
+                createNote: { file in
+                    let note = try await model.note(from: file, of: entry)
                     sheet = nil
                     path.append(OpenArticle(id: UUID(), entry: note, initialTag: nil, focusTitle: false))
                     toast.show("Note created", symbol: "doc.text")
@@ -687,7 +698,7 @@ struct LibraryView: View {
             )
             .environment(toast)
         case .settings:
-            SettingsView(river: river)
+            SettingsView(river: river, importer: importer)
                 .presentationDetents([.medium])
         }
     }
@@ -754,14 +765,14 @@ struct LibraryView: View {
         opening?.cancel()
         dismissPopovers()
         isSearching = false
-        if entry.kind == .screen, let picture = entry.picture {
+        if entry.kind.isCapture {
             let scale = displayScale
             opening = Task {
-                let prepared = await PreparedScreenshot.prepare(
-                    entry: entry, picture: picture, scale: scale, library: model.library
+                let prepared = await PreparedCapture.prepare(
+                    entry: entry, scale: scale, library: model.library
                 )
                 guard !Task.isCancelled, sheet == nil else { return }
-                sheet = .screenshot(prepared)
+                sheet = .capture(prepared)
             }
         } else {
             path.append(OpenArticle(id: UUID(), entry: entry, initialTag: nil, focusTitle: false))
@@ -869,8 +880,8 @@ struct LibraryView: View {
         let library = model.library
         Task {
             let text: String
-            if entry.kind == .screen, let picture = entry.picture {
-                let captured = await PreparedScreenshot.capturedText(for: entry.id, picture: picture, library: library)
+            if entry.kind.isCapture {
+                let captured = await PreparedCapture.capturedText(for: entry, library: library)
                 text = captured.isEmpty ? ((try? await library.item(entry.id).text) ?? "") : captured
             } else {
                 text = (try? await library.item(entry.id).text) ?? ""

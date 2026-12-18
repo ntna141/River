@@ -25,6 +25,7 @@ targets:
     platform: iOS
     sources:
       - iOS/Sources
+      - iOS/Shared
       - path: iOS/Resources
         name: iOS Resources
       - path: Shared/Editor
@@ -34,6 +35,10 @@ targets:
     dependencies:
       - package: RiverKit
         product: RiverCore
+      - package: RiverKit
+        product: RiverWebKit
+      - target: RiverShare
+        embed: true
     info:
       path: iOS/Info.plist
       properties:
@@ -41,14 +46,18 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
+        NSPhotoLibraryUsageDescription: River reads your screenshots to add them to your library.
+        RiverAppGroup: $(RIVER_APP_GROUP)
         RiverCloudContainer: $(RIVER_CLOUD_CONTAINER)
-        UIBackgroundModes: [remote-notification]
+        BGTaskSchedulerPermittedIdentifiers: [$(RIVER_BUNDLE_PREFIX).river.share-sync]
+        UIBackgroundModes: [remote-notification, fetch]
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
     entitlements:
       path: iOS/River.entitlements
       properties:
+        com.apple.security.application-groups: [$(RIVER_APP_GROUP)]
         com.apple.developer.icloud-container-identifiers: [$(RIVER_CLOUD_CONTAINER)]
         com.apple.developer.icloud-services: [CloudKit]
         com.apple.developer.icloud-container-environment: Production
@@ -59,6 +68,57 @@ targets:
         PROVISIONING_PROFILE_SPECIFIER: $(RIVER_IOS_PROFILE_UUID)
         ASSETCATALOG_COMPILER_APPICON_NAME: RiverIcon
         TARGETED_DEVICE_FAMILY: "1"
+  RiverShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: iOS/Share/Sources
+        name: Share
+      - iOS/Shared
+    dependencies:
+      - package: RiverKit
+        product: RiverKit
+      - package: RiverKit
+        product: RiverWebKit
+    info:
+      path: iOS/Share/Info.plist
+      properties:
+        CFBundleDisplayName: River
+        BGTaskSchedulerPermittedIdentifiers: [$(RIVER_BUNDLE_PREFIX).river.share-sync]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        RiverAppGroup: $(RIVER_APP_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionJavaScriptPreprocessingFile: RiverPage
+            NSExtensionActivationRule:
+              NSExtensionActivationDictionaryVersion: 2
+              NSExtensionActivationSupportsWebPageWithMaxCount: 1
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+    entitlements:
+      path: iOS/Share/RiverShare.entitlements
+      properties:
+        com.apple.security.application-groups: [$(RIVER_APP_GROUP)]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(RIVER_BUNDLE_PREFIX).river.share
+        PROVISIONING_PROFILE_SPECIFIER: $(RIVER_SHARE_PROFILE_UUID)
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        TARGETED_DEVICE_FAMILY: "1"
+    preBuildScripts:
+      - name: Bundle Safari page extractor
+        inputFiles:
+          - $(SRCROOT)/RiverKit/Sources/RiverWebKit/Resources/extractor.js
+          - $(SRCROOT)/iOS/Share/Preprocess.js
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/RiverPage.js
+        script: |
+          set -eu
+          cat "$SCRIPT_INPUT_FILE_0" "$SCRIPT_INPUT_FILE_1" > "$SCRIPT_OUTPUT_FILE_0"
   RiverHelper:
     type: application
     platform: macOS

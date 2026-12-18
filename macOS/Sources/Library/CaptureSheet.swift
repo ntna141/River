@@ -3,7 +3,7 @@ import RiverCore
 import RiverKit
 import SwiftUI
 
-struct ScreenshotSheet: View {
+struct CaptureSheet: View {
     private enum Focus: Hashable {
         case sheet, title, notes
     }
@@ -14,12 +14,13 @@ struct ScreenshotSheet: View {
 
     let library: Library
     let entry: LibraryEntry
-    let picture: LibraryEntry.Picture
+    let file: FileID?
     let tag: String?
     let close: () -> Void
     let pick: (String) -> Void
-    let createNote: @MainActor () async throws -> Void
+    let createNote: @MainActor (FileID) async throws -> Void
     let openEditor: @MainActor () async -> Void
+    private let hasStage: Bool
     private let image: CGImage?
     private let captured: [NoteBlock]
     private let files: [String: FileInfo]
@@ -33,13 +34,13 @@ struct ScreenshotSheet: View {
     @FocusState private var focus: Focus?
 
     init(
-        library: Library, prepared: PreparedScreenshot, tag: String?, close: @escaping () -> Void,
-        pick: @escaping (String) -> Void, createNote: @escaping @MainActor () async throws -> Void,
+        library: Library, prepared: PreparedCapture, tag: String?, close: @escaping () -> Void,
+        pick: @escaping (String) -> Void, createNote: @escaping @MainActor (FileID) async throws -> Void,
         openEditor: @escaping @MainActor () async -> Void
     ) {
         self.library = library
         entry = prepared.entry
-        picture = prepared.picture
+        file = prepared.file
         image = prepared.image
         captured = prepared.captured
         files = prepared.files
@@ -52,7 +53,13 @@ struct ScreenshotSheet: View {
         _draft = State(initialValue: Draft(
             library: library, id: prepared.entry.id, initial: prepared.initial, isGone: prepared.isGone
         ))
-        _size = State(initialValue: Self.fitting(prepared.picture.aspect ?? 1.5, margin: Self.margin(hasToggle: !prepared.captured.isEmpty)))
+        hasStage = prepared.entry.kind != .link || prepared.image != nil || !prepared.captured.isEmpty
+        if hasStage {
+            let margin = Self.margin(hasToggle: prepared.image != nil && !prepared.captured.isEmpty)
+            _size = State(initialValue: Self.fitting(prepared.entry.picture?.aspect ?? 1.5, margin: margin))
+        } else {
+            _size = State(initialValue: CGSize(width: Self.side, height: 520))
+        }
     }
 
     private static func margin(hasToggle: Bool) -> CGFloat {
@@ -61,8 +68,8 @@ struct ScreenshotSheet: View {
 
     static func size(showing aspect: Double, within limit: CGSize, margin: CGFloat) -> CGSize {
         let room = CGSize(width: limit.width - side - margin * 2, height: limit.height - margin * 2)
-        if PreparedScreenshot.isLong(aspect) {
-            return CGSize(width: (min(room.width, PreparedScreenshot.column) + margin * 2 + side).rounded(), height: limit.height.rounded())
+        if PreparedCapture.isLong(aspect) {
+            return CGSize(width: (min(room.width, PreparedCapture.column) + margin * 2 + side).rounded(), height: limit.height.rounded())
         }
         let shown = min(room.width, room.height * aspect)
         let stage = CGSize(width: max(shown, 300) + margin * 2, height: max(shown / aspect, 480) + margin * 2)
@@ -71,23 +78,25 @@ struct ScreenshotSheet: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            stage
-                .padding(Self.margin(hasToggle: !captured.isEmpty))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Palette.well)
-                .overlay(alignment: .bottom) {
-                    if !captured.isEmpty {
-                        Button(
-                            showsText ? "Screenshot" : "Captured text",
-                            systemImage: showsText ? "photo" : "text.alignleft"
-                        ) {
-                            showsText.toggle()
+            if hasStage {
+                stage
+                    .padding(Self.margin(hasToggle: canToggle))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Palette.well)
+                    .overlay(alignment: .bottom) {
+                        if canToggle {
+                            Button(
+                                showsText ? "Preview" : "Captured text",
+                                systemImage: showsText ? "photo" : "text.alignleft"
+                            ) {
+                                showsText.toggle()
+                            }
+                            .buttonStyle(.soft)
+                            .help(showsText ? "Show preview" : "Show captured text")
+                            .padding(Self.gap)
                         }
-                        .buttonStyle(.soft)
-                        .help(showsText ? "Show the screenshot" : "Show the text captured with this screenshot")
-                        .padding(Self.gap)
                     }
-                }
+            }
             details
                 .frame(width: Self.side)
                 .frame(maxHeight: .infinity, alignment: .top)
@@ -108,22 +117,20 @@ struct ScreenshotSheet: View {
         }
         .background(EscapeKey(isEnabled: !isAddingTag, action: close))
         .task {
-            if hasNotes {
-                await draft.follow()
-            }
+            await draft.follow()
         }
     }
 
-    private var hasNotes: Bool {
-        entry.kind == .screen
+    private var canToggle: Bool {
+        image != nil && !captured.isEmpty
     }
 
     private var isLong: Bool {
-        PreparedScreenshot.isLong(picture.aspect ?? 1.5)
+        PreparedCapture.isLong(entry.picture?.aspect ?? 1.5)
     }
 
     @ViewBuilder private var stage: some View {
-        if showsText {
+        if showsText || (image == nil && !captured.isEmpty) {
             capturedPage
         } else if let image {
             if isLong {
@@ -166,7 +173,7 @@ struct ScreenshotSheet: View {
                 Spacer(minLength: 12)
                 Button("Create note", systemImage: "square.and.pencil", action: makeNote)
                     .buttonStyle(.soft)
-                    .disabled(isLeaving)
+                    .disabled(isLeaving || file == nil)
                     .help("Make a new note from this text")
             }
             .padding(EdgeInsets(top: 4, leading: 28, bottom: 14, trailing: 20))
@@ -207,25 +214,19 @@ struct ScreenshotSheet: View {
                     .offset(y: -3)
             }
             facts
-            if hasNotes {
-                notes
-            } else {
-                Spacer(minLength: 0)
-            }
-            if hasNotes {
-                Button("Open in editor", systemImage: "arrow.up.left.and.arrow.down.right", action: leaveForEditor)
-                    .buttonStyle(.soft)
-                    .disabled(!canEdit)
-                    .help("Write these notes in the full editor")
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.top, 16)
-            }
+            notes
+            Button("Open in editor", systemImage: "arrow.up.left.and.arrow.down.right", action: leaveForEditor)
+                .buttonStyle(.soft)
+                .disabled(!canEdit)
+                .help("Write these notes in the full editor")
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.top, 16)
         }
         .padding(Self.inset)
     }
 
     @ViewBuilder private var title: some View {
-        if hasNotes && draft.isLoaded && !draft.isGone {
+        if draft.isLoaded && !draft.isGone {
             TextField("Title", text: titleText, prompt: Text(entry.title).foregroundStyle(Palette.gray), axis: .vertical)
                 .plainTextInput(autocorrection: true)
                 .focused($focus, equals: .title)
@@ -310,12 +311,12 @@ struct ScreenshotSheet: View {
     }
 
     private func makeNote() {
-        guard !isLeaving else { return }
+        guard let file, !isLeaving else { return }
         isLeaving = true
         failure = nil
         Task {
             do {
-                try await createNote()
+                try await createNote(file)
             } catch {
                 failure = "The note could not be created. \(error.localizedDescription)"
                 isLeaving = false
