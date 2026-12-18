@@ -56,6 +56,21 @@ import Testing
         }
     }
 
+    @Test func aLinkIndexesBothCapturedTextAndNotes() async throws {
+        try await withLibrary { library, directory in
+            await library.startEmbedding(with: fakeEmbedder(), quiet: .seconds(3600))
+            let preview = Attachment(name: "preview.png", type: "public.png", contents: try source(in: directory, "pixels"))
+            let added = try await library.add(
+                .unembedded("ideas for the garden"), kind: .link, title: "Spring", notes: "airport",
+                source: .link(URL(string: "https://example.org")!), attaching: preview
+            )
+            await library.flushEmbedding()
+            #expect(try await library.searchMeaning("flower soil", kind: .link).map(\.id) == [added.item])
+            #expect(try await library.searchMeaning("flight", kind: .link).map(\.id) == [added.item])
+            #expect(try await library.searchMeaning("flower soil", kind: .picture).isEmpty)
+        }
+    }
+
     @Test func aScreenshotKeepsItsTitleAsItsNote() async throws {
         try await withLibrary { library, directory in
             let picture = Attachment(name: "Window.png", type: "public.png", contents: try source(in: directory, "pixels"))

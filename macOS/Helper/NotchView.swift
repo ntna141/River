@@ -80,7 +80,7 @@ final class NotchNoteSession {
 }
 
 @MainActor @Observable
-final class NotchScreenshotSession {
+final class NotchCaptureSession {
     let id = UUID()
     let entry: LibraryEntry
     let draft: NotchDraft
@@ -108,7 +108,7 @@ final class NotchScreenshotSession {
 enum NotchMode {
     case search
     case note(NotchNoteSession)
-    case screenshot(NotchScreenshotSession)
+    case capture(NotchCaptureSession)
 
     var isSearch: Bool {
         if case .search = self { true } else { false }
@@ -122,15 +122,15 @@ enum NotchMode {
         if case .note = self { true } else { false }
     }
 
-    var isScreenshot: Bool {
-        if case .screenshot = self { true } else { false }
+    var isCapture: Bool {
+        if case .capture = self { true } else { false }
     }
 
     var kind: Int {
         switch self {
         case .search: 0
         case .note: 1
-        case .screenshot: 2
+        case .capture: 2
         }
     }
 }
@@ -191,7 +191,7 @@ struct NotchRootView: View {
         switch state.mode {
         case .search: false
         case .note(let session): session.isAddingTag
-        case .screenshot(let session): session.isAddingTag
+        case .capture(let session): session.isAddingTag
         }
     }
 
@@ -318,7 +318,7 @@ struct NotchRootView: View {
                 .padding(.horizontal, 20)
                 .transition(.bar(from: .top))
             }
-        case .screenshot(let session):
+        case .capture(let session):
             header(
                 entry: session.entry, tags: session.tags, isAddingTag: Bindable(session).isAddingTag, inset: 24,
                 origin: {
@@ -384,8 +384,8 @@ struct NotchRootView: View {
         case .note(let session):
             NotchNoteContent(bridge: bridge, session: session)
                 .id(session.id)
-        case .screenshot(let session):
-            NotchScreenshotContent(bridge: bridge, session: session)
+        case .capture(let session):
+            NotchCaptureContent(bridge: bridge, session: session)
                 .id(session.id)
         }
     }
@@ -533,7 +533,7 @@ struct NotchRootView: View {
     private var canNavigateBack: Bool {
         switch state.mode {
         case .search: bridge.isSearchActive
-        case .note, .screenshot: true
+        case .note, .capture: true
         }
     }
 
@@ -543,7 +543,7 @@ struct NotchRootView: View {
             if bridge.isSearchActive {
                 goBack()
             }
-        case .note, .screenshot:
+        case .note, .capture:
             onBackToSearch()
         }
     }
@@ -564,7 +564,7 @@ struct NotchRootView: View {
             MorphingBar(state.mode.kind) {
                 mainTools
             }
-            if !state.mode.isScreenshot {
+            if !state.mode.isCapture {
                 MorphingBar(state.mode.kind) {
                     sideTool
                 }
@@ -594,12 +594,12 @@ struct NotchRootView: View {
             }
         case .note(let session):
             FormattingToolbar(controller: session.controller)
-        case .screenshot(let session):
+        case .capture(let session):
             HStack(spacing: Toolbar.itemSpacing) {
                 if !session.capturedText.isEmpty {
                     ToolButton(
-                        symbol: session.showsText ? "photo" : "text.alignleft",
-                        help: session.showsText ? "Show screenshot" : "Show captured text",
+                        symbol: session.showsText ? (session.image == nil ? "note.text" : "photo") : "text.alignleft",
+                        help: session.showsText ? (session.image == nil ? "Show notes" : "Show preview") : "Show captured text",
                         isActive: session.showsText
                     ) {
                         session.showsText.toggle()
@@ -636,7 +636,7 @@ struct NotchRootView: View {
                 state.toast.show("Text copied")
             }
             .toolbarGroup()
-        case .screenshot:
+        case .capture:
             EmptyView()
         }
     }
@@ -671,7 +671,7 @@ struct NotchRootView: View {
             }
         case .search:
             focusSearch()
-        case .screenshot:
+        case .capture:
             onBackToSearch()
         }
     }
@@ -692,7 +692,7 @@ struct NotchRootView: View {
             } else {
                 onBackToSearch()
             }
-        case .screenshot:
+        case .capture:
             onBackToSearch()
         }
     }
@@ -882,9 +882,9 @@ struct NotchNoteContent: View {
     }
 }
 
-private struct NotchScreenshotContent: View {
+private struct NotchCaptureContent: View {
     let bridge: NotchBridge
-    let session: NotchScreenshotSession
+    let session: NotchCaptureSession
 
     private static let stageHeight: CGFloat = 332
 
@@ -907,7 +907,7 @@ private struct NotchScreenshotContent: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        stage
+                        if session.image != nil || session.entry.kind != .link { stage }
                         if !session.draft.isGone {
                             notes
                         }
@@ -934,7 +934,7 @@ private struct NotchScreenshotContent: View {
 
     @ViewBuilder private var stage: some View {
         if let image = session.image {
-            let isLong = PreparedScreenshot.isLong(session.entry.picture?.aspect ?? 1.5)
+            let isLong = PreparedCapture.isLong(session.entry.picture?.aspect ?? 1.5)
             if isLong {
                 Image(decorative: image, scale: 1)
                     .resizable()

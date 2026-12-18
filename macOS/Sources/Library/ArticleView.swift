@@ -32,7 +32,7 @@ struct ArticleView: View {
     let pick: (String) -> Void
     let caret: MarkdownEditor.Controller.Place?
     let focusCount: Int
-    let openScreenshot: (() -> Void)?
+    let openCapture: (() -> Void)?
     private let preparedWebView: EditorWebView?
     private let fallbackDay: String
     @Environment(Toast.self) private var toast
@@ -55,7 +55,7 @@ struct ArticleView: View {
         caret: MarkdownEditor.Controller.Place? = nil, focusCount: Int = 0,
         pick: @escaping (String) -> Void,
         onCreated: ((LibraryEntry) -> Void)? = nil,
-        openScreenshot: (() -> Void)? = nil
+        openCapture: (() -> Void)? = nil
     ) {
         self.library = library
         self.entry = entry
@@ -69,7 +69,7 @@ struct ArticleView: View {
         self.pick = pick
         self.caret = caret
         self.focusCount = focusCount
-        self.openScreenshot = openScreenshot
+        self.openCapture = openCapture
         self.fallbackDay = Date().formatted(.dateTime.hour().minute())
         if let prepared {
             self.preparedWebView = prepared.webView
@@ -297,7 +297,7 @@ struct ArticleView: View {
     }
 
     private var coverPicture: String? {
-        guard let entry = activeEntry, entry.kind == .screen, let fileID = entry.picture?.file else { return nil }
+        guard let entry = activeEntry, entry.kind.isCapture, let fileID = entry.picture?.file else { return nil }
         return pictures.first { $0.value.file.id == fileID }?.key
     }
 
@@ -307,7 +307,7 @@ struct ArticleView: View {
                 text: Bindable(draft).body, title: Bindable(draft).title, isLoaded: draft.isLoaded,
                 arePicturesLoaded: arePicturesLoaded, pictures: pictures,
                 coverPicture: coverPicture,
-                openCover: openScreenshot.map { open in
+                openCover: openCapture.map { open in
                     {
                         Task {
                             await draft.flush()

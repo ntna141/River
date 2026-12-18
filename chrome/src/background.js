@@ -27,8 +27,15 @@ async function answer(request) {
   try {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     const picture = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
-    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["dist/page.js"] });
-    const [{ result: page }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => globalThis.riverPage() });
+    const target = { tabId: tab.id };
+    await chrome.scripting.executeScript({ target, files: ["dist/extractor.js"] });
+    const [{ result: page }] = await chrome.scripting.executeScript({
+      target,
+      func: () => {
+        const root = RiverExtractor.accessibilityTree((element) => chrome.dom?.openOrClosedShadowRoot?.(element) ?? element.shadowRoot);
+        return { ...RiverExtractor.extract(), root };
+      },
+    });
     const images = page.images.slice(0, imageLimit);
     link.postMessage({ type: "page", id, ...page, images: images.length });
     link.postMessage({ type: "picture", id, data: picture.slice(picture.indexOf(",") + 1) });

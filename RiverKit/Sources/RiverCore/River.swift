@@ -39,6 +39,7 @@ public final class River {
     private var isSyncStarted = false
     private var isSyncing = false
     private var startingSync: Task<Void, Never>?
+    private var pushing: Task<Bool, Error>?
     private var preparing: Task<Void, Never>?
     private var addingPictures: Task<Void, Never>?
 
@@ -50,8 +51,14 @@ public final class River {
 
     public convenience init(cloudKitContainer: String? = River.defaultCloudKitContainer) throws {
         let directory = URL.applicationSupportDirectory.appendingPathComponent("River")
+        let local = directory.appendingPathComponent("library")
+        #if os(iOS)
+        let library = try SharedLibrary().prepare(migrating: local)
+        #else
+        let library = local
+        #endif
         try self.init(
-            directory: directory.appendingPathComponent("library"),
+            directory: library,
             model: .gemma(in: directory.appendingPathComponent("model")),
             cloudKitContainer: cloudKitContainer
         )
@@ -90,8 +97,37 @@ public final class River {
         }
     }
 
+    @discardableResult
+    public func pushChanges() async -> Bool {
+        do {
+            try Task.checkCancellation()
+            try await library.refreshSharedChanges()
+            await startSync()
+            guard isSyncStarted, !isSyncing, pushing == nil, !Task.isCancelled else { return false }
+            let upload = Task { try await library.pushChanges() }
+            pushing = upload
+            defer { pushing = nil }
+            return try await withTaskCancellationHandler {
+                try await upload.value
+            } onCancel: {
+                upload.cancel()
+            }
+        } catch {
+            log.error("iCloud upload failed: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
     public func syncNow(quietly: Bool = false) async {
+        #if os(iOS)
+        do {
+            try await library.refreshSharedChanges()
+        } catch {
+            log.error("could not refresh the shared library: \(error.localizedDescription, privacy: .public)")
+        }
+        #endif
         await startSync()
+        _ = await pushing?.result
         guard isSyncStarted, !isSyncing else { return }
         isSyncing = true
         defer { isSyncing = false }

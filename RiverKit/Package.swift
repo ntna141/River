@@ -12,6 +12,7 @@ let package = Package(
     platforms: [.iOS(.v18), .macOS(.v15)],
     products: [
         .library(name: "RiverKit", targets: ["RiverKit"]),
+        .library(name: "RiverWebKit", targets: ["RiverWebKit"]),
         .library(name: "RiverCore", targets: ["RiverCore"]),
         .library(name: "RiverMacKit", targets: ["RiverMacKit"]),
         .library(name: "RiverHelperKit", targets: ["RiverHelperKit"]),
@@ -31,6 +32,7 @@ let package = Package(
             ],
             swiftSettings: [.enableUpcomingFeature("InternalImportsByDefault")]
         ),
+        .target(name: "RiverWebKit", dependencies: ["RiverKit"], resources: [.copy("Resources/extractor.js")]),
         .target(name: "RiverCore", dependencies: ["RiverKit"]),
         .target(name: "RiverHelperKit"),
         .target(name: "RiverMacKit", dependencies: ["RiverKit", "RiverCore", "RiverHelperKit"], resources: [.copy("clutter.bin")]),
@@ -43,6 +45,7 @@ let package = Package(
                 .product(name: "Loro", package: "loro-swift"),
             ]
         ),
+        .testTarget(name: "RiverWebKitTests", dependencies: ["RiverWebKit", "RiverKit", "RiverCore"]),
         .testTarget(name: "RiverMacKitTests", dependencies: ["RiverMacKit", "RiverCore", "RiverKit", "RiverHelperKit"], resources: [.copy("Fixtures")]),
     ],
     swiftLanguageModes: [.v6]

@@ -2,13 +2,13 @@ import RiverCore
 import RiverKit
 import SwiftUI
 
-struct ScreenshotSheet: View {
+struct CaptureSheet: View {
     let library: Library
     let entry: LibraryEntry
-    let picture: LibraryEntry.Picture
+    let file: FileID?
     let activeTag: String?
     let pick: (String) -> Void
-    let createNote: @MainActor () async throws -> Void
+    let createNote: @MainActor (FileID) async throws -> Void
     let openEditor: @MainActor () async -> Void
 
     private let image: CGImage?
@@ -26,15 +26,15 @@ struct ScreenshotSheet: View {
 
     init(
         library: Library,
-        prepared: PreparedScreenshot,
+        prepared: PreparedCapture,
         activeTag: String?,
         pick: @escaping (String) -> Void,
-        createNote: @escaping @MainActor () async throws -> Void,
+        createNote: @escaping @MainActor (FileID) async throws -> Void,
         openEditor: @escaping @MainActor () async -> Void
     ) {
         self.library = library
         entry = prepared.entry
-        picture = prepared.picture
+        file = prepared.file
         image = prepared.image
         captured = prepared.captured
         files = prepared.files
@@ -46,10 +46,6 @@ struct ScreenshotSheet: View {
         _draft = State(initialValue: Draft(
             library: library, id: prepared.entry.id, initial: prepared.initial, isGone: prepared.isGone
         ))
-    }
-
-    private var hasNotes: Bool {
-        entry.kind == .screen
     }
 
     private var canEdit: Bool {
@@ -67,7 +63,7 @@ struct ScreenshotSheet: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        stage
+                        if image != nil || entry.kind != .link { stage }
                         details
                     }
                 }
@@ -81,9 +77,7 @@ struct ScreenshotSheet: View {
             }
         }
         .task {
-            if hasNotes {
-                await draft.follow()
-            }
+            await draft.follow()
         }
     }
 
@@ -91,8 +85,8 @@ struct ScreenshotSheet: View {
         HStack(spacing: 10) {
             if !captured.isEmpty {
                 Button(
-                    showsText ? "Screenshot" : "Captured text",
-                    systemImage: showsText ? "photo" : "text.alignleft"
+                    showsText ? (entry.kind == .link ? "Link" : "Screenshot") : "Captured text",
+                    systemImage: showsText ? (entry.kind == .link ? "link" : "photo") : "text.alignleft"
                 ) {
                     showsText.toggle()
                 }
@@ -116,7 +110,7 @@ struct ScreenshotSheet: View {
                 Image(decorative: image, scale: 1)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: .infinity, maxHeight: PreparedScreenshot.isLong(picture.aspect ?? 1.5) ? nil : 400)
+                    .frame(maxWidth: .infinity, maxHeight: PreparedCapture.isLong(entry.picture?.aspect ?? 1.5) ? nil : 400)
                     .clipShape(.rect(cornerRadius: 8))
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.edge))
                     .onTapGesture {
@@ -157,21 +151,19 @@ struct ScreenshotSheet: View {
             ItemFacts(library: library, entry: entry, picked: activeTag, isAddingTag: $isAddingTag, pick: pick)
                 .padding(.top, 14)
 
-            if hasNotes {
-                notesSection
-                Button("Open in editor", systemImage: "arrow.up.left.and.arrow.down.right", action: leaveForEditor)
-                    .buttonStyle(.soft)
-                    .disabled(!canEdit)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.top, 16)
-            }
+            notesSection
+            Button("Open in editor", systemImage: "arrow.up.left.and.arrow.down.right", action: leaveForEditor)
+                .buttonStyle(.soft)
+                .disabled(!canEdit)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.top, 16)
         }
         .padding(20)
         .background(Palette.raised)
     }
 
     @ViewBuilder private var titleField: some View {
-        if hasNotes && draft.isLoaded && !draft.isGone {
+        if draft.isLoaded && !draft.isGone {
             TextField("Title", text: titleText, prompt: Text(entry.title).foregroundStyle(Palette.gray), axis: .vertical)
                 .plainTextInput(autocorrection: true)
                 .lineLimit(1...3)
@@ -268,12 +260,12 @@ struct ScreenshotSheet: View {
     }
 
     private func makeNote() {
-        guard !isLeaving else { return }
+        guard let file, !isLeaving else { return }
         isLeaving = true
         failure = nil
         Task {
             do {
-                try await createNote()
+                try await createNote(file)
             } catch {
                 failure = "The note could not be created. \(error.localizedDescription)"
                 isLeaving = false

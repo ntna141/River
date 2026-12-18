@@ -312,7 +312,7 @@ final class LibraryCardView: NSView {
 
     func willDisplay() {
         guard let entry else { return }
-        if entry.kind == .screen, loadedImage == nil, let fetchImage {
+        if entry.hasPreview, loadedImage == nil, let fetchImage {
             loadImage(for: entry, fetch: fetchImage)
         }
         if textLayer.contents == nil, !textLayer.isHidden, !textLayer.frame.isEmpty {
@@ -418,12 +418,11 @@ final class LibraryCardView: NSView {
             spinner = nil
         }
 
-        cachedShowsCaption = entry.kind == .screen && showsCaption(entry)
-        switch entry.kind {
-        case .text:
+        cachedShowsCaption = entry.hasPreview && showsCaption(entry)
+        if !entry.hasPreview {
             cancelImage()
             imageClipLayer.isHidden = true
-        case .screen:
+        } else {
             imageClipLayer.isHidden = false
             dividerLayer.isHidden = false
             loadImage(for: entry, fetch: fetchImage)
@@ -507,7 +506,7 @@ final class LibraryCardView: NSView {
             lastTextHeight = contentHeight
             textDirty = false
             layoutTextAndImage(entry: entry, width: width, contentHeight: contentHeight, textWidth: textWidth)
-        } else if entry.kind == .screen {
+        } else if entry.hasPreview {
             layoutImageLayers()
         }
     }
@@ -516,9 +515,9 @@ final class LibraryCardView: NSView {
         let key = CardTextLayoutCache.Key(
             id: entry.id,
             title: entry.title,
-            excerpt: entry.kind == .text || cachedShowsCaption ? entry.excerpt : "",
-            query: entry.kind == .text || cachedShowsCaption ? query : "",
-            isScreen: entry.kind == .screen,
+            excerpt: !entry.hasPreview || cachedShowsCaption ? entry.excerpt : "",
+            query: !entry.hasPreview || cachedShowsCaption ? query : "",
+            hasPreview: entry.hasPreview,
             isTall: entry.isTall,
             showsCaption: cachedShowsCaption,
             textWidth: Int((textWidth * 2).rounded()),
@@ -539,11 +538,10 @@ final class LibraryCardView: NSView {
                     .foregroundColor: colors.inkNS,
                 ]
             )
-            let excerptAttr: NSAttributedString? = (entry.kind == .text || cachedShowsCaption)
+            let excerptAttr: NSAttributedString? = (!entry.hasPreview || cachedShowsCaption)
                 ? Self.excerptString(entry.excerpt, query: query, colors: colors)
                 : nil
-            switch entry.kind {
-            case .text:
+            if !entry.hasPreview {
                 let areaHeight = max(0, contentHeight - inset - 8)
                 var drawn: [CardTextLayer.DrawnLine] = []
                 let titleLines = Self.makeLines(
@@ -572,7 +570,7 @@ final class LibraryCardView: NSView {
                     lines: drawn, textY: inset, textHeight: usedHeight, imageHeight: 0
                 )
 
-            case .screen:
+            } else {
                 let titleLines = Self.makeLines(
                     from: titleAttr, width: textWidth, maxLines: 1,
                     lineHeight: Self.titleLineHeight, lineSpacing: 1,
@@ -602,13 +600,13 @@ final class LibraryCardView: NSView {
             CardTextLayoutCache.set(layout, for: key)
         }
 
-        if entry.kind == .screen {
+        if entry.hasPreview {
             imageClipLayer.frame = NSRect(x: 0, y: 0, width: width, height: layout.imageHeight)
         }
         textLayer.frame = NSRect(x: inset, y: layout.textY, width: textWidth, height: layout.textHeight)
         textLayer.contentsScale = backingScale
         textLayer.update(lines: layout.lines, height: layout.textHeight)
-        if entry.kind == .screen {
+        if entry.hasPreview {
             layoutImageLayers()
         }
     }
@@ -874,7 +872,7 @@ final class LibraryCardView: NSView {
             menu.addItem(tagItem)
         }
         if !state.isBatch {
-            if entry?.kind == .screen, entry?.picture != nil {
+            if entry?.hasPreview == true {
                 let copyImageItem = NSMenuItem(title: "Copy Image", action: #selector(copyImage), keyEquivalent: "")
                 copyImageItem.target = self
                 copyImageItem.image = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)
@@ -1295,7 +1293,7 @@ private enum CardTextLayoutCache {
         let title: String
         let excerpt: String
         let query: String
-        let isScreen: Bool
+        let hasPreview: Bool
         let isTall: Bool
         let showsCaption: Bool
         let textWidth: Int

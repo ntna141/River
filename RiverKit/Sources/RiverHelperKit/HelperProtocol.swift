@@ -42,7 +42,7 @@ public struct HelperEntry: Codable, Equatable, Sendable {
     public let appID: String?
     public let pictureFileID: String?
     public let pictureAspect: Double?
-    public let isScreen: Bool
+    public let kind: String
     public let title: String
     public let excerpt: String
     public let tags: [String]
@@ -59,7 +59,7 @@ public struct HelperEntry: Codable, Equatable, Sendable {
         appID: String?,
         pictureFileID: String?,
         pictureAspect: Double?,
-        isScreen: Bool,
+        kind: String,
         title: String,
         excerpt: String,
         tags: [String],
@@ -75,7 +75,7 @@ public struct HelperEntry: Codable, Equatable, Sendable {
         self.appID = appID
         self.pictureFileID = pictureFileID
         self.pictureAspect = pictureAspect
-        self.isScreen = isScreen
+        self.kind = kind
         self.title = title
         self.excerpt = excerpt
         self.tags = tags

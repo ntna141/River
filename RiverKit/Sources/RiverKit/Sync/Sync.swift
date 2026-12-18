@@ -27,8 +27,9 @@ final class Sync: Sendable {
         try await sendNow()
     }
 
-    private func sendNow() async throws {
+    func sendNow() async throws {
         for _ in 0..<4 {
+            try Task.checkCancellation()
             do {
                 try await engine.sendChanges()
                 if engine.state.pendingDatabaseChanges.isEmpty && engine.state.pendingRecordZoneChanges.isEmpty {
@@ -38,6 +39,7 @@ final class Sync: Sendable {
                 continue
             }
         }
+        try Task.checkCancellation()
         try await engine.sendChanges()
     }
 

@@ -114,8 +114,8 @@ final class NotchService {
                 let entry = LibraryEntry(item: item, snippet: "", picture: picture)
                 async let stateTask = try? await library.state(of: id)
                 async let picturesTask = EditorPicture.pictures(of: id, in: library)
-                let capturedText: String = if entry.kind == .screen, let picture {
-                    await PreparedScreenshot.capturedText(for: id, picture: picture, library: library)
+                let capturedText: String = if entry.kind.isCapture {
+                    await PreparedCapture.capturedText(for: entry, library: library)
                 } else {
                     ""
                 }
@@ -204,8 +204,8 @@ final class NotchService {
             let fresh = await LibraryModel.pictures(of: [id], in: library)
             let entry = LibraryEntry(item: item, snippet: "", picture: fresh[id])
             let text: String
-            if entry.kind == .screen, let picture = entry.picture {
-                let captured = await PreparedScreenshot.capturedText(for: id, picture: picture, library: library)
+            if entry.kind.isCapture {
+                let captured = await PreparedCapture.capturedText(for: entry, library: library)
                 text = captured.isEmpty ? item.text : captured
             } else {
                 text = item.text

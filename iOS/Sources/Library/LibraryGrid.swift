@@ -114,7 +114,7 @@ struct LibraryGrid: View {
         } else {
             ForEach(items, id: \.id) { entry in
                 card(entry)
-                    .frame(height: entry.kind == .screen ? (entry.isTall ? Self.tallHeight : Self.screenHeight) : nil)
+                    .frame(height: entry.hasPreview ? (entry.isTall ? Self.tallHeight : Self.screenHeight) : nil)
                     .onAppear {
                         if canLoadMore(prefix), items.suffix(6).contains(where: { $0.id == entry.id }) {
                             loadMore()
@@ -334,7 +334,7 @@ private struct GridSection: View {
             checkEnd()
         }
         .task(id: upcoming, priority: .utility) {
-            for entry in upcoming where entry.kind == .screen {
+            for entry in upcoming where entry.hasPreview {
                 guard !Task.isCancelled else { return }
                 if let picture = entry.picture {
                     await ImageCache.prefetch(

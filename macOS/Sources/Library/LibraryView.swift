@@ -10,6 +10,7 @@ struct LibraryView: View {
         case notes = "Notes"
         case docs = "Docs"
         case screens = "Screens"
+        case links = "Links"
 
         var id: Self { self }
 
@@ -19,17 +20,18 @@ struct LibraryView: View {
             case .notes: .note
             case .docs: .doc
             case .screens: .picture
+            case .links: .link
             }
         }
     }
 
     private enum Sheet: Identifiable {
-        case screenshot(PreparedScreenshot)
+        case capture(PreparedCapture)
         case settings
 
         var id: String {
             switch self {
-            case .screenshot(let prepared): "screenshot-\(prepared.entry.id.rawValue)"
+            case .capture(let prepared): "capture-\(prepared.entry.id.rawValue)"
             case .settings: "settings"
             }
         }
@@ -94,7 +96,7 @@ struct LibraryView: View {
         case discardSelection
     }
 
-    private enum ScreenshotOrigin {
+    private enum CaptureOrigin {
         case grid, page, beside
     }
 
@@ -300,7 +302,7 @@ struct LibraryView: View {
                 isKey: workspace.isKey(pane.id),
                 isEscapeOn: sheet == nil && !isConfirming,
                 pick: closeAndShow(tagged:),
-                openScreenshot: screenshotOpener(for: note.entry, from: .beside)
+                openCapture: captureOpener(for: note.entry, from: .beside)
             )
         case .splitNote(let note, let showsLibraryButton):
             BesidePane(
@@ -312,14 +314,14 @@ struct LibraryView: View {
                 isKey: workspace.isKey(pane.id),
                 isEscapeOn: sheet == nil && !isConfirming,
                 pick: closeAndShow(tagged:),
-                openScreenshot: screenshotOpener(for: note.entry, from: .beside)
+                openCapture: captureOpener(for: note.entry, from: .beside)
             )
         }
     }
 
-    private func screenshotOpener(for entry: LibraryEntry, from origin: ScreenshotOrigin) -> (() -> Void)? {
-        guard entry.kind == .screen, let picture = entry.picture else { return nil }
-        return { openScreenshot(entry, picture, from: origin) }
+    private func captureOpener(for entry: LibraryEntry, from origin: CaptureOrigin) -> (() -> Void)? {
+        guard entry.kind.isCapture else { return nil }
+        return { openCapture(entry, from: origin) }
     }
 
     private var main: some View {
@@ -932,7 +934,7 @@ struct LibraryView: View {
                     opened = .new(id, initialTag: tag, webView: webView, created: created)
                 }
             },
-            openScreenshot: page.entry.flatMap { screenshotOpener(for: $0, from: .page) }
+            openCapture: page.entry.flatMap { captureOpener(for: $0, from: .page) }
         )
         .id(page.id)
     }
@@ -959,25 +961,25 @@ struct LibraryView: View {
     }
 
     private func open(_ entry: LibraryEntry) {
-        if entry.kind == .screen, let picture = entry.picture {
-            openScreenshot(entry, picture)
+        if entry.kind.isCapture {
+            openCapture(entry)
         } else {
             edit(entry)
         }
     }
 
-    private func openScreenshot(_ entry: LibraryEntry, _ picture: LibraryEntry.Picture, from origin: ScreenshotOrigin = .grid) {
+    private func openCapture(_ entry: LibraryEntry, from origin: CaptureOrigin = .grid) {
         opening?.cancel()
         let scale = displayScale
         opening = Task {
-            let prepared = await PreparedScreenshot.prepare(entry: entry, picture: picture, scale: scale, library: model.library)
+            let prepared = await PreparedCapture.prepare(entry: entry, scale: scale, library: model.library)
             let isStillThere = switch origin {
             case .grid: opened == nil
             case .page: opened?.entry?.id == entry.id
             case .beside: isBeside(entry.id)
             }
             guard !Task.isCancelled, sheet == nil, isStillThere else { return }
-            sheet = .screenshot(prepared)
+            sheet = .capture(prepared)
         }
     }
 
@@ -1247,7 +1249,7 @@ struct LibraryView: View {
             return PreparedArticle(id: UUID(), entry: entry, initial: nil, isGone: true, pictures: pictures, webView: nil)
         }
         let titled = Titled(state.text)
-        let cover: String? = if entry.kind == .screen, let fileID = entry.picture?.file {
+        let cover: String? = if entry.kind.isCapture, let fileID = entry.picture?.file {
             pictures.first { $0.value.file.id == fileID }?.key
         } else {
             nil
@@ -1496,8 +1498,8 @@ struct LibraryView: View {
         let library = model.library
         Task {
             let text: String
-            if entry.kind == .screen, let picture = entry.picture {
-                let captured = await PreparedScreenshot.capturedText(for: entry.id, picture: picture, library: library)
+            if entry.kind.isCapture {
+                let captured = await PreparedCapture.capturedText(for: entry, library: library)
                 if !captured.isEmpty {
                     text = captured
                 } else {
@@ -1599,7 +1601,7 @@ struct LibraryView: View {
     }
 
     private func isShowing(_ entry: LibraryEntry) -> Bool {
-        if case .screenshot(let prepared) = sheet {
+        if case .capture(let prepared) = sheet {
             prepared.entry.id == entry.id
         } else {
             false
@@ -1608,19 +1610,18 @@ struct LibraryView: View {
 
     @ViewBuilder private func content(of sheet: Sheet) -> some View {
         switch sheet {
-        case .screenshot(let prepared):
+        case .capture(let prepared):
             let entry = prepared.entry
-            let picture = prepared.picture
-            ScreenshotSheet(
+            CaptureSheet(
                 library: model.library, prepared: prepared, tag: model.picked, close: closeSheet,
                 pick: { tag in
                     closeSheet()
                     closeAndShow(tagged: tag)
                 },
-                createNote: {
+                createNote: { file in
                     model.holdUpdates()
                     do {
-                        let note = try await model.note(from: picture, of: entry)
+                        let note = try await model.note(from: file, of: entry)
                         guard isShowing(entry), let article = await prepareArticle(for: note) else {
                             model.releaseUpdates()
                             return

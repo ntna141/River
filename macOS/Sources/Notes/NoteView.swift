@@ -1,7 +1,6 @@
 import RiverCore
 import RiverKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct NoteView: View {
     private static let pictureSide = 2400
@@ -88,7 +87,7 @@ struct NoteView: View {
             }
             note = .success(item)
             files = Dictionary(attached.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
-            let file = attached.first { UTType($0.type)?.conforms(to: .image) == true }?.id
+            let file = attached.primaryImage(for: item.kind)?.id
             if let file, file != picture?.file, let image = try await library.thumbnail(of: file, maxSide: Self.pictureSide) {
                 picture = (file, image)
             }

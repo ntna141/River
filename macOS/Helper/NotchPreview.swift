@@ -96,7 +96,7 @@ final class NotchPreview {
             text: notes[entry.id] ?? "",
             version: Data([1]),
             pictures: [],
-            capturedText: entry.isScreen ? "Start with the walk home, not the argument.\nKeep the second section short." : "",
+            capturedText: LibraryEntry(helper: entry).kind.isCapture ? "Start with the walk home, not the argument.\nKeep the second section short." : "",
             isGone: false
         )
     }
@@ -114,7 +114,7 @@ final class NotchPreview {
         entry(
             id: "screen-article", title: "How rivers move sediment",
             excerpt: "A captured page about channels, banks and deltas.", link: URL(string: "https://example.com/rivers"),
-            from: "example.com", app: "Safari", appID: "com.apple.Safari", picture: "wide", aspect: 1.6, isScreen: true
+            from: "example.com", app: "Safari", appID: "com.apple.Safari", picture: "wide", aspect: 1.6, kind: .screen
         ),
         entry(
             id: "note-call", title: "Call notes", excerpt: "Follow up on the draft next week. Ask about the second chapter.",
@@ -123,19 +123,19 @@ final class NotchPreview {
         entry(
             id: "screen-long", title: "A long thread about notebooks",
             excerpt: "Paper, pens and the habit of writing things down.", link: URL(string: "https://example.com/notebooks"),
-            from: "example.com", app: "Safari", appID: "com.apple.Safari", picture: "tall", aspect: 0.5, isScreen: true
+            from: "example.com", app: "Safari", appID: "com.apple.Safari", picture: "tall", aspect: 0.5, kind: .screen
         ),
         entry(id: "note-short", title: "Groceries", excerpt: "Rice, limes, coffee."),
     ]
 
     private static func entry(
         id: String, title: String, excerpt: String, link: URL? = nil, from: String = "", app: String? = nil,
-        appID: String? = nil, picture: String? = nil, aspect: Double? = nil, isScreen: Bool = false, tags: [String] = [],
+        appID: String? = nil, picture: String? = nil, aspect: Double? = nil, kind: LibraryEntry.Kind = .text, tags: [String] = [],
         isPinned: Bool = false
     ) -> HelperEntry {
         HelperEntry(
             id: id, link: link, from: from, day: "Today", app: app, appID: appID, pictureFileID: picture,
-            pictureAspect: aspect, isScreen: isScreen, title: title, excerpt: excerpt, tags: tags, isSnippet: false,
+            pictureAspect: aspect, kind: kind.rawValue, title: title, excerpt: excerpt, tags: tags, isSnippet: false,
             topics: tags, isPinned: isPinned
         )
     }

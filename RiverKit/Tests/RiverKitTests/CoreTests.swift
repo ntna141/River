@@ -131,6 +131,9 @@ actor FakeModel {
 
     @Test func syncStaysOffWithoutCloudKitContainer() async throws {
         try await withRiver(installed: true) { river, _ in
+            let id = try await river.library.add("Waiting for iCloud")
+            #expect(await river.pushChanges() == false)
+            #expect(try await river.library.cloudPending().saveRecords == [CloudKey.item(id).recordID])
             #expect(river.sync == .off)
             await river.syncNow()
             #expect(river.sync == .off)

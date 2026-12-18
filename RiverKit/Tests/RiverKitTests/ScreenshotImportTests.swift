@@ -98,6 +98,14 @@ import UniformTypeIdentifiers
             #expect(try await library.importedCloudAssets() == ["cloud-1"])
             #expect(try await library.text(of: added.file)[0] == "![](Screenshot.heic)\n\nMorning harbour\nEvening lantern")
             #expect(try await library.search("lantern").map(\.id) == [added.item])
+            let picture = LibraryEntry.Picture(file: added.file, aspect: nil)
+            let entry = LibraryEntry(item: item, snippet: "", picture: picture)
+            let capture = await PreparedCapture.prepare(entry: entry, scale: 1, library: library)
+            #expect(entry.kind == .screen && entry.kind.isCapture && entry.hasPreview)
+            #expect(capture.file == added.file)
+            #expect(capture.capturedText == "Morning harbour\n\nEvening lantern")
+            #expect(capture.initial?.text == "")
+            #expect(capture.image != nil)
         }
     }
 

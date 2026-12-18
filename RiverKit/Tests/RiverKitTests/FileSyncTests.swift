@@ -43,6 +43,27 @@ import UniformTypeIdentifiers
         #expect(try await b.isIdle())
     }
 
+    @Test func linkCapturesSyncSeparatelyFromNotesWithoutAPreview() async throws {
+        let (_, a, b) = try await pair()
+        let url = URL(string: "https://example.org/story")!
+        let page = "# Story\n\nCaptured words"
+        let file = Attachment(name: "page.md", type: "net.daringfireball.markdown", contents: try source(in: a.directory, page))
+        let added = try await a.library.add(
+            .unembedded(page), kind: .link, title: "Story", notes: "My notes", source: .link(url), attaching: file
+        )
+        try await settle([a, b])
+        let remote = try await b.library.item(added.item)
+        #expect(remote.kind == .link)
+        #expect(remote.source == .link(url))
+        #expect(remote.text == "# Story\n\nMy notes")
+        #expect(try await contents(b, added.item) == [page])
+        #expect(try await b.library.search("Captured", kind: .link).map(\.id) == [added.item])
+        try await b.library.setText("# Story\n\nEdited", of: added.item)
+        try await settle([a, b])
+        #expect(try await a.library.item(added.item).text == "# Story\n\nEdited")
+        #expect(try await a.library.text(of: added.file) == [0: "# Story\n\nCaptured words"])
+    }
+
     @Test func theScreenshotSurvivesARelaunchOnTheReceivingDevice() async throws {
         let (_, a, b) = try await pair()
         let (item, _) = try await catchOn(a)

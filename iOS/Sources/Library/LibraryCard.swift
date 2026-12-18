@@ -49,7 +49,7 @@ struct LibraryCard: View {
     }
 
     private var fillsHeight: Bool {
-        isCompact || entry.kind == .screen
+        isCompact || entry.hasPreview
     }
 
     private var showsCaption: Bool {
@@ -81,15 +81,14 @@ struct LibraryCard: View {
 
     private var cardBody: some View {
         VStack(alignment: .leading, spacing: 0) {
-            switch entry.kind {
-            case .text:
-                textContent
-            case .screen:
+            if entry.hasPreview {
                 screenContent
+            } else {
+                textContent
             }
             if entry.tags.isEmpty {
                 Color.clear
-                    .frame(height: entry.kind == .text ? inset - 4 : 12)
+                    .frame(height: entry.hasPreview ? 12 : inset - 4)
             } else {
                 tagFooter
             }
@@ -272,7 +271,7 @@ struct LibraryCard: View {
             }
         }
 
-        if entry.kind == .screen, entry.picture != nil {
+        if entry.hasPreview {
             Button("Copy Image", systemImage: "photo", action: copyImage)
         }
         Button("Copy Text", systemImage: "square.on.square", action: copyText)

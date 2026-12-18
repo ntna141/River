@@ -6,10 +6,17 @@ import os
 let log = Logger(subsystem: "River", category: "Library")
 
 public actor Library {
+    enum Access {
+        case application
+        case appExtension
+    }
+
     let author = UInt64.random(in: 0 ..< .max)
     let outbox: URL
     let pullToken: URL
     private let database: DatabasePool
+    private var dataVersion: Int64
+    package nonisolated let downloadsDirectory: URL
     private let filesDirectory: URL
     private let thumbnailsDirectory: URL
     private let thumbnailWriter = ThumbnailWriter()
@@ -26,23 +33,34 @@ public actor Library {
     private var syncObserver: (@Sendable (CloudChanges) -> Void)?
 
     public init(directory: URL) throws {
+        try self.init(directory: directory, access: .application)
+    }
+
+    init(directory: URL, access: Access) throws {
+        downloadsDirectory = directory.appendingPathComponent("downloads")
         filesDirectory = directory.appendingPathComponent("files")
         thumbnailsDirectory = directory.appendingPathComponent("thumbnails")
         outbox = directory.appendingPathComponent("outbox")
         pullToken = directory.appendingPathComponent("pull-token")
-        try FileManager.default.createDirectory(at: filesDirectory, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: thumbnailsDirectory, withIntermediateDirectories: true)
+        if access == .application {
+            try FileManager.default.createDirectory(at: filesDirectory, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: thumbnailsDirectory, withIntermediateDirectories: true)
+        }
+        database = try Schema.open(path: directory.appendingPathComponent("store.sqlite").path, access: access)
+        dataVersion = try Self.version(database)
+        guard access == .application else { return }
         try? FileManager.default.removeItem(at: outbox)
         try FileManager.default.createDirectory(at: outbox, withIntermediateDirectories: true)
-        database = try Schema.open(path: directory.appendingPathComponent("store.sqlite").path)
-
-        let stored = Set(try database.read { try Files.stored($0) }.map(\.rawValue))
-        let strays = try FileManager.default.contentsOfDirectory(atPath: filesDirectory.path).filter { !stored.contains($0) }
-        for name in strays {
-            remove(filesDirectory.appendingPathComponent(name))
-        }
-        if !strays.isEmpty {
-            log.notice("removed \(strays.count) files with no record")
+        try database.write { [filesDirectory, downloadsDirectory] db in
+            try LinkDownload.removeOrphans(db, in: downloadsDirectory)
+            let stored = Set(try Files.stored(db).map(\.rawValue))
+            let strays = try FileManager.default.contentsOfDirectory(atPath: filesDirectory.path).filter { !stored.contains($0) }
+            for name in strays {
+                remove(filesDirectory.appendingPathComponent(name))
+            }
+            if !strays.isEmpty {
+                log.notice("removed \(strays.count) files with no record")
+            }
         }
     }
 
@@ -85,20 +103,35 @@ public actor Library {
 
     @discardableResult
     public func add(
-        _ text: EmbeddedText, kind: Item.Kind, title: String = "", source: Item.Source? = nil, sources: [SourceLink] = [],
-        tags: Set<String> = [], asset: String? = nil, cloudAsset: String? = nil, at date: Date = Date(),
-        attaching attachment: Attachment
+        _ text: EmbeddedText, kind: Item.Kind, title: String = "", notes: String = "",
+        source: Item.Source? = nil, sources: [SourceLink] = [], tags: Set<String> = [],
+        asset: String? = nil, cloudAsset: String? = nil, at date: Date = Date(),
+        attaching attachment: Attachment, additionalAttachments: [Attachment] = []
     ) throws -> (item: Item.ID, file: FileID) {
-        let isText = kind != .picture
+        try add(
+            text, kind: kind, title: title, notes: notes, source: source, sources: sources, tags: tags,
+            asset: asset, cloudAsset: cloudAsset, at: date, attaching: attachment,
+            additionalAttachments: additionalAttachments, completing: nil
+        )
+    }
+
+    package func add(
+        _ text: EmbeddedText, kind: Item.Kind, title: String, notes: String,
+        source: Item.Source?, sources: [SourceLink] = [], tags: Set<String> = [],
+        asset: String? = nil, cloudAsset: String? = nil, at date: Date,
+        attaching attachment: Attachment, additionalAttachments: [Attachment], completing download: LinkDownload?
+    ) throws -> (item: Item.ID, file: FileID) {
+        let isText = !kind.isCapture
         let file = isText ? attachment : Attachment(
             name: attachment.name, type: attachment.type, contents: attachment.contents, preview: attachment.preview,
             crop: attachment.crop, text: text.text
         )
-        let note = isText ? text.text : title.isEmpty ? "" : Titled(title: title, body: "").text
+        let note = isText ? text.text : Titled(title: title, body: notes).text
         let added = try add(
             note: note, source: source, sources: sources, tags: tags, kind: kind, asset: asset, cloudAsset: cloudAsset,
-            at: date, attaching: [file]
+            at: date, attaching: [file] + additionalAttachments
         ) { db, item, _ in
+            if let download { try download.finish(db) }
             if isText, !text.chunks.isEmpty {
                 let chunks = text.chunks
                 _ = try Vectors.set(db, item: item, model: text.model, chunks: chunks)
@@ -121,11 +154,17 @@ public actor Library {
             return (item, info, [info] + files.filter { $0.id != file }, text)
         }
         guard let found else { throw LibraryError.unknownFile(file) }
-        let picture = NotePicture.line(of: found.file.name)
-        let isWritten = found.text.hasPrefix(picture) || Titled(found.text).body.drop(while: \.isNewline).hasPrefix(picture)
-        let note = isWritten
-            ? found.text
-            : Titled(title: Titled(found.item.text).title, body: [picture, found.text].filter { !$0.isEmpty }.joined(separator: "\n\n")).text
+        let note: String
+        if found.item.kind == .link {
+            let title = Titled(found.item.text).title
+            note = Titled(title: title, body: Titled(found.text).body).text
+        } else {
+            let picture = NotePicture.line(of: found.file.name)
+            let isWritten = found.text.hasPrefix(picture) || Titled(found.text).body.drop(while: \.isNewline).hasPrefix(picture)
+            note = isWritten
+                ? found.text
+                : Titled(title: Titled(found.item.text).title, body: [picture, found.text].filter { !$0.isEmpty }.joined(separator: "\n\n")).text
+        }
         let attachments = found.files.map { info in
             let contents: URL? = if case .local(let url, _) = info.contents { url } else { nil }
             return Attachment(name: info.name, type: info.type, contents: contents, preview: info.preview)
@@ -746,6 +785,28 @@ public actor Library {
         try await sync?.syncNow()
     }
 
+    package func pushChanges() async throws -> Bool {
+        guard let sync else { return false }
+        try await sync.sendNow()
+        return try await cloudPending() == CloudChanges()
+    }
+
+    private static func version(_ database: DatabasePool) throws -> Int64 {
+        try database.writeWithoutTransaction { db in
+            try Int64.fetchOne(db, sql: "PRAGMA data_version")!
+        }
+    }
+
+    package func refreshSharedChanges() throws {
+        let current = try Self.version(database)
+        guard current != dataVersion else { return }
+        if sync != nil || syncObserver != nil {
+            enqueueSync(try database.read(Cloud.pending))
+        }
+        dataVersion = current
+        announce()
+    }
+
     public func updates() -> AsyncStream<Void> {
         let (stream, listener) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         listener.yield()
@@ -793,6 +854,17 @@ public actor Library {
         }
     }
 
+    package nonisolated func primaryImages(of items: [Item.ID]) async throws -> [Item.ID: FileInfo] {
+        try await database.read { db in
+            var result: [Item.ID: FileInfo] = [:]
+            result.reserveCapacity(items.count)
+            for id in items {
+                result[id] = try Files.primaryImage(db, of: id, location: self.location)
+            }
+            return result
+        }
+    }
+
     public func setText(_ text: String, of file: FileID, page: Int = 0) throws {
         try write { db in
             guard let stored = try Files.file(db, file) else {
@@ -804,6 +876,15 @@ public actor Library {
 
     public nonisolated func text(of file: FileID) async throws -> [Int: String] {
         try await database.read { try Files.text($0, of: file) }
+    }
+
+    package nonisolated func capturedText(of item: Item.ID, preferred: FileID?) async throws -> (file: FileID, text: String)? {
+        try await database.read { db in
+            let parts = try Files.parts(db, of: item)
+            let match = parts.first { $0.filePage?.file == preferred } ?? parts.first
+            guard let file = match?.filePage?.file else { return nil }
+            return (file, parts.filter { $0.filePage?.file == file }.map(\.text).joined(separator: "\n"))
+        }
     }
 
     func removeFile(_ file: FileID) throws {
