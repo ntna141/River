@@ -48,11 +48,13 @@ struct LibraryView: View {
     private enum ActiveSheet: Identifiable {
         case capture(PreparedCapture)
         case settings
+        case tagOrder
 
         var id: String {
             switch self {
             case .capture(let prepared): "capture-\(prepared.entry.id.rawValue)"
             case .settings: "settings"
+            case .tagOrder: "tag-order"
             }
         }
     }
@@ -543,6 +545,13 @@ struct LibraryView: View {
                 renaming = tag
             }
 
+            if model.userTags.count > 1 {
+                Button("Reorder Tags", systemImage: "arrow.up.arrow.down") {
+                    dismissPopovers()
+                    sheet = .tagOrder
+                }
+            }
+
             Button("Delete", systemImage: "trash", role: .destructive) {
                 model.remove(tag)
             }
@@ -700,6 +709,9 @@ struct LibraryView: View {
         case .settings:
             SettingsView(river: river, importer: importer)
                 .presentationDetents([.medium])
+        case .tagOrder:
+            TagOrderSheet(model: model)
+                .presentationDetents([.medium, .large])
         }
     }
 
@@ -984,7 +996,7 @@ private struct PullIndicator: View {
     }
 }
 
-private struct ToastPill: View {
+struct ToastPill: View {
     let toast: Toast
 
     var body: some View {

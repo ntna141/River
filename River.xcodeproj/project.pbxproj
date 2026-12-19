@@ -11,6 +11,7 @@
 		0134807ED1C0A630DC95B725 /* CatchVisual.swift in Sources */ = {isa = PBXBuildFile; fileRef = B799BFC5B03CCB8B7419C0E8 /* CatchVisual.swift */; };
 		028756EC7825F92C5EE510A8 /* HelperEntryMapping.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD2FE79D13EC95C559A5D482 /* HelperEntryMapping.swift */; };
 		0427BDCC0DD1D3A2DC96A9EC /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BBD0C053D3196225132D2ADC /* Assets.xcassets */; };
+		0573C0FE23522D651A155E55 /* TagOrderSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48A8C8B7FAC59338FA045C71 /* TagOrderSheet.swift */; };
 		11BABBBFA976A202F446E9F7 /* CaptureSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9868DDB32FD62D3E22C4D4EB /* CaptureSheet.swift */; };
 		14BD9361D489C43A007177CD /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4BB53FA6A7EA51C3B6CD01F /* SettingsView.swift */; };
 		1C13C7888CB0497CE58F62D9 /* SwipeBack.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8434B966E96DB577351179ED /* SwipeBack.swift */; };
@@ -142,6 +143,7 @@
 		3C0EA7BC5901556A0042E9A6 /* RiverHelperApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RiverHelperApp.swift; sourceTree = "<group>"; };
 		4416B51D7F5C2D2C29DB99DE /* NotchBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchBridge.swift; sourceTree = "<group>"; };
 		4556C4B327FE39C7111D38D1 /* RiverMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RiverMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		48A8C8B7FAC59338FA045C71 /* TagOrderSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagOrderSheet.swift; sourceTree = "<group>"; };
 		49FC455FBBB9F6390AEC4FF4 /* CaptureSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureSheet.swift; sourceTree = "<group>"; };
 		4B66FD37E33325DE6D7A45DF /* Updater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Updater.swift; sourceTree = "<group>"; };
 		4D3298F50333D9E463DB5054 /* NotchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchService.swift; sourceTree = "<group>"; };
@@ -374,6 +376,7 @@
 				116D7ACC2D9715D2374B1DD9 /* LibraryGrid.swift */,
 				877E1D4A9E2B33F8D26CDB86 /* LibraryView.swift */,
 				2FD446A6DBDDA16186DFA9D4 /* SourceApp.swift */,
+				48A8C8B7FAC59338FA045C71 /* TagOrderSheet.swift */,
 			);
 			path = Library;
 			sourceTree = "<group>";
@@ -661,6 +664,7 @@
 				14BD9361D489C43A007177CD /* SettingsView.swift in Sources */,
 				9D894F8F9A72AD6115F0890F /* ShareSync.swift in Sources */,
 				99793EF29914B305887AD093 /* SourceApp.swift in Sources */,
+				0573C0FE23522D651A155E55 /* TagOrderSheet.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
