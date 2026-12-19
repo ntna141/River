@@ -55,6 +55,9 @@ if [[ "$UPLOAD" == 1 && -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]]; then
   exit 1
 fi
 DMG="$BUILD_DIR/River-$VERSION.dmg"
+if [[ ${GITHUB_REF:-} == refs/heads/* ]]; then
+  DMG="$BUILD_DIR/River-$VERSION-$BUILD_NUMBER.dmg"
+fi
 
 if [[ "$RESUME" == 0 ]]; then
   rm -rf "$BUILD_DIR"
@@ -167,7 +170,7 @@ if [[ -x "$GENERATE_APPCAST" ]]; then
   APPCAST_DIR="$BUILD_DIR/appcast"
   rm -rf "$APPCAST_DIR"
   mkdir -p "$APPCAST_DIR"
-  cp "$DMG" "$APPCAST_DIR/River-$VERSION.dmg"
+  cp "$DMG" "$APPCAST_DIR/"
   if [[ -n "${SPARKLE_PRIVATE_KEY:-}" ]]; then
     printf '%s\n' "$SPARKLE_PRIVATE_KEY" | "$GENERATE_APPCAST" \
       --ed-key-file - \
@@ -208,7 +211,7 @@ upload_object() {
 
 if [[ "$UPLOAD" == 1 ]]; then
   CACHE="public, max-age=300"
-  upload_object "$DMG" "River-$VERSION.dmg" application/x-apple-diskimage "$CACHE"
+  upload_object "$DMG" "${DMG##*/}" application/x-apple-diskimage "$CACHE"
   upload_object "$DMG" River.dmg application/x-apple-diskimage "$CACHE"
   if [[ -n "$APPCAST" ]]; then
     upload_object "$APPCAST" appcast.xml application/xml no-cache

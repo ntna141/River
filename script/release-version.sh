@@ -5,9 +5,16 @@ if [[ ${GITHUB_REF:-} == refs/tags/* ]]; then
     exit 1
   fi
   VERSION="${tag#v}"
-  BUILD_NUMBER="${GITHUB_RUN_NUMBER:?Missing GitHub Actions run number}"
 else
   VERSION="$(sed -nE 's/^ *MARKETING_VERSION: *"?([^"]+)"?$/\1/p' project.yml)"
+fi
+
+if [[ -n "${GITHUB_RUN_NUMBER:-}" ]]; then
+  BUILD_NUMBER="$GITHUB_RUN_NUMBER"
+  if (( ${RELEASE_INDEX:-0} > 0 )); then
+    BUILD_NUMBER+=".$((RELEASE_INDEX / 100)).$((RELEASE_INDEX % 100))"
+  fi
+else
   BUILD_NUMBER="$(sed -nE 's/^ *CURRENT_PROJECT_VERSION: *"?([^"]+)"?$/\1/p' project.yml)"
 fi
 

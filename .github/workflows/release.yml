@@ -10,17 +10,44 @@ on:
         default: mac
         required: true
   push:
+    branches: [main]
     tags: ["v*"]
 
 concurrency:
   group: release
-  cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read
 
 jobs:
+  commits:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    outputs:
+      revisions: ${{ steps.revisions.outputs.revisions }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: revisions
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          revisions="$(git rev-parse HEAD)"
+          if [[ "$GITHUB_REF" == refs/heads/main && -n "$BEFORE" ]] && git merge-base --is-ancestor "$BEFORE" HEAD; then
+            revisions="$(git rev-list --first-parent --reverse "$BEFORE..HEAD")"
+          fi
+          echo "revisions=$(jq -Rnc '[inputs]' <<< "$revisions")" >> "$GITHUB_OUTPUT"
+
   ios:
+    needs: commits
+    strategy: &releases
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        revision: ${{ fromJSON(needs.commits.outputs.revisions) }}
     if: github.event_name == 'push' || inputs.platform == 'ios' || inputs.platform == 'ios-check' || inputs.platform == 'both'
     environment: testflight
     runs-on: xcode-27
@@ -28,6 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ matrix.revision }}
           persist-credentials: false
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_27.2.app
@@ -35,6 +63,7 @@ jobs:
         run: brew install xcodegen
       - name: Sign iOS app and optionally upload to TestFlight
         env:
+          RELEASE_INDEX: ${{ strategy.job-index }}
           RELEASE_TARGET: ${{ inputs.platform }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -92,11 +121,16 @@ jobs:
           fi
 
   mac:
+    needs: commits
+    strategy: *releases
     if: github.event_name == 'push' || inputs.platform == 'mac' || inputs.platform == 'both'
     runs-on: xcode-27
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.revision }}
+          persist-credentials: false
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_27.2.app
       - name: Install xcodegen
@@ -118,6 +152,7 @@ jobs:
           rm "$RUNNER_TEMP/developer-id.p12"
       - name: Build, notarize and upload
         env:
+          RELEASE_INDEX: ${{ strategy.job-index }}
           RIVER_MAC_PROVISIONING_PROFILE: ${{ secrets.RIVER_MAC_PROVISIONING_PROFILE }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}

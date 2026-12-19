@@ -16,9 +16,11 @@ Downloads stay on the device until River saves the captured page in **Links**. S
 
 River tries to upload completed downloads to iCloud in the background. If the share extension saves a page itself, it requests a background refresh. iOS decides when River can run. If the upload does not finish, the next sync includes the saved page and its notes.
 
-GitHub Actions checks the unsigned iOS app on pull requests and pushes to `main`. To release both apps, push a tag such as `v0.1.8`. The Release workflow uses `0.1.8` for both apps and the Mac download filename. It uses the workflow run number for the archive build number. No version edit or project regeneration is needed before tagging.
+GitHub Actions checks the unsigned iOS app on pull requests and pushes to `main`. A separate Release workflow uploads each new commit on `main` to TestFlight and publishes the signed Mac download and Sparkle update. For a push with several commits, each platform builds them in order. A merge counts as one commit.
 
-The Release workflow publishes the Mac download and uploads iOS to TestFlight in separate jobs. For a manual release, select `mac`, `ios`, or `both`. Select `ios-check` on `main` to sign and verify the iOS app without uploading it. Local runs and manual releases from a branch use the version and build number in `project.yml`.
+Branch releases use the version in `project.yml`. A tag such as `v0.1.9` releases both apps with the version from the tag. GitHub Actions uses the release run number as the build number and adds a suffix for each additional commit in a push. Each branch build has a separate Mac disk image. The latest download stays at `River.dmg`.
+
+For a manual release, select `mac`, `ios`, or `both`. Select `ios-check` on `main` to sign and verify the iOS app without uploading it. Local runs use the version and build number in `project.yml`.
 
 The iOS job uses the repository secret `APPLE_TEAM_ID`. Allow the `testflight` GitHub environment to deploy from `main` and `v*` tags. Store the following secrets in that environment.
 
