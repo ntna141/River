@@ -64,7 +64,7 @@ struct LibraryView: View {
     let river: River
     @Environment(\.displayScale) private var displayScale
     @State private var model: LibraryModel
-    @State private var importer: ScreenshotImporter
+    @State private var importer: PhotoImporter
     @State private var toast = Toast()
     @State private var path: [OpenArticle] = []
     @State private var sheet: ActiveSheet?
@@ -85,7 +85,7 @@ struct LibraryView: View {
     init(river: River) {
         self.river = river
         _model = State(initialValue: LibraryModel(library: river.library))
-        _importer = State(initialValue: ScreenshotImporter(library: river.library, reader: PhotoScreenshots.reader))
+        _importer = State(initialValue: PhotoImporter(library: river.library))
     }
 
     var body: some View {

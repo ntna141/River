@@ -60,6 +60,10 @@ public struct SharedLink: Sendable {
             document = try await capture.download(page)
         } else {
             document = try await capture.capture(url)
+            if !document.hasContent {
+                document.removeTemporaryFiles()
+                return try await capture.linkPreview(url)
+            }
         }
         guard document.hasContent else { throw URLError(.cannotLoadFromNetwork) }
         return document

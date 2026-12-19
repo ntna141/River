@@ -32,6 +32,45 @@ import Testing
         }
     }
 
+    @Test func upgradeRestoresOnlyMissingLinkKindsFromSyncedDocuments() throws {
+        let pool = try DatabaseQueue()
+        try Schema.migrator.migrate(pool, upTo: "20261217223752_link_download_session")
+        let url = URL(string: "https://example.org/article")!
+        let link = Item.ID(), edited = Item.ID(), plain = Item.ID(), document = Item.ID(), screen = Item.ID()
+        let preview = FileID()
+        let notes = "# Article\n\nMy notes"
+        try pool.write { db in
+            for (id, kind) in [(link, Item.Kind.link), (edited, nil), (plain, nil), (document, .doc), (screen, .picture)] {
+                let doc = try ItemDoc(id, author: 1)
+                try doc.fill(text: notes, source: .link(url), kind: kind, at: Date())
+                try Docs.save(db, doc, over: nil)
+            }
+            let change = try Docs.load(db, edited, author: 2).doc
+            try change.setKind(.link)
+            try Items.append(db, edited, change.changesSinceLoaded())
+            try Items.setVersion(db, edited, change.version)
+            try db.execute(sql: "UPDATE items SET kind = NULL WHERE id = ?", arguments: [link.rawValue])
+            try Files.insert(db, FileID(), item: link, name: "cover.png", type: "public.png", size: 12)
+            try Files.insert(db, preview, item: link, name: "preview.png", type: "public.png", size: 12)
+            try db.execute(sql: "UPDATE items SET embedded_model = 'current'")
+        }
+
+        let content = "SELECT id, snapshot, version, text, modified FROM items ORDER BY id"
+        let before = try pool.read { try Row.fetchAll($0, sql: content) }
+        try Schema.migrator.migrate(pool)
+        try pool.read { db throws -> Void in
+            #expect(try Items.get(db, link)?.kind == .link)
+            #expect(try Items.get(db, edited)?.kind == .link)
+            #expect(try Items.get(db, plain)?.kind == nil)
+            #expect(try Items.get(db, document)?.kind == .doc)
+            #expect(try Items.get(db, screen)?.kind == .picture)
+            #expect(try Files.picture(db, of: link)?.file == preview)
+            #expect(try Items.pendingVectors(db, model: "current", pictures: true).map(\.id) == [link])
+            #expect(try Row.fetchAll(db, sql: content) == before)
+            #expect(try Cloud.pending(db) == CloudChanges())
+        }
+    }
+
     @Test func itemCanBeEmpty() async throws {
         try await withLibrary { library, _ in
             let item = try await library.item(try await library.add())

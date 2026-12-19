@@ -29,13 +29,14 @@ struct DownloadedImage: Sendable {
 }
 
 struct ImageDownloader: Sendable {
+    static let imageLimit = 12 * 1024 * 1024
     let session: URLSession
     let directory: URL
     var downloaded: DownloadedPage?
 
     func file(_ url: URL, limit: Int64) async throws -> URL {
         guard url.isWebURL else { throw URLError(.unsupportedURL) }
-        if let downloaded, downloaded.response.request == url {
+        if let downloaded, downloaded.response.succeeded, downloaded.response.request == url {
             let size = try downloaded.file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
             guard size > 0, size <= limit else { throw URLError(.dataLengthExceedsMaximum) }
             let target = directory.appendingPathComponent(UUID().uuidString)
@@ -66,7 +67,7 @@ struct ImageDownloader: Sendable {
             var remaining = 48 * 1024 * 1024
             func next() {
                 guard !Task.isCancelled, ContinuousClock.now < deadline, remaining > 0, let url = queue.next() else { return }
-                let limit = Int64(min(remaining, 12 * 1024 * 1024))
+                let limit = Int64(min(remaining, Self.imageLimit))
                 group.addTask {
                     guard let file = try? await file(url, limit: limit) else { return (url, nil) }
                     return (url, DownloadedImage(file))

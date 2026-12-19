@@ -1,4 +1,5 @@
 import RiverKit
+import RiverUI
 import RiverWebKit
 import SwiftUI
 import UIKit
@@ -27,66 +28,120 @@ private struct ShareForm: View {
     let context: NSExtensionContext
 
     @State private var notes = ""
-    @State private var source = ""
     @State private var link: SharedLink?
     @State private var attempt = 0
     @State private var error: String?
     @State private var saving = false
     @FocusState private var editing: Bool
 
+    private var isUnreadable: Bool {
+        link == nil && error != nil
+    }
+
     var body: some View {
-        ZStack {
-            Color.black.opacity(0.25).ignoresSafeArea()
+        VStack(spacing: 0) {
+            SheetHeader(title: "Save to River", close: cancel)
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack {
-                        Text("Save to River")
-                            .font(.headline)
-                        Spacer()
-                        if saving || (link == nil && error == nil) {
-                            ProgressView().accessibilityLabel(saving ? "Saving" : "Reading link")
-                        }
+                VStack(alignment: .leading, spacing: 0) {
+                    source
+                    if let error, link != nil {
+                        Text(error)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Palette.danger)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 12)
                     }
-                    if !source.isEmpty {
-                        Text(source)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
-                    TextField("Add notes (optional)", text: $notes, axis: .vertical)
-                        .lineLimit(3...6)
-                        .focused($editing)
-                        .disabled(saving)
-                        .padding(12)
-                        .background(.background, in: .rect(cornerRadius: 12))
-                    if let error {
-                        Text(error).font(.footnote).foregroundStyle(.red)
-                    }
-                    HStack {
-                        Button("Cancel", role: .cancel) { cancel() }
-                        Spacer()
-                        if error != nil && link == nil {
-                            Button("Retry") { attempt += 1 }
-                                .buttonStyle(.borderedProminent)
-                        } else {
-                            Button(saving ? "Saving…" : "Save") { save() }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(link == nil)
-                        }
-                    }
-                    .disabled(saving)
+                    SettingsDivider()
+                    notesField
                 }
-                .padding(20)
-                .frame(maxWidth: 380)
-                .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 24))
-                .padding(16)
-                .frame(maxWidth: .infinity)
+                .padding(EdgeInsets(top: 10, leading: 24, bottom: 24, trailing: 24))
             }
-            .defaultScrollAnchor(.center, for: .alignment)
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                action
+                    .buttonStyle(WideButtonStyle())
+                    .padding(EdgeInsets(top: 12, leading: 24, bottom: 12, trailing: 24))
+                    .background(Palette.raised)
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Palette.raised.ignoresSafeArea())
         .task(id: attempt) { await readLink() }
+    }
+
+    @ViewBuilder private var action: some View {
+        if isUnreadable {
+            Button("Retry", systemImage: "arrow.clockwise") { attempt += 1 }
+        } else {
+            Button(saving ? "Saving…" : "Save", systemImage: "checkmark", action: save)
+                .disabled(link == nil || saving)
+        }
+    }
+
+    private var source: some View {
+        HStack(spacing: 12) {
+            IconTile(symbol: isUnreadable ? "exclamationmark.triangle" : "link", tint: isUnreadable ? .orange : .blue)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(link == nil && !isUnreadable ? Palette.gray : Palette.ink)
+                    .lineLimit(2)
+                if let detail {
+                    Text(detail)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.gray)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            .layoutPriority(1)
+            Spacer(minLength: 8)
+            if saving || (link == nil && error == nil) {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel(saving ? "Saving" : "Reading link")
+            }
+        }
+    }
+
+    private var notesField: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Notes")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Palette.gray)
+            TextField(
+                "Notes", text: $notes, prompt: Text("Add a note").foregroundStyle(Palette.gray.opacity(0.6)), axis: .vertical
+            )
+            .plainTextInput(autocorrection: true)
+            .font(.system(size: 14))
+            .lineSpacing(5)
+            .foregroundStyle(Palette.body)
+            .lineLimit(4...)
+            .focused($editing)
+            .disabled(saving)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
+        .onTapGesture { editing = true }
+    }
+
+    private var title: String {
+        guard let link else { return isUnreadable ? "No link found" : "Reading link…" }
+        let title = link.page?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return title.isEmpty ? host : title
+    }
+
+    private var detail: String? {
+        guard let link else { return error }
+        let address = link.url.absoluteString.replacing(/^https?:\/\/(www\.)?/, with: "").replacing(/\/$/, with: "")
+        if link.page?.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false { return host }
+        return address == host ? nil : address
+    }
+
+    private var host: String {
+        guard let link else { return "" }
+        return link.url.host()?.replacing(/^www\./, with: "") ?? link.url.absoluteString
     }
 
     private func readLink() async {
@@ -97,8 +152,6 @@ private struct ShareForm: View {
             return
         }
         link = shared
-        let title = shared.page?.title ?? ""
-        source = title.isEmpty ? shared.url.host() ?? shared.url.absoluteString : title
     }
 
     private func cancel() {
@@ -119,6 +172,34 @@ private struct ShareForm: View {
                 saving = false
                 self.error = error.localizedDescription
             }
+        }
+    }
+}
+
+private struct WideButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Hovering { _, isEnabled in
+            configuration.label
+                .labelStyle(ActionLabelStyle())
+                .font(Toolbar.strong)
+                .lineLimit(1)
+                .foregroundStyle(isEnabled ? Palette.ink : Palette.gray)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .background {
+                    if isEnabled {
+                        Toolbar.shape
+                            .fill(Palette.raised)
+                            .shadow(color: Palette.lift, radius: 3, y: 1)
+                        Toolbar.shape
+                            .strokeBorder(Palette.edge)
+                    } else {
+                        Toolbar.shape
+                            .fill(Palette.chip)
+                    }
+                }
+                .opacity(configuration.isPressed ? 0.7 : 1)
+                .contentShape(Toolbar.shape)
         }
     }
 }

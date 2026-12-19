@@ -78,6 +78,23 @@ enum Schema {
         migrator.registerMigration("20261217223752_link_download_session") { db in
             try db.execute(sql: "ALTER TABLE link_downloads ADD COLUMN session_id TEXT")
         }
+        migrator.registerMigration("20261218183710_restore_link_kind") { db in
+            let candidates = try String.fetchAll(db, sql: "SELECT id FROM items WHERE kind IS NULL AND link IS NOT NULL")
+            let restore = try db.makeStatement(sql: "UPDATE items SET kind = 'link' WHERE id = ?")
+            for rawID in candidates {
+                let id = Item.ID(rawValue: rawID)
+                do {
+                    guard try Docs.load(db, id, author: 0).doc.item.kind == .link else { continue }
+                } catch LibraryError.corrupt {
+                    continue
+                }
+                let previous = try Files.picture(db, of: id)?.file
+                try restore.execute(arguments: [rawID])
+                if try Files.picture(db, of: id)?.file != previous {
+                    try Items.setEmbedded(db, id, model: nil)
+                }
+            }
+        }
         return migrator
     }
 

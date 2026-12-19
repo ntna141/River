@@ -1,15 +1,16 @@
+import PhotosUI
 import RiverCore
 import RiverWebKit
 import SwiftUI
 
 struct SettingsView: View {
     let river: River
-    let importer: ScreenshotImporter
+    let importer: PhotoImporter
     @Environment(\.dismiss) private var dismiss
     @Environment(\.downloadQueue) private var queue
     @State private var jobs: [DownloadQueue.Job] = []
     @State private var downloadError: String?
-    @State private var isImporting = false
+    @State private var picked: [PhotosPickerItem] = []
     @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
     @AppStorage(LibraryLayout.storageKey) private var layout = LibraryLayout.grid
 
@@ -36,11 +37,16 @@ struct SettingsView: View {
                         modelControl
                     }
                     SettingsDivider()
-                    SettingsRow(
-                        "Screenshots", "Import from your photo library.", symbol: "photo.on.rectangle", tint: .orange
-                    ) {
-                        Button(importTitle, systemImage: "square.and.arrow.down") { isImporting = true }
+                    SettingsRow(photos.title, photos.detail, symbol: "photo.on.rectangle", tint: .orange) {
+                        if importer.isRunning {
+                            Button("Stop", systemImage: "stop.fill") { importer.cancel() }
+                                .buttonStyle(.raised)
+                        } else {
+                            PhotosPicker(selection: $picked, matching: .images, preferredItemEncoding: .current) {
+                                Label("Import", systemImage: "square.and.arrow.down")
+                            }
                             .buttonStyle(.raised)
+                        }
                     }
                     if let queue {
                         ForEach(jobs) { job in
@@ -77,9 +83,17 @@ struct SettingsView: View {
                 catch { downloadError = error.localizedDescription }
             }
         }
-        .sheet(isPresented: $isImporting) {
-            ImportScreenshotsView(importer: importer)
-                .presentationDetents([.medium])
+        .onChange(of: picked) {
+            guard !picked.isEmpty else { return }
+            importer.start(picked.map { photo in
+                {
+                    guard let data = try await photo.loadTransferable(type: Data.self) else {
+                        throw PhotoImport.Failure.unreadable
+                    }
+                    return data
+                }
+            })
+            picked = []
         }
     }
 
@@ -104,11 +118,20 @@ struct SettingsView: View {
         }
     }
 
-    private var importTitle: String {
-        if case .running(let done, let total) = importer.state, total > 0 {
-            "\(done) of \(total)"
-        } else {
-            "Import"
+    private var photos: (title: String, detail: String) {
+        switch importer.state {
+        case .idle:
+            ("Photos", "Add pictures from your photo library.")
+        case .running(let done, let total):
+            ("Importing Photos", "\(done) of \(total)")
+        case .finished(let imported, let skipped, let failed):
+            (
+                "Imported \(imported == 1 ? "1 Photo" : "\(imported) Photos")",
+                [
+                    skipped > 0 ? "\(skipped) already in River." : nil,
+                    failed > 0 ? "\(failed) could not be read." : nil,
+                ].compactMap { $0 }.joined(separator: " ")
+            )
         }
     }
 

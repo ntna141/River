@@ -29,6 +29,23 @@ struct WebCaptureTests {
 }
 
 extension WebCaptureTests {
+    @Test func downloadsAnOpenGraphPreviewWithoutTheArticle() async throws {
+        let server = try CaptureServer()
+        defer { server.stop() }
+        let url = try await server.start().appending(path: "article")
+        let (file, response) = try await URLSession.shared.download(from: url)
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try DownloadedPage.store(file, request: url, response: #require(response as? HTTPURLResponse), in: directory)
+        let downloaded = try DownloadedPage(in: directory)
+        let document = try await WebCapture().linkPreview(url, downloaded: downloaded)
+        defer { document.removeTemporaryFiles() }
+        #expect(document.url == url)
+        #expect(document.attachments.count == 1)
+        #expect(document.attachments.first?.name.hasPrefix("preview.") == true)
+        #expect(!document.markdown.contains("rendered by JavaScript"))
+    }
+
     @Test func savesInlineImagesOnceAndSkipsInvalidImages() async throws {
         let server = try CaptureServer()
         let base = try await server.start()

@@ -303,9 +303,61 @@ import Testing
         #expect(try await queue.jobs().isEmpty)
     }
 
-    @Test func aFailedRequestStaysLocalAndCanBeRetriedOrCancelled() async throws {
+    @Test func aBlockedPageSavesItsSocialPreviewAndNotes() async throws {
         let server = try CaptureServer()
-        let url = try await server.start().appending(path: "missing")
+        let url = try await server.start().appending(path: "blocked")
+        defer { server.stop() }
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try Library(directory: root)
+        let queue = DownloadQueue(library: library)
+        try await queue.enqueue(#require(SharedLink(url)), notes: "Read later")
+        try await settle(queue)
+        #expect(try await queue.jobs().isEmpty)
+        let item = try #require(try await library.items().first)
+        #expect(item.kind == .link && item.source == .link(url))
+        #expect(item.text == "# Shared & saved\n\nRead later")
+        let file = try #require(try await library.files(of: item.id).first)
+        #expect(file.name == "preview.png")
+        #expect(try await library.thumbnail(of: file.id, maxSide: 100) != nil)
+        #expect(try await library.text(of: file.id)[0] == "# Shared & saved\n\nA public summary")
+    }
+
+    @Test func resumingARejectedPageUsesOnlyItsPreview() async throws {
+        let server = try CaptureServer()
+        let base = try await server.start()
+        defer { server.stop() }
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try Library(directory: root)
+        let url = base.appending(path: "original")
+        var job = LinkDownload(url: url, page: nil, notes: "Keep this")
+        job.state = .downloading
+        try await library.enqueueDownload(job)
+        let source = root.appending(path: "rejected")
+        let html = """
+            <head><meta property="og:title" content="Original title"><meta property="og:image" content="photo"></head>
+            <body>Sign in to continue.</body>
+            """
+        try Data(html.utf8).write(to: source)
+        let response = try #require(HTTPURLResponse(
+            url: base.appending(path: "redirected"), statusCode: 403, httpVersion: nil, headerFields: ["Content-Type": "text/html"]
+        ))
+        let directory = library.downloadsDirectory.appending(path: job.ticket.uuidString)
+        try DownloadedPage.store(source, request: url, response: response, in: directory)
+        let queue = DownloadQueue(library: library)
+        await queue.resume()
+        #expect(try await queue.jobs().isEmpty)
+        let item = try #require(try await library.items().first)
+        #expect(item.source == .link(url))
+        #expect(item.text == "# Original title\n\nKeep this")
+        #expect(try await library.files(of: item.id).map(\.name) == ["preview.png"])
+        #expect(try await library.search("continue").isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: directory.path))
+    }
+
+    @Test(arguments: ["missing", "bad-preview"])
+    func aFailedRequestStaysLocalAndCanBeRetriedOrCancelled(_ path: String) async throws {
+        let server = try CaptureServer()
+        let url = try await server.start().appending(path: path)
         defer { server.stop() }
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try Library(directory: root)

@@ -1211,6 +1211,40 @@ function pointerAt(view, event) {
   return snapped === found.pos ? found : { pos: snapped, assoc: -1 }
 }
 
+function touchSelection() {
+  if (!navigator.maxTouchPoints) return []
+  let tapStart, tapCursor, expires
+  return [
+    EditorView.domEventObservers({
+      touchstart(event) {
+        tapCursor = null
+        tapStart = event.touches.length === 1 && event.target.isContentEditable ? event.timeStamp : null
+      },
+      touchmove() { tapStart = null },
+      touchcancel() { tapStart = null },
+      keydown() { tapCursor = null },
+      blur() { tapCursor = null },
+    }),
+    EditorView.domEventHandlers({
+      touchend(event, view) {
+        const start = tapStart
+        tapStart = null
+        if (start == null || event.timeStamp - start >= 350 || !event.cancelable) return false
+        const { pos, assoc } = pointerAt(view, event.changedTouches[0])
+        view.dispatch({ selection: EditorSelection.cursor(pos, assoc), userEvent: "select.pointer" })
+        tapCursor = view.state.selection.main
+        expires = performance.now() + 200
+        if (!view.hasFocus) view.focus()
+        return true
+      },
+    }),
+    EditorState.transactionFilter.of((tr) => {
+      const nativeMove = !tr.docChanged && tr.selection?.main.empty && tr.annotation(Transaction.userEvent) === "select"
+      return nativeMove && tr.startState.selection.main === tapCursor && performance.now() < expires ? [] : tr
+    }),
+  ]
+}
+
 let view
 
 const editorExtensions = [
@@ -1278,6 +1312,7 @@ const editorExtensions = [
     })
     return changed ? [tr, { selection: EditorSelection.create(ranges, tr.selection.mainIndex) }] : tr
   }),
+  touchSelection(),
   EditorView.domEventHandlers({
     mousedown(event, view) {
       if (!event.metaKey) return false
@@ -1307,21 +1342,6 @@ view = new EditorView({
   parent: document.getElementById("editor"),
   state: createState(""),
 })
-
-if (navigator.maxTouchPoints > 0) {
-  const content = view.contentDOM
-  let tapStart
-  content.addEventListener("touchstart", (event) => {
-    tapStart = event.touches.length === 1 && event.target.isContentEditable && !view.hasFocus ? event.timeStamp : null
-  }, { passive: true })
-  content.addEventListener("touchmove", () => { tapStart = null }, { passive: true })
-  content.addEventListener("touchend", (event) => {
-    if (tapStart != null && event.timeStamp - tapStart < 350 && !event.defaultPrevented && !view.hasFocus) {
-      content.focus({ preventScroll: true })
-    }
-    tapStart = null
-  }, { passive: true })
-}
 
 const release = () => {
   if (view.state.field(held)) view.dispatch({ effects: hold.of(null) })

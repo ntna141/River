@@ -46,7 +46,6 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
-        NSPhotoLibraryUsageDescription: River reads your screenshots to add them to your library.
         RiverAppGroup: $(RIVER_APP_GROUP)
         RiverCloudContainer: $(RIVER_CLOUD_CONTAINER)
         BGTaskSchedulerPermittedIdentifiers: [$(RIVER_BUNDLE_PREFIX).river.share-sync]
@@ -80,6 +79,8 @@ targets:
         product: RiverKit
       - package: RiverKit
         product: RiverWebKit
+      - package: RiverKit
+        product: RiverUI
     info:
       path: iOS/Share/Info.plist
       properties:

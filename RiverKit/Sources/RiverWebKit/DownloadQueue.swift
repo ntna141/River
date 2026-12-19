@@ -115,7 +115,11 @@ public actor DownloadQueue {
                     await start(job)
                 case .downloading:
                     if let page = try? DownloadedPage(in: directory(job.ticket)) {
-                        await process(job, downloaded: page)
+                        if page.response.succeeded {
+                            await process(job, downloaded: page)
+                        } else {
+                            await complete(job.ticket, outcome: .classify(error: nil, status: page.response.status, received: 0, expected: 0))
+                        }
                     } else if let task = active[job.ticket] {
                         if task.state == .suspended { task.resume() }
                     } else {
@@ -173,7 +177,7 @@ public actor DownloadQueue {
     }
 
     private func recover(_ old: LinkDownload, offline: Bool = false) async {
-        guard offline || old.attempts < 3 else { return await fail(old) }
+        guard offline || old.attempts < 3 else { return await unavailable(old) }
         await start(old, offline: offline)
     }
 
@@ -235,19 +239,27 @@ public actor DownloadQueue {
                 await recover(job, offline: true)
             case .transient:
                 await recover(job)
-            case .tooLarge, .rejected:
-                if let page = try link(for: job).page, !page.isDirectFile, page.firstImage != nil {
-                    await process(job, downloaded: nil)
-                } else {
-                    await fail(job)
-                }
+            case .tooLarge:
+                await unavailable(job, tooLarge: true)
+            case .rejected:
+                await unavailable(job)
             }
         } catch {
             log.error("Cannot finish download: \(error.localizedDescription)")
         }
     }
 
-    private func process(_ job: LinkDownload, downloaded: DownloadedPage?) async {
+    private func unavailable(_ job: LinkDownload, tooLarge: Bool = false) async {
+        if let page = try? link(for: job).page, !page.isDirectFile, page.firstImage != nil {
+            await process(job, downloaded: nil)
+        } else if !tooLarge, job.page == nil {
+            await process(job, downloaded: try? DownloadedPage(in: directory(job.ticket)), previewOnly: true)
+        } else {
+            await fail(job)
+        }
+    }
+
+    private func process(_ job: LinkDownload, downloaded: DownloadedPage?, previewOnly: Bool = false) async {
         guard processing[job.id] == nil else { return }
         let task = Task<LinkDownload?, Never> {
             var active = job
@@ -257,7 +269,9 @@ public actor DownloadQueue {
                 try await library.updateDownload(active, replacing: job)
                 let link = try link(for: active)
                 let document: WebDocument
-                if let downloaded {
+                if link.page == nil, previewOnly || downloaded?.response.succeeded == false {
+                    document = try await WebCapture().linkPreview(link.url, downloaded: downloaded)
+                } else if let downloaded {
                     do {
                         let capture = try await WebCapture().capture(link, downloaded: downloaded)
                         guard capture.hasContent else {
@@ -268,14 +282,17 @@ public actor DownloadQueue {
                     } catch {
                         try Task.checkCancellation()
                         guard link.page == nil, downloaded.response.needsRendering else { throw error }
-                        guard foreground else {
+                        if let preview = try await WebCapture().openGraphPreview(downloaded) {
+                            document = preview
+                        } else if !foreground {
                             var waiting = active
                             waiting.state = .waitingForForeground
                             waiting.updated = Date()
                             try await library.updateDownload(waiting, replacing: active)
                             return waiting
+                        } else {
+                            document = try await link.document()
                         }
-                        document = try await link.document()
                     }
                 } else if var page = link.page, !page.isDirectFile, let rejected = page.firstImage {
                     page.previewURLs.removeAll { $0 == rejected }

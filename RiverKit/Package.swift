@@ -14,6 +14,7 @@ let package = Package(
         .library(name: "RiverKit", targets: ["RiverKit"]),
         .library(name: "RiverWebKit", targets: ["RiverWebKit"]),
         .library(name: "RiverCore", targets: ["RiverCore"]),
+        .library(name: "RiverUI", targets: ["RiverUI"]),
         .library(name: "RiverMacKit", targets: ["RiverMacKit"]),
         .library(name: "RiverHelperKit", targets: ["RiverHelperKit"]),
     ],
@@ -33,7 +34,8 @@ let package = Package(
             swiftSettings: [.enableUpcomingFeature("InternalImportsByDefault")]
         ),
         .target(name: "RiverWebKit", dependencies: ["RiverKit"], resources: [.copy("Resources/extractor.js")]),
-        .target(name: "RiverCore", dependencies: ["RiverKit"]),
+        .target(name: "RiverUI"),
+        .target(name: "RiverCore", dependencies: ["RiverKit", "RiverUI"]),
         .target(name: "RiverHelperKit"),
         .target(name: "RiverMacKit", dependencies: ["RiverKit", "RiverCore", "RiverHelperKit"], resources: [.copy("clutter.bin")]),
         .testTarget(

@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 import Vision
 @testable import RiverKit
 
-@Suite(.timeLimit(.minutes(2))) struct ScreenshotImportTests {
+@Suite(.timeLimit(.minutes(2))) struct PhotoImportTests {
     static let day = Date(timeIntervalSince1970: 1_800_000_000)
 
     private func screenshot(width: Int = 600, height: Int = 900, top: String = "", bottom: String = "") throws -> CGImage {
@@ -31,10 +31,11 @@ import Vision
         return try #require(context.makeImage())
     }
 
-    private func png(_ image: CGImage, orientation: Int = 1) throws -> Data {
+    private func png(_ image: CGImage, orientation: Int = 1, exif: [CFString: String] = [:]) throws -> Data {
         let data = NSMutableData()
         let destination = try #require(CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
-        CGImageDestinationAddImage(destination, image, [kCGImagePropertyOrientation: orientation] as CFDictionary)
+        let properties: [CFString: Any] = [kCGImagePropertyOrientation: orientation, kCGImagePropertyExifDictionary: exif]
+        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
         #expect(CGImageDestinationFinalize(destination))
         return data as Data
     }
@@ -64,7 +65,7 @@ import Vision
     }
 
     private static func visionAvailable() async throws -> Bool {
-        let image = try ScreenshotImportTests().screenshot(top: "Text recognition")
+        let image = try PhotoImportTests().screenshot(top: "Text recognition")
         let observations = try? await RecognizeTextRequest().perform(on: image)
         return observations?.isEmpty == false
     }
@@ -78,7 +79,7 @@ import Vision
         #expect(bottom.box.midY > 0.7)
         #expect(lines.allSatisfy { CGRect(x: 0, y: 0, width: 1, height: 1).contains($0.box) })
         let original = try png(try screenshot(top: "Morning harbour", bottom: "Evening lantern"))
-        let prepared = try await ScreenshotImport.prepare(original, taken: Self.day, cloudAsset: nil)
+        let prepared = try await PhotoImport.prepare(original, added: Self.day)
         defer { try? FileManager.default.removeItem(at: prepared.picture.file) }
         #expect(prepared.text == "Morning harbour\nEvening lantern")
     }
@@ -90,11 +91,11 @@ import Vision
         #expect(record.note("words") == "![](Screenshot.heic)\n\nwords")
     }
 
-    @Test func anImportedScreenshotIsStoredShrunkWithItsTextDateAndKeys() async throws {
+    @Test func anImportedPhotoIsStoredShrunkWithItsTextDateAndKey() async throws {
         try await withLibrary { library, _ in
             let original = try png(try screenshot(top: "Morning harbour", bottom: "Evening lantern"))
-            let key = ScreenshotImport.key(of: original)
-            let prepared = try await ScreenshotImport.prepare(original, taken: Self.day, cloudAsset: "cloud-1") { image in
+            let key = PhotoImport.key(of: original)
+            let prepared = try await PhotoImport.prepare(original, added: Self.day) { image in
                 #expect(image.width == 600 && image.height == 900)
                 return "Morning harbour\nEvening lantern"
             }
@@ -103,20 +104,19 @@ import Vision
             #expect(prepared.text == "Morning harbour\nEvening lantern")
             #expect(try size(of: prepared.picture.file) == (400, 600))
 
-            let added = try await ScreenshotImport.store(prepared, in: library)
+            let added = try await PhotoImport.store(prepared, in: library)
             #expect(!FileManager.default.fileExists(atPath: prepared.picture.file.path))
 
             let item = try await library.item(added.item)
             #expect(item.asset == key)
-            #expect(item.cloudAsset == "cloud-1")
+            #expect(item.cloudAsset == nil)
             #expect(item.kind == .picture)
             #expect(item.createdAt == Self.day)
             #expect(item.source == nil)
             let stored = try await copy(library, added.item).item
             #expect(stored.asset == key)
-            #expect(stored.cloudAsset == "cloud-1")
+            #expect(stored.cloudAsset == nil)
             #expect(try await library.importedAssets() == [key])
-            #expect(try await library.importedCloudAssets() == ["cloud-1"])
             #expect(try await library.text(of: added.file)[0] == "![](\(prepared.record.fileName))\n\nMorning harbour\nEvening lantern")
             #expect(try await library.search("lantern").map(\.id) == [added.item])
             let picture = LibraryEntry.Picture(file: added.file, aspect: nil)
@@ -131,35 +131,40 @@ import Vision
     }
 
     @Test func whatIsNotAPictureCannotBePrepared() async throws {
-        await #expect(throws: ScreenshotImport.Failure.unreadable) {
-            _ = try await ScreenshotImport.prepare(Data("not a picture".utf8), taken: Self.day, cloudAsset: nil)
+        await #expect(throws: PhotoImport.Failure.unreadable) {
+            _ = try await PhotoImport.prepare(Data("not a picture".utf8), added: Self.day)
         }
     }
 
     @Test func aPictureStoredOnItsSideIsImportedUpright() async throws {
         let sideways = try png(try screenshot(width: 600, height: 300), orientation: 6)
-        let prepared = try await ScreenshotImport.prepare(sideways, taken: Self.day, cloudAsset: nil)
+        let prepared = try await PhotoImport.prepare(sideways, added: Self.day)
         defer { try? FileManager.default.removeItem(at: prepared.picture.file) }
         #expect(try size(of: prepared.picture.file) == (200, 400))
+    }
+
+    @Test func aLargePhotoIsReadAndStoredNoLargerThanTheLimits() async throws {
+        let original = try png(try screenshot(width: 6000, height: 3000))
+        let prepared = try await PhotoImport.prepare(original, added: Self.day) { image in
+            #expect(image.width == 4096 && image.height == 2048)
+            return ""
+        }
+        defer { try? FileManager.default.removeItem(at: prepared.picture.file) }
+        #expect(try size(of: prepared.picture.file) == (2048, 1024))
+    }
+
+    @Test func aPhotoIsDatedWhenItIsImportedNotWhenItWasTaken() async throws {
+        let exif = [kCGImagePropertyExifDateTimeOriginal: "2026:03:04 05:06:07"]
+        let prepared = try await PhotoImport.prepare(try png(try screenshot(), exif: exif), added: Self.day) { _ in "" }
+        defer { try? FileManager.default.removeItem(at: prepared.picture.file) }
+        #expect(prepared.added == Self.day)
     }
 
     @Test func theKeyOfAPictureFollowsItsBytes() throws {
         let one = try png(try screenshot(top: "Morning harbour"))
         let other = try png(try screenshot(top: "Evening lantern"))
-        #expect(ScreenshotImport.key(of: one) == ScreenshotImport.key(of: one))
-        #expect(ScreenshotImport.key(of: one) != ScreenshotImport.key(of: other))
-    }
-
-    @Test func aScreenshotWithNoCloudKeyIsStoredWithItsOwnKeyAlone() async throws {
-        try await withLibrary { library, _ in
-            let original = try png(try screenshot(top: "Morning harbour"))
-            let added = try await ScreenshotImport.store(
-                try await ScreenshotImport.prepare(original, taken: Self.day, cloudAsset: nil), in: library
-            )
-            #expect(try await library.item(added.item).cloudAsset == nil)
-            #expect(try await library.importedAssets() == [ScreenshotImport.key(of: original)])
-            #expect(try await library.importedCloudAssets().isEmpty)
-        }
+        #expect(PhotoImport.key(of: one) == PhotoImport.key(of: one))
+        #expect(PhotoImport.key(of: one) != PhotoImport.key(of: other))
     }
 
     @Test func itemsAddedAnyOtherWayHaveNoKey() async throws {

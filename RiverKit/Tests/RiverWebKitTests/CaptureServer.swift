@@ -19,7 +19,11 @@ final class CaptureServer: Sendable {
                 let request = String(decoding: data ?? Data(), as: UTF8.self)
                 let path = request.split(separator: " ").dropFirst().first ?? ""
                 let (mime, body) = Self.response(path)
-                let status = path == "/missing" ? "404 Not Found" : "200 OK"
+                let status = switch path {
+                case "/missing": "404 Not Found"
+                case "/blocked", "/bad-preview": "403 Forbidden"
+                default: "200 OK"
+                }
                 let length = path == "/oversize" ? 40 * 1024 * 1024 : body.count
                 let header = "HTTP/1.1 \(status)\r\nContent-Type: \(mime)\r\nContent-Length: \(length)\r\nConnection: close\r\n\r\n"
                 ready.notify(queue: queue) {
@@ -65,6 +69,15 @@ final class CaptureServer: Sendable {
             context.endPDFPage()
             context.closePDF()
             return ("application/pdf", data as Data)
+        case "/blocked", "/bad-preview":
+            let html = """
+                <html><head><meta content="Shared &amp; saved" property="og:title">
+                <meta property="og:description" content="A public summary">
+                <meta property="og:image" content="/invalid">
+                <meta name="twitter:image" content="\(path == "/blocked" ? "/photo" : "/invalid")">
+                </head><body>Sign in to continue.</body></html>
+                """
+            return ("text/html", Data(html.utf8))
         case "/article":
             let html = """
                 <html><head><title>River story</title><meta property="og:image" content="/photo"></head>
