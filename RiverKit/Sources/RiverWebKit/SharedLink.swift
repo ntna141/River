@@ -8,7 +8,7 @@ public struct SharedLink: Sendable {
     init?(_ url: URL, page: ExtractedPage? = nil) {
         guard url.isWebURL else { return nil }
         self.url = url
-        self.page = page
+        self.page = SocialPost(url) == nil ? page : nil
     }
 
     init?(text: String) {

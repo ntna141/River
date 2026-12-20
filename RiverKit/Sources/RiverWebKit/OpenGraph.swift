@@ -7,6 +7,10 @@ extension DownloadedPage {
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
         guard let data = try handle.read(upToCount: 512 * 1024) else { return nil }
+        return Self.openGraph(data, source: response.request, base: response.url)
+    }
+
+    static func openGraph(_ data: Data, source: URL, base: URL) -> ExtractedPage? {
         let options = HTML_PARSE_NONET.rawValue | HTML_PARSE_NOERROR.rawValue | HTML_PARSE_NOWARNING.rawValue
         let document = data.withUnsafeBytes {
             htmlReadMemory($0.baseAddress?.assumingMemoryBound(to: CChar.self), Int32($0.count), nil, "UTF-8", Int32(options))
@@ -34,11 +38,11 @@ extension DownloadedPage {
         }
         let keys = ["og:image", "og:image:url", "og:image:secure_url", "twitter:image", "twitter:image:src"]
         let images = keys.flatMap { tags[$0] ?? [] }
-            .compactMap { URL(string: $0, relativeTo: response.url)?.absoluteURL }
+            .compactMap { URL(string: $0, relativeTo: base)?.absoluteURL }
             .filter(\.isWebURL)
         guard !images.isEmpty else { return nil }
         return ExtractedPage(
-            url: response.request, title: tags["og:title"]?.first ?? tags["twitter:title"]?.first ?? "",
+            url: source, title: tags["og:title"]?.first ?? tags["twitter:title"]?.first ?? "",
             previewURLs: images, summary: tags["og:description"]?.first ?? tags["twitter:description"]?.first
         )
     }

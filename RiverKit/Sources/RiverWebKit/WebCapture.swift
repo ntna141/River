@@ -18,14 +18,62 @@ public final class WebCapture: Sendable {
 
     public func extract(_ url: URL) async throws -> ExtractedPage {
         guard url.isWebURL else { throw URLError(.unsupportedURL) }
+        if let post = SocialPost(url) { return try await postPage(post, source: url) }
         return try await PageLoader(url: url).load()
     }
 
     public func capture(_ url: URL) async throws -> WebDocument {
         guard url.isWebURL else { throw URLError(.unsupportedURL) }
+        if let post = SocialPost(url) {
+            return try await capture(post, source: url)
+        }
         let loader = await PageLoader(url: url)
         let page = try await loader.load()
         return try await download(page, loader: loader)
+    }
+
+    func capture(
+        _ post: SocialPost, source: URL, downloaded: DownloadedPage? = nil, previewOnly: Bool = false
+    ) async throws -> WebDocument {
+        let page = try await postPage(post, source: source, downloaded: downloaded, previewOnly: previewOnly)
+        let document = try await download(page)
+        if case .instagram = post, document.attachments.count < page.images.count {
+            document.removeTemporaryFiles()
+            throw URLError(.cannotLoadFromNetwork)
+        }
+        return document
+    }
+
+    private func postPage(
+        _ post: SocialPost, source: URL, downloaded: DownloadedPage? = nil, previewOnly: Bool = false
+    ) async throws -> ExtractedPage {
+        try Task.checkCancellation()
+        if !previewOnly {
+            let data: Data?
+            if let downloaded, downloaded.response.request == post.embedURL {
+                data = downloaded.response.succeeded ? try Data(contentsOf: downloaded.file, options: .mappedIfSafe) : nil
+            } else {
+                data = try? await fetch(post.embedURL).data
+            }
+            if let data, let page = post.extract(data, source: source) { return page }
+        }
+        try Task.checkCancellation()
+        var preview: ExtractedPage?
+        if let downloaded, downloaded.response.request == source {
+            preview = try downloaded.openGraph()
+        } else {
+            let response = try await fetch(source)
+            preview = DownloadedPage.openGraph(response.data.prefix(512 * 1024), source: source, base: response.url)
+        }
+        guard var page = preview, let image = page.previewURLs.first else { throw URLError(.cannotDecodeContentData) }
+        page.previewURLs = [image]
+        return page
+    }
+
+    private func fetch(_ url: URL) async throws -> (data: Data, url: URL) {
+        let (file, final) = try await session.limitedDownload(url, limit: DownloadedPage.limit)
+        defer { try? FileManager.default.removeItem(at: file) }
+        return (try Data(contentsOf: file, options: .mappedIfSafe), final)
     }
 
     public func download(_ page: ExtractedPage) async throws -> WebDocument {

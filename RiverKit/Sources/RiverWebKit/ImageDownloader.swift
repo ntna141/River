@@ -43,15 +43,8 @@ struct ImageDownloader: Sendable {
             try FileManager.default.copyItem(at: downloaded.file, to: target)
             return target
         }
-        let request = URLRequest(url: url, timeoutInterval: 8)
-        let (temporary, response) = try await session.download(for: request, delegate: DownloadLimit(limit: limit))
+        let (temporary, _) = try await session.limitedDownload(url, limit: limit)
         defer { try? FileManager.default.removeItem(at: temporary) }
-        try Task.checkCancellation()
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              http.url?.isWebURL == true,
-              let size = try temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-              size > 0, size <= limit
-        else { throw URLError(.badServerResponse) }
         let target = directory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.moveItem(at: temporary, to: target)
         return target
@@ -85,6 +78,24 @@ struct ImageDownloader: Sendable {
         }
         try Task.checkCancellation()
         return images
+    }
+}
+
+extension URLSession {
+    func limitedDownload(_ url: URL, limit: Int64) async throws -> (file: URL, url: URL) {
+        let request = URLRequest(url: url, timeoutInterval: 8)
+        let (file, response) = try await download(for: request, delegate: DownloadLimit(limit: limit))
+        do {
+            try Task.checkCancellation()
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let final = http.url, final.isWebURL,
+                  let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0, size <= limit
+            else { throw URLError(.badServerResponse) }
+            return (file, final)
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            throw error
+        }
     }
 }
 

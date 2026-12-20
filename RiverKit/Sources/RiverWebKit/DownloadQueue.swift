@@ -198,7 +198,7 @@ public actor DownloadQueue {
                 }
                 url = candidate
             } else {
-                url = link.url
+                url = SocialPost(link.url)?.embedURL ?? link.url
             }
             var next = job
             next.state = .downloading
@@ -269,7 +269,11 @@ public actor DownloadQueue {
                 try await library.updateDownload(active, replacing: job)
                 let link = try link(for: active)
                 let document: WebDocument
-                if link.page == nil, previewOnly || downloaded?.response.succeeded == false {
+                if link.page == nil, let post = SocialPost(link.url) ?? downloaded.flatMap({ SocialPost($0.response.url) }) {
+                    document = try await WebCapture().capture(
+                        post, source: link.url, downloaded: downloaded, previewOnly: previewOnly
+                    )
+                } else if link.page == nil, previewOnly || downloaded?.response.succeeded == false {
                     document = try await WebCapture().linkPreview(link.url, downloaded: downloaded)
                 } else if let downloaded {
                     do {
