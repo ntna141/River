@@ -1131,9 +1131,18 @@ public actor Library {
     }
 
     nonisolated func itemsNeedingVectors(
-        model: String, pictures: Bool, limit: Int, when ready: @escaping @Sendable (Item.ID, Date) -> Bool
-    ) async throws -> [(id: Item.ID, parts: [Part])] {
-        try await database.read { try Items.needingVectors($0, model: model, pictures: pictures, limit: limit, when: ready) }
+        model: String, pictures: Bool, limit: Int, at now: Date, wait: @escaping @Sendable (Item.ID) -> TimeInterval
+    ) async throws -> (items: [(id: Item.ID, parts: [Part])], next: Date?) {
+        try await database.read { db in
+            var next: Date?
+            let items = try Items.needingVectors(db, model: model, pictures: pictures, limit: limit) { id, modified in
+                let deadline = modified.addingTimeInterval(wait(id))
+                if deadline.milliseconds <= now.milliseconds { return true }
+                next = min(next ?? deadline, deadline)
+                return false
+            }
+            return (items, next)
+        }
     }
 
     nonisolated func pendingVectors(model: String, pictures: Bool) async throws -> [(id: Item.ID, modified: Date)] {

@@ -84,13 +84,9 @@ actor Indexer {
 
     private func loop() async {
         defer { active = nil }
-        while !stopped, !Task.isCancelled {
-            while dirty, !stopped, !Task.isCancelled {
-                dirty = false
-                while !stopped, !Task.isCancelled, await embedPending(quiet: quiet) > 0 {}
-            }
-            await wakeWhenTheNextItemSettles()
-            if !dirty { break }
+        while dirty, !stopped, !Task.isCancelled {
+            dirty = false
+            while !stopped, !Task.isCancelled, await embedPending(quiet: quiet) > 0 {}
         }
     }
 
@@ -102,23 +98,16 @@ actor Indexer {
             }
         }
         while !stopped, !Task.isCancelled, await embedPending(quiet: 0) > 0 {}
-        await wakeWhenTheNextItemSettles()
     }
 
-    private func wakeWhenTheNextItemSettles() async {
+    private func scheduleWakeUp(at deadline: Date?) {
         timer?.cancel()
-        guard !stopped, let library, let pending = try? await library.pendingVectors(model: embedder.model, pictures: embedder.embedPictures != nil)
-        else { return }
-        let open = await library.openItems()
-        guard !stopped else { return }
-        let wait = waiting(for: open, quiet: quiet)
-        let now = Date()
-        guard let settles = pending.map({ $0.modified.addingTimeInterval(wait($0.id)) }).filter({ $0 > now }).min() else {
-            return
-        }
-        let delay = settles.timeIntervalSince(now) + 0.01
+        guard !stopped, let deadline else { return }
         timer = Task(priority: .background) { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
+            let delay = deadline.timeIntervalSinceNow
+            if delay > 0 {
+                try? await Task.sleep(for: .seconds(delay))
+            }
             if !Task.isCancelled {
                 await self?.wakeUp()
             }
@@ -134,16 +123,16 @@ actor Indexer {
         Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
     }
 
-    func embedPending(quiet: TimeInterval) async -> Int {
+    func embedPending(quiet: TimeInterval, now: Date = Date()) async -> Int {
         guard let library else { return 0 }
         do {
             let model = embedder.model
             let wait = waiting(for: await library.openItems(), quiet: quiet)
-            let now = Date()
             let pictures = embedder.embedPictures != nil
-            let items = try await library.itemsNeedingVectors(model: model, pictures: pictures, limit: Self.batch) { id, modified in
-                modified.milliseconds <= now.addingTimeInterval(-wait(id)).milliseconds
-            }
+            let (items, next) = try await library.itemsNeedingVectors(
+                model: model, pictures: pictures, limit: Self.batch, at: now, wait: wait
+            )
+            scheduleWakeUp(at: next)
             let counts = self.counts
             let budget = embedder.documentTokens
             var plans: [(id: Item.ID, parts: [Part], pieces: [Piece])] = []

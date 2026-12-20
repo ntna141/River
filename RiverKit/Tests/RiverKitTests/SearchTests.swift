@@ -472,6 +472,19 @@ import Testing
         }
     }
 
+    @Test func anItemThatSettledDuringTheScanWakesTheWorker() async throws {
+        try await withLibrary { library, directory in
+            let worker = indexer(library, fakeEmbedder())
+            try await library.add("receipt from the airport")
+            try settle(directory)
+            let pending = try await library.pendingVectors(model: "fake", pictures: false)
+            let start = try #require(pending.first?.modified)
+            #expect(await worker.embedPending(quiet: 10, now: start) == 0)
+            #expect(try await eventually { try await library.waiting() == 0 })
+            await worker.stop()
+        }
+    }
+
     @Test func anOpenNoteIsEmbeddedSoonAfterItCloses() async throws {
         try await withLibrary { library, _ in
             await library.startEmbedding(with: fakeEmbedder(), quiet: .milliseconds(200), whileOpen: .seconds(3600))
