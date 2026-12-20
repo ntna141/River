@@ -371,7 +371,6 @@ public struct SelectionToolbar: View {
     }
 }
 
-#if os(iOS)
 private struct EditorColorButton: View {
     let controller: MarkdownEditor.Controller
     @State private var isOpen = false
@@ -434,7 +433,6 @@ private struct EditorColorButton: View {
         controller.color(kind, name)
     }
 }
-#endif
 
 public struct FormattingToolbar: View {
     public let controller: MarkdownEditor.Controller
@@ -447,9 +445,7 @@ public struct FormattingToolbar: View {
         HStack(spacing: Toolbar.itemSpacing) {
             ToolButton(symbol: "bold", help: "Bold", weight: .regular) { controller.wrap("**") }
             ToolButton(symbol: "italic", help: "Italic") { controller.wrap("*") }
-            #if os(iOS)
             EditorColorButton(controller: controller)
-            #endif
             ToolButton(symbol: "chevron.left.forwardslash.chevron.right", help: "Code") { controller.wrap("`") }
             ToolButton(symbol: "link", help: "Link") { controller.link() }
             BarDivider()
