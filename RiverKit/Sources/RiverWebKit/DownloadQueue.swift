@@ -29,6 +29,7 @@ public actor DownloadQueue {
     private static let transferLifetime: TimeInterval = 7 * 24 * 60 * 60
     private let library: Library
     private let onSaved: @Sendable () async -> Void
+    private let fetchPreview: @Sendable (URL) async throws -> LinkPreview
     private let group: String?
     private let identifier: String
     private let log = Logger(subsystem: "River", category: "Downloads")
@@ -38,8 +39,17 @@ public actor DownloadQueue {
     private var sessions: [String: URLSession] = [:]
     private var completions: [String: @Sendable () -> Void] = [:]
     private var processing: [UUID: Task<LinkDownload?, Never>] = [:]
+    private var previews: [UUID: Task<LinkPreview?, Never>] = [:]
 
     public init(library: Library, onSaved: @escaping @Sendable () async -> Void = {}) {
+        self.init(library: library, onSaved: onSaved, fetchPreview: LinkPreview.fetch)
+    }
+
+    init(
+        library: Library, onSaved: @escaping @Sendable () async -> Void = {},
+        fetchPreview: @escaping @Sendable (URL) async throws -> LinkPreview
+    ) {
+        self.fetchPreview = fetchPreview
         self.library = library
         self.onSaved = onSaved
         let group = Bundle.main.object(forInfoDictionaryKey: "RiverAppGroup") as? String
@@ -49,6 +59,7 @@ public actor DownloadQueue {
 
     deinit {
         recovery?.cancel()
+        for preview in previews.values { preview.cancel() }
         for session in sessions.values { session.finishTasksAndInvalidate() }
     }
 
@@ -187,9 +198,15 @@ public actor DownloadQueue {
         return link
     }
 
+    private func startPreview(_ post: SocialPost?, for url: URL) -> Task<LinkPreview?, Never>? {
+        guard case .x = post else { return nil }
+        return Task { [fetchPreview] in try? await fetchPreview(url) }
+    }
+
     private func start(_ job: LinkDownload, offline: Bool = false) async {
         do {
             let link = try link(for: job)
+            let post = SocialPost(link.url)
             let url: URL
             if let page = link.page, !page.isDirectFile {
                 guard let candidate = page.firstImage else {
@@ -198,7 +215,7 @@ public actor DownloadQueue {
                 }
                 url = candidate
             } else {
-                url = SocialPost(link.url)?.embedURL ?? link.url
+                url = post?.embedURL ?? link.url
             }
             var next = job
             next.state = .downloading
@@ -211,6 +228,7 @@ public actor DownloadQueue {
             if offline { task.earliestBeginDate = Date(timeIntervalSinceNow: 30) }
             do {
                 try await library.updateDownload(next, replacing: job)
+                if !offline { previews[next.ticket] = startPreview(post, for: link.url) }
                 task.resume()
                 removeFiles(job.ticket)
                 scheduleRecovery(at: next.updated.addingTimeInterval(Self.recoveryDelay))
@@ -270,8 +288,13 @@ public actor DownloadQueue {
                 let link = try link(for: active)
                 let document: WebDocument
                 if link.page == nil, let post = SocialPost(link.url) ?? downloaded.flatMap({ SocialPost($0.response.url) }) {
+                    let preview = previews[job.ticket] ?? startPreview(post, for: link.url)
+                    defer {
+                        previews[job.ticket] = nil
+                        preview?.cancel()
+                    }
                     document = try await WebCapture().capture(
-                        post, source: link.url, downloaded: downloaded, previewOnly: previewOnly
+                        post, source: link.url, downloaded: downloaded, previewOnly: previewOnly, preview: preview
                     )
                 } else if link.page == nil, previewOnly || downloaded?.response.succeeded == false {
                     document = try await WebCapture().linkPreview(link.url, downloaded: downloaded)
@@ -343,6 +366,7 @@ public actor DownloadQueue {
     }
 
     private func removeFiles(_ ticket: UUID) {
+        previews.removeValue(forKey: ticket)?.cancel()
         try? FileManager.default.removeItem(at: directory(ticket))
     }
 

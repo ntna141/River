@@ -1,6 +1,7 @@
 import Foundation
 import RiverKit
 import Testing
+import UniformTypeIdentifiers
 @testable import RiverWebKit
 
 struct SocialPostTests {
@@ -18,6 +19,33 @@ struct SocialPostTests {
         #expect(SocialPost(URL(string: "https://x.com/home")!) == nil)
         #expect(SocialPost(URL(string: "https://instagram.com/river/")!) == nil)
         #expect(SocialPost(URL(string: "https://instagram.com.example.org/p/Ab_C-1/")!) == nil)
+    }
+
+    @Test(arguments: ["https://www.instagram.com/share/AbCd123", "https://instagram.com/share/p/Ab-C/?igsh=abc"])
+    func ignoresRelatedPostsFromTheInstagramShareSheet(_ address: String) async throws {
+        let url = try #require(URL(string: address))
+        let related = URL(string: "https://example.org/related")!
+        let page = ExtractedPage(url: url, markdown: "Related posts", images: [related], previewURLs: [related])
+        let json = String(decoding: try JSONEncoder().encode(page), as: UTF8.self)
+        let value = [NSExtensionJavaScriptPreprocessingResultsKey: ["url": address, "page": json]]
+        let item = NSExtensionItem()
+        item.attachments = [NSItemProvider(item: value as NSDictionary, typeIdentifier: UTType.propertyList.identifier)]
+        let link = try #require(await SharedLink.read([item]))
+        #expect(link.url == url)
+        #expect(link.page == nil)
+        #expect(SocialPost(url) == .instagramShare(url))
+    }
+
+    @Test func resolvesInstagramSharesWithoutFollowingRelatedPostLinks() throws {
+        let share = URL(string: "https://www.instagram.com/share/AbCd123")!
+        let destination = URL(string: "https://www.instagram.com/p/A_---bc/?evlk=abc")!
+        let html = Data("""
+        <html><head><meta property="og:url" content="https://www.instagram.com/river/p/AbCd/"></head>
+        <body><a href="/p/other/">Related posts</a></body></html>
+        """.utf8)
+        #expect(SocialPost.instagramPost(at: destination, html: html) == .instagram("A_---bc"))
+        #expect(SocialPost.instagramPost(at: share, html: html) == .instagram("AbCd"))
+        #expect(SocialPost.instagramPost(at: share, html: Data("<a href='/p/other/'>Related posts</a>".utf8)) == nil)
     }
 
     @Test func keepsOnlyTheRequestedCarouselInOrder() throws {
@@ -54,7 +82,8 @@ struct SocialPostTests {
         #expect(post.extract(Data(#"{"contextJSON":null}"#.utf8), source: url) == nil)
     }
 
-    @Test func savesOnlyTweetTextAndLinksFromTheBackgroundResponse() async throws {
+    @Test(arguments: ["photo", "invalid", "unavailable"])
+    func keepsTweetTextAndLinksWithOrWithoutAPreview(_ preview: String) async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try Library(directory: root)
@@ -78,12 +107,24 @@ struct SocialPostTests {
             url: post.embedURL, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"]
         ))
         try DownloadedPage.store(source, request: post.embedURL, response: response, in: library.downloadsDirectory.appending(path: job.ticket.uuidString))
-        let queue = DownloadQueue(library: library)
+        let server = try CaptureServer()
+        let base = try await server.start()
+        defer { server.stop() }
+        let queue = DownloadQueue(library: library, fetchPreview: { address in
+            #expect(address == url)
+            if preview == "unavailable" { throw URLError(.timedOut) }
+            let (image, _) = try await URLSession.shared.data(from: base.appending(path: preview))
+            return LinkPreview(title: "Different title", image: image)
+        })
         await queue.resume()
         let item = try #require(try await library.items().first)
         #expect(item.source == .link(url))
         #expect(item.text == "# River on X\n\nKeep")
         let file = try #require(try await library.files(of: item.id).first)
+        #expect(file.name == (preview == "photo" ? "preview.png" : "page.md"))
+        if preview == "photo" {
+            #expect(try await library.thumbnail(of: file.id, maxSide: 100) != nil)
+        }
         #expect(try await library.text(of: file.id) == [0: "# River on X\n\nWater & sky\nSee [map](https://t.co/abc)"])
     }
 }

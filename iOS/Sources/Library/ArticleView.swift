@@ -20,6 +20,7 @@ struct ArticleView: View {
     @State private var pictures: [String: EditorPicture] = [:]
     @State private var arePicturesLoaded: Bool
     @State private var isEditorShown = false
+    @State private var isLeaving = false
     @State private var isAddingTag = false
     @State private var sources: [SourceLink] = []
 
@@ -50,7 +51,10 @@ struct ArticleView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            DetailBar(close: { dismiss() }, horizontalPadding: 16) {
+            DetailBar(close: {
+                leaveEditor()
+                dismiss()
+            }, horizontalPadding: 16) {
                 trail
             } actions: {
                 if draft.isLoaded && !draft.isGone && !draft.text.isEmpty {
@@ -74,7 +78,8 @@ struct ArticleView: View {
             }
         }
         .background(Palette.page.ignoresSafeArea())
-        .background(InteractivePopEnabler())
+        .background(InteractivePopEnabler(onLeave: leaveEditor))
+        .onAppear { isLeaving = false }
         .toolbar(.hidden, for: .navigationBar)
         .overlay(alignment: .bottom) {
             if draft.isLoaded && !draft.isGone {
@@ -101,7 +106,7 @@ struct ArticleView: View {
     private var tagBar: some View {
         HStack(spacing: 8) {
             Button {
-                hideKeyboard()
+                controller.endEditing()
                 isAddingTag = true
             } label: {
                 Label("Tags", systemImage: "plus")
@@ -117,7 +122,10 @@ struct ArticleView: View {
                 HStack(spacing: 6) {
                     ForEach(TagNames.ordered(tags.names, picked: activeTag), id: \.self) { tag in
                         HStack(spacing: 0) {
-                            Button { pick(tag) } label: {
+                            Button {
+                                leaveEditor()
+                                pick(tag)
+                            } label: {
                                 Text("#\(tag)")
                                     .padding(.leading, 10)
                                     .frame(minWidth: 44, minHeight: 44)
@@ -186,10 +194,10 @@ struct ArticleView: View {
                 controller: controller,
                 prepared: nil
             ) {
-                isEditorShown = true
-                if focusTitle && !isAddingTag {
+                if focusTitle && !isEditorShown && !isAddingTag && !isLeaving {
                     controller.focusTitle()
                 }
+                isEditorShown = true
             }
             if !isEditorShown {
                 Palette.page
@@ -203,7 +211,7 @@ struct ArticleView: View {
             FormattingToolbar(controller: controller)
             Group {
                 if isKeyboardUp {
-                    ToolButton(symbol: "keyboard.chevron.compact.down", help: "Hide keyboard", action: hideKeyboard)
+                    ToolButton(symbol: "keyboard.chevron.compact.down", help: "Hide keyboard", action: controller.endEditing)
                 } else {
                     ToolButton(symbol: "square.on.square", help: "Copy text") {
                         Clipboard.copy(draft.text)
@@ -224,8 +232,9 @@ struct ArticleView: View {
         }
     }
 
-    private func hideKeyboard() {
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    private func leaveEditor() {
+        isLeaving = true
+        controller.endEditing()
     }
 
     private func loadPictures() async {
@@ -357,13 +366,24 @@ private struct TagPickerRowStyle: ButtonStyle {
 }
 
 private struct InteractivePopEnabler: UIViewControllerRepresentable {
+    let onLeave: () -> Void
+
     func makeUIViewController(context: Context) -> Controller {
         Controller()
     }
 
-    func updateUIViewController(_ uiViewController: Controller, context: Context) {}
+    func updateUIViewController(_ uiViewController: Controller, context: Context) {
+        uiViewController.onLeave = onLeave
+    }
 
     final class Controller: UIViewController {
+        var onLeave: (() -> Void)?
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            onLeave?()
+        }
+
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
             navigationController?.interactivePopGestureRecognizer?.isEnabled = true

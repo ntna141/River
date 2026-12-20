@@ -33,11 +33,22 @@ public final class WebCapture: Sendable {
     }
 
     func capture(
-        _ post: SocialPost, source: URL, downloaded: DownloadedPage? = nil, previewOnly: Bool = false
+        _ post: SocialPost, source: URL, downloaded: DownloadedPage? = nil, previewOnly: Bool = false,
+        preview: Task<LinkPreview?, Never>? = nil
     ) async throws -> WebDocument {
-        let page = try await postPage(post, source: source, downloaded: downloaded, previewOnly: previewOnly)
+        async let extraction = postPage(post, source: source, downloaded: downloaded, previewOnly: previewOnly)
+        if case .x = post {
+            let image = if let preview { await preview.value } else { try? await LinkPreview.fetch(source) }
+            try Task.checkCancellation()
+            let page = try await extraction
+            if !page.markdown.isEmpty, let image, let document = try? image.document(for: source, post: page) {
+                return document
+            }
+            return try await download(page)
+        }
+        let page = try await extraction
         let document = try await download(page)
-        if case .instagram = post, document.attachments.count < page.images.count {
+        if document.attachments.count < page.images.count {
             document.removeTemporaryFiles()
             throw URLError(.cannotLoadFromNetwork)
         }
@@ -45,9 +56,22 @@ public final class WebCapture: Sendable {
     }
 
     private func postPage(
-        _ post: SocialPost, source: URL, downloaded: DownloadedPage? = nil, previewOnly: Bool = false
+        _ input: SocialPost, source: URL, downloaded: DownloadedPage? = nil, previewOnly: Bool = false
     ) async throws -> ExtractedPage {
         try Task.checkCancellation()
+        var post = input
+        var shared: (data: Data, url: URL)?
+        if case .instagramShare = input {
+            if let downloaded, downloaded.response.request == source {
+                shared = (try Data(contentsOf: downloaded.file, options: .mappedIfSafe), downloaded.response.url)
+            } else {
+                shared = try await fetch(source)
+            }
+            guard let shared, let resolved = SocialPost.instagramPost(at: shared.url, html: shared.data) else {
+                throw URLError(.cannotDecodeContentData)
+            }
+            post = resolved
+        }
         if !previewOnly {
             let data: Data?
             if let downloaded, downloaded.response.request == post.embedURL {
@@ -59,7 +83,9 @@ public final class WebCapture: Sendable {
         }
         try Task.checkCancellation()
         var preview: ExtractedPage?
-        if let downloaded, downloaded.response.request == source {
+        if let shared {
+            preview = DownloadedPage.openGraph(shared.data.prefix(512 * 1024), source: source, base: shared.url)
+        } else if let downloaded, downloaded.response.request == source {
             preview = try downloaded.openGraph()
         } else {
             let response = try await fetch(source)

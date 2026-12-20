@@ -108,6 +108,10 @@ public struct MarkdownEditor {
             view.window?.makeFirstResponder(view)
             view.call("river.endFind()")
         }
+        #else
+        public func endEditing() {
+            view?.endEditing(true)
+        }
         #endif
 
         public func place() async -> Place? {
@@ -466,6 +470,7 @@ extension MarkdownEditor: UIViewRepresentable {
     }
 
     public static func dismantleUIView(_ view: EditorWebView, coordinator: Coordinator) {
+        view.endEditing(true)
         dismantleEditorView(view, coordinator: coordinator)
     }
 }
@@ -810,6 +815,7 @@ public final class EditorWebView: WKWebView {
         isOpaque = false
         backgroundColor = .clear
         scrollView.backgroundColor = .clear
+        scrollView.alwaysBounceVertical = true
         scrollView.keyboardDismissMode = .interactive
         removeInputAccessory()
         NotificationCenter.default.addObserver(

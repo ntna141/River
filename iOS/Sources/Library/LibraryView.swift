@@ -248,7 +248,10 @@ struct LibraryView: View {
             bottomInset: 68,
             open: open,
             toggleSelect: toggleSelect,
-            pick: { model.togglePick($0) },
+            pick: { tag in
+                prepareForNavigation()
+                model.togglePick(tag)
+            },
             pin: togglePin,
             delete: delete,
             toggleTag: { id, tag, add in
@@ -261,7 +264,7 @@ struct LibraryView: View {
             loadMore: model.loadMore,
             toggleMatches: { isMatchesExpanded.toggle() },
             onScrollOffset: handleScrollOffset,
-            onScrollDrag: { pull.isDragging = $0 }
+            onScrollDrag: { pull.isDragging = $0 && !isSearching }
         )
         .equatable()
         .overlay(alignment: .topLeading) {
@@ -279,7 +282,8 @@ struct LibraryView: View {
             DragGesture(minimumDistance: 24)
                 .onEnded { value in
                     handleHorizontalSwipe(value.translation)
-                }
+                },
+            isEnabled: layout == .grid
         )
     }
 
@@ -332,7 +336,7 @@ struct LibraryView: View {
                     }
                 }
                 Button("Settings", systemImage: "gearshape") {
-                    dismissPopovers()
+                    prepareForNavigation()
                     sheet = .settings
                 }
                 .buttonStyle(.icon(isFilled: false, size: 32, font: .system(size: 15, weight: .medium)))
@@ -547,7 +551,7 @@ struct LibraryView: View {
 
             if model.userTags.count > 1 {
                 Button("Reorder Tags", systemImage: "arrow.up.arrow.down") {
-                    dismissPopovers()
+                    prepareForNavigation()
                     sheet = .tagOrder
                 }
             }
@@ -571,7 +575,7 @@ struct LibraryView: View {
                 .alignmentGuide(.top) { $0[.bottom] + 12 }
         }
         .padding(.horizontal, Self.margin)
-        .docked()
+        .docked(draggable: selected.isEmpty)
         .animation(.easeOut(duration: 0.16), value: selected.isEmpty)
     }
 
@@ -719,8 +723,16 @@ struct LibraryView: View {
         isTagPickerOpen = false
     }
 
-    private func selectTab(_ tab: TabItem) {
+    private func prepareForNavigation() {
         dismissPopovers()
+        isSearching = false
+        if isAddingTag || renaming != nil {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
+    }
+
+    private func selectTab(_ tab: TabItem) {
+        prepareForNavigation()
         isHeaderHidden = false
         switch tab {
         case .primary(let shown):
@@ -748,7 +760,7 @@ struct LibraryView: View {
     }
 
     private func handleScrollOffset(_ offset: CGFloat) {
-        pull.track(offset) { await river.syncNow() }
+        pull.track(isSearching ? 0 : offset) { await river.syncNow() }
         if offset <= 8 {
             scrolling.run = 0
             scrolling.last = max(offset, 0)
@@ -775,8 +787,7 @@ struct LibraryView: View {
 
     private func open(_ entry: LibraryEntry) {
         opening?.cancel()
-        dismissPopovers()
-        isSearching = false
+        prepareForNavigation()
         if entry.kind.isCapture {
             let scale = displayScale
             opening = Task {
@@ -793,7 +804,7 @@ struct LibraryView: View {
 
     private func newNote() {
         opening?.cancel()
-        isSearching = false
+        prepareForNavigation()
         clearSelection()
         let tag = model.request.tag
         path.append(OpenArticle(id: UUID(), entry: nil, initialTag: tag, focusTitle: true))

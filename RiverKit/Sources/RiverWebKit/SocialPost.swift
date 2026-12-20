@@ -3,6 +3,7 @@ import libxml2
 
 enum SocialPost: Equatable {
     case instagram(String)
+    case instagramShare(URL)
     case x(String, String)
 
     init?(_ url: URL) {
@@ -10,6 +11,10 @@ enum SocialPost: Equatable {
         let path = url.path()
         switch host {
         case "instagram.com", "www.instagram.com", "m.instagram.com":
+            if path.hasPrefix("/share/") {
+                self = .instagramShare(url)
+                return
+            }
             guard let match = path.wholeMatch(of: #//(?:[A-Za-z0-9_.]+/)?(?:p|reels?|tv)/([A-Za-z0-9_-]+)(?:/embed)?/?/#) else { return nil }
             self = .instagram(String(match.1))
         case "x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com":
@@ -20,8 +25,17 @@ enum SocialPost: Equatable {
         }
     }
 
+    static func instagramPost(at url: URL, html: Data) -> SocialPost? {
+        if case .instagram(let code) = SocialPost(url) { return .instagram(code) }
+        guard let address = DownloadedPage.metaTags(html.prefix(512 * 1024))?["og:url"]?.first,
+              let canonical = URL(string: address), case .instagram(let code) = SocialPost(canonical) else { return nil }
+        return .instagram(code)
+    }
+
     var embedURL: URL {
         switch self {
+        case .instagramShare(let url):
+            return url
         case .instagram(let code):
             return URL(string: "https://www.instagram.com/p/\(code)/embed/")!
         case .x(let handle, let id):
@@ -35,6 +49,8 @@ enum SocialPost: Equatable {
 
     func extract(_ data: Data, source: URL) -> ExtractedPage? {
         switch self {
+        case .instagramShare:
+            return nil
         case .instagram(let code):
             return instagramPage(data, code: code, source: source)
         case .x(_, let id):

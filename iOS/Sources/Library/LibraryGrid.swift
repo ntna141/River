@@ -52,27 +52,34 @@ struct LibraryGrid: View {
 
 
     var body: some View {
-        ScrollView {
-            Group {
-                if isCompact {
+        Group {
+            if isCompact {
+                ScrollView {
                     VStack(alignment: .leading, spacing: Self.gap) {
                         sections
                     }
-                } else {
-                    LazyVStack(alignment: .leading, spacing: Self.gap) {
-                        sections
-                    }
+                    .padding(.horizontal, Self.horizontalPadding)
                 }
+            } else {
+                List {
+                    sections
+                        .listRowInsets(EdgeInsets(top: 0, leading: Self.horizontalPadding, bottom: 0, trailing: Self.horizontalPadding))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+                .listStyle(.plain)
+                .listRowSpacing(Self.gap)
+                .environment(\.defaultMinListRowHeight, 0)
+                .scrollContentBackground(.hidden)
             }
-            .padding(.horizontal, Self.horizontalPadding)
-            .padding(.bottom, bottomInset)
         }
+        .contentMargins(.bottom, bottomInset, for: .scrollContent)
         .safeAreaInset(edge: .top, spacing: 0) {
             Color.clear
                 .frame(height: topInset)
                 .allowsHitTesting(false)
         }
-        .scrollDismissesKeyboard(.immediately)
+        .scrollDismissesKeyboard(.interactively)
         .onScrollPhaseChange { _, phase in
             onScrollDrag(phase == .interacting)
         }
@@ -115,6 +122,13 @@ struct LibraryGrid: View {
             ForEach(items, id: \.id) { entry in
                 card(entry)
                     .frame(height: entry.hasPreview ? (entry.isTall ? Self.tallHeight : Self.screenHeight) : nil)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        if selected.isEmpty {
+                            Button("Delete", systemImage: "trash", role: .destructive) {
+                                delete(entry)
+                            }
+                        }
+                    }
                     .onAppear {
                         if canLoadMore(prefix), items.suffix(6).contains(where: { $0.id == entry.id }) {
                             loadMore()

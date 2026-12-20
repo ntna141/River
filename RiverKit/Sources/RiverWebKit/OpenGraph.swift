@@ -10,7 +10,7 @@ extension DownloadedPage {
         return Self.openGraph(data, source: response.request, base: response.url)
     }
 
-    static func openGraph(_ data: Data, source: URL, base: URL) -> ExtractedPage? {
+    static func metaTags(_ data: Data) -> [String: [String]]? {
         let options = HTML_PARSE_NONET.rawValue | HTML_PARSE_NOERROR.rawValue | HTML_PARSE_NOWARNING.rawValue
         let document = data.withUnsafeBytes {
             htmlReadMemory($0.baseAddress?.assumingMemoryBound(to: CChar.self), Int32($0.count), nil, "UTF-8", Int32(options))
@@ -36,6 +36,11 @@ extension DownloadedPage {
                   let value = attributes["content"], !value.isEmpty else { continue }
             tags[key.lowercased(), default: []].append(value)
         }
+        return tags
+    }
+
+    static func openGraph(_ data: Data, source: URL, base: URL) -> ExtractedPage? {
+        guard let tags = metaTags(data) else { return nil }
         let keys = ["og:image", "og:image:url", "og:image:secure_url", "twitter:image", "twitter:image:src"]
         let images = keys.flatMap { tags[$0] ?? [] }
             .compactMap { URL(string: $0, relativeTo: base)?.absoluteURL }
