@@ -16,7 +16,9 @@ Downloads stay on the device until River saves the captured page in **Links**. S
 
 River tries to upload completed downloads to iCloud in the background. If the share extension saves a page itself, it requests a background refresh. iOS decides when River can run. If the upload does not finish, the next sync includes the saved page and its notes.
 
-GitHub Actions checks the unsigned iOS app on pull requests and pushes to `main`. A separate Release workflow uploads each new commit on `main` to TestFlight and publishes the signed Mac download and Sparkle update. For a push with several commits, each platform builds them in order. A merge counts as one commit.
+GitHub Actions checks the unsigned iOS app on pull requests and pushes to `main`. The Release workflow checks the files in each commit on `main`. Changes to iOS or RiverWebKit go to TestFlight. Changes to macOS, RiverMacKit, or RiverHelperKit publish the Mac download and Sparkle update. Changes to shared sources, bundled editor files, or shared build settings release both apps. The workflow checks file paths, so platform-specific code inside a shared file still releases both apps. Changes to tests or documentation alone skip both releases.
+
+For a push with several commits, each platform builds its commits in order. A merge counts as one commit. If GitHub has no previous commit to compare, or the push replaces the branch history, the workflow releases both apps at the new branch tip.
 
 Branch releases use the version in `project.yml`. A tag such as `v0.1.9` releases both apps with the version from the tag. GitHub Actions uses the release run number as the build number and adds a suffix for each additional commit in a push. Each branch build has a separate Mac disk image. The latest download stays at `River.dmg`.
 
