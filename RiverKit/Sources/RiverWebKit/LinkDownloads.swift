@@ -2,29 +2,21 @@ import Foundation
 import OSLog
 import RiverKit
 
-public actor DownloadQueue {
-    public struct Job: Identifiable, Sendable {
-        public enum Status: Sendable {
-            case downloading, processing, waitingForForeground, failed
-        }
-
-        public let id: UUID
-        public let url: URL
-        public let status: Status
-        public var failed: Bool { status == .failed }
-
-        init(_ job: LinkDownload) {
-            id = job.id
-            url = job.url
-            status = switch job.state {
-            case .pending, .downloading: .downloading
-            case .processing: .processing
-            case .waitingForForeground: .waitingForForeground
-            case .failed: .failed
-            }
-        }
+extension ImportQueue {
+    public init(library: Library, onSaved: @escaping @Sendable () async -> Void = {}) {
+        self.init(library: library, links: LinkDownloads(library: library, onSaved: onSaved), onSaved: onSaved)
     }
 
+    @discardableResult
+    public func enqueue(_ link: SharedLink, notes: String = "") async throws -> UUID {
+        let job = ImportJob(url: link.url, page: try link.page.map { try JSONEncoder().encode($0) }, notes: notes)
+        try await library.enqueueDownload(job)
+        await links.start(job)
+        return job.id
+    }
+}
+
+actor LinkDownloads: LinkProcessing {
     private static let recoveryDelay: TimeInterval = 180
     private static let transferLifetime: TimeInterval = 7 * 24 * 60 * 60
     private let library: Library
@@ -38,16 +30,12 @@ public actor DownloadQueue {
     private var recoveryDate: Date?
     private var sessions: [String: URLSession] = [:]
     private var completions: [String: @Sendable () -> Void] = [:]
-    private var processing: [UUID: Task<LinkDownload?, Never>] = [:]
+    private var processing: [UUID: Task<ImportJob?, Never>] = [:]
     private var previews: [UUID: Task<LinkPreview?, Never>] = [:]
-
-    public init(library: Library, onSaved: @escaping @Sendable () async -> Void = {}) {
-        self.init(library: library, onSaved: onSaved, fetchPreview: LinkPreview.fetch)
-    }
 
     init(
         library: Library, onSaved: @escaping @Sendable () async -> Void = {},
-        fetchPreview: @escaping @Sendable (URL) async throws -> LinkPreview
+        fetchPreview: @escaping @Sendable (URL) async throws -> LinkPreview = LinkPreview.fetch
     ) {
         self.fetchPreview = fetchPreview
         self.library = library
@@ -67,51 +55,24 @@ public actor DownloadQueue {
         (group ?? "River") + (share ? ".downloads.share" : ".downloads.app")
     }
 
-    @discardableResult
-    public func enqueue(_ link: SharedLink, notes: String = "") async throws -> UUID {
-        let job = LinkDownload(url: link.url, page: try link.page.map { try JSONEncoder().encode($0) }, notes: notes)
-        try await library.enqueueDownload(job)
-        await start(job)
-        return job.id
-    }
-
-    public func jobs() async throws -> [Job] {
-        try await library.downloads().map(Job.init)
-    }
-
-    public func retry(_ id: UUID) async throws {
-        guard var job = try await library.downloads().first(where: { $0.id == id && $0.state == .failed }) else { return }
-        let old = job
-        job.attempts = 0
-        job.sessionID = nil
-        job.state = .pending
-        job.updated = Date()
-        job.ticket = UUID()
-        try await library.updateDownload(job, replacing: old)
-        removeFiles(old.ticket)
-        await start(job)
-    }
-
-    public func cancel(_ id: UUID) async throws {
-        guard let job = try await library.downloads().first(where: { $0.id == id }) else { return }
-        try await library.cancelDownload(id)
-        processing[id]?.cancel()
+    func cancel(_ job: ImportJob) async {
+        processing[job.id]?.cancel()
         for session in sessions.values {
             for task in await session.allTasks where task.taskDescription == job.ticket.uuidString {
                 task.cancel()
             }
         }
-        removeFiles(job.ticket)
+        previews.removeValue(forKey: job.ticket)?.cancel()
     }
 
-    public func enteredBackground() {
+    func enteredBackground() {
         foreground = false
         recovery?.cancel()
         recovery = nil
         recoveryDate = nil
     }
 
-    public func resume() async {
+    func resume() async {
         foreground = true
         recovery?.cancel()
         recovery = nil
@@ -119,7 +80,7 @@ public actor DownloadQueue {
         do {
             let jobs = try await library.downloads()
             let active = await activeTransfers()
-            for job in jobs where processing[job.id] == nil {
+            for job in jobs where !job.isImage && processing[job.id] == nil {
                 guard !Task.isCancelled else { return }
                 switch job.state {
                 case .pending:
@@ -187,14 +148,16 @@ public actor DownloadQueue {
         await resume()
     }
 
-    private func recover(_ old: LinkDownload, offline: Bool = false) async {
+    private func recover(_ old: ImportJob, offline: Bool = false) async {
         guard offline || old.attempts < 3 else { return await unavailable(old) }
         await start(old, offline: offline)
     }
 
-    private func link(for job: LinkDownload) throws -> SharedLink {
+    private func link(for job: ImportJob) throws -> SharedLink {
         let page = try job.page.map { try JSONDecoder().decode(ExtractedPage.self, from: $0) }
-        guard let link = SharedLink(job.url, page: page) else { throw URLError(.unsupportedURL) }
+        guard case .link(let url) = job.source, let link = SharedLink(url, page: page) else {
+            throw URLError(.unsupportedURL)
+        }
         return link
     }
 
@@ -203,7 +166,11 @@ public actor DownloadQueue {
         return Task { [fetchPreview] in try? await fetchPreview(url) }
     }
 
-    private func start(_ job: LinkDownload, offline: Bool = false) async {
+    func start(_ job: ImportJob) async {
+        await start(job, offline: false)
+    }
+
+    private func start(_ job: ImportJob, offline: Bool) async {
         do {
             let link = try link(for: job)
             let post = SocialPost(link.url)
@@ -267,7 +234,7 @@ public actor DownloadQueue {
         }
     }
 
-    private func unavailable(_ job: LinkDownload, tooLarge: Bool = false) async {
+    private func unavailable(_ job: ImportJob, tooLarge: Bool = false) async {
         if let page = try? link(for: job).page, !page.isDirectFile, page.firstImage != nil {
             await process(job, downloaded: nil)
         } else if !tooLarge, job.page == nil {
@@ -277,9 +244,9 @@ public actor DownloadQueue {
         }
     }
 
-    private func process(_ job: LinkDownload, downloaded: DownloadedPage?, previewOnly: Bool = false) async {
+    private func process(_ job: ImportJob, downloaded: DownloadedPage?, previewOnly: Bool = false) async {
         guard processing[job.id] == nil else { return }
-        let task = Task<LinkDownload?, Never> {
+        let task = Task<ImportJob?, Never> {
             var active = job
             active.updated = max(Date(), job.updated.addingTimeInterval(0.001))
             active.state = .processing
@@ -348,7 +315,7 @@ public actor DownloadQueue {
         }
     }
 
-    private func fail(_ job: LinkDownload) async {
+    private func fail(_ job: ImportJob) async {
         var failed = job
         failed.state = .failed
         failed.updated = Date()
@@ -370,7 +337,7 @@ public actor DownloadQueue {
         try? FileManager.default.removeItem(at: directory(ticket))
     }
 
-    public func handleBackgroundEvents(forSession id: String, completionHandler: @escaping @Sendable () -> Void) -> Bool {
+    func handleBackgroundEvents(forSession id: String, completionHandler: @escaping @Sendable () -> Void) -> Bool {
         guard id == identifier || id == Self.sessionID(group, share: true) else { return false }
         completions.updateValue(completionHandler, forKey: id)?()
         _ = session(for: id)

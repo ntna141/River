@@ -3,12 +3,21 @@ import Foundation
 import OSLog
 
 enum ShareSync {
-    static let identifier = (Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String])?
-        .first { $0.hasSuffix(".river.share-sync") }
+    private static let identifiers = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String]
+    static let identifier = identifiers?.first { $0.hasSuffix(".river.share-sync") }
+    static let imports = identifiers?.first { $0.hasSuffix(".river.image-import") }
 
     static func schedule() async {
         guard let identifier else { return }
-        let request = BGAppRefreshTaskRequest(identifier: identifier)
+        await submit(BGAppRefreshTaskRequest(identifier: identifier))
+    }
+
+    static func scheduleImports() async {
+        guard let imports else { return }
+        await submit(BGProcessingTaskRequest(identifier: imports))
+    }
+
+    private static func submit(_ request: BGTaskRequest) async {
         do {
             if #available(iOS 27.0, *) {
                 try await BGTaskScheduler.shared.submitTaskRequest(request)
@@ -17,7 +26,7 @@ enum ShareSync {
             }
         } catch {
             Logger(subsystem: "River", category: "ShareSync")
-                .error("Cannot schedule iCloud upload: \(error.localizedDescription, privacy: .public)")
+                .error("Cannot schedule \(request.identifier, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
     }
 }

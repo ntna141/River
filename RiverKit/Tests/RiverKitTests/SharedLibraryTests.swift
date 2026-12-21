@@ -83,7 +83,7 @@ import Testing
         #expect(throws: SharedLibrary.Failure.needsApp) { try shared.openForExtension() }
         let app = try Library(directory: directory)
         let writer = try shared.openForExtension()
-        let job = LinkDownload(url: URL(string: "https://example.org")!, page: nil, notes: "Saved locally")
+        let job = ImportJob(url: URL(string: "https://example.org")!, page: nil, notes: "Saved locally")
         try await writer.enqueueDownload(job)
         #expect(try await app.downloads().map(\.id) == [job.id])
         #expect(try await app.items().isEmpty)
@@ -112,7 +112,7 @@ import Testing
     @Test func reopeningRemovesOnlyAbandonedDownloadFiles() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let directory = try shared.prepare(migrating: local)
-        let job = LinkDownload(url: URL(string: "https://example.org")!, page: nil, notes: "")
+        let job = ImportJob(url: URL(string: "https://example.org")!, page: nil, notes: "")
         let active = directory.appending(path: "downloads").appending(path: job.ticket.uuidString)
         let abandoned = directory.appending(path: "downloads").appending(path: UUID().uuidString)
         do {

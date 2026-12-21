@@ -1,9 +1,8 @@
-import Foundation
-import Observation
+public import Foundation
+public import Observation
 import os
-import RiverKit
 
-private let log = Logger(subsystem: "River", category: "PhotoImporter")
+private let photoLog = Logger(subsystem: "River", category: "PhotoImporter")
 
 @MainActor @Observable
 public final class PhotoImporter {
@@ -55,14 +54,6 @@ public final class PhotoImporter {
     }
 
     private func run(_ photos: [Photo]) async {
-        do {
-            claimed = try await library.importedAssets()
-        } catch {
-            log.error("could not read what is already imported: \(String(describing: error), privacy: .public)")
-            state = .finished(imported: 0, skipped: 0, failed: photos.count)
-            return
-        }
-
         var waiting = photos.makeIterator()
         var (imported, skipped, failed) = (0, 0, 0)
 
@@ -85,7 +76,7 @@ public final class PhotoImporter {
             }
         }
         claimed = []
-        log.info("imported \(imported) photos, skipped \(skipped), failed \(failed)")
+        photoLog.info("imported \(imported) photos, skipped \(skipped), failed \(failed)")
         state = .finished(imported: imported, skipped: skipped, failed: failed)
     }
 
@@ -99,13 +90,13 @@ public final class PhotoImporter {
             try Task.checkCancellation()
             let original = try await photo()
             try Task.checkCancellation()
-            guard await claim(PhotoImport.key(of: original)) else { return .skipped }
-            try await PhotoImport.store(try await PhotoImport.prepare(original), in: library)
-            return .imported
+            let asset = PhotoImport.key(of: original)
+            guard await claim(asset) else { return .skipped }
+            return try await PhotoImport.bring(original, asset: asset, into: library) ? .imported : .skipped
         } catch is CancellationError {
             return .cancelled
         } catch {
-            log.error("could not import a photo: \(String(describing: error), privacy: .public)")
+            photoLog.error("could not import a photo: \(String(describing: error), privacy: .public)")
             return .failed
         }
     }

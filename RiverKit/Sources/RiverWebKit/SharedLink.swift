@@ -69,9 +69,10 @@ public struct SharedLink: Sendable {
         return document
     }
 
-    public nonisolated(nonsending) static func read(_ items: [NSExtensionItem]) async -> SharedLink? {
+    public nonisolated(nonsending) static func read(_ items: [NSExtensionItem], includeText: Bool = true) async -> SharedLink? {
         let providers = items.flatMap { $0.attachments ?? [] }
-        for type in [UTType.propertyList, .url, .plainText, .text] {
+        let types: [UTType] = includeText ? [.propertyList, .url, .plainText, .text] : [.propertyList, .url]
+        for type in types {
             for provider in providers where provider.hasItemConformingToTypeIdentifier(type.identifier) {
                 guard !Task.isCancelled else { return nil }
                 let link: SharedLink? = await withCheckedContinuation { continuation in
@@ -82,6 +83,7 @@ public struct SharedLink: Sendable {
                 if let link { return link }
             }
         }
+        guard includeText else { return nil }
         return items.lazy.compactMap { $0.attributedContentText.flatMap { SharedLink(text: $0.string) } }.first
     }
 }

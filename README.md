@@ -12,6 +12,8 @@ Enable the App Group `group.app.syncedvector.river` for both `app.syncedvector.r
 
 Open River once after installation or an update to prepare the library. Choose River in the iOS share sheet, enter optional notes, and tap **Save**. The sheet closes when River queues the link. Safari shares the open page through the same extractor as the Chrome extension. Other apps can share a URL or text that contains a URL.
 
+You can also share up to 100 images at a time. River keeps a local copy of each new image until import succeeds or you cancel the job. Notes apply to each new image. River skips files that are already in the library or queue. It uses the same compression and text recognition as **Settings → Import**. iOS decides when to run background imports. Opening River resumes unfinished imports. In **Settings**, you can retry a failed image import or cancel it.
+
 Downloads stay on the device until River saves the captured page in **Links**. Some pages need River to be active to finish rendering. In **Settings**, you can cancel a download or retry a failed download with its notes. Open a saved link to edit its title and notes or select **Captured text** to read the page. Only saved captures sync.
 
 River tries to upload completed downloads to iCloud in the background. If the share extension saves a page itself, it requests a background refresh. iOS decides when River can run. If the upload does not finish, the next sync includes the saved page and its notes.

@@ -1,7 +1,7 @@
-import CoreGraphics
-import Foundation
+public import CoreGraphics
+public import Foundation
 import ImageIO
-import UniformTypeIdentifiers
+public import UniformTypeIdentifiers
 import Vision
 
 public struct EncodedCatch: Sendable {

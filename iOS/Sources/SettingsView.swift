@@ -1,15 +1,15 @@
 import PhotosUI
 import RiverCore
-import RiverWebKit
+import RiverKit
 import SwiftUI
 
 struct SettingsView: View {
     let river: River
     let importer: PhotoImporter
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.downloadQueue) private var queue
-    @State private var jobs: [DownloadQueue.Job] = []
-    @State private var downloadError: String?
+    @Environment(\.importQueue) private var queue
+    @State private var jobs: [ImportQueue.Job] = []
+    @State private var importError: String?
     @State private var picked: [PhotosPickerItem] = []
     @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
     @AppStorage(LibraryLayout.storageKey) private var layout = LibraryLayout.grid
@@ -52,8 +52,8 @@ struct SettingsView: View {
                         ForEach(jobs) { job in
                             SettingsDivider()
                             SettingsRow(
-                                job.url.host() ?? job.url.absoluteString, status(of: job),
-                                symbol: "link", tint: .blue
+                                job.url?.host() ?? job.url?.absoluteString ?? "Shared image", status(of: job),
+                                symbol: job.url == nil ? "photo" : "link", tint: .blue
                             ) {
                                 HStack {
                                     if job.failed {
@@ -67,8 +67,8 @@ struct SettingsView: View {
                             }
                         }
                     }
-                    if let downloadError {
-                        Text(downloadError).font(.footnote).foregroundStyle(.red)
+                    if let importError {
+                        Text(importError).font(.footnote).foregroundStyle(.red)
                     }
                 }
                 .padding(EdgeInsets(top: 10, leading: 24, bottom: 24, trailing: 24))
@@ -80,7 +80,7 @@ struct SettingsView: View {
             guard let queue else { return }
             for await _ in await river.library.updates() {
                 do { jobs = try await queue.jobs() }
-                catch { downloadError = error.localizedDescription }
+                catch { importError = error.localizedDescription }
             }
         }
         .onChange(of: picked) {
@@ -97,23 +97,24 @@ struct SettingsView: View {
         }
     }
 
-    private func status(of job: DownloadQueue.Job) -> String {
+    private func status(of job: ImportQueue.Job) -> String {
         switch job.status {
+        case .pending: "Waiting to import"
         case .downloading: "Downloading…"
-        case .processing: "Saving page…"
+        case .processing: job.url == nil ? "Importing image…" : "Saving page…"
         case .waitingForForeground: "Waiting for River to be active"
-        case .failed: "Download failed"
+        case .failed: job.url == nil ? "Import failed" : "Download failed"
         }
     }
 
-    private func update(_ job: DownloadQueue.Job, in queue: DownloadQueue, retry: Bool) {
+    private func update(_ job: ImportQueue.Job, in queue: ImportQueue, retry: Bool) {
         Task {
-            downloadError = nil
+            importError = nil
             do {
                 if retry { try await queue.retry(job.id) }
                 else { try await queue.cancel(job.id) }
             } catch {
-                downloadError = error.localizedDescription
+                importError = error.localizedDescription
             }
         }
     }

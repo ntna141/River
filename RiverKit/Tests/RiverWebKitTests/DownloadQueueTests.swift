@@ -6,7 +6,7 @@ import Testing
 @Suite(.timeLimit(.minutes(1))) struct DownloadQueueTests {
     private let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
 
-    private func settle(_ queue: DownloadQueue) async throws {
+    private func settle(_ queue: ImportQueue) async throws {
         let deadline = ContinuousClock.now + .seconds(18)
         while try await queue.jobs().contains(where: { !$0.failed }) {
             guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
@@ -20,7 +20,7 @@ import Testing
         let url = URL(string: "https://example.invalid/private")!
         let page = ExtractedPage(url: url, title: "Private", markdown: "Only in Safari")
         try await confirmation("The extension can schedule sync before dismissal") { saved in
-            let queue = DownloadQueue(library: library) {
+            let queue = ImportQueue(library: library) {
                 #expect((try? await library.downloads().isEmpty) == true)
                 #expect((try? await library.items().first?.text) == "# Private\n\nKeep this")
                 saved()
@@ -43,7 +43,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try Library(directory: root)
         let (saves, saved) = AsyncStream.makeStream(of: Bool.self)
-        let queue = DownloadQueue(library: library) {
+        let queue = ImportQueue(library: library) {
             saved.yield((try? await library.downloads().isEmpty) == true)
         }
         try await queue.enqueue(#require(SharedLink(url)), notes: "Read again")
@@ -70,14 +70,14 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         let url = URL(string: "https://example.invalid/safari")!
         let page = ExtractedPage(url: url, title: "Shared", markdown: "Read me")
-        let job = LinkDownload(url: url, page: try JSONEncoder().encode(page), notes: "Notes")
+        let job = ImportJob(url: url, page: try JSONEncoder().encode(page), notes: "Notes")
         do {
             let writer = try Library(directory: root)
             try await writer.enqueueDownload(job)
             #expect(try await writer.items().isEmpty)
         }
         let library = try Library(directory: root)
-        let queue = DownloadQueue(library: library)
+        let queue = ImportQueue(library: library)
         await queue.resume()
         await queue.resume()
         #expect(try await library.items().map(\.text) == ["# Shared\n\nNotes"])
@@ -90,7 +90,7 @@ import Testing
         defer { server.stop() }
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try Library(directory: root)
-        let queue = DownloadQueue(library: library)
+        let queue = ImportQueue(library: library)
         let url = URL(string: "https://example.invalid/private")!
         let page = ExtractedPage(url: url, title: "Private", markdown: "Signed in", previewURLs: [preview])
         try await queue.enqueue(#require(SharedLink(url, page: page)), notes: "Read later")
@@ -102,11 +102,11 @@ import Testing
         #expect(item.text == "# Private\n\nRead later")
     }
 
-    @Test(arguments: [LinkDownload.State.downloading, .processing, .waitingForForeground])
-    func resumesFromTheDownloadedFileWithoutTheNetwork(_ state: LinkDownload.State) async throws {
+    @Test(arguments: [ImportJob.State.downloading, .processing, .waitingForForeground])
+    func resumesFromTheDownloadedFileWithoutTheNetwork(_ state: ImportJob.State) async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let url = URL(string: "https://example.invalid/offline")!
-        var job = LinkDownload(url: url, page: nil, notes: "Offline")
+        var job = ImportJob(url: url, page: nil, notes: "Offline")
         job.state = state
         let directory = root.appending(path: "downloads").appending(path: job.ticket.uuidString)
         do {
@@ -121,7 +121,7 @@ import Testing
             try DownloadedPage.store(source, request: url, response: response, in: directory)
         }
         let reader = try Library(directory: root)
-        let queue = DownloadQueue(library: reader)
+        let queue = ImportQueue(library: reader)
         await queue.resume()
         let item = try #require(try await reader.items().first)
         let file = try #require(try await reader.files(of: item.id).first)
@@ -140,13 +140,14 @@ import Testing
         defer { server.stop() }
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try Library(directory: root)
-        let queue = DownloadQueue(library: library)
-        var job = LinkDownload(url: url, page: nil, notes: "Already running")
+        let links = LinkDownloads(library: library)
+        let queue = ImportQueue(library: library, links: links)
+        var job = ImportJob(url: url, page: nil, notes: "Already running")
         job.state = .downloading
         job.attempts = 3
         job.updated = Date(timeIntervalSinceNow: -600)
         try await library.enqueueDownload(job)
-        let session = await queue.ownSession
+        let session = await links.ownSession
         let task = session.downloadTask(with: url)
         task.taskDescription = job.ticket.uuidString
         do {
@@ -165,17 +166,18 @@ import Testing
     @Test func leavesAnExtensionTransferAloneWhileItWaitsOffline() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try Library(directory: root)
-        var job = LinkDownload(url: URL(string: "https://example.invalid/story")!, page: nil, notes: "Offline")
+        var job = ImportJob(url: URL(string: "https://example.invalid/story")!, page: nil, notes: "Offline")
         job.sessionID = "River.downloads.share"
         job.state = .downloading
         job.updated = Date(timeIntervalSinceNow: -3600)
         job.attempts = 3
         try await library.enqueueDownload(job)
-        let queue = DownloadQueue(library: library)
+        let links = LinkDownloads(library: library)
+        let queue = ImportQueue(library: library, links: links)
         await queue.resume()
         let current = try #require(try await library.download(ticket: job.ticket))
         #expect(current.state == .downloading && current.attempts == 3)
-        #expect(await queue.ownSession.allTasks.isEmpty)
+        #expect(await links.ownSession.allTasks.isEmpty)
         #expect(try await library.items().isEmpty)
     }
 
@@ -186,9 +188,10 @@ import Testing
         defer { server.stop() }
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try Library(directory: root)
-        let queue = DownloadQueue(library: library)
+        let links = LinkDownloads(library: library)
+        let queue = ImportQueue(library: library, links: links)
         let page = ExtractedPage(url: url, title: "Story", markdown: "Signed in", previewURLs: [url])
-        var job = LinkDownload(url: url, page: safari ? try JSONEncoder().encode(page) : nil, notes: "Offline")
+        var job = ImportJob(url: url, page: safari ? try JSONEncoder().encode(page) : nil, notes: "Offline")
         job.state = .downloading
         job.attempts = 3
         try await library.enqueueDownload(job)
@@ -196,7 +199,7 @@ import Testing
             error: URLError(.notConnectedToInternet), status: nil, received: 0, expected: -1
         )
         #expect(result == .offline)
-        await queue.complete(job.ticket, outcome: result)
+        await links.complete(job.ticket, outcome: result)
         try await settle(queue)
         let item = try #require(try await library.items().first)
         #expect(Titled(item.text).body == "Offline")
@@ -213,7 +216,7 @@ import Testing
         defer { server.stop() }
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try Library(directory: root)
-        let queue = DownloadQueue(library: library)
+        let queue = ImportQueue(library: library)
         let url = URL(string: "https://example.invalid/private")!
         let page = ExtractedPage(url: url, title: "Story", markdown: "Original text", previewURLs: [preview])
         try await queue.enqueue(#require(SharedLink(url, page: page)), notes: "Read later")
@@ -230,7 +233,7 @@ import Testing
         defer { server.stop() }
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try Library(directory: root)
-        let queue = DownloadQueue(library: library)
+        let queue = ImportQueue(library: library)
         try await queue.enqueue(#require(SharedLink(url)))
         try await settle(queue)
         let job = try #require(try await library.downloads().first)
@@ -241,8 +244,8 @@ import Testing
     @Test func anOversizeCancellationIsPermanent() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try Library(directory: root)
-        let queue = DownloadQueue(library: library)
-        var job = LinkDownload(url: URL(string: "https://example.invalid/large")!, page: nil, notes: "Large")
+        let links = LinkDownloads(library: library)
+        var job = ImportJob(url: URL(string: "https://example.invalid/large")!, page: nil, notes: "Large")
         job.state = .downloading
         job.attempts = 1
         try await library.enqueueDownload(job)
@@ -250,10 +253,10 @@ import Testing
             error: URLError(.cancelled), status: 200, received: 512, expected: DownloadedPage.limit + 1
         )
         #expect(result == .tooLarge)
-        await queue.complete(job.ticket, outcome: result)
+        await links.complete(job.ticket, outcome: result)
         let stopped = try #require(try await library.download(ticket: job.ticket))
         #expect(stopped.state == .failed && stopped.attempts == 1)
-        #expect(await queue.ownSession.allTasks.isEmpty)
+        #expect(await links.ownSession.allTasks.isEmpty)
     }
 
     @Test func failedBackgroundRenderingWaitsForForeground() async throws {
@@ -262,8 +265,9 @@ import Testing
         defer { server.stop() }
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try Library(directory: root)
-        let queue = DownloadQueue(library: library)
-        var job = LinkDownload(url: url, page: nil, notes: "Later")
+        let links = LinkDownloads(library: library)
+        let queue = ImportQueue(library: library, links: links)
+        var job = ImportJob(url: url, page: nil, notes: "Later")
         job.state = .downloading
         try await library.enqueueDownload(job)
         let directory = library.downloadsDirectory.appending(path: job.ticket.uuidString)
@@ -276,7 +280,7 @@ import Testing
         let body = directory.appending(path: "body")
         try FileManager.default.removeItem(at: body)
         try FileManager.default.createDirectory(at: body, withIntermediateDirectories: true)
-        await queue.complete(job.ticket, outcome: .downloaded)
+        await links.complete(job.ticket, outcome: .downloaded)
         #expect(try await queue.jobs().first?.status == .waitingForForeground)
         #expect(try await library.items().isEmpty)
         await queue.resume()
@@ -290,12 +294,12 @@ import Testing
         defer { server.stop() }
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try Library(directory: root)
-        var job = LinkDownload(url: url, page: nil, notes: "Recovery")
+        var job = ImportJob(url: url, page: nil, notes: "Recovery")
         job.state = .downloading
         job.attempts = 1
         job.updated = Date(timeIntervalSinceNow: -600)
         try await library.enqueueDownload(job)
-        let queue = DownloadQueue(library: library)
+        let queue = ImportQueue(library: library)
         await queue.resume()
         #expect(try await library.download(ticket: job.ticket) == nil)
         try await settle(queue)
@@ -309,7 +313,7 @@ import Testing
         defer { server.stop() }
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try Library(directory: root)
-        let queue = DownloadQueue(library: library)
+        let queue = ImportQueue(library: library)
         try await queue.enqueue(#require(SharedLink(url)), notes: "Read later")
         try await settle(queue)
         #expect(try await queue.jobs().isEmpty)
@@ -329,7 +333,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try Library(directory: root)
         let url = base.appending(path: "original")
-        var job = LinkDownload(url: url, page: nil, notes: "Keep this")
+        var job = ImportJob(url: url, page: nil, notes: "Keep this")
         job.state = .downloading
         try await library.enqueueDownload(job)
         let source = root.appending(path: "rejected")
@@ -343,7 +347,7 @@ import Testing
         ))
         let directory = library.downloadsDirectory.appending(path: job.ticket.uuidString)
         try DownloadedPage.store(source, request: url, response: response, in: directory)
-        let queue = DownloadQueue(library: library)
+        let queue = ImportQueue(library: library)
         await queue.resume()
         #expect(try await queue.jobs().isEmpty)
         let item = try #require(try await library.items().first)
@@ -361,7 +365,7 @@ import Testing
         defer { server.stop() }
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try Library(directory: root)
-        let queue = DownloadQueue(library: library) {
+        let queue = ImportQueue(library: library) {
             Issue.record("A failed download requested sync")
         }
         let id = try await queue.enqueue(#require(SharedLink(url)), notes: "Important")
@@ -385,7 +389,7 @@ import Testing
         let document = try await WebCapture().download(ExtractedPage(url: url, title: "Story", markdown: "Page"))
         defer { document.removeTemporaryFiles() }
         for cancel in [true, false] {
-            var job = LinkDownload(url: url, page: nil, notes: "")
+            var job = ImportJob(url: url, page: nil, notes: "")
             job.state = .processing
             try await library.enqueueDownload(job)
             if cancel {

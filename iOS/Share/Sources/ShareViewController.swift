@@ -29,30 +29,37 @@ private struct ShareForm: View {
 
     @State private var notes = ""
     @State private var link: SharedLink?
+    @State private var images: SharedImages?
+    @State private var duplicates = 0
     @State private var attempt = 0
     @State private var error: String?
     @State private var saving = false
     @FocusState private var editing: Bool
 
+    private var hasContent: Bool { link != nil || images != nil }
+
     private var isUnreadable: Bool {
-        link == nil && error != nil
+        !hasContent && error != nil
     }
 
     var body: some View {
         VStack(spacing: 0) {
             SheetHeader(title: "Save to River", close: cancel)
+                .disabled(saving)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     source
-                    if let error, link != nil {
+                    if let error, hasContent {
                         Text(error)
                             .font(.system(size: 12))
                             .foregroundStyle(Palette.danger)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 12)
                     }
-                    SettingsDivider()
-                    notesField
+                    if duplicates == 0 {
+                        SettingsDivider()
+                        notesField
+                    }
                 }
                 .padding(EdgeInsets(top: 10, leading: 24, bottom: 24, trailing: 24))
             }
@@ -67,25 +74,27 @@ private struct ShareForm: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.raised.ignoresSafeArea())
-        .task(id: attempt) { await readLink() }
+        .task(id: attempt) { await readInput() }
     }
 
     @ViewBuilder private var action: some View {
-        if isUnreadable {
+        if duplicates > 0 {
+            Button("Done", systemImage: "checkmark") { context.completeRequest(returningItems: nil) }
+        } else if isUnreadable {
             Button("Retry", systemImage: "arrow.clockwise") { attempt += 1 }
         } else {
             Button(saving ? "Saving…" : "Save", systemImage: "bookmark", action: save)
-                .disabled(link == nil || saving)
+                .disabled(!hasContent || saving)
         }
     }
 
     private var source: some View {
         HStack(spacing: 12) {
-            IconTile(symbol: isUnreadable ? "exclamationmark.triangle" : "link", tint: isUnreadable ? .orange : .blue)
+            IconTile(symbol: isUnreadable ? "exclamationmark.triangle" : (images == nil ? "link" : "photo"), tint: isUnreadable ? .orange : .blue)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(link == nil && !isUnreadable ? Palette.gray : Palette.ink)
+                    .foregroundStyle(!hasContent && !isUnreadable ? Palette.gray : Palette.ink)
                     .lineLimit(2)
                 if let detail {
                     Text(detail)
@@ -97,10 +106,10 @@ private struct ShareForm: View {
             }
             .layoutPriority(1)
             Spacer(minLength: 8)
-            if saving || (link == nil && error == nil) {
+            if saving || (!hasContent && error == nil) {
                 ProgressView()
                     .controlSize(.small)
-                    .accessibilityLabel(saving ? "Saving" : "Reading link")
+                    .accessibilityLabel(saving ? "Saving" : "Reading shared content")
             }
         }
     }
@@ -127,12 +136,17 @@ private struct ShareForm: View {
     }
 
     private var title: String {
-        guard let link else { return isUnreadable ? "No link found" : "Reading link…" }
+        if let images { return images.count == 1 ? "1 image" : "\(images.count) images" }
+        guard let link else { return isUnreadable ? "Cannot read shared content" : "Reading shared content…" }
         let title = link.page?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return title.isEmpty ? host : title
     }
 
     private var detail: String? {
+        if let images {
+            if duplicates > 0 { return "\(duplicates) already in River or queued." }
+            return images.count == 1 ? "River will import this image." : "Notes apply to each new image."
+        }
         guard let link else { return error }
         let address = link.url.absoluteString.replacing(/^https?:\/\/(www\.)?/, with: "").replacing(/\/$/, with: "")
         if link.page?.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false { return host }
@@ -144,14 +158,17 @@ private struct ShareForm: View {
         return link.url.host()?.replacing(/^www\./, with: "") ?? link.url.absoluteString
     }
 
-    private func readLink() async {
+    private func readInput() async {
         error = nil
-        guard let items = context.inputItems as? [NSExtensionItem],
-              let shared = await SharedLink.read(items) else {
-            error = "Share a web link with River."
-            return
+        let items = context.inputItems as? [NSExtensionItem] ?? []
+        let photos = SharedImages(items)
+        if let shared = await SharedLink.read(items, includeText: photos == nil) {
+            link = shared
+        } else if let photos {
+            images = photos
+        } else {
+            error = "Share a web link or an image with River."
         }
-        link = shared
     }
 
     private func cancel() {
@@ -159,14 +176,27 @@ private struct ShareForm: View {
     }
 
     private func save() {
-        guard let link, !saving else { return }
+        guard hasContent, !saving else { return }
         editing = false
         saving = true
         error = nil
         Task {
             do {
-                let queue = try await ShareDownloads.shared.open()
-                try await queue.enqueue(link, notes: notes)
+                let queue = try await ShareImports.shared.open()
+                if let link {
+                    try await queue.enqueue(link, notes: notes)
+                } else if let images {
+                    let added = try await images.enqueue(in: queue, notes: notes)
+                    if added > 0 {
+                        await ShareSync.scheduleImports()
+                        await ShareSync.schedule()
+                    }
+                    if added < images.count {
+                        duplicates = images.count - added
+                        saving = false
+                        return
+                    }
+                }
                 context.completeRequest(returningItems: nil)
             } catch {
                 saving = false
@@ -204,13 +234,13 @@ private struct WideButtonStyle: ButtonStyle {
     }
 }
 
-private actor ShareDownloads {
-    static let shared = ShareDownloads()
-    private var queue: DownloadQueue?
+private actor ShareImports {
+    static let shared = ShareImports()
+    private var queue: ImportQueue?
 
-    func open() throws -> DownloadQueue {
+    func open() throws -> ImportQueue {
         if let queue { return queue }
-        let opened = DownloadQueue(library: try SharedLibrary().openForExtension()) {
+        let opened = ImportQueue(library: try SharedLibrary().openForExtension()) {
             await ShareSync.schedule()
         }
         queue = opened

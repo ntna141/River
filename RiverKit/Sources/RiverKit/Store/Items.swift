@@ -133,6 +133,10 @@ enum Items {
         }
     }
 
+    static func containsAsset(_ db: Database, _ asset: String) throws -> Bool {
+        try Int.fetchOne(db, sql: "SELECT 1 FROM items WHERE asset = ? LIMIT 1", arguments: [asset]) != nil
+    }
+
     static func assets(_ db: Database) throws -> Set<String> {
         let statement = try db.cachedStatement(sql: "SELECT asset FROM items WHERE asset IS NOT NULL")
         return Set(try String.fetchAll(statement))

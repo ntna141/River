@@ -48,8 +48,8 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         RiverAppGroup: $(RIVER_APP_GROUP)
         RiverCloudContainer: $(RIVER_CLOUD_CONTAINER)
-        BGTaskSchedulerPermittedIdentifiers: [$(RIVER_BUNDLE_PREFIX).river.share-sync]
-        UIBackgroundModes: [remote-notification, fetch]
+        BGTaskSchedulerPermittedIdentifiers: [$(RIVER_BUNDLE_PREFIX).river.share-sync, $(RIVER_BUNDLE_PREFIX).river.image-import]
+        UIBackgroundModes: [remote-notification, fetch, processing]
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
@@ -85,7 +85,7 @@ targets:
       path: iOS/Share/Info.plist
       properties:
         CFBundleDisplayName: River
-        BGTaskSchedulerPermittedIdentifiers: [$(RIVER_BUNDLE_PREFIX).river.share-sync]
+        BGTaskSchedulerPermittedIdentifiers: [$(RIVER_BUNDLE_PREFIX).river.share-sync, $(RIVER_BUNDLE_PREFIX).river.image-import]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         RiverAppGroup: $(RIVER_APP_GROUP)
@@ -98,6 +98,7 @@ targets:
               NSExtensionActivationDictionaryVersion: 2
               NSExtensionActivationSupportsWebPageWithMaxCount: 1
               NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsImageWithMaxCount: 100
               NSExtensionActivationSupportsText: true
     entitlements:
       path: iOS/Share/RiverShare.entitlements

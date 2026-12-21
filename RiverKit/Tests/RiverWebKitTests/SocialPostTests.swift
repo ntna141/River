@@ -98,7 +98,7 @@ struct SocialPostTests {
             """,
         ])
         #expect(SocialPost.x("river", "124").extract(json, source: url) == nil)
-        var job = LinkDownload(url: url, page: nil, notes: "Keep")
+        var job = ImportJob(url: url, page: nil, notes: "Keep")
         job.state = .downloading
         try await library.enqueueDownload(job)
         let source = root.appending(path: "temporary")
@@ -110,7 +110,7 @@ struct SocialPostTests {
         let server = try CaptureServer()
         let base = try await server.start()
         defer { server.stop() }
-        let queue = DownloadQueue(library: library, fetchPreview: { address in
+        let queue = LinkDownloads(library: library, fetchPreview: { address in
             #expect(address == url)
             if preview == "unavailable" { throw URLError(.timedOut) }
             let (image, _) = try await URLSession.shared.data(from: base.appending(path: preview))
