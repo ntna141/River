@@ -104,53 +104,18 @@ struct ArticleView: View {
     }
 
     private var tagBar: some View {
-        HStack(spacing: 8) {
-            Button {
+        TagChipRow(
+            tags: TagNames.ordered(tags.names, picked: activeTag),
+            add: {
                 controller.endEditing()
                 isAddingTag = true
-            } label: {
-                Label("Tags", systemImage: "plus")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Palette.body)
-                    .frame(minHeight: 44)
-                    .contentShape(.rect)
+            },
+            remove: tags.remove,
+            pick: { tag in
+                leaveEditor()
+                pick(tag)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Add tag")
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(TagNames.ordered(tags.names, picked: activeTag), id: \.self) { tag in
-                        HStack(spacing: 0) {
-                            Button {
-                                leaveEditor()
-                                pick(tag)
-                            } label: {
-                                Text("#\(tag)")
-                                    .padding(.leading, 10)
-                                    .frame(minWidth: 44, minHeight: 44)
-                                    .contentShape(.rect)
-                            }
-                            Button { tags.remove(tag) } label: {
-                                Image(systemName: "xmark")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(Palette.gray)
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(.rect)
-                            }
-                            .accessibilityLabel("Remove \(tag)")
-                        }
-                        .buttonStyle(.plain)
-                        .font(.subheadline)
-                        .foregroundStyle(Palette.body)
-                        .background {
-                            Control.shape.fill(Palette.chip).padding(.vertical, 6)
-                        }
-                    }
-                }
-            }
-        }
-        .frame(height: 44)
+        )
         .padding(.horizontal, 20)
     }
 
@@ -252,116 +217,9 @@ struct ArticleView: View {
 
 private struct ArticleTagPicker: View {
     let tags: EntryTags
-    @Environment(\.dismiss) private var dismiss
-    @State private var query = ""
-    @FocusState private var isFinding: Bool
 
     var body: some View {
-        let selected = Set(tags.names)
-        let known = Set(tags.available)
-        let choices = tags.available + tags.names.filter { !known.contains($0) }
-        let name = TagNames.draft(query)
-
-        VStack(spacing: 0) {
-            SheetHeader(title: "Tags", close: { dismiss() })
-
-            HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass")
-                    .font(Toolbar.symbol)
-                    .foregroundStyle(Palette.gray)
-                    .accessibilityHidden(true)
-                TextField("", text: $query, prompt: Text("Find or create tag").foregroundStyle(Palette.gray))
-                    .plainTextInput()
-                    .textInputAutocapitalization(.never)
-                    .submitLabel(.done)
-                    .font(.system(size: 15))
-                    .foregroundStyle(Palette.ink)
-                    .focused($isFinding)
-                    .onSubmit {
-                        if !name.isEmpty { toggle(name) }
-                    }
-                    .accessibilityLabel("Find or create tag")
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 44)
-            .background(Palette.chip, in: Control.shape)
-            .contentShape(Control.shape)
-            .onTapGesture { isFinding = true }
-            .padding(EdgeInsets(top: 4, leading: 24, bottom: 8, trailing: 24))
-
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    if !name.isEmpty && !choices.contains(name) {
-                        Button {
-                            toggle(name)
-                        } label: {
-                            TagPickerRow {
-                                Label("Create #\(name)", systemImage: "plus")
-                                    .foregroundStyle(Palette.body)
-                            }
-                        }
-                    }
-                    ForEach(TagNames.matching(choices, for: query), id: \.self) { tag in
-                        Button {
-                            toggle(tag)
-                        } label: {
-                            TagPickerRow {
-                                Text("#\(tag)")
-                                    .foregroundStyle(Palette.ink)
-                                    .lineLimit(1)
-                                Spacer(minLength: 12)
-                                if selected.contains(tag) {
-                                    Image(systemName: "checkmark")
-                                        .font(Control.symbol)
-                                        .foregroundStyle(Palette.ink)
-                                }
-                            }
-                        }
-                        .accessibilityAddTraits(selected.contains(tag) ? .isSelected : [])
-                    }
-                }
-                .buttonStyle(TagPickerRowStyle())
-                .padding(.horizontal, 24)
-                .padding(.bottom, 24)
-            }
-            .scrollDismissesKeyboard(.interactively)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Palette.raised.ignoresSafeArea())
-    }
-
-    private func toggle(_ tag: String) {
-        if tags.names.contains(tag) {
-            tags.remove(tag)
-        } else {
-            tags.add(tag)
-        }
-        query = ""
-    }
-}
-
-private struct TagPickerRow<Content: View>: View {
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        HStack(spacing: 8) {
-            content
-        }
-        .font(.system(size: 15))
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Palette.line)
-                .frame(height: 1)
-        }
-        .contentShape(.rect)
-    }
-}
-
-private struct TagPickerRowStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.6 : 1)
+        TagPickerSheet(names: tags.names, available: tags.available, add: tags.add, remove: tags.remove)
     }
 }
 

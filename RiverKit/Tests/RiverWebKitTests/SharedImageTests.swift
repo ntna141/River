@@ -21,7 +21,7 @@ import UniformTypeIdentifiers
         return data as Data
     }
 
-    private func share(_ originals: [Data], in queue: ImportQueue, notes: String = "") async throws -> Int {
+    private func share(_ originals: [Data], in queue: ImportQueue, notes: String = "", tags: [String] = []) async throws -> Int {
         let items = originals.map { original in
             let item = NSExtensionItem()
             let provider = NSItemProvider()
@@ -34,7 +34,7 @@ import UniformTypeIdentifiers
         }
         let photos = try #require(SharedImages(items))
         #expect(photos.count == originals.count)
-        return try await photos.enqueue(in: queue, notes: notes)
+        return try await photos.enqueue(in: queue, notes: notes, tags: tags)
     }
 
     @Test func queuesOriginalsAndImportsOnceAcrossLaunches() async throws {
@@ -45,11 +45,12 @@ import UniformTypeIdentifiers
         do {
             let library = try Library(directory: root)
             let queue = ImportQueue(library: library)
-            #expect(try await share([first, second, first], in: queue, notes: "Shared note") == 2)
+            #expect(try await share([first, second, first], in: queue, notes: "Shared note", tags: ["trip", " japan ", "trip"]) == 2)
             #expect(try await share([first], in: queue) == 0)
             #expect(try await library.items().isEmpty)
             job = try #require(try await library.downloads().first)
             #expect(job.source == .image(asset: PhotoImport.key(of: first)))
+            #expect(job.tags == ["trip", "japan"])
             #expect(try await queue.jobs().allSatisfy { $0.status == .pending && $0.url == nil })
         }
         let file = root.appending(path: "downloads/\(job.ticket.uuidString)/original")
@@ -62,6 +63,8 @@ import UniformTypeIdentifiers
         #expect(saved.kind == .picture && saved.asset == PhotoImport.key(of: first))
         #expect(saved.createdAt == job.created)
         #expect(saved.text == "Shared note")
+        #expect(saved.tags == ["trip", "japan"])
+        #expect(Set(try await library.createdTags()) == ["trip", "japan"])
         #expect(try await queue.jobs().count == 1)
         await queue.resume()
         #expect(try await queue.jobs().isEmpty)

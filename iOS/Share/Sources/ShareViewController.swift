@@ -1,5 +1,5 @@
+import RiverCore
 import RiverKit
-import RiverUI
 import RiverWebKit
 import SwiftUI
 import UIKit
@@ -28,6 +28,9 @@ private struct ShareForm: View {
     let context: NSExtensionContext
 
     @State private var notes = ""
+    @State private var tags: [String] = []
+    @State private var availableTags: [String] = []
+    @State private var isPickingTags = false
     @State private var link: SharedLink?
     @State private var images: SharedImages?
     @State private var duplicates = 0
@@ -59,6 +62,8 @@ private struct ShareForm: View {
                     if duplicates == 0 {
                         SettingsDivider()
                         notesField
+                        SettingsDivider()
+                        tagsField
                     }
                 }
                 .padding(EdgeInsets(top: 10, leading: 24, bottom: 24, trailing: 24))
@@ -75,6 +80,15 @@ private struct ShareForm: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.raised.ignoresSafeArea())
         .task(id: attempt) { await readInput() }
+        .task { availableTags = (try? await ShareImports.shared.tags()) ?? [] }
+        .sheet(isPresented: $isPickingTags) {
+            TagPickerSheet(
+                names: tags,
+                available: availableTags,
+                add: { tag in if !tags.contains(tag) { tags.append(tag) } },
+                remove: { tag in tags.removeAll { $0 == tag } }
+            )
+        }
     }
 
     @ViewBuilder private var action: some View {
@@ -135,6 +149,25 @@ private struct ShareForm: View {
         .onTapGesture { editing = true }
     }
 
+    private var tagsField: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Tags")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Palette.gray)
+            TagChipRow(
+                tags: tags,
+                title: "Add tag",
+                collapsesTitle: true,
+                add: {
+                    editing = false
+                    isPickingTags = true
+                },
+                remove: { tag in tags.removeAll { $0 == tag } }
+            )
+        }
+        .disabled(saving)
+    }
+
     private var title: String {
         if let images { return images.count == 1 ? "1 image" : "\(images.count) images" }
         guard let link else { return isUnreadable ? "Cannot read shared content" : "Reading shared content…" }
@@ -184,9 +217,9 @@ private struct ShareForm: View {
             do {
                 let queue = try await ShareImports.shared.open()
                 if let link {
-                    try await queue.enqueue(link, notes: notes)
+                    try await queue.enqueue(link, notes: notes, tags: tags)
                 } else if let images {
-                    let added = try await images.enqueue(in: queue, notes: notes)
+                    let added = try await images.enqueue(in: queue, notes: notes, tags: tags)
                     if added > 0 {
                         await ShareSync.scheduleImports()
                         await ShareSync.schedule()
@@ -236,14 +269,26 @@ private struct WideButtonStyle: ButtonStyle {
 
 private actor ShareImports {
     static let shared = ShareImports()
+    private var library: Library?
     private var queue: ImportQueue?
+
+    func tags() async throws -> [String] {
+        try await openLibrary().createdTags()
+    }
 
     func open() throws -> ImportQueue {
         if let queue { return queue }
-        let opened = ImportQueue(library: try SharedLibrary().openForExtension()) {
+        let opened = ImportQueue(library: try openLibrary()) {
             await ShareSync.schedule()
         }
         queue = opened
+        return opened
+    }
+
+    private func openLibrary() throws -> Library {
+        if let library { return library }
+        let opened = try SharedLibrary().openForExtension()
+        library = opened
         return opened
     }
 }

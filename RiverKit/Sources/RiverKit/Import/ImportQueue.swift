@@ -52,9 +52,9 @@ public actor ImportQueue {
     }
 
     @discardableResult
-    package func enqueueImages(_ files: [URL], notes: String = "") async throws -> Int {
+    package func enqueueImages(_ files: [URL], notes: String = "", tags: [String] = []) async throws -> Int {
         let images = try files.map { (file: $0, asset: try PhotoImport.key(of: $0)) }
-        return try await library.enqueueImages(images, notes: notes)
+        return try await library.enqueueImages(images, notes: notes, tags: tags)
     }
 
     public func jobs() async throws -> [Job] {

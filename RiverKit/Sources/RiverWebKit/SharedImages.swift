@@ -17,7 +17,7 @@ public struct SharedImages {
         if images.isEmpty { return nil }
     }
 
-    public nonisolated(nonsending) func enqueue(in queue: ImportQueue, notes: String) async throws -> Int {
+    public nonisolated(nonsending) func enqueue(in queue: ImportQueue, notes: String, tags: [String] = []) async throws -> Int {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -36,6 +36,6 @@ public struct SharedImages {
             files.append(file)
         }
         try Task.checkCancellation()
-        return try await queue.enqueueImages(files, notes: notes)
+        return try await queue.enqueueImages(files, notes: notes, tags: tags)
     }
 }

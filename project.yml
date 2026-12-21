@@ -81,6 +81,8 @@ targets:
         product: RiverWebKit
       - package: RiverKit
         product: RiverUI
+      - package: RiverKit
+        product: RiverCore
     info:
       path: iOS/Share/Info.plist
       properties:

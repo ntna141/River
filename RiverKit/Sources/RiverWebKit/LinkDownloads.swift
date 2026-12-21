@@ -8,8 +8,8 @@ extension ImportQueue {
     }
 
     @discardableResult
-    public func enqueue(_ link: SharedLink, notes: String = "") async throws -> UUID {
-        let job = ImportJob(url: link.url, page: try link.page.map { try JSONEncoder().encode($0) }, notes: notes)
+    public func enqueue(_ link: SharedLink, notes: String = "", tags: [String] = []) async throws -> UUID {
+        let job = ImportJob(url: link.url, page: try link.page.map { try JSONEncoder().encode($0) }, notes: notes, tags: tags)
         try await library.enqueueDownload(job)
         await links.start(job)
         return job.id
@@ -298,7 +298,7 @@ actor LinkDownloads: LinkProcessing {
                 defer { document.removeTemporaryFiles() }
                 guard document.hasContent else { throw URLError(.cannotLoadFromNetwork) }
                 try Task.checkCancellation()
-                _ = try await document.save(in: library, notes: active.notes, completing: active)
+                _ = try await document.save(in: library, notes: active.notes, tags: active.tags, completing: active)
                 removeFiles(active.ticket)
                 await onSaved()
             } catch is CancellationError {

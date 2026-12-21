@@ -106,6 +106,25 @@ public struct Chip: View {
     }
 }
 
+public struct ToolbarIcon: View {
+    private let name: String
+
+    public init(_ name: String) {
+        self.name = name
+    }
+
+    public var body: some View {
+        #if os(macOS)
+        Image(systemName: name)
+            .resizable()
+            .scaledToFit()
+            .frame(width: 20 * Toolbar.scale, height: 15 * Toolbar.scale)
+        #else
+        Image(systemName: name)
+        #endif
+    }
+}
+
 public struct ToolButton: View {
     private enum Glyph {
         case symbol(String), letter(String), title(String)
@@ -149,8 +168,13 @@ public struct ToolButton: View {
         Button(action: action) {
             Group {
                 switch glyph {
-                case .symbol(let name): Image(systemName: name)
-                case .letter(let letter), .title(let letter): Text(letter)
+                case .symbol(let name): ToolbarIcon(name)
+                case .letter(let letter):
+                    Text(letter)
+                        #if os(macOS)
+                        .font(.system(size: 18 * Toolbar.scale))
+                        #endif
+                case .title(let title): Text(title)
                 }
             }
             .fontWeight(weight)
@@ -174,21 +198,20 @@ public struct SearchGroup<Field: View, Status: View>: View {
 
     public var body: some View {
         HStack(spacing: Toolbar.itemSpacing) {
-            Image(systemName: "magnifyingglass")
+            ToolbarIcon("magnifyingglass")
                 .font(Toolbar.symbol)
                 .foregroundStyle(Palette.gray)
                 .frame(width: Toolbar.buttonSize, height: Toolbar.buttonSize)
                 .contentShape(.rect)
                 .onTapGesture(perform: focus)
             field
-                .frame(minWidth: 130, idealWidth: 238, maxWidth: 238)
+                .frame(minWidth: 130, idealWidth: 238 * Toolbar.scale, maxWidth: 238 * Toolbar.scale)
                 .frame(height: Toolbar.buttonSize)
             status
                 .font(Toolbar.status)
                 .foregroundStyle(Palette.gray)
                 .lineLimit(1)
-                .fixedSize()
-                .padding(.trailing, 11)
+                .padding(.trailing, 11 * Toolbar.scale)
         }
         .toolbarGroup()
     }
@@ -218,16 +241,28 @@ public struct SearchStatus: View {
             if let count {
                 Text("\(count)")
                     .monospacedDigit()
+                    .fixedSize()
             }
         case .preparing:
-            Text("Preparing search")
+            ViewThatFits(in: .horizontal) {
+                Text("Preparing search")
+                Text("Preparing")
+            }
         case .downloading(let fraction):
-            Text("Downloading the search model \(Int(fraction * 100))%")
+            let percent = Int(fraction * 100)
+            ViewThatFits(in: .horizontal) {
+                Text("Downloading the search model \(percent)%")
+                Text("\(percent)%")
+                    .help("Downloading the search model")
+            }
         case .failed:
-            HStack(spacing: 10) {
-                Text("Search by meaning is unavailable")
-                Button("Try again", systemImage: "arrow.clockwise", action: retry)
-                    .buttonStyle(.quiet)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    Text("Search by meaning is unavailable")
+                    Button("Try again", systemImage: "arrow.clockwise", action: retry)
+                        .buttonStyle(.quiet)
+                }
+                ToolButton(symbol: "arrow.clockwise", help: "Search by meaning is unavailable. Try again", action: retry)
             }
         }
     }
@@ -268,7 +303,7 @@ public struct BarDivider: View {
         Rectangle()
             .fill(Palette.faint)
             .frame(width: 1, height: Toolbar.dividerHeight)
-            .padding(.horizontal, 5)
+            .padding(.horizontal, Toolbar.padding)
     }
 }
 

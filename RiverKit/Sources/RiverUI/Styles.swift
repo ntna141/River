@@ -81,19 +81,25 @@ public enum Control {
 }
 
 public enum Toolbar {
-    public static let buttonSize: CGFloat = 31
-    public static let buttonCorner: CGFloat = 9
-    public static let padding: CGFloat = 5
-    public static let corner: CGFloat = 13
-    public static let gap: CGFloat = 9
-    public static let itemSpacing: CGFloat = 2
-    public static let dividerHeight: CGFloat = 17
+    #if os(macOS)
+    public static let scale: CGFloat = 1.1
+    #else
+    public static let scale: CGFloat = 1
+    #endif
+    public static let buttonSize: CGFloat = 31 * scale
+    public static let buttonCorner: CGFloat = 9 * scale
+    public static let padding: CGFloat = 5 * scale
+    public static let corner: CGFloat = 13 * scale
+    public static let gap: CGFloat = 9 * scale
+    public static let itemSpacing: CGFloat = 2 * scale
+    public static let dividerHeight: CGFloat = 17 * scale
     public static let badgeSize: CGFloat = buttonSize + padding * 2
-    public static let label = Font.system(size: 14)
-    public static let strong = Font.system(size: 14, weight: .semibold)
-    public static let symbol = Font.system(size: 14, weight: .medium)
-    public static let status = Font.system(size: 13)
-    public static let badgeSymbol = Font.system(size: 15, weight: .semibold)
+    public static let labelSize: CGFloat = 14 * scale
+    public static let label = Font.system(size: labelSize)
+    public static let strong = Font.system(size: labelSize, weight: .semibold)
+    public static let symbol = Font.system(size: labelSize, weight: .medium)
+    public static let status = Font.system(size: 13 * scale)
+    public static let badgeSymbol = Font.system(size: 15 * scale, weight: .semibold)
     public static let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
 }
 

@@ -236,6 +236,7 @@ struct NoteFindBar: View {
 struct SearchTextField: NSViewRepresentable {
     @Binding var text: String
     let placeholder: String
+    var fontSize: CGFloat = 14
     var focusToken = 0
     let onEscape: () -> Void
     var onStep: ((Int) -> Void)?
@@ -276,7 +277,7 @@ struct SearchTextField: NSViewRepresentable {
         let field = NSTextField()
         private let placeholderText: String
 
-        init(placeholder: String) {
+        init(placeholder: String, fontSize: CGFloat) {
             placeholderText = placeholder
             super.init(frame: .zero)
             field.isBezeled = false
@@ -285,7 +286,7 @@ struct SearchTextField: NSViewRepresentable {
             field.focusRingType = .none
             field.usesSingleLineMode = true
             field.lineBreakMode = .byTruncatingTail
-            field.font = .systemFont(ofSize: 14)
+            field.font = .systemFont(ofSize: fontSize)
             field.translatesAutoresizingMaskIntoConstraints = false
             field.setAccessibilityLabel(placeholder)
             addSubview(field)
@@ -338,7 +339,7 @@ struct SearchTextField: NSViewRepresentable {
                 field.placeholderAttributedString = NSAttributedString(
                     string: placeholderText,
                     attributes: [
-                        .font: NSFont.systemFont(ofSize: 14),
+                        .font: field.font ?? NSFont.systemFont(ofSize: 14),
                         .foregroundColor: Palette.grayColor,
                     ]
                 )
@@ -353,7 +354,7 @@ struct SearchTextField: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> ContainerView {
-        let view = ContainerView(placeholder: placeholder)
+        let view = ContainerView(placeholder: placeholder, fontSize: fontSize)
         view.field.delegate = context.coordinator
         view.field.stringValue = text
         context.coordinator.lastFocusToken = focusToken

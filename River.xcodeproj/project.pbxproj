@@ -34,6 +34,7 @@
 		49C8E5239C8D06266D2DD91B /* RiverWebKit in Frameworks */ = {isa = PBXBuildFile; productRef = F0691525249DD638F9E32947 /* RiverWebKit */; };
 		4CC1B7B355D32D477CE0EBC4 /* RiverWebKit in Frameworks */ = {isa = PBXBuildFile; productRef = 74EAB4C8B9DF1B655202969E /* RiverWebKit */; };
 		53058CEE4E927F5AF8B853EE /* Editor in Resources */ = {isa = PBXBuildFile; fileRef = 232504B10B482763B4B7F3E7 /* Editor */; };
+		54CFA6C79B45630468F928F1 /* RiverCore in Frameworks */ = {isa = PBXBuildFile; productRef = 22218D1C18558AD88E594FC0 /* RiverCore */; };
 		54E61430ED15C9795BBC5390 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5762AAE24BD4E5A4D49F111 /* ShareViewController.swift */; };
 		5B76F0730130D28BE67F158E /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6CC4A46AE7E627C0A0E09BF /* LibraryView.swift */; };
 		5BAB68DE167842F49DD13EEB /* NotchPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE009503FD4000FF331A0343 /* NotchPanel.swift */; };
@@ -197,6 +198,7 @@
 				25C5876683B817FA42001AFE /* RiverKit in Frameworks */,
 				4CC1B7B355D32D477CE0EBC4 /* RiverWebKit in Frameworks */,
 				3324AB41673F0842B6F1D6A4 /* RiverUI in Frameworks */,
+				54CFA6C79B45630468F928F1 /* RiverCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -492,6 +494,7 @@
 				D629A7258B40150E439274E2 /* RiverKit */,
 				74EAB4C8B9DF1B655202969E /* RiverWebKit */,
 				71E8C527502480D133AD6F2C /* RiverUI */,
+				22218D1C18558AD88E594FC0 /* RiverCore */,
 			);
 			productName = RiverShare;
 			productReference = 8A27C42C4248D337E655A859 /* RiverShare.appex */;
@@ -1081,6 +1084,10 @@
 		10AB8D3B2C70150C030476CB /* RiverHelperKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = RiverHelperKit;
+		};
+		22218D1C18558AD88E594FC0 /* RiverCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RiverCore;
 		};
 		29FD1F771AF52B240DA8FA83 /* RiverKit */ = {
 			isa = XCSwiftPackageProductDependency;

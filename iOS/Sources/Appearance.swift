@@ -43,38 +43,57 @@ enum LibraryLayout: Int, CaseIterable, Identifiable {
 }
 
 extension View {
-    func docked(draggable: Bool = true) -> some View {
-        modifier(Docked(draggable: draggable))
+    func docked(draggable: Bool = true, collapsedWidth: CGFloat? = nil) -> some View {
+        modifier(Docked(draggable: draggable, collapsedWidth: collapsedWidth))
     }
 }
 
 private struct Docked: ViewModifier {
     private static let keyboardGap: CGFloat = 8
     let draggable: Bool
-    @State private var isKeyboardUp = false
+    let collapsedWidth: CGFloat?
+    @State private var keyboardHeight: CGFloat = 0
+    @State private var isKeyboardShown = false
 
-    private var rest: CGFloat {
-        let inset = UIApplication.shared.connectedScenes
+    private var window: UIWindow? {
+        UIApplication.shared.connectedScenes
             .compactMap { ($0 as? UIWindowScene)?.keyWindow }
-            .first?.safeAreaInsets.bottom ?? 0
-        return inset > 0 ? 22 - inset : 12
+            .first
     }
 
     func body(content: Content) -> some View {
-        Group {
-            if draggable {
-                content.modifier(KeyboardDrag(gap: isKeyboardUp ? Self.keyboardGap : nil))
-            } else {
-                content
+        GeometryReader { geometry in
+            let rest: CGFloat = (window?.safeAreaInsets.bottom ?? 0) > 0 ? 22 : 12
+            let covered = max(0, (window?.bounds.maxY ?? 0) - geometry.frame(in: .global).maxY)
+            let progress = min(1, covered / max(1, keyboardHeight))
+            let gap = max(rest - covered, Self.keyboardGap)
+            let width = geometry.size.width
+            let extra = max(0, width - (collapsedWidth ?? width))
+            Group {
+                if draggable {
+                    content.modifier(KeyboardDrag(gap: isKeyboardShown ? Self.keyboardGap : nil))
+                } else {
+                    content
+                }
             }
+            .padding(.horizontal, extra * (1 - progress) / 2)
+            .padding(.bottom, gap)
+            .transaction(value: covered > 0) { transaction in
+                if covered == 0, transaction.animation == nil {
+                    transaction.animation = .easeOut(duration: 0.18)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
-        .padding(.bottom, isKeyboardUp ? Self.keyboardGap : rest)
-        .animation(.easeOut(duration: 0.25), value: isKeyboardUp)
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            isKeyboardUp = true
+        .ignoresSafeArea(.container, edges: .bottom)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { notification in
+            if let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
+                keyboardHeight = frame.height
+            }
+            isKeyboardShown = true
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            isKeyboardUp = false
+            isKeyboardShown = false
         }
     }
 }
@@ -93,7 +112,8 @@ private struct KeyboardDrag: ViewModifier {
         }
         .frame(height: height)
         .scrollClipDisabled()
-        .scrollBounceBehavior(gap == nil ? .basedOnSize : .always)
+        .scrollDisabled(gap == nil)
+        .scrollBounceBehavior(.always)
         .scrollDismissesKeyboard(.interactively)
         .background {
             if let gap {

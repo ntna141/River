@@ -246,6 +246,12 @@ public struct TagList: View {
             }
             .frame(height: Control.small)
         } else {
+            #if os(iOS)
+            TagChipRow(tags: TagNames.ordered(names, picked: picked), add: { isAdding = true }, remove: remove, pick: pick)
+                .sheet(isPresented: $isAdding) {
+                    TagPickerSheet(names: names, available: availableTags, add: add, remove: remove)
+                }
+            #else
             HStack(spacing: 12) {
                 Text("Tags")
                     .font(.system(size: 13))
@@ -264,6 +270,7 @@ public struct TagList: View {
                 }
             }
             .frame(height: Control.small)
+            #endif
         }
     }
 
@@ -287,6 +294,7 @@ public struct TagList: View {
         }
     }
 
+    #if !os(iOS)
     private var popoverAdder: some View {
         Button("Add tag", systemImage: "plus") { isAdding.toggle() }
             .labelStyle(.iconOnly)
@@ -310,6 +318,7 @@ public struct TagList: View {
                 .presentationCompactAdaptation(.popover)
             }
     }
+    #endif
 
     private var inlineAdder: some View {
         ZStack(alignment: .trailing) {
