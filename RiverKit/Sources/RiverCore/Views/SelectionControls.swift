@@ -2,6 +2,11 @@ import SwiftUI
 
 public enum TagPickerMark: Equatable, Sendable {
     case none, some, all
+
+    public init(_ tag: String, across entries: [LibraryEntry]) {
+        let count = entries.filter { $0.topics.contains(tag) }.count
+        self = count == 0 ? .none : count == entries.count ? .all : .some
+    }
 }
 
 public struct TagPickerList: View {
@@ -305,19 +310,11 @@ public struct SelectionTagPicker: View {
     public var body: some View {
         TagPickerList(
             tags: tags,
-            mark: mark(for:),
+            mark: { TagPickerMark($0, across: selected) },
             toggle: toggle,
             create: create,
             close: close
         )
-    }
-
-    private func mark(for tag: String) -> TagPickerMark {
-        let count = selected.filter { $0.topics.contains(tag) }.count
-        if count == 0 {
-            return .none
-        }
-        return count == selected.count ? .all : .some
     }
 }
 

@@ -13,7 +13,7 @@ public struct WebDocument: Sendable {
         try await save(in: library, notes: notes, completing: nil)
     }
 
-    func save(in library: Library, notes: String, completing job: ImportJob?) async throws -> Item.ID {
+    func save(in library: Library, notes: String, tags: [String] = [], completing job: ImportJob?) async throws -> Item.ID {
         var files = attachments
         var temporary: URL?
         defer { if let temporary { try? FileManager.default.removeItem(at: temporary) } }
@@ -30,7 +30,7 @@ public struct WebDocument: Sendable {
         }
         return try await library.add(
             .unembedded(markdown), kind: .link, title: Titled(markdown).title, notes: notes,
-            source: .link(url), at: job?.created ?? Date(), attaching: primary, additionalAttachments: files, completing: job
+            source: .link(url), tags: Set(tags), at: job?.created ?? Date(), attaching: primary, additionalAttachments: files, completing: job
         ).item
     }
 

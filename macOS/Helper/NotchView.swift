@@ -583,6 +583,7 @@ struct NotchRootView: View {
                 SearchTextField(
                     text: Bindable(bridge).query,
                     placeholder: "Search",
+                    fontSize: Toolbar.labelSize,
                     focusToken: state.searchFocusToken,
                     onEscape: handleEscape
                 )
@@ -1142,7 +1143,7 @@ private struct OpenInRiverButton: View {
                     .resizable()
                     .frame(width: 22, height: 22)
             } else {
-                Image(systemName: "arrow.up.right")
+                ToolbarIcon("arrow.up.right")
             }
         }
         .buttonStyle(.icon(isFilled: false, size: Toolbar.buttonSize, font: Toolbar.symbol, corner: Toolbar.buttonCorner))

@@ -121,7 +121,7 @@ public enum PhotoImport {
         try Task.checkCancellation()
         return try await library.add(
             .unembedded(prepared.record.note(prepared.text)), kind: .picture, title: prepared.record.title(), notes: job?.notes ?? "",
-            source: prepared.record.source, asset: prepared.asset, at: prepared.added,
+            source: prepared.record.source, tags: Set(job?.tags ?? []), asset: prepared.asset, at: prepared.added,
             attaching: prepared.record.attachment(prepared.picture), additionalAttachments: [], completing: job, skipDuplicate: skipDuplicate
         )
     }

@@ -154,6 +154,9 @@ enum Schema {
                 END;
                 """)
         }
+        migrator.registerMigration("20261221075323_queued_import_tags") { db in
+            try db.execute(sql: "ALTER TABLE link_downloads ADD COLUMN tags TEXT")
+        }
         return migrator
     }
 

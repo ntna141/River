@@ -70,7 +70,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         let url = URL(string: "https://example.invalid/safari")!
         let page = ExtractedPage(url: url, title: "Shared", markdown: "Read me")
-        let job = ImportJob(url: url, page: try JSONEncoder().encode(page), notes: "Notes")
+        let job = ImportJob(url: url, page: try JSONEncoder().encode(page), notes: "Notes", tags: ["reading"])
         do {
             let writer = try Library(directory: root)
             try await writer.enqueueDownload(job)
@@ -81,6 +81,7 @@ import Testing
         await queue.resume()
         await queue.resume()
         #expect(try await library.items().map(\.text) == ["# Shared\n\nNotes"])
+        #expect(try await library.items().map(\.tags) == [["reading"]])
         #expect(try await queue.jobs().isEmpty)
     }
 

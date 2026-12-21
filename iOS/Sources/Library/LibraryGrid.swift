@@ -25,6 +25,7 @@ struct LibraryGrid: UIViewControllerRepresentable {
     let pin: (LibraryEntry) -> Void
     let delete: (LibraryEntry) -> Void
     let toggleTag: (Item.ID, String, Bool) -> Void
+    let newTag: (LibraryEntry) -> Void
     let copyText: (LibraryEntry) -> Void
     let copyImage: (LibraryEntry) -> Void
     let copyLink: (LibraryEntry) -> Void
@@ -47,6 +48,7 @@ struct LibraryGrid: UIViewControllerRepresentable {
         controller.pin = pin
         controller.delete = delete
         controller.toggleTag = toggleTag
+        controller.newTag = newTag
         controller.copyText = copyText
         controller.copyImage = copyImage
         controller.copyLink = copyLink
@@ -92,6 +94,7 @@ final class LibraryGridController: UIViewController, UICollectionViewDelegate, U
     var pin: (LibraryEntry) -> Void = { _ in }
     var delete: (LibraryEntry) -> Void = { _ in }
     var toggleTag: (Item.ID, String, Bool) -> Void = { _, _, _ in }
+    var newTag: (LibraryEntry) -> Void = { _ in }
     var copyText: (LibraryEntry) -> Void = { _ in }
     var copyImage: (LibraryEntry) -> Void = { _ in }
     var copyLink: (LibraryEntry) -> Void = { _ in }
@@ -606,18 +609,22 @@ final class LibraryGridController: UIViewController, UICollectionViewDelegate, U
     private func makeMenu(for entry: LibraryEntry) -> UIMenu {
         var elements: [UIMenuElement] = []
 
-        if !userTags.isEmpty {
-            let tagActions = userTags.map { tag -> UIAction in
-                let hasTag = entry.topics.contains(tag)
-                return UIAction(
-                    title: "#\(tag)",
-                    state: hasTag ? .on : .off
-                ) { [weak self] _ in
-                    self?.toggleTag(entry.id, tag, !hasTag)
-                }
-            }
-            elements.append(UIMenu(title: "Tag", image: UIImage(systemName: "number"), children: tagActions))
+        let newTag = UIAction(title: "New Tag…", image: UIImage(systemName: "plus")) { [weak self] _ in
+            self?.newTag(entry)
         }
+        let tagActions = userTags.map { tag -> UIAction in
+            let hasTag = entry.topics.contains(tag)
+            return UIAction(
+                title: "#\(tag)",
+                state: hasTag ? .on : .off
+            ) { [weak self] _ in
+                self?.toggleTag(entry.id, tag, !hasTag)
+            }
+        }
+        elements.append(UIMenu(
+            title: "Tag", image: UIImage(systemName: "number"),
+            children: [UIMenu(options: .displayInline, children: [newTag])] + tagActions
+        ))
 
         if entry.hasPreview {
             elements.append(UIAction(title: "Copy Image", image: UIImage(systemName: "photo")) { [weak self] _ in

@@ -15,7 +15,6 @@ struct ArticleView: View {
     @Environment(Toast.self) private var toast
     @State private var draft: Draft
     @State private var tags: EntryTags
-    @State private var isKeyboardUp = false
     @State private var controller = MarkdownEditor.Controller()
     @State private var pictures: [String: EditorPicture] = [:]
     @State private var arePicturesLoaded: Bool
@@ -50,42 +49,41 @@ struct ArticleView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            DetailBar(close: {
-                leaveEditor()
-                dismiss()
-            }, horizontalPadding: 16) {
-                trail
-            } actions: {
-                if draft.isLoaded && !draft.isGone && !draft.text.isEmpty {
-                    ShareLink(item: draft.text) {
-                        Image(systemName: "square.and.arrow.up")
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                DetailBar(close: {
+                    leaveEditor()
+                    dismiss()
+                }, horizontalPadding: 16) {
+                    trail
+                } actions: {
+                    if draft.isLoaded && !draft.isGone && draft.hasText {
+                        ShareDraftButton(draft: draft)
                     }
-                    .buttonStyle(.icon(isFilled: false))
+                }
+
+                if draft.isGone {
+                    ContentUnavailableView("This note is gone", systemImage: "trash")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    tagBar
+                        .task { await tags.follow() }
+                        .sheet(isPresented: $isAddingTag) {
+                            ArticleTagPicker(tags: tags)
+                        }
+                    editor
                 }
             }
+            .ignoresSafeArea(.all, edges: .bottom)
 
-            if draft.isGone {
-                ContentUnavailableView("This note is gone", systemImage: "trash")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                tagBar
-                    .task { await tags.follow() }
-                    .sheet(isPresented: $isAddingTag) {
-                        ArticleTagPicker(tags: tags)
-                    }
-                editor
+            if draft.isLoaded && !draft.isGone {
+                EditorTools(controller: controller, draft: draft, toast: toast)
             }
         }
         .background(Palette.page.ignoresSafeArea())
         .background(InteractivePopEnabler(onLeave: leaveEditor))
         .onAppear { isLeaving = false }
         .toolbar(.hidden, for: .navigationBar)
-        .overlay(alignment: .bottom) {
-            if draft.isLoaded && !draft.isGone {
-                tools
-            }
-        }
         .task {
             await draft.follow()
         }
@@ -104,53 +102,18 @@ struct ArticleView: View {
     }
 
     private var tagBar: some View {
-        HStack(spacing: 8) {
-            Button {
+        TagChipRow(
+            tags: TagNames.ordered(tags.names, picked: activeTag),
+            add: {
                 controller.endEditing()
                 isAddingTag = true
-            } label: {
-                Label("Tags", systemImage: "plus")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Palette.body)
-                    .frame(minHeight: 44)
-                    .contentShape(.rect)
+            },
+            remove: tags.remove,
+            pick: { tag in
+                leaveEditor()
+                pick(tag)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Add tag")
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(TagNames.ordered(tags.names, picked: activeTag), id: \.self) { tag in
-                        HStack(spacing: 0) {
-                            Button {
-                                leaveEditor()
-                                pick(tag)
-                            } label: {
-                                Text("#\(tag)")
-                                    .padding(.leading, 10)
-                                    .frame(minWidth: 44, minHeight: 44)
-                                    .contentShape(.rect)
-                            }
-                            Button { tags.remove(tag) } label: {
-                                Image(systemName: "xmark")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(Palette.gray)
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(.rect)
-                            }
-                            .accessibilityLabel("Remove \(tag)")
-                        }
-                        .buttonStyle(.plain)
-                        .font(.subheadline)
-                        .foregroundStyle(Palette.body)
-                        .background {
-                            Control.shape.fill(Palette.chip).padding(.vertical, 6)
-                        }
-                    }
-                }
-            }
-        }
-        .frame(height: 44)
+        )
         .padding(.horizontal, 20)
     }
 
@@ -183,16 +146,13 @@ struct ArticleView: View {
 
     private var editor: some View {
         ZStack(alignment: .top) {
-            MarkdownEditor(
-                text: Bindable(draft).body,
-                title: Bindable(draft).title,
-                isLoaded: draft.isLoaded,
+            ArticleEditor(
+                draft: draft,
                 arePicturesLoaded: arePicturesLoaded,
                 pictures: pictures,
                 coverPicture: coverPicture,
                 library: library,
-                controller: controller,
-                prepared: nil
+                controller: controller
             ) {
                 if focusTitle && !isEditorShown && !isAddingTag && !isLeaving {
                     controller.focusTitle()
@@ -202,33 +162,6 @@ struct ArticleView: View {
             if !isEditorShown {
                 Palette.page
             }
-        }
-        .ignoresSafeArea(.container, edges: .bottom)
-    }
-
-    private var tools: some View {
-        HStack(spacing: Toolbar.gap) {
-            FormattingToolbar(controller: controller)
-            Group {
-                if isKeyboardUp {
-                    ToolButton(symbol: "keyboard.chevron.compact.down", help: "Hide keyboard", action: controller.endEditing)
-                } else {
-                    ToolButton(symbol: "square.on.square", help: "Copy text") {
-                        Clipboard.copy(draft.text)
-                        toast.show("Text copied")
-                    }
-                }
-            }
-            .toolbarGroup()
-        }
-        .confirming(toast)
-        .padding(.horizontal, 16)
-        .docked()
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            isKeyboardUp = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            isKeyboardUp = false
         }
     }
 
@@ -250,118 +183,105 @@ struct ArticleView: View {
     }
 }
 
+private struct ArticleEditor: View {
+    let draft: Draft
+    let arePicturesLoaded: Bool
+    let pictures: [String: EditorPicture]
+    let coverPicture: String?
+    let library: Library
+    let controller: MarkdownEditor.Controller
+    let shown: () -> Void
+
+    var body: some View {
+        MarkdownEditor(
+            text: Bindable(draft).body,
+            title: Bindable(draft).title,
+            isLoaded: draft.isLoaded,
+            arePicturesLoaded: arePicturesLoaded,
+            pictures: pictures,
+            coverPicture: coverPicture,
+            library: library,
+            controller: controller,
+            prepared: nil,
+            shown: shown
+        )
+    }
+}
+
+private struct EditorTools: View {
+    let controller: MarkdownEditor.Controller
+    let draft: Draft
+    let toast: Toast
+
+    var body: some View {
+        HStack(spacing: Toolbar.gap) {
+            FormattingToolbar(controller: controller)
+            KeyboardActionButton(controller: controller, draft: draft, toast: toast)
+                .toolbarGroup()
+        }
+        .confirming(toast)
+        .padding(.horizontal, 16)
+        .docked()
+    }
+}
+
+private struct KeyboardActionButton: View {
+    let controller: MarkdownEditor.Controller
+    let draft: Draft
+    let toast: Toast
+    @State private var isKeyboardUp = false
+
+    var body: some View {
+        Group {
+            if isKeyboardUp {
+                ToolButton(symbol: "keyboard.chevron.compact.down", help: "Hide keyboard", action: controller.endEditing)
+            } else {
+                ToolButton(symbol: "square.on.square", help: "Copy text") {
+                    Clipboard.copy(draft.text)
+                    toast.show("Text copied")
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            isKeyboardUp = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            isKeyboardUp = false
+        }
+    }
+}
+
+private struct ShareDraftButton: View {
+    let draft: Draft
+
+    var body: some View {
+        Button("Share", systemImage: "square.and.arrow.up", action: presentShare)
+            .buttonStyle(.icon(isFilled: false))
+    }
+
+    private func presentShare() {
+        let text = draft.text
+        guard !text.isEmpty,
+              let window = UIApplication.shared.connectedScenes
+                  .compactMap({ ($0 as? UIWindowScene)?.keyWindow })
+                  .first,
+              var top = window.rootViewController
+        else { return }
+        while let presented = top.presentedViewController {
+            top = presented
+        }
+        let sheet = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = top.view
+        sheet.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.maxX - 36, y: 60, width: 1, height: 1)
+        top.present(sheet, animated: true)
+    }
+}
+
 private struct ArticleTagPicker: View {
     let tags: EntryTags
-    @Environment(\.dismiss) private var dismiss
-    @State private var query = ""
-    @FocusState private var isFinding: Bool
 
     var body: some View {
-        let selected = Set(tags.names)
-        let known = Set(tags.available)
-        let choices = tags.available + tags.names.filter { !known.contains($0) }
-        let name = TagNames.draft(query)
-
-        VStack(spacing: 0) {
-            SheetHeader(title: "Tags", close: { dismiss() })
-
-            HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass")
-                    .font(Toolbar.symbol)
-                    .foregroundStyle(Palette.gray)
-                    .accessibilityHidden(true)
-                TextField("", text: $query, prompt: Text("Find or create tag").foregroundStyle(Palette.gray))
-                    .plainTextInput()
-                    .textInputAutocapitalization(.never)
-                    .submitLabel(.done)
-                    .font(.system(size: 15))
-                    .foregroundStyle(Palette.ink)
-                    .focused($isFinding)
-                    .onSubmit {
-                        if !name.isEmpty { toggle(name) }
-                    }
-                    .accessibilityLabel("Find or create tag")
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 44)
-            .background(Palette.chip, in: Control.shape)
-            .contentShape(Control.shape)
-            .onTapGesture { isFinding = true }
-            .padding(EdgeInsets(top: 4, leading: 24, bottom: 8, trailing: 24))
-
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    if !name.isEmpty && !choices.contains(name) {
-                        Button {
-                            toggle(name)
-                        } label: {
-                            TagPickerRow {
-                                Label("Create #\(name)", systemImage: "plus")
-                                    .foregroundStyle(Palette.body)
-                            }
-                        }
-                    }
-                    ForEach(TagNames.matching(choices, for: query), id: \.self) { tag in
-                        Button {
-                            toggle(tag)
-                        } label: {
-                            TagPickerRow {
-                                Text("#\(tag)")
-                                    .foregroundStyle(Palette.ink)
-                                    .lineLimit(1)
-                                Spacer(minLength: 12)
-                                if selected.contains(tag) {
-                                    Image(systemName: "checkmark")
-                                        .font(Control.symbol)
-                                        .foregroundStyle(Palette.ink)
-                                }
-                            }
-                        }
-                        .accessibilityAddTraits(selected.contains(tag) ? .isSelected : [])
-                    }
-                }
-                .buttonStyle(TagPickerRowStyle())
-                .padding(.horizontal, 24)
-                .padding(.bottom, 24)
-            }
-            .scrollDismissesKeyboard(.interactively)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Palette.raised.ignoresSafeArea())
-    }
-
-    private func toggle(_ tag: String) {
-        if tags.names.contains(tag) {
-            tags.remove(tag)
-        } else {
-            tags.add(tag)
-        }
-        query = ""
-    }
-}
-
-private struct TagPickerRow<Content: View>: View {
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        HStack(spacing: 8) {
-            content
-        }
-        .font(.system(size: 15))
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Palette.line)
-                .frame(height: 1)
-        }
-        .contentShape(.rect)
-    }
-}
-
-private struct TagPickerRowStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.6 : 1)
+        TagPickerSheet(names: tags.names, available: tags.available, add: tags.add, remove: tags.remove)
     }
 }
 

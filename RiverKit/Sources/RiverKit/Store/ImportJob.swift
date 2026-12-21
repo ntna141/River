@@ -15,6 +15,7 @@ package struct ImportJob: Sendable {
     package let source: Source
     package let page: Data?
     package let notes: String
+    package let tags: [String]
     package let created: Date
     package var updated: Date
     package var state: State
@@ -29,15 +30,16 @@ package struct ImportJob: Sendable {
 
     var originalPath: String { "\(ticket.uuidString)/original" }
 
-    package init(url: URL, page: Data?, notes: String) {
-        self.init(source: .link(url), page: page, notes: notes)
+    package init(url: URL, page: Data?, notes: String, tags: [String] = []) {
+        self.init(source: .link(url), page: page, notes: notes, tags: tags)
     }
 
-    fileprivate init(source: Source, page: Data? = nil, notes: String) {
+    fileprivate init(source: Source, page: Data? = nil, notes: String, tags: [String]) {
         id = UUID()
         self.source = source
         self.page = page
         self.notes = notes
+        self.tags = Self.normalised(tags)
         created = Date()
         updated = created
         state = .pending
@@ -62,9 +64,21 @@ package struct ImportJob: Sendable {
         }
         page = row["page"]
         notes = row["notes"]
+        let storedTags: String? = row["tags"]
+        tags = storedTags.flatMap { try? JSONDecoder().decode([String].self, from: Data($0.utf8)) } ?? []
         created = Date(milliseconds: row["created"])
         updated = Date(milliseconds: row["updated"])
         attempts = row["attempts"]
+    }
+
+    private static func normalised(_ tags: [String]) -> [String] {
+        var seen = Set<String>()
+        return tags.map(Tags.normalised).filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    private var storedTags: String? {
+        guard !tags.isEmpty, let data = try? JSONEncoder().encode(tags) else { return nil }
+        return String(decoding: data, as: UTF8.self)
     }
 
     static func removeOrphans(_ db: Database, in directory: URL) throws {
@@ -90,11 +104,11 @@ package struct ImportJob: Sendable {
         case .image(let asset): (originalPath, asset)
         }
         try db.execute(sql: """
-            INSERT INTO link_downloads (id, url, page, notes, created, updated, state, attempts, ticket, session_id, image_asset)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO link_downloads (id, url, page, notes, created, updated, state, attempts, ticket, session_id, image_asset, tags)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, arguments: [
                 id.uuidString, address, page, notes, created.milliseconds,
-                updated.milliseconds, state.rawValue, attempts, ticket.uuidString, sessionID, imageAsset,
+                updated.milliseconds, state.rawValue, attempts, ticket.uuidString, sessionID, imageAsset, storedTags,
             ])
     }
 }
@@ -104,7 +118,7 @@ extension Library {
         try write(syncing: false) { try job.insert($0) }
     }
 
-    func enqueueImages(_ images: [(file: URL, asset: String)], notes: String) throws -> Int {
+    func enqueueImages(_ images: [(file: URL, asset: String)], notes: String, tags: [String] = []) throws -> Int {
         var folders: [URL] = []
         do {
             try write(syncing: false) { db in
@@ -114,7 +128,7 @@ extension Library {
                           try Int.fetchOne(db, sql: "SELECT 1 FROM link_downloads WHERE image_asset = ?",
                                            arguments: [image.asset]) == nil
                     else { continue }
-                    let job = ImportJob(source: .image(asset: image.asset), notes: notes)
+                    let job = ImportJob(source: .image(asset: image.asset), notes: notes, tags: tags)
                     let directory = downloadsDirectory.appending(path: job.ticket.uuidString)
                     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                     folders.append(directory)

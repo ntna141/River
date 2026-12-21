@@ -984,6 +984,7 @@ public final class LibraryModel {
             }
             pictures.merge(fresh) { _, new in new }
             let nextEntries = await buildEntries(found)
+            guard !Task.isCancelled else { return nil }
             let made = infos.map(\.name)
             let nextInfos = Dictionary(uniqueKeysWithValues: infos.map { ($0.name, $0) })
             created = Set(made)
@@ -1006,6 +1007,7 @@ public final class LibraryModel {
             isLoaded = true
             return found
         } catch {
+            guard !Task.isCancelled, !(error is CancellationError) else { return nil }
             failure = error.localizedDescription
             return nil
         }

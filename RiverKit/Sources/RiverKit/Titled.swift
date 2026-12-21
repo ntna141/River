@@ -21,7 +21,7 @@ public struct Titled: Equatable, Sendable {
 
     public var text: String {
         let line = title.split(whereSeparator: \.isNewline).joined(separator: " ")
-        if line.isEmpty, Titled(body) == Titled(title: "", body: body) {
+        if line.isEmpty, body != "#", !body.hasPrefix("# "), !body.hasPrefix("#\n") {
             return body
         }
         return body.isEmpty ? "# \(line)" : "# \(line)\n\n\(body)"

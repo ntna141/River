@@ -49,12 +49,14 @@ struct LibraryView: View {
         case capture(PreparedCapture)
         case settings
         case tagOrder
+        case tags(Set<Item.ID>, startsTyping: Bool)
 
         var id: String {
             switch self {
             case .capture(let prepared): "capture-\(prepared.entry.id.rawValue)"
             case .settings: "settings"
             case .tagOrder: "tag-order"
+            case .tags: "tags"
             }
         }
     }
@@ -74,7 +76,6 @@ struct LibraryView: View {
     @State private var selected: Set<Item.ID> = []
     @State private var pendingDelete: Set<Item.ID>?
     @State private var opening: Task<Void, Never>?
-    @State private var isTagPickerOpen = false
     @State private var isAddingTag = false
     @State private var renaming: String?
     @State private var headerHeight: CGFloat = 84
@@ -122,15 +123,6 @@ struct LibraryView: View {
                     .opacity(isHeaderHidden ? 0 : 1)
                     .animation(.easeOut(duration: 0.22), value: isHeaderHidden)
 
-                if isTagPickerOpen {
-                    Color.clear
-                        .contentShape(.rect)
-                        .ignoresSafeArea()
-                        .onTapGesture {
-                            dismissPopovers()
-                        }
-                }
-
                 if let ids = pendingDelete {
                     DeleteConfirmDialog(
                         count: ids.count,
@@ -144,7 +136,6 @@ struct LibraryView: View {
                     .zIndex(2)
                 }
             }
-            .animation(.easeOut(duration: 0.14), value: isTagPickerOpen)
             .animation(.easeOut(duration: 0.14), value: pendingDelete != nil)
             .background(Palette.window.ignoresSafeArea())
             .overlay(alignment: .bottom) {
@@ -171,6 +162,11 @@ struct LibraryView: View {
         .environment(toast)
         .task(id: model.request) {
             await model.watch(model.request)
+        }
+        .onChange(of: model.failure) {
+            if model.failure != nil {
+                isHeaderHidden = false
+            }
         }
         .onChange(of: model.request.query) {
             isMatchesExpanded = false
@@ -226,14 +222,9 @@ struct LibraryView: View {
         return .primary(shown)
     }
 
-    private var selectedEntries: [LibraryEntry] {
-        guard !selected.isEmpty else { return [] }
-        return (model.entries + model.similar).filter { selected.contains($0.id) }
-    }
-
     private var gridContent: some View {
         let contextKey = "\(model.request.query)|\(model.request.kind?.rawValue ?? "")|\(model.request.tag ?? "")|\(model.request.origin ?? "")"
-        let canHideHeader = !isSearching && !isAddingTag && renaming == nil && model.tagUndo == nil
+        let canHideHeader = !isSearching && !isAddingTag && renaming == nil && model.tagUndo == nil && model.failure == nil
         return LibraryGrid(
             columns: layout.columns,
             entries: model.entries,
@@ -262,6 +253,10 @@ struct LibraryView: View {
                 let ids: Set<Item.ID> = selected.contains(id) && selected.count > 1 ? selected : [id]
                 toggleTag(ids, tag: tag, add: add)
             },
+            newTag: { entry in
+                let ids: Set<Item.ID> = selected.contains(entry.id) && selected.count > 1 ? selected : [entry.id]
+                sheet = .tags(ids, startsTyping: true)
+            },
             copyText: copyText,
             copyImage: copyImage,
             copyLink: copyLink,
@@ -288,11 +283,7 @@ struct LibraryView: View {
         )
         .ignoresSafeArea(.container, edges: [.top, .bottom])
         .overlay(alignment: .topLeading) {
-            if let failure = model.failure {
-                notice("Unreadable", "River could not read the library. \(failure)")
-                    .padding(.horizontal, Self.margin)
-                    .padding(.top, headerHeight + 48)
-            } else if model.isLoaded && !model.request.isSearch && model.entries.isEmpty {
+            if model.failure == nil && model.isLoaded && !model.request.isSearch && model.entries.isEmpty {
                 emptyNotice
                     .padding(.horizontal, Self.margin)
                     .padding(.top, headerHeight + 48)
@@ -358,6 +349,16 @@ struct LibraryView: View {
             .frame(height: 40)
 
             tagRow
+
+            if let failure = model.failure {
+                Label("Could not load the library. \(failure)", systemImage: "exclamationmark.triangle")
+                    .font(.subheadline)
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Self.margin)
+                    .padding(.vertical, 6)
+            }
         }
         .padding(.top, 4)
         .padding(.bottom, 6)
@@ -588,35 +589,25 @@ struct LibraryView: View {
                 .alignmentGuide(.top) { $0[.bottom] + 12 }
         }
         .padding(.horizontal, Self.margin)
-        .docked(draggable: selected.isEmpty)
+        .docked(
+            draggable: selected.isEmpty,
+            collapsedWidth: selected.isEmpty ? Self.barWidth + Toolbar.gap + Self.barHeight + 2 * Self.margin : nil
+        )
         .animation(.easeOut(duration: 0.16), value: selected.isEmpty)
     }
 
     private var selectionBar: some View {
-        VStack(spacing: Toolbar.gap) {
-            if isTagPickerOpen {
-                SelectionTagPicker(
-                    tags: model.userTags,
-                    selected: selectedEntries,
-                    toggle: { tag, add in toggleTag(selected, tag: tag, add: add) },
-                    create: { tag in toggleTag(selected, tag: tag, add: true) },
-                    close: { isTagPickerOpen = false }
-                )
-                .floating()
-                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
-            }
-            SelectionToolbar(
-                count: selected.count,
-                isTagPickerOpen: isTagPickerOpen,
-                toggleTagPicker: { isTagPickerOpen.toggle() },
-                deleteSelected: { requestDelete(selected) },
-                clearSelection: clearSelection
-            )
-        }
+        SelectionToolbar(
+            count: selected.count,
+            isTagPickerOpen: isTagPickerOpen,
+            toggleTagPicker: { sheet = isTagPickerOpen ? nil : .tags(selected, startsTyping: false) },
+            deleteSelected: { requestDelete(selected) },
+            clearSelection: clearSelection
+        )
     }
 
-    private var isSearchExpanded: Bool {
-        isSearching || !model.request.query.isEmpty
+    private var isTagPickerOpen: Bool {
+        if case .tags = sheet { true } else { false }
     }
 
     private var searchBar: some View {
@@ -626,6 +617,7 @@ struct LibraryView: View {
                     .font(Toolbar.symbol)
                     .foregroundStyle(Palette.gray)
                     .padding(.leading, 13)
+                    .allowsHitTesting(false)
 
                 TextField(
                     "",
@@ -656,9 +648,14 @@ struct LibraryView: View {
                     .padding(.trailing, 13)
             }
             .frame(height: Self.barHeight)
-            .frame(maxWidth: isSearchExpanded ? .infinity : Self.barWidth)
-            .contentShape(.rect)
-            .onTapGesture { isSearching = true }
+            .frame(maxWidth: .infinity)
+            .background {
+                Button { isSearching = true } label: {
+                    Color.clear.contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHidden(true)
+            }
             .floating()
 
             Button {
@@ -675,7 +672,6 @@ struct LibraryView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("New note")
         }
-        .animation(.bar, value: isSearchExpanded)
     }
 
     @ViewBuilder private var searchStatus: some View {
@@ -684,12 +680,15 @@ struct LibraryView: View {
             if model.request.isSearch {
                 Text("\(model.entries.count + model.similar.count)")
                     .monospacedDigit()
+                    .allowsHitTesting(false)
             }
         case .idle, .loading:
             Text("Preparing")
+                .allowsHitTesting(false)
         case .downloading(let fraction):
             Text("\(Int(fraction * 100))%")
                 .monospacedDigit()
+                .allowsHitTesting(false)
         case .failed:
             Button("Retry", systemImage: "arrow.clockwise") {
                 Task { await river.prepareModel() }
@@ -723,6 +722,10 @@ struct LibraryView: View {
                 }
             )
             .environment(toast)
+        case .tags(let ids, let startsTyping):
+            ItemTagSheet(model: model, ids: ids, startsTyping: startsTyping) { tag, add in
+                toggleTag(ids, tag: tag, add: add)
+            }
         case .settings:
             SettingsView(river: river, importer: importer)
                 .presentationDetents([.medium])
@@ -733,7 +736,13 @@ struct LibraryView: View {
     }
 
     private func dismissPopovers() {
-        isTagPickerOpen = false
+        closeTagPicker()
+    }
+
+    private func closeTagPicker() {
+        if isTagPickerOpen {
+            sheet = nil
+        }
     }
 
     private func prepareForNavigation() {
@@ -826,7 +835,7 @@ struct LibraryView: View {
         if selected.contains(id) {
             selected.remove(id)
             if selected.isEmpty {
-                isTagPickerOpen = false
+                closeTagPicker()
             }
         } else {
             selected.insert(id)
@@ -834,7 +843,7 @@ struct LibraryView: View {
     }
 
     private func clearSelection() {
-        isTagPickerOpen = false
+        closeTagPicker()
         selected.removeAll()
     }
 
@@ -845,14 +854,14 @@ struct LibraryView: View {
         if kept != selected {
             selected = kept
             if kept.isEmpty {
-                isTagPickerOpen = false
+                closeTagPicker()
             }
         }
     }
 
     private func requestDelete(_ ids: Set<Item.ID>) {
         guard !ids.isEmpty else { return }
-        isTagPickerOpen = false
+        closeTagPicker()
         if ids.count == 1 {
             deleteItems(ids)
         } else {
@@ -866,7 +875,7 @@ struct LibraryView: View {
             if await model.delete(ids) {
                 selected.subtract(ids)
                 if selected.isEmpty {
-                    isTagPickerOpen = false
+                    closeTagPicker()
                 }
                 toast.show(count == 1 ? "Deleted" : "Deleted \(count) items", symbol: "trash")
             } else {
@@ -1013,5 +1022,22 @@ struct ToastPill: View {
         .allowsHitTesting(false)
         .accessibilityLabel(toast.text)
         .accessibilityHidden(!toast.isShown)
+    }
+}
+
+private struct ItemTagSheet: View {
+    let model: LibraryModel
+    let ids: Set<Item.ID>
+    let startsTyping: Bool
+    let toggle: (String, Bool) -> Void
+
+    var body: some View {
+        let entries = (model.entries + model.similar).filter { ids.contains($0.id) }
+        TagPickerSheet(
+            tags: model.userTags,
+            mark: { TagPickerMark($0, across: entries) },
+            toggle: toggle,
+            startsTyping: startsTyping
+        )
     }
 }
