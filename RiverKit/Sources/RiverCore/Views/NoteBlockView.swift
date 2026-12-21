@@ -103,13 +103,11 @@ public struct NoteBlockView: View {
 public struct CapturedTextPreview: View {
     private static let lines = PreparedCapture.previewLines
     private let text: AttributedString
-    private let copyText: String
     private let read: () -> Void
     @State private var isTruncated = false
 
-    public init(text: AttributedString, copyText: String, read: @escaping () -> Void) {
+    public init(text: AttributedString, read: @escaping () -> Void) {
         self.text = text
-        self.copyText = copyText
         self.read = read
     }
 
@@ -131,8 +129,8 @@ public struct CapturedTextPreview: View {
         }
     }
 
-    private var excerpt: some View {
-        HStack(alignment: .top, spacing: 8) {
+    public var body: some View {
+        VStack(alignment: .trailing, spacing: 8) {
             preview
                 .lineLimit(Self.lines)
                 .fixedSize(horizontal: false, vertical: true)
@@ -146,22 +144,19 @@ public struct CapturedTextPreview: View {
                             isTruncated = layouts.contains { $0.layout.count > Self.lines }
                         }
                 }
-            CopyButton(text: copyText, help: "Copy text")
-                .padding(.trailing, -3)
-        }
-        .contextMenu {
-            Button("Open reader", systemImage: "text.alignleft", action: read)
-        }
-    }
-
-    public var body: some View {
-        VStack(spacing: 12) {
-            excerpt
+                .contextMenu {
+                    Button("Open reader", systemImage: "text.alignleft", action: read)
+                }
             if isTruncated {
-                Button("Read more", action: read)
-                    .buttonStyle(.quiet)
-                    .background(Palette.chip, in: Control.shape)
-                    .padding(.bottom, 10)
+                Button(action: read) {
+                    HStack(spacing: 4) {
+                        Text("Read more")
+                        Image(systemName: "chevron.forward")
+                            .font(.system(size: 10, weight: .semibold))
+                            .accessibilityHidden(true)
+                    }
+                }
+                .buttonStyle(.quiet)
             }
         }
     }

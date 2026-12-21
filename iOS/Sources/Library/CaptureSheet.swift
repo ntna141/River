@@ -70,6 +70,11 @@ struct CaptureSheet: View {
                     }
                 }
                 .scrollDismissesKeyboard(.interactively)
+                Button("Open in editor", systemImage: "arrow.up.left.and.arrow.down.right", action: leaveForEditor)
+                    .buttonStyle(.soft)
+                    .disabled(!canEdit)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(EdgeInsets(top: 12, leading: 20, bottom: 16, trailing: 20))
             }
         }
         .background(Palette.raised.ignoresSafeArea())
@@ -84,25 +89,25 @@ struct CaptureSheet: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            if linkPreview != nil {
-                if showsText {
-                    Button("Details", systemImage: "chevron.left") {
-                        showsText = false
-                    }
-                    .buttonStyle(.soft)
+        ZStack(alignment: .leading) {
+            if image != nil && !captured.isEmpty {
+                CaptureModePicker(showsText: $showsText)
+                    .frame(maxWidth: .infinity)
+            } else if showsText {
+                Button("Details", systemImage: "chevron.left") {
+                    showsText = false
                 }
-            } else if !captured.isEmpty {
-                Button(
-                    showsText ? (entry.kind == .link ? "Link" : "Screenshot") : "Captured text",
-                    systemImage: showsText ? (entry.kind == .link ? "link" : "photo") : "text.alignleft"
-                ) {
-                    showsText.toggle()
+                .buttonStyle(.soft)
+            } else if linkPreview == nil && !captured.isEmpty {
+                Button("Open reader", systemImage: "text.alignleft") {
+                    showsText = true
                 }
                 .buttonStyle(.soft)
             }
-            Spacer(minLength: 0)
-            CloseButton(action: { dismiss() })
+            Button("Close", systemImage: "xmark") { dismiss() }
+                .buttonStyle(.icon(isFilled: false, size: 44))
+                .frame(width: Control.height, height: Control.height)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(EdgeInsets(top: 16, leading: 20, bottom: 12, trailing: 20))
         .background(Palette.raised)
@@ -157,22 +162,21 @@ struct CaptureSheet: View {
             }
             .padding(.top, 8)
 
-            if let linkPreview {
-                CapturedTextPreview(text: linkPreview, copyText: capturedText) {
-                    showsText = true
-                }
-                .padding(.top, 16)
-            }
-
             ItemFacts(library: library, entry: entry, picked: activeTag, isAddingTag: $isAddingTag, pick: pick)
                 .padding(.top, 14)
 
+            if let linkPreview {
+                Rectangle()
+                    .fill(Palette.line)
+                    .frame(height: 1)
+                    .padding(.top, 9)
+                CapturedTextPreview(text: linkPreview) {
+                    showsText = true
+                }
+                .padding(.top, 14)
+            }
+
             notesSection
-            Button("Open in editor", systemImage: "arrow.up.left.and.arrow.down.right", action: leaveForEditor)
-                .buttonStyle(.soft)
-                .disabled(!canEdit)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.top, 16)
         }
         .padding(20)
         .background(Palette.raised)
@@ -204,7 +208,8 @@ struct CaptureSheet: View {
         Rectangle()
             .fill(Palette.line)
             .frame(height: 1)
-            .padding(.vertical, 20)
+            .padding(.top, linkPreview == nil ? 20 : 12)
+            .padding(.bottom, 20)
         Text("Notes")
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(Palette.gray)

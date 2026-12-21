@@ -74,7 +74,7 @@ private struct ShareForm: View {
         if isUnreadable {
             Button("Retry", systemImage: "arrow.clockwise") { attempt += 1 }
         } else {
-            Button(saving ? "Saving…" : "Save", systemImage: "checkmark", action: save)
+            Button(saving ? "Saving…" : "Save", systemImage: "bookmark", action: save)
                 .disabled(link == nil || saving)
         }
     }
