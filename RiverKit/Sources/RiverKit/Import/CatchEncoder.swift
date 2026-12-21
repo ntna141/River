@@ -61,9 +61,14 @@ public enum CatchEncoder {
 
     @concurrent
     public static func recognizeLines(in image: CGImage) async -> [RecognizedLine] {
+        (try? await readLines(in: image)) ?? []
+    }
+
+    @concurrent
+    static func readLines(in image: CGImage) async throws -> [RecognizedLine] {
         var request = RecognizeTextRequest()
         request.recognitionLevel = .accurate
-        guard let observations = try? await request.perform(on: image) else { return [] }
+        let observations = try await request.perform(on: image)
         return observations.compactMap { observation in
             guard let text = observation.topCandidates(1).first?.string else { return nil }
             return RecognizedLine(text: text, visionBox: observation.boundingBox.cgRect)

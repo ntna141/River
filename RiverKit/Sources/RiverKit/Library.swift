@@ -752,7 +752,7 @@ public actor Library {
     }
 
     public func startEmbedding(
-        with embedder: TextEmbedder, quiet: Duration = .seconds(10), whileOpen: Duration = .seconds(60)
+        with embedder: TextEmbedder, quiet: Duration = .zero, whileOpen: Duration = .seconds(60)
     ) async {
         let old = indexer
         let next = Indexer(library: self, embedder: embedder, quiet: quiet, whileOpen: whileOpen)
@@ -763,6 +763,15 @@ public actor Library {
         }
         queryEmbeddings.removeAll()
         await old?.stop()
+        if embedder.embedPictures != nil {
+            do {
+                try await database.write { db in
+                    try Items.queueMissingPictures(db, model: embedder.model)
+                }
+            } catch {
+                log.error("could not queue missing picture vectors: \(error.localizedDescription, privacy: .public)")
+            }
+        }
         guard indexer === next else {
             await next.stop()
             return
@@ -827,6 +836,9 @@ public actor Library {
                 }
                 let size = try contents.map { try copy($0, to: location(id)) }
                 try Files.insert(db, id, item: item, name: name, type: type, size: size, preview: preview)
+                if try Files.picture(db, of: item)?.file == id {
+                    try Items.fileChanged(db, id, at: Date())
+                }
                 try CloudStore.markDirty(db, .file(id), parent: .item(item))
             }
         } catch {
@@ -895,7 +907,10 @@ public actor Library {
 
     func removeFile(_ file: FileID) throws {
         let removed = try write { db in
-            guard let stored = try Files.file(db, file), try Files.delete(db, file) else { return false }
+            guard let stored = try Files.file(db, file) else { return false }
+            let wasPrimary = try Files.picture(db, of: stored.item)?.file == file
+            guard try Files.delete(db, file) else { return false }
+            if wasPrimary { try Items.setEmbedded(db, stored.item, model: nil) }
             try CloudStore.markDeleted(db, .file(file))
             try change(db, stored.item) { try $0.removeFileText(of: file) }
             return true
@@ -1033,7 +1048,8 @@ public actor Library {
     }
 
     func setChunks(_ chunks: [Chunk], model: String, for item: Item.ID, ifPartsAre parts: [Part], pictures: Bool = false) throws -> Bool {
-        try write(announcing: false) { db in
+        try Task.checkCancellation()
+        return try write(announcing: false) { db in
             guard try Items.parts(db, item, pictures: pictures) == parts else { return false }
             let optionalPicture = pictures ? nil : try Items.optionalPicture(db, item)
             if try Vectors.set(db, item: item, model: model, chunks: chunks),
@@ -1160,6 +1176,18 @@ public actor Library {
 
     nonisolated func pendingVectors(model: String, pictures: Bool) async throws -> [(id: Item.ID, modified: Date)] {
         try await database.read { try Items.pendingVectors($0, model: model, pictures: pictures) }
+    }
+
+    package func addDraft(_ text: String, tags: Set<String>) throws -> (item: Item, version: Data) {
+        let id = try add(text, tags: tags, kind: .note)
+        let created = try database.read { db in
+            guard let item = try Items.get(db, id), let version = try Items.version(db, id) else {
+                throw LibraryError.unknownItem(id)
+            }
+            return (item, version)
+        }
+        beginEditing(id)
+        return created
     }
 
     public func beginEditing(_ id: Item.ID) {

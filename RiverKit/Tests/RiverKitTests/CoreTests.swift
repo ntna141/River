@@ -18,7 +18,7 @@ actor FakeModel {
         self.river = river
     }
 
-    func download(marker: URL, progress: ModelSource.Progress) async throws {
+    func download(marker: URL, progress: ModelSource.Progress, pictures: Bool = false) async throws {
         downloads += 1
         if failures > 0 {
             failures -= 1
@@ -26,9 +26,13 @@ actor FakeModel {
         }
         progress(.downloading(completedBytes: 125, totalBytes: 1000))
         if let river {
-            sawProgress = try await eventually { await river.model == .downloading(0.125) }
+            sawProgress = try await eventually {
+                await (pictures ? river.pictureModel : river.model) == .downloading(0.125)
+            }
             progress(.preparing)
-            sawPreparing = try await eventually { await river.model == .loading }
+            sawPreparing = try await eventually {
+                await (pictures ? river.pictureModel : river.model) == .loading
+            }
         }
         try Data().write(to: marker)
     }
@@ -106,6 +110,43 @@ actor FakeModel {
             #expect(river.model == .ready)
             #expect(await model.downloads == 2)
         }
+    }
+
+    @Test func pictureSetupCanRetryWithoutInterruptingTextSearch() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let marker = folder.appending(path: "pictures")
+        let pictures = FakeModel(failures: 1)
+        let source = ModelSource(
+            isSetUp: { true },
+            setUp: { _ in throw Oops() },
+            load: {
+                FileManager.default.fileExists(atPath: marker.path) ? PictureTests().seeing(Embedded()) : fakeEmbedder()
+            },
+            isSetUpForPictures: { FileManager.default.fileExists(atPath: marker.path) },
+            setUpPictures: { try await pictures.download(marker: marker, progress: $0, pictures: true) }
+        )
+        let river = try River(directory: folder.appending(path: "library"), model: source)
+        await pictures.watch(river)
+        await river.prepareModel()
+        #expect(try await eventually { @Sendable in
+            if case .failed = await river.pictureModel { return true }
+            return false
+        })
+        #expect(river.model == .ready)
+        let note = try await river.library.add("receipt from the airport")
+        await river.library.flushEmbedding()
+        #expect(try await river.library.searchMeaning("flight").map(\.id) == [note])
+
+        river.preparePictureModel()
+        river.preparePictureModel()
+        #expect(try await eventually { @Sendable in await river.pictureModel == .ready })
+        #expect(await pictures.sawProgress)
+        #expect(await pictures.sawPreparing)
+        #expect(await pictures.downloads == 2)
+        #expect(await river.library.embedsPictures)
+        #expect(river.model == .ready)
+        #expect(try await river.library.searchMeaning("flight").map(\.id) == [note])
     }
 
     @Test func aModelThatWillNotLoadIsReported() async throws {

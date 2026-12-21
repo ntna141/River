@@ -72,6 +72,29 @@ struct RealModelTests {
         }
     }
 
+    @Test func linkPreviewGetsAnImageVector() async throws {
+        let source = ModelSource.gemma(from: modelAddress, in: try #require(modelDirectory))
+        if !source.isSetUpForPictures() { try await source.setUpPictures { _ in } }
+        try await withRiver { river, directory in
+            let library = river.library
+            #expect(river.pictureModel == .ready)
+            let embedder = try #require(await library.embedder)
+            try #require(embedder.embedPictures != nil)
+            let url = try PictureTests().picture(width: 400, height: 200, in: directory)
+            let added = try await library.add(
+                .unembedded("A garden in summer"), kind: .link, title: "Flowers",
+                attaching: Attachment(name: "preview.png", type: "public.png", contents: url)
+            )
+            await library.flushEmbedding()
+            let chunks = try await library.chunks(of: added.item, model: embedder.model)
+            #expect(chunks.contains { !$0.isPicture })
+            let image = try #require(chunks.filter(\.isPicture).first)
+            #expect(image.filePage?.file == added.file)
+            #expect(Vectors.unpack(image.vector).count == 512)
+            await river.enteredBackground()
+        }
+    }
+
     @Test func onlyTheSizesInUseAreLoaded() async throws {
         let model = try await Embedder.load(from: try #require(modelDirectory))
         let embedder = TextEmbedder.gemma(model)

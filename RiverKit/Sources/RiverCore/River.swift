@@ -32,6 +32,7 @@ public final class River {
 
     public let library: Library
     public private(set) var model = ModelState.idle
+    public private(set) var pictureModel = ModelState.idle
     public private(set) var sync = SyncState.off
 
     private let source: ModelSource
@@ -180,46 +181,58 @@ public final class River {
     private func prepare() async {
         do {
             if !source.isSetUp() {
-                try await setUp()
+                try await setUp(source.setUp) { self.model = $0 }
             }
             model = .loading
             let embedder = try await source.load()
             await library.startEmbedding(with: embedder)
             model = .ready
-            if !source.isSetUpForPictures(), addingPictures == nil {
-                addingPictures = Task { await addPictures(replacing: embedder) }
+            if source.isSetUpForPictures() {
+                pictureModel = .ready
+            } else {
+                preparePictureModel()
             }
         } catch {
             model = .failed(error.localizedDescription)
         }
     }
 
-    private func addPictures(replacing old: TextEmbedder) async {
-        defer { addingPictures = nil }
-        do {
-            try await source.setUpPictures()
-            let embedder = try await source.load()
-            await library.startEmbedding(with: embedder)
-            await old.unload()
-        } catch {
-            log.error("could not set up pictures: \(String(describing: error), privacy: .public)")
+    public func preparePictureModel() {
+        guard model == .ready, pictureModel != .ready, addingPictures == nil else { return }
+        pictureModel = .loading
+        addingPictures = Task {
+            defer { addingPictures = nil }
+            do {
+                if !source.isSetUpForPictures() {
+                    try await setUp(source.setUpPictures) { self.pictureModel = $0 }
+                }
+                pictureModel = .loading
+                let embedder = try await source.load()
+                let old = await library.embedder
+                await library.startEmbedding(with: embedder)
+                pictureModel = .ready
+                await old?.unload()
+            } catch {
+                pictureModel = .failed(error.localizedDescription)
+                log.error("could not set up pictures: \(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 
-    private func setUp() async throws {
-        model = .downloading(0)
+    private func setUp(_ setup: ModelSource.Setup, update: @escaping (ModelState) -> Void) async throws {
+        update(.downloading(0))
         let (steps, step) = AsyncStream.makeStream(of: ModelStore.SetupStep.self)
         let showing = Task {
             for await step in steps {
                 switch step {
-                case .downloading: model = .downloading(step.fraction)
-                case .preparing: model = .loading
+                case .downloading: update(.downloading(step.fraction))
+                case .preparing: update(.loading)
                 }
             }
         }
         var failure: (any Error)?
         do {
-            try await source.setUp { step.yield($0) }
+            try await setup { step.yield($0) }
         } catch {
             failure = error
         }

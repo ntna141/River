@@ -33,9 +33,6 @@ struct SettingsView: View {
                         SettingsRow("iCloud Sync", symbol: "icloud") {
                             SyncControl(river: river)
                         }
-                        SettingsRow("Search Model", symbol: "sparkles") {
-                            modelControl
-                        }
                         SettingsRow("Photos", status: photos.status, symbol: "photo.on.rectangle") {
                             if importer.isRunning {
                                 Button("Stop", systemImage: "stop.fill") { importer.cancel() }
@@ -46,6 +43,14 @@ struct SettingsView: View {
                                 }
                                 .buttonStyle(.raised)
                             }
+                        }
+                    }
+                    SettingsGroup("Search Models", note: modelError) {
+                        SettingsRow("Text", symbol: "text.alignleft") {
+                            modelControl(river.model) { Task { await river.prepareModel() } }
+                        }
+                        SettingsRow("Images", symbol: "photo") {
+                            modelControl(river.pictureModel) { river.preparePictureModel() }
                         }
                     }
                     if let queue, !jobs.isEmpty {
@@ -143,19 +148,29 @@ struct SettingsView: View {
         }
     }
 
-    @ViewBuilder private var modelControl: some View {
-        switch river.model {
-        case .idle, .loading:
+    private var modelError: String? {
+        if case .failed(let reason) = river.model {
+            return "Text model setup failed. \(reason)"
+        }
+        if case .failed(let reason) = river.pictureModel {
+            return "Image model setup failed. \(reason)"
+        }
+        return nil
+    }
+
+    @ViewBuilder private func modelControl(_ state: River.ModelState, retry: @escaping () -> Void) -> some View {
+        switch state {
+        case .idle:
+            Chip(text: "Waiting")
+        case .loading:
             Chip(text: "Preparing")
         case .downloading(let fraction):
             Chip(text: "\(Int(fraction * 100))%")
         case .ready:
             Chip(text: "Ready", symbol: "checkmark")
         case .failed:
-            Button("Retry", systemImage: "arrow.clockwise") {
-                Task { await river.prepareModel() }
-            }
-            .buttonStyle(.raised)
+            Button("Retry", systemImage: "arrow.clockwise", action: retry)
+                .buttonStyle(.raised)
         }
     }
 }

@@ -103,6 +103,23 @@ enum Items {
         try statement.execute(arguments: [model, id.rawValue])
     }
 
+    static func queueMissingPictures(_ db: Database, model: String) throws {
+        let ids = try String.fetchAll(db, sql: """
+            SELECT id FROM items WHERE embedded_model = ?
+                AND EXISTS (SELECT 1 FROM files WHERE item_id = items.id AND size IS NOT NULL)
+                AND NOT EXISTS (
+                    SELECT 1 FROM vectors WHERE item_id = items.id AND model = items.embedded_model
+                        AND file_id IS NOT NULL AND start = end
+                )
+            """, arguments: [model])
+        for raw in ids {
+            let id = Item.ID(rawValue: raw)
+            if try Files.picture(db, of: id) != nil {
+                try setEmbedded(db, id, model: nil)
+            }
+        }
+    }
+
     static func needingVectors(
         _ db: Database, model: String, pictures: Bool, unchangedSince cutoff: Date, limit: Int
     ) throws -> [(id: Item.ID, parts: [Part])] {

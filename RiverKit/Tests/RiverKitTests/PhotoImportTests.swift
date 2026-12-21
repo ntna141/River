@@ -84,6 +84,101 @@ import Vision
         #expect(prepared.text == "Morning harbour\nEvening lantern")
     }
 
+    @Test(.enabled("Vision could not read the control image on this machine") { try await visionAvailable() })
+    func linkPreviewOCRFindsWordsInNewImages() async throws {
+        try await withLibrary { library, directory in
+            let url = directory.appending(path: "preview.png")
+            try png(screenshot(top: "Morning harbour", bottom: "Evening lantern")).write(to: url)
+            let seen = Embedded()
+            await library.startEmbedding(with: PictureTests().seeing(seen))
+            let added = try await library.add(
+                .unembedded("An article"), kind: .link, title: "Reading",
+                attaching: Attachment(name: "preview.png", type: "public.png", contents: url)
+            )
+            #expect(try await eventually { try await !library.searchText("lantern").isEmpty })
+            await library.flushEmbedding()
+            #expect(await seen.all == ["600x900"])
+            let hits = try await library.searchText("lantern")
+            #expect(hits.map(\.id) == [added.item])
+            #expect(hits.first?.snippet.localizedCaseInsensitiveContains("lantern") == false)
+            #expect(try await library.text(of: added.file) == [0: "An article"])
+        }
+    }
+
+    @Test func linkPreviewOCRBackfillsOldLibrariesWithoutChangingCapturedText() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = directory.appending(path: "files")
+        try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
+        let id = Item.ID(), file = FileID()
+        let data = try png(screenshot())
+        try data.write(to: files.appending(path: file.rawValue))
+        let old = try database(directory)
+        try Schema.migrator.migrate(old, upTo: "20261221044313_shared_image_imports")
+        try await old.write { db in
+            let doc = try ItemDoc(id, author: 1)
+            try doc.fill(text: "Original notes", source: nil, kind: .link, at: Date())
+            try doc.setFileText("Original article", of: file, page: 0)
+            try Docs.save(db, doc, over: nil)
+            try Files.insert(db, file, item: id, name: "preview.png", type: "public.png", size: Int64(data.count))
+            try Docs.copyFileText(db, from: doc)
+            try Items.setEmbedded(db, id, model: "fake")
+        }
+        try old.close()
+        let library = try Library(directory: directory)
+        #expect(try await library.searchText("notes").map(\.id) == [id])
+        let seen = Embedded()
+        let worker = Indexer(library: library, embedder: PictureTests().seeing(seen), quiet: .zero) { _ in "Secret lantern" }
+        await worker.flush()
+        #expect(await seen.all.isEmpty)
+        let hits = try await library.searchText("lante")
+        #expect(hits.map(\.id) == [id])
+        #expect(hits.first?.snippet.contains("lantern") == false)
+        #expect(hits.first?.item.text == "Original notes")
+        #expect(try await library.capturedText(of: id, preferred: file)?.text == "Original article")
+        #expect(try await library.searchText("article").map(\.id) == [id])
+        #expect(try await library.cloudPending() == CloudChanges())
+        let reopened = try Library(directory: directory)
+        let resumed = Indexer(library: reopened, embedder: fakeEmbedder(), quiet: .zero)
+        #expect(await resumed.embedPending(quiet: 0) == 0)
+        #expect(try await reopened.searchText("lantern").map(\.id) == [id])
+        try await reopened.setText("Revised notes", of: id)
+        #expect(try await reopened.searchText("revised lantern").map(\.id) == [id])
+        try await reopened.setKind(.note, of: id)
+        #expect(try await reopened.searchText("lantern").isEmpty)
+        #expect(try await reopened.searchText("revised").map(\.id) == [id])
+    }
+
+    @Test func linkPreviewOCRTracksTheCoverAndRetriesFailures() async throws {
+        try await withLibrary { library, directory in
+            let url = directory.appending(path: "image.png")
+            try png(screenshot()).write(to: url)
+            let link = try await library.add("Link", kind: .link)
+            let failing = Indexer(library: library, embedder: fakeEmbedder(), quiet: .zero) { _ in throw Oops() }
+            await failing.flush()
+            let file = try await library.addFile(to: link, name: "cover.png", type: "public.png", contents: url)
+            await failing.flush()
+            #expect(await failing.embedPending(quiet: 0) == 0)
+            let retry = Indexer(library: library, embedder: fakeEmbedder(), quiet: .zero) { _ in "Harbour" }
+            await retry.flush()
+            #expect(try await library.searchText("harbour").map(\.id) == [link])
+            try await library.setCrop(Crop(x: 0, y: 0, width: 0.5, height: 1), of: file)
+            #expect(try await library.searchText("harbour").isEmpty)
+            let updated = Indexer(library: library, embedder: fakeEmbedder(), quiet: .zero) { image in
+                if image.width == 300 {
+                    _ = try await library.addFile(to: link, name: "preview.png", type: "public.png", contents: url)
+                    return "Stale"
+                }
+                return "Newspaper"
+            }
+            await updated.flush()
+            #expect(try await library.searchText("stale").isEmpty)
+            #expect(try await library.searchText("newspaper").map(\.id) == [link])
+            try await library.delete(link)
+            #expect(try await library.searchText("newspaper").isEmpty)
+        }
+    }
+
     @Test func aRecordWithNoSourceIsNamedScreenshot() {
         let record = CatchRecord(source: nil)
         #expect(record.fileName == "Screenshot.heic")

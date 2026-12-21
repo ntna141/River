@@ -78,6 +78,41 @@ import UniformTypeIdentifiers
         }
     }
 
+    @Test func linkPreviewOCRAndEmbeddingShareOneImageAndOverlap() async throws {
+        try await withLibrary { library, directory in
+            let url = try picture(width: 600, height: 400, in: directory)
+            _ = try await library.add("Link", kind: .link, attaching: Attachment(name: "preview.png", type: "public.png", contents: url))
+            let embedded = Embedded(), recognized = Embedded()
+            let (gate, release) = AsyncStream.makeStream(of: Void.self)
+            let fake = fakeEmbedder()
+            let embedder = TextEmbedder(
+                model: "fake", maxTokens: 500, minimumScore: 0.25,
+                countTokens: fake.countTokens, embedDocuments: fake.embedDocuments, embedQuery: fake.embedQuery,
+                embedPictures: { images in
+                    await embedded.add(images.map { String(describing: ObjectIdentifier($0)) })
+                    for await _ in gate {}
+                    return images.map { _ in .success(meaning("garden")) }
+                }
+            )
+            let worker = Indexer(library: library, embedder: embedder, quiet: .zero) { image in
+                await recognized.add([String(describing: ObjectIdentifier(image))])
+                for await _ in gate {}
+                return "Lantern"
+            }
+            let pass = Task { await worker.flush() }
+            let overlapped = try await eventually {
+                let images = await embedded.all
+                return await recognized.all.count == 1 && images.count == 1
+            }
+            release.finish()
+            await pass.value
+            #expect(overlapped)
+            let images = await embedded.all
+            #expect(images.count == 1)
+            #expect(await recognized.all == images)
+        }
+    }
+
     @Test func aScreenshotsPictureIsEmbeddedOnceAndFoundByMeaning() async throws {
         try await withLibrary { library, directory in
             let seen = Embedded()
@@ -128,6 +163,58 @@ import UniformTypeIdentifiers
             try await library.setCrop(Crop(x: 0, y: 0, width: 0.5, height: 1), of: added.file)
             await library.flushEmbedding()
             #expect(await seen.all.count == 2)
+        }
+    }
+
+    @Test func enablingPicturesAddsMissingVectorsWithoutRepeatingTextOrImages() async throws {
+        try await withLibrary { library, directory in
+            let url = try picture(width: 400, height: 200, in: directory)
+            let added = try await library.add(
+                .unembedded("Garden article"), kind: .link, title: "Flowers",
+                attaching: Attachment(name: "preview.png", type: "public.png", contents: url)
+            )
+            await library.startEmbedding(with: fakeEmbedder())
+            await library.flushEmbedding()
+            let text = try await library.chunks(of: added.item, model: "fake")
+            #expect(!text.isEmpty)
+            #expect(text.filter(\.isPicture).isEmpty)
+
+            let images = Embedded(), words = Embedded()
+            await library.startEmbedding(with: seeing(images, words: words))
+            await library.flushEmbedding()
+            let all = try await library.chunks(of: added.item, model: "fake")
+            #expect(all.filter { !$0.isPicture } == text)
+            #expect(all.filter(\.isPicture).map(\.filePage?.file) == [added.file])
+            #expect(await words.all.isEmpty)
+            #expect(await images.all == ["400x200"])
+
+            let reopened = try Library(directory: directory)
+            await reopened.startEmbedding(with: seeing(images, words: words))
+            await reopened.flushEmbedding()
+            #expect(await images.all == ["400x200"])
+            #expect(await words.all.isEmpty)
+        }
+    }
+
+    @Test func changingThePrimaryImageUpdatesItsVector() async throws {
+        try await withLibrary { library, directory in
+            let images = Embedded()
+            await library.startEmbedding(with: seeing(images), quiet: .seconds(3600))
+            let id = try await library.add("Story", kind: .link)
+            await library.flushEmbedding()
+            let first = try await library.addFile(
+                to: id, name: "image-1.png", type: "public.png", contents: try picture(width: 200, height: 100, in: directory)
+            )
+            await library.flushEmbedding()
+            let cover = try await library.addFile(
+                to: id, name: "preview.png", type: "public.png", contents: try picture(width: 300, height: 200, in: directory)
+            )
+            await library.flushEmbedding()
+            #expect(try await library.chunks(of: id, model: "fake").filter(\.isPicture).first?.filePage?.file == cover)
+            try await library.removeFile(cover)
+            await library.flushEmbedding()
+            #expect(try await library.chunks(of: id, model: "fake").filter(\.isPicture).first?.filePage?.file == first)
+            #expect(await images.all == ["200x100", "300x200", "200x100"])
         }
     }
 

@@ -131,19 +131,16 @@ public final class Draft {
             }
             let tags = Set(pendingTags)
             do {
-                let added = try await library.add(typed, tags: tags, kind: .note)
-                guard let state = try await library.state(of: added) else { return }
-                let item = try await library.item(added)
-                id = added
-                version = state.version
+                let (item, savedVersion) = try await library.addDraft(typed, tags: tags)
+                id = item.id
+                version = savedVersion
                 pendingTags.removeAll()
-                await library.beginEditing(added)
                 isEditing = true
                 let entry = LibraryEntry(item: item, snippet: "", picture: nil)
                 createdEntry = entry
                 onCreated?(entry)
                 if text == typed {
-                    show(state.text)
+                    show(item.text)
                     isSettled = true
                     return
                 }

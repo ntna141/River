@@ -40,6 +40,7 @@ enum TextIndex {
         guard limit > 0, !terms.isEmpty else { return [] }
         let pattern = everyWord ? terms.joined(separator: " AND ") : atLeastHalf(of: Array(terms.prefix(8)))
         let index = inFiles ? "file_search" : "search"
+        let snippetColumn = inFiles ? "-1" : "CASE WHEN items.ocr IS NULL THEN -1 ELSE 0 END"
         let rows = inFiles
             ? """
                 file_search JOIN file_text ON file_text.row = file_search.rowid
@@ -62,7 +63,7 @@ enum TextIndex {
         }
         let statement = try db.cachedStatement(
             sql: """
-                SELECT items.id AS id, snippet(\(index), -1, '', '', '…', 16) AS snippet
+                SELECT items.id AS id, snippet(\(index), \(snippetColumn), '', '', '…', 16) AS snippet
                 FROM \(rows)
                 WHERE \(filter) ORDER BY \(index).rank, items.created DESC LIMIT :limit
                 """

@@ -18,7 +18,16 @@ actor Indexer {
         var isPicture = false
     }
 
+    private struct Picture {
+        let file: FileID?
+        let crop: Crop?
+        let vector: (plan: Int, piece: Int)?
+        let preview: LinkPreviewOCR?
+    }
+
     nonisolated let embedder: TextEmbedder
+    private let recognize: @Sendable (CGImage) async throws -> String
+    private var failedPreviews = Set<Item.ID>()
     private weak var library: Library?
     private let quiet: TimeInterval
     private let whileOpen: TimeInterval
@@ -29,7 +38,11 @@ actor Indexer {
     private var timer: Task<Void, Never>?
     private var updates: Task<Void, Never>?
 
-    init(library: Library, embedder: TextEmbedder, quiet: Duration, whileOpen: Duration = .seconds(60)) {
+    init(
+        library: Library, embedder: TextEmbedder, quiet: Duration, whileOpen: Duration = .seconds(60),
+        recognize: @escaping @Sendable (CGImage) async throws -> String = LinkPreviewOCR.recognize
+    ) {
+        self.recognize = recognize
         self.library = library
         self.embedder = embedder
         self.quiet = Self.seconds(quiet)
@@ -97,7 +110,7 @@ actor Indexer {
                 wakeUp()
             }
         }
-        while !stopped, !Task.isCancelled, await embedPending(quiet: 0) > 0 {}
+        while !stopped, !Task.isCancelled, await embedPending(quiet: 0, flushing: true) > 0 {}
     }
 
     private func scheduleWakeUp(at deadline: Date?) {
@@ -115,7 +128,7 @@ actor Indexer {
     }
 
     private func waiting(for open: Set<Item.ID>, quiet: TimeInterval) -> @Sendable (Item.ID) -> TimeInterval {
-        let whileOpen = quiet == 0 ? 0 : max(quiet, self.whileOpen)
+        let whileOpen = max(quiet, self.whileOpen)
         return { open.contains($0) ? whileOpen : quiet }
     }
 
@@ -123,11 +136,33 @@ actor Indexer {
         Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
     }
 
-    func embedPending(quiet: TimeInterval, now: Date = Date()) async -> Int {
+    private func readPreviews(_ previews: [(LinkPreviewOCR, CGImage?)], in library: Library) async {
+        var results: [(LinkPreviewOCR, String)] = []
+        for (preview, image) in previews {
+            guard !Task.isCancelled else { return }
+            if preview.file == nil {
+                results.append((preview, ""))
+            } else if let image, let text = try? await recognize(image) {
+                results.append((preview, TextLines.clean(text)))
+            } else {
+                failedPreviews.insert(preview.item)
+            }
+        }
+        guard !results.isEmpty, !Task.isCancelled else { return }
+        do {
+            try await library.savePreviewText(results)
+        } catch {
+            failedPreviews.formUnion(results.map { $0.0.item })
+            log.error("could not store link preview text: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func embedPending(quiet: TimeInterval, now: Date = Date(), flushing: Bool = false) async -> Int {
         guard let library else { return 0 }
         do {
             let model = embedder.model
-            let wait = waiting(for: await library.openItems(), quiet: quiet)
+            let open = flushing ? [] : await library.openItems()
+            let wait = waiting(for: open, quiet: quiet)
             let pictures = embedder.embedPictures != nil
             let (items, next) = try await library.itemsNeedingVectors(
                 model: model, pictures: pictures, limit: Self.batch, at: now, wait: wait
@@ -136,7 +171,9 @@ actor Indexer {
             let counts = self.counts
             let budget = embedder.documentTokens
             var plans: [(id: Item.ID, parts: [Part], pieces: [Piece])] = []
-            var wanted: [(plan: Int, piece: Int, file: FileID, crop: Crop?)] = []
+            var previews = try await library.pendingLinkPreviews(for: items.map(\.id), model: model, skipping: failedPreviews)
+            let backfill = items.isEmpty ? previews.count : 0
+            var wanted: [Picture] = []
             for item in items {
                 let stored = try await library.chunks(of: item.id, model: model)
                 let known = Dictionary(stored.map { ($0.fingerprint, $0.vector) }, uniquingKeysWith: { first, _ in first })
@@ -146,7 +183,11 @@ actor Indexer {
                         guard let page = part.filePage else { continue }
                         let fingerprint = Vectors.pictureFingerprint(file: page.file, crop: crop)
                         if known[fingerprint] == nil {
-                            wanted.append((plans.count, pieces.count, page.file, crop))
+                            let preview = previews.removeValue(forKey: item.id)
+                            wanted.append(Picture(
+                                file: page.file, crop: crop, vector: (plans.count, pieces.count),
+                                preview: preview?.file == page.file && preview?.crop == crop ? preview : nil
+                            ))
                         }
                         pieces.append(Piece(
                             filePage: page, start: 0, end: 0, title: nil, text: "", fingerprint: fingerprint, vector: known[fingerprint], isPicture: true
@@ -185,28 +226,40 @@ actor Indexer {
                 plans.append((item.id, item.parts, pieces))
             }
 
-            if let embedPictures = embedder.embedPictures {
-                for start in stride(from: 0, to: wanted.count, by: Self.pictureBatch) {
-                    var places: [(plan: Int, piece: Int)] = []
-                    var images: [CGImage] = []
-                    for want in wanted[start..<min(start + Self.pictureBatch, wanted.count)] {
-                        if let image = await library.picture(want.file, crop: want.crop) {
-                            places.append((want.plan, want.piece))
-                            images.append(image)
-                        }
+            for preview in previews.values {
+                wanted.append(Picture(file: preview.file, crop: preview.crop, vector: nil, preview: preview))
+            }
+            for start in stride(from: 0, to: wanted.count, by: Self.pictureBatch) {
+                var places: [(plan: Int, piece: Int)] = []
+                var images: [CGImage] = []
+                var reading: [(LinkPreviewOCR, CGImage?)] = []
+                for want in wanted[start..<min(start + Self.pictureBatch, wanted.count)] {
+                    try Task.checkCancellation()
+                    let image: CGImage? = if let file = want.file { await library.picture(file, crop: want.crop) } else { nil }
+                    if let place = want.vector, let image {
+                        places.append(place)
+                        images.append(image)
                     }
-                    guard !images.isEmpty else { continue }
-                    let made = try await embedPictures(images)
-                    guard made.count == images.count else {
-                        log.error("embedder returned \(made.count) results for \(images.count) pictures")
-                        return 0
+                    if let preview = want.preview {
+                        reading.append((preview, image))
                     }
-                    for (place, result) in zip(places, made) {
-                        switch result {
-                        case let .success(values): plans[place.plan].pieces[place.piece].vector = Vectors.pack(values)
-                        case let .failure(error):
-                            log.error("could not embed a picture: \(String(describing: error), privacy: .public)")
-                        }
+                }
+                guard !images.isEmpty, let embedPictures = embedder.embedPictures else {
+                    await readPreviews(reading, in: library)
+                    continue
+                }
+                async let vectors = embedPictures(images)
+                await readPreviews(reading, in: library)
+                let made = try await vectors
+                guard made.count == places.count else {
+                    log.error("embedder returned \(made.count) results for \(places.count) pictures")
+                    return 0
+                }
+                for (place, result) in zip(places, made) {
+                    switch result {
+                    case let .success(values): plans[place.plan].pieces[place.piece].vector = Vectors.pack(values)
+                    case let .failure(error):
+                        log.error("could not embed a picture: \(String(describing: error), privacy: .public)")
                     }
                 }
             }
@@ -244,7 +297,7 @@ actor Indexer {
                     await library.autoTagIfNew(plan.id)
                 }
             }
-            return finished
+            return finished + backfill
         } catch {
             log.error("embedding pass failed: \(String(describing: error), privacy: .public)")
             return 0

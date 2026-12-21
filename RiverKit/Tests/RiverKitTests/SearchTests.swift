@@ -337,7 +337,9 @@ import Testing
             let worker = Indexer(library: library, embedder: fakeEmbedder(), quiet: .seconds(10), whileOpen: .seconds(60))
             let id = try await library.add("receipt from the airport")
             await library.beginEditing(id)
-            #expect(await worker.embedPending(quiet: 0) == 1)
+            #expect(await worker.embedPending(quiet: 0) == 0)
+            await worker.flush()
+            #expect(try await library.waiting() == 0)
         }
     }
 
@@ -452,11 +454,17 @@ import Testing
         }
     }
 
-    @Test func settledItemsAreEmbeddedInTheBackground() async throws {
+    @Test func onlyOpenDraftsWaitByDefault() async throws {
         try await withLibrary { library, _ in
-            await library.startEmbedding(with: fakeEmbedder(), quiet: .zero)
+            let seen = Embedded()
+            await library.startEmbedding(with: fakeEmbedder(recording: seen))
+            let draft = try await library.addDraft("unfinished", tags: [])
             try await library.add("receipt from the airport")
+            #expect(try await eventually { await seen.all.contains("receipt from the airport") })
+            #expect(await seen.all == ["receipt from the airport"])
+            await library.endEditing(draft.item.id)
             #expect(try await eventually { try await library.waiting() == 0 })
+            #expect(await seen.all == ["receipt from the airport", "unfinished"])
         }
     }
 

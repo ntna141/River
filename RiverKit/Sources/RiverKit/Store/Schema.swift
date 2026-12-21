@@ -101,6 +101,59 @@ enum Schema {
                 CREATE UNIQUE INDEX queued_images ON link_downloads(image_asset) WHERE image_asset IS NOT NULL;
                 """)
         }
+        migrator.registerMigration("20261221060101_link_preview_ocr") { db in
+            try db.execute(sql: """
+                ALTER TABLE items ADD COLUMN ocr TEXT;
+                CREATE INDEX pending_link_ocr ON items(embedded_model, row) WHERE kind = 'link' AND ocr IS NULL;
+
+                DROP TRIGGER items_search_insert;
+                DROP TRIGGER items_search_update;
+                DROP TRIGGER items_search_delete;
+                DROP TABLE search;
+
+                CREATE VIRTUAL TABLE search USING fts5(
+                    text, app, window_title, ocr,
+                    content='items', content_rowid='row', tokenize='unicode61 remove_diacritics 2', prefix='2 3'
+                );
+                INSERT INTO search(search) VALUES ('rebuild');
+
+                CREATE TRIGGER items_search_insert AFTER INSERT ON items BEGIN
+                    INSERT INTO search(rowid, text, app, window_title, ocr)
+                        VALUES (new.row, new.text, new.app, new.window_title, new.ocr);
+                END;
+
+                CREATE TRIGGER items_search_update AFTER UPDATE OF text, app, window_title, ocr, kind ON items
+                WHEN old.text IS NOT new.text OR old.app IS NOT new.app OR old.window_title IS NOT new.window_title
+                    OR (new.kind = 'link' AND old.ocr IS NOT new.ocr)
+                    OR (old.kind IS NOT new.kind AND old.ocr IS NOT NULL) BEGIN
+                    INSERT INTO search(search, rowid, text, app, window_title, ocr)
+                        VALUES ('delete', old.row, old.text, old.app, old.window_title, old.ocr);
+                    UPDATE items SET ocr = NULL WHERE row = new.row AND old.kind IS NOT new.kind AND ocr IS NOT NULL;
+                    INSERT INTO search(rowid, text, app, window_title, ocr)
+                        SELECT row, text, app, window_title, ocr FROM items WHERE row = new.row;
+                END;
+
+                CREATE TRIGGER items_search_delete AFTER DELETE ON items BEGIN
+                    INSERT INTO search(search, rowid, text, app, window_title, ocr)
+                        VALUES ('delete', old.row, old.text, old.app, old.window_title, old.ocr);
+                END;
+
+                CREATE TRIGGER link_ocr_insert AFTER INSERT ON files BEGIN
+                    UPDATE items SET ocr = NULL WHERE id = new.item_id AND ocr IS NOT NULL;
+                END;
+
+                CREATE TRIGGER link_ocr_delete AFTER DELETE ON files BEGIN
+                    UPDATE items SET ocr = NULL WHERE id = old.item_id AND ocr IS NOT NULL;
+                END;
+
+                CREATE TRIGGER link_ocr_update AFTER UPDATE OF name, type, size, crop_x, crop_y, crop_width, crop_height ON files
+                WHEN old.name IS NOT new.name OR old.type IS NOT new.type OR old.size IS NOT new.size
+                    OR old.crop_x IS NOT new.crop_x OR old.crop_y IS NOT new.crop_y
+                    OR old.crop_width IS NOT new.crop_width OR old.crop_height IS NOT new.crop_height BEGIN
+                    UPDATE items SET ocr = NULL WHERE id = new.item_id AND ocr IS NOT NULL;
+                END;
+                """)
+        }
         return migrator
     }
 
