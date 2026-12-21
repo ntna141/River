@@ -54,30 +54,33 @@ struct CaptureSheet: View {
         draft.isLoaded && !isLeaving
     }
 
+    private var isReading: Bool {
+        showsText && !captured.isEmpty
+    }
+
+    private var hasStage: Bool {
+        image != nil || entry.kind != .link
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
-            if showsText && !captured.isEmpty {
+            if isReading {
                 capturedPage
-                    .padding(16)
+                    .padding(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Palette.well)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        if image != nil || entry.kind != .link { stage }
+                        if hasStage { stage }
                         details
                     }
                 }
                 .scrollDismissesKeyboard(.interactively)
-                Button("Open in editor", systemImage: "arrow.up.left.and.arrow.down.right", action: leaveForEditor)
-                    .buttonStyle(.soft)
-                    .disabled(!canEdit)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(EdgeInsets(top: 12, leading: 20, bottom: 16, trailing: 20))
             }
+            footer
         }
-        .background(Palette.raised.ignoresSafeArea())
+        .background((isReading ? Palette.well : Palette.raised).ignoresSafeArea())
         .fullScreenCover(isPresented: $isZoomed) {
             if let image {
                 ZoomableImageViewer(image: image)
@@ -110,11 +113,13 @@ struct CaptureSheet: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(EdgeInsets(top: 16, leading: 20, bottom: 12, trailing: 20))
-        .background(Palette.raised)
+        .background(isReading || hasStage ? Palette.well : Palette.raised)
         .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Palette.line)
-                .frame(height: 1)
+            if !isReading && !hasStage {
+                Rectangle()
+                    .fill(Palette.line)
+                    .frame(height: 1)
+            }
         }
     }
 
@@ -245,30 +250,36 @@ struct CaptureSheet: View {
                     .frame(height: 52)
                     .allowsHitTesting(false)
                 }
-            HStack(spacing: 8) {
-                if let failure {
-                    Text(failure)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.danger)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 12)
-                Button("Create note", systemImage: "square.and.pencil", action: makeNote)
-                    .buttonStyle(.soft)
-                    .disabled(isLeaving)
-            }
-            .padding(EdgeInsets(top: 4, leading: 20, bottom: 14, trailing: 16))
-        }
-        .overlay(alignment: .topTrailing) {
             CopyButton(text: capturedText, help: "Copy text")
-                .background(Palette.card, in: Control.chip)
-                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(EdgeInsets(top: 4, leading: 20, bottom: 14, trailing: 16))
         }
         .surface(
             RoundedRectangle(cornerRadius: 10), fill: Palette.card, line: Palette.edge, shadow: Palette.float.opacity(0.6),
             radius: 12, y: 3
         )
         .clipShape(.rect(cornerRadius: 10))
+    }
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            if isReading, let failure {
+                Text(failure)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.danger)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 12)
+            if isReading {
+                Button("Create note", systemImage: "square.and.pencil", action: makeNote)
+                    .disabled(isLeaving)
+            } else {
+                Button("Open in editor", systemImage: "arrow.up.left.and.arrow.down.right", action: leaveForEditor)
+                    .disabled(!canEdit)
+            }
+        }
+        .buttonStyle(.soft)
+        .padding(EdgeInsets(top: 12, leading: 20, bottom: 16, trailing: 20))
     }
 
     private func leaveForEditor() {
