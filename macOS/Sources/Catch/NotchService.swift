@@ -27,6 +27,17 @@ final class NotchService {
         modelTask?.cancel()
     }
 
+    private func entries(for found: [(Item, String)]) async -> [HelperEntry] {
+        let missing = found.map(\.0.id).filter { pictures[$0]?.aspect == nil }
+        let fresh = await LibraryModel.pictures(of: missing, in: river.library)
+        guard !Task.isCancelled else { return [] }
+        pictures.merge(fresh) { _, new in new }
+        let previews = await LibraryModel.capturedPreviews(for: found, pictures: pictures, in: river.library)
+        return found.map { item, snippet in
+            LibraryEntry(item: item, snippet: snippet, picture: pictures[item.id], captured: previews[item.id]).helperEntry
+        }
+    }
+
     func search(requestID: UUID, query: String, limit: Int) {
         searchTask?.cancel()
         let library = river.library
@@ -37,11 +48,8 @@ final class NotchService {
                 let found: [(Item, String)] = isSearch
                     ? try await library.searchText(query, limit: limit).map { ($0.item, $0.snippet) }
                     : try await library.items(limit: limit, previewOnly: true).map { ($0, "") }
-                let missing = found.map(\.0.id).filter { self.pictures[$0]?.aspect == nil }
-                let fresh = await LibraryModel.pictures(of: missing, in: library)
+                let entries = await self.entries(for: found)
                 guard !Task.isCancelled else { return }
-                self.pictures.merge(fresh) { _, new in new }
-                let entries = found.map { LibraryEntry(item: $0.0, snippet: $0.1, picture: self.pictures[$0.0.id]).helperEntry }
                 let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
                 let hasEmbedder = await library.embedder != nil
                 let willSearchMeaning = isSearch && trimmed.count >= LibraryModel.meaningMinimumLength && hasEmbedder
@@ -53,11 +61,8 @@ final class NotchService {
                 let hits = try await library.searchMeaning(query, limit: limit)
                 guard !Task.isCancelled else { return }
                 let extra = hits.filter { !seen.contains($0.id) }.map { ($0.item, $0.snippet) }
-                let missingSimilar = extra.map(\.0.id).filter { self.pictures[$0]?.aspect == nil }
-                let freshSimilar = await LibraryModel.pictures(of: missingSimilar, in: library)
+                let similar = await self.entries(for: extra)
                 guard !Task.isCancelled else { return }
-                self.pictures.merge(freshSimilar) { _, new in new }
-                let similar = extra.map { LibraryEntry(item: $0.0, snippet: $0.1, picture: self.pictures[$0.0.id]).helperEntry }
                 self.helper.sendNotchSimilarResults(requestID: requestID, similar: similar)
             } catch {
                 guard !Task.isCancelled else { return }

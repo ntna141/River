@@ -15,6 +15,7 @@ struct CaptureSheet: View {
     private let captured: [NoteBlock]
     private let files: [String: FileInfo]
     private let capturedText: String
+    private let linkPreview: AttributedString?
 
     @Environment(\.dismiss) private var dismiss
     @State private var draft: Draft
@@ -39,6 +40,7 @@ struct CaptureSheet: View {
         captured = prepared.captured
         files = prepared.files
         capturedText = prepared.capturedText
+        linkPreview = prepared.linkPreview
         self.activeTag = activeTag
         self.pick = pick
         self.createNote = createNote
@@ -83,7 +85,14 @@ struct CaptureSheet: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            if !captured.isEmpty {
+            if linkPreview != nil {
+                if showsText {
+                    Button("Details", systemImage: "chevron.left") {
+                        showsText = false
+                    }
+                    .buttonStyle(.soft)
+                }
+            } else if !captured.isEmpty {
                 Button(
                     showsText ? (entry.kind == .link ? "Link" : "Screenshot") : "Captured text",
                     systemImage: showsText ? (entry.kind == .link ? "link" : "photo") : "text.alignleft"
@@ -147,6 +156,13 @@ struct CaptureSheet: View {
                     .lineLimit(1)
             }
             .padding(.top, 8)
+
+            if let linkPreview {
+                CapturedTextPreview(text: linkPreview, copyText: capturedText) {
+                    showsText = true
+                }
+                .padding(.top, 16)
+            }
 
             ItemFacts(library: library, entry: entry, picked: activeTag, isAddingTag: $isAddingTag, pick: pick)
                 .padding(.top, 14)

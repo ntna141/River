@@ -5,14 +5,28 @@ import SwiftUI
 
 @MainActor
 public enum ImageCache {
+    private struct CacheKey: Hashable, Sendable {
+        let file: FileID
+        let maxSide: Int
+    }
+
+    #if os(iOS)
+    private static let activeLimit = 80 * 1024 * 1024
+    private static let idleLimit = 12 * 1024 * 1024
+    #else
     private static let activeLimit = 40 * 1024 * 1024
     private static let idleLimit = 8 * 1024 * 1024
-    private static let cache = ImageLRU(limit: activeLimit)
-    private static var inflight: [String: Task<CGImage?, Never>] = [:]
+    #endif
+    private static let cache = ImageLRU<CacheKey>(limit: activeLimit)
+    private static var inflight: [CacheKey: Task<CGImage?, Never>] = [:]
     private static let gate = DecodeGate(limit: 4)
 
+    public static func hasImage(for file: FileID, maxSide: Int) -> Bool {
+        cache.peek(CacheKey(file: file, maxSide: maxSide)) != nil
+    }
+
     public static func image(for file: FileID, maxSide: Int) -> CGImage? {
-        cache.get(key(file, maxSide: maxSide))
+        cache.get(CacheKey(file: file, maxSide: maxSide))
     }
 
     public static func load(file: FileID, maxSide: Int, from library: Library) async -> CGImage? {
@@ -43,7 +57,7 @@ public enum ImageCache {
         file: FileID, maxSide: Int, urgent: Bool, fetch: @escaping @Sendable (FileID, Int) async -> CGImage?
     ) async -> CGImage? {
         guard !Task.isCancelled else { return nil }
-        let cacheKey = key(file, maxSide: maxSide)
+        let cacheKey = CacheKey(file: file, maxSide: maxSide)
         if let image = urgent ? cache.get(cacheKey) : cache.peek(cacheKey) { return image }
         if let task = inflight[cacheKey] {
             return urgent ? await task.value : nil
@@ -63,7 +77,9 @@ public enum ImageCache {
             return urgent ? await task.value : nil
         }
 
-        let task = Task { await fetch(file, maxSide) }
+        let task = Task.detached(priority: urgent ? .userInitiated : .utility) {
+            await fetch(file, maxSide)
+        }
         inflight[cacheKey] = task
         let made = await task.value
         if inflight[cacheKey] == task {
@@ -87,22 +103,18 @@ public enum ImageCache {
         inflight.removeAll()
         cache.removeAll()
     }
-
-    private static func key(_ file: FileID, maxSide: Int) -> String {
-        "\(file.rawValue)-\(maxSide)"
-    }
 }
 
 @MainActor
-private final class ImageLRU {
+private final class ImageLRU<Key: Hashable> {
     private final class Node {
-        let key: String
+        let key: Key
         var image: CGImage
         var cost: Int
         var prev: Node?
         var next: Node?
 
-        init(key: String, image: CGImage, cost: Int) {
+        init(key: Key, image: CGImage, cost: Int) {
             self.key = key
             self.image = image
             self.cost = cost
@@ -111,7 +123,7 @@ private final class ImageLRU {
 
     private let limit: Int
     private var totalCost = 0
-    private var nodes: [String: Node] = [:]
+    private var nodes: [Key: Node] = [:]
     private var head: Node?
     private var tail: Node?
 
@@ -119,17 +131,17 @@ private final class ImageLRU {
         self.limit = limit
     }
 
-    func peek(_ key: String) -> CGImage? {
+    func peek(_ key: Key) -> CGImage? {
         nodes[key]?.image
     }
 
-    func get(_ key: String) -> CGImage? {
+    func get(_ key: Key) -> CGImage? {
         guard let node = nodes[key] else { return nil }
         moveToFront(node)
         return node.image
     }
 
-    func set(_ image: CGImage, forKey key: String, cost: Int) {
+    func set(_ image: CGImage, forKey key: Key, cost: Int) {
         if let existing = nodes[key] {
             totalCost -= existing.cost
             existing.image = image

@@ -24,6 +24,7 @@ struct RiverApp: App {
                     }
                     .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                         ImageCache.clear()
+                        LibraryCardView.clearCaches()
                         EditorPool.shared.clear()
                         river.library.releaseMemory()
                     }

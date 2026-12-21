@@ -79,7 +79,6 @@ struct LibraryView: View {
     @State private var renaming: String?
     @State private var headerHeight: CGFloat = 84
     @State private var isHeaderHidden = false
-    @State private var scrolling = ScrollTrack()
     @State private var pull = PullRefresh()
     @AppStorage(LibraryLayout.storageKey) private var layout = LibraryLayout.grid
     @FocusState private var isSearching: Bool
@@ -233,7 +232,9 @@ struct LibraryView: View {
     }
 
     private var gridContent: some View {
-        LibraryGrid(
+        let contextKey = "\(model.request.query)|\(model.request.kind?.rawValue ?? "")|\(model.request.tag ?? "")|\(model.request.origin ?? "")"
+        let canHideHeader = !isSearching && !isAddingTag && renaming == nil && model.tagUndo == nil
+        return LibraryGrid(
             columns: layout.columns,
             entries: model.entries,
             similar: model.similar,
@@ -242,10 +243,13 @@ struct LibraryView: View {
             library: model.library,
             query: model.request.query,
             activeTag: model.picked,
+            contextKey: contextKey,
             selected: selected,
             userTags: model.userTags,
             topInset: headerHeight + 10,
             bottomInset: 68,
+            canHideHeader: canHideHeader,
+            isHeaderHidden: isHeaderHidden,
             open: open,
             toggleSelect: toggleSelect,
             pick: { tag in
@@ -263,10 +267,26 @@ struct LibraryView: View {
             copyLink: copyLink,
             loadMore: model.loadMore,
             toggleMatches: { isMatchesExpanded.toggle() },
-            onScrollOffset: handleScrollOffset,
-            onScrollDrag: { pull.isDragging = $0 && !isSearching }
+            onHeaderHiddenChange: { hidden in
+                if isHeaderHidden != hidden {
+                    isHeaderHidden = hidden
+                }
+            },
+            onPullOffset: { offset in
+                pull.track(isSearching ? 0 : offset) { await river.syncNow() }
+            },
+            onScrollDrag: { pull.isDragging = $0 && !isSearching },
+            onScrollActivity: { active in
+                model.library.setThumbnailWritingPaused(active)
+                if active {
+                    model.holdUpdates()
+                } else {
+                    model.releaseUpdates(after: .milliseconds(200))
+                }
+            },
+            onHorizontalSwipe: handleHorizontalSwipe
         )
-        .equatable()
+        .ignoresSafeArea(.container, edges: [.top, .bottom])
         .overlay(alignment: .topLeading) {
             if let failure = model.failure {
                 notice("Unreadable", "River could not read the library. \(failure)")
@@ -278,13 +298,6 @@ struct LibraryView: View {
                     .padding(.top, headerHeight + 48)
             }
         }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 24)
-                .onEnded { value in
-                    handleHorizontalSwipe(value.translation)
-                },
-            isEnabled: layout == .grid
-        )
     }
 
     private var emptyNotice: some View {
@@ -759,32 +772,6 @@ struct LibraryView: View {
         selectTab(tabs[next])
     }
 
-    private func handleScrollOffset(_ offset: CGFloat) {
-        pull.track(isSearching ? 0 : offset) { await river.syncNow() }
-        if offset <= 8 {
-            scrolling.run = 0
-            scrolling.last = max(offset, 0)
-            if isHeaderHidden {
-                isHeaderHidden = false
-            }
-            return
-        }
-        let delta = offset - scrolling.last
-        scrolling.last = offset
-        guard abs(delta) >= 0.5 else { return }
-        if (delta > 0) != (scrolling.run > 0) {
-            scrolling.run = 0
-        }
-        scrolling.run += delta
-        if scrolling.run > 24, !isHeaderHidden, !isSearching, !isAddingTag, renaming == nil, model.tagUndo == nil {
-            isHeaderHidden = true
-            scrolling.run = 0
-        } else if scrolling.run < -14, isHeaderHidden {
-            isHeaderHidden = false
-            scrolling.run = 0
-        }
-    }
-
     private func open(_ entry: LibraryEntry) {
         opening?.cancel()
         prepareForNavigation()
@@ -939,12 +926,6 @@ struct LibraryView: View {
 }
 
 @MainActor
-private final class ScrollTrack {
-    var last: CGFloat = 0
-    var run: CGFloat = 0
-}
-
-@MainActor
 @Observable
 private final class PullRefresh {
     private static let threshold: CGFloat = 76
@@ -983,27 +964,29 @@ private struct PullIndicator: View {
     }
 
     var body: some View {
-        ZStack {
-            if pull.isRefreshing {
-                ProgressView()
-                    .controlSize(.small)
-                    .tint(Palette.gray)
-            } else {
-                Circle()
-                    .trim(from: 0, to: 0.08 + 0.8 * pull.progress)
-                    .stroke(Palette.gray, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .frame(width: 15, height: 15)
-                    .rotationEffect(.degrees(-90 + 180 * pull.progress))
+        if pull.isRefreshing || pull.progress > 0 {
+            ZStack {
+                if pull.isRefreshing {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(Palette.gray)
+                } else {
+                    Circle()
+                        .trim(from: 0, to: 0.08 + 0.8 * pull.progress)
+                        .stroke(Palette.gray, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .frame(width: 15, height: 15)
+                        .rotationEffect(.degrees(-90 + 180 * pull.progress))
+                }
             }
+            .frame(width: 34, height: 34)
+            .floating(in: Circle())
+            .scaleEffect(0.6 + 0.4 * reveal)
+            .opacity(reveal)
+            .animation(.bar, value: pull.isRefreshing)
+            .allowsHitTesting(false)
+            .accessibilityHidden(!pull.isRefreshing)
+            .accessibilityLabel("Syncing")
         }
-        .frame(width: 34, height: 34)
-        .floating(in: Circle())
-        .scaleEffect(0.6 + 0.4 * reveal)
-        .opacity(reveal)
-        .animation(.bar, value: pull.isRefreshing)
-        .allowsHitTesting(false)
-        .accessibilityHidden(!pull.isRefreshing)
-        .accessibilityLabel("Syncing")
     }
 }
 

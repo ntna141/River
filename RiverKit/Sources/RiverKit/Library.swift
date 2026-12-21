@@ -878,6 +878,11 @@ public actor Library {
         try await database.read { try Files.text($0, of: file) }
     }
 
+    package nonisolated func capturedPreviews(of items: [Item.ID]) async throws -> [Item.ID: String] {
+        guard !items.isEmpty else { return [:] }
+        return try await database.read { try Files.capturedPreviews($0, of: items) }
+    }
+
     package nonisolated func capturedText(of item: Item.ID, preferred: FileID?) async throws -> (file: FileID, text: String)? {
         try await database.read { db in
             let parts = try Files.parts(db, of: item)
@@ -914,6 +919,13 @@ public actor Library {
     @concurrent
     nonisolated func picture(_ file: FileID, crop: Crop?) async -> CGImage? {
         Thumbnails.render(location(file), crop: crop, maxSide: Indexer.pictureSide)
+    }
+
+    public nonisolated func setThumbnailWritingPaused(_ paused: Bool) {
+        let writer = thumbnailWriter
+        Task(priority: .utility) {
+            await writer.setPaused(paused)
+        }
     }
 
     @concurrent
@@ -1253,15 +1265,30 @@ public actor Library {
 }
 
 private actor ThumbnailWriter {
+    private static let maxQueued = 24
     private var running = false
+    private var paused = false
     private var queue: [@Sendable () async -> Void] = []
 
+    func setPaused(_ paused: Bool) {
+        self.paused = paused
+        if !paused {
+            scheduleDrain()
+        }
+    }
+
     func enqueue(_ work: @escaping @Sendable () async -> Void) {
-        if queue.count >= 2 {
+        if queue.count >= Self.maxQueued {
             queue.removeFirst()
         }
         queue.append(work)
-        guard !running else { return }
+        if !paused {
+            scheduleDrain()
+        }
+    }
+
+    private func scheduleDrain() {
+        guard !running, !paused, !queue.isEmpty else { return }
         running = true
         Task.detached(priority: .utility) {
             await self.drain()
@@ -1269,7 +1296,7 @@ private actor ThumbnailWriter {
     }
 
     private func drain() async {
-        while !queue.isEmpty {
+        while !paused, !queue.isEmpty {
             let next = queue.removeFirst()
             await next()
         }
