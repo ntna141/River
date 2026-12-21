@@ -47,6 +47,12 @@ public final class PhotoImporter {
         running?.cancel()
     }
 
+    public func reset() {
+        if case .finished = state {
+            state = .idle
+        }
+    }
+
     public func wait() async {
         while let running {
             await running.value

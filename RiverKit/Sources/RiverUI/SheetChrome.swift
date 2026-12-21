@@ -66,37 +66,94 @@ public struct IconTile: View {
 }
 
 public struct SettingsRow<Accessory: View>: View {
+    public static var symbolWidth: CGFloat { 20 }
+    public static var symbolGap: CGFloat { 10 }
+
     public let title: String
-    public let detail: String
+    public let status: String?
     public let symbol: String
-    public let tint: Color
     @ViewBuilder public let control: () -> Accessory
 
-    public init(
-        _ title: String, _ detail: String, symbol: String, tint: Color, @ViewBuilder control: @escaping () -> Accessory
-    ) {
+    public init(_ title: String, status: String? = nil, symbol: String, @ViewBuilder control: @escaping () -> Accessory) {
         self.title = title
-        self.detail = detail
+        self.status = status
         self.symbol = symbol
-        self.tint = tint
         self.control = control
     }
 
     public var body: some View {
-        HStack(spacing: 12) {
-            IconTile(symbol: symbol, tint: tint)
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: 0) {
+            Image(systemName: symbol)
+                .font(.system(size: 14))
+                .foregroundStyle(Palette.gray)
+                .frame(width: Self.symbolWidth)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(Control.label)
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+                .padding(.leading, Self.symbolGap)
+            Spacer(minLength: 12)
+            if let status {
+                Text(status)
+                    .font(Control.label)
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.gray)
+                    .lineLimit(1)
+                    .padding(.trailing, 10)
+                    .layoutPriority(1)
+            }
+            control()
+                .layoutPriority(2)
+        }
+        .padding(.horizontal, SettingsGroup<EmptyView>.inset)
+        .frame(minHeight: 44)
+    }
+}
+
+public struct SettingsGroup<Content: View>: View {
+    public static var inset: CGFloat { 12 }
+    private static var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 12, style: .continuous) }
+
+    private let title: String?
+    private let note: String?
+    private let content: Content
+
+    public init(_ title: String? = nil, note: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.note = note
+        self.content = content()
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title {
                 Text(title)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Palette.ink)
-                Text(detail)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.gray)
+                    .padding(.leading, Self.inset)
+            }
+            VStack(spacing: 0) {
+                Group(subviews: content) { rows in
+                    ForEach(rows) { row in
+                        if row.id != rows.first?.id {
+                            Rectangle()
+                                .fill(Palette.line)
+                                .frame(height: 1)
+                                .padding(.leading, Self.inset + SettingsRow<EmptyView>.symbolWidth + SettingsRow<EmptyView>.symbolGap)
+                        }
+                        row
+                    }
+                }
+            }
+            .background(Palette.well, in: Self.shape)
+            if let note {
+                Text(note)
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.gray)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, Self.inset)
             }
-            .layoutPriority(1)
-            Spacer(minLength: 8)
-            control()
         }
     }
 }

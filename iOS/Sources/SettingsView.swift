@@ -18,51 +18,51 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             SheetHeader(title: "Settings", close: { dismiss() })
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    SettingsRow("Appearance", "Light, dark, or match iOS.", symbol: "circle.lefthalf.filled", tint: .indigo) {
-                        Segments(options: Appearance.allCases.map { ($0, $0.title) }, selection: $appearance)
-                            .frame(width: 186)
-                    }
-                    SettingsDivider()
-                    SettingsRow("Layout", "Large cards in a list, or a denser grid.", symbol: "rectangle.grid.1x2", tint: .teal) {
-                        Segments(options: LibraryLayout.allCases.map { ($0, $0.title) }, selection: $layout)
-                            .frame(width: 124)
-                    }
-                    SettingsDivider()
-                    SettingsRow("iCloud Sync", "Keeps your library in sync across devices.", symbol: "icloud", tint: .blue) {
-                        SyncControl(river: river)
-                    }
-                    SettingsDivider()
-                    SettingsRow("Search Model", "Runs semantic search on device.", symbol: "sparkles", tint: .purple) {
-                        modelControl
-                    }
-                    SettingsDivider()
-                    SettingsRow(photos.title, photos.detail, symbol: "photo.on.rectangle", tint: .orange) {
-                        if importer.isRunning {
-                            Button("Stop", systemImage: "stop.fill") { importer.cancel() }
-                                .buttonStyle(.raised)
-                        } else {
-                            PhotosPicker(selection: $picked, matching: .images, preferredItemEncoding: .current) {
-                                Label("Import", systemImage: "square.and.arrow.down")
-                            }
-                            .buttonStyle(.raised)
+                VStack(alignment: .leading, spacing: 22) {
+                    SettingsGroup {
+                        SettingsRow("Appearance", symbol: "circle.lefthalf.filled") {
+                            Segments(options: Appearance.allCases.map { ($0, $0.title) }, selection: $appearance)
+                                .frame(width: 186)
+                        }
+                        SettingsRow("Layout", symbol: "rectangle.grid.1x2") {
+                            Segments(options: LibraryLayout.allCases.map { ($0, $0.title) }, selection: $layout)
+                                .frame(width: 124)
                         }
                     }
-                    if let queue {
-                        ForEach(jobs) { job in
-                            SettingsDivider()
-                            SettingsRow(
-                                job.url?.host() ?? job.url?.absoluteString ?? "Shared image", status(of: job),
-                                symbol: job.url == nil ? "photo" : "link", tint: .blue
-                            ) {
-                                HStack {
-                                    if job.failed {
-                                        Button("Retry") { update(job, in: queue, retry: true) }
-                                            .buttonStyle(.raised)
+                    SettingsGroup("Library", note: photos.note) {
+                        SettingsRow("iCloud Sync", symbol: "icloud") {
+                            SyncControl(river: river)
+                        }
+                        SettingsRow("Search Model", symbol: "sparkles") {
+                            modelControl
+                        }
+                        SettingsRow("Photos", status: photos.status, symbol: "photo.on.rectangle") {
+                            if importer.isRunning {
+                                Button("Stop", systemImage: "stop.fill") { importer.cancel() }
+                                    .buttonStyle(.raised)
+                            } else {
+                                PhotosPicker(selection: $picked, matching: .images, preferredItemEncoding: .current) {
+                                    Label("Import", systemImage: "square.and.arrow.down")
+                                }
+                                .buttonStyle(.raised)
+                            }
+                        }
+                    }
+                    if let queue, !jobs.isEmpty {
+                        SettingsGroup("Imports") {
+                            ForEach(jobs) { job in
+                                SettingsRow(
+                                    job.url?.host() ?? job.url?.absoluteString ?? "Shared image", status: status(of: job),
+                                    symbol: job.url == nil ? "photo" : "link"
+                                ) {
+                                    HStack {
+                                        if job.failed {
+                                            Button("Retry") { update(job, in: queue, retry: true) }
+                                                .buttonStyle(.raised)
+                                        }
+                                        Button("Cancel", systemImage: "xmark") { update(job, in: queue, retry: false) }
+                                            .buttonStyle(.icon)
                                     }
-                                    Button("Cancel", systemImage: "xmark") { update(job, in: queue, retry: false) }
-                                        .labelStyle(.iconOnly)
-                                        .buttonStyle(.raised)
                                 }
                             }
                         }
@@ -71,7 +71,7 @@ struct SettingsView: View {
                         Text(importError).font(.footnote).foregroundStyle(.red)
                     }
                 }
-                .padding(EdgeInsets(top: 10, leading: 24, bottom: 24, trailing: 24))
+                .padding(EdgeInsets(top: 10, leading: 16, bottom: 24, trailing: 16))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -83,6 +83,13 @@ struct SettingsView: View {
                 catch { importError = error.localizedDescription }
             }
         }
+        .task(id: importer.state) {
+            guard case .finished = importer.state else { return }
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            importer.reset()
+        }
+        .onDisappear(perform: importer.reset)
         .onChange(of: picked) {
             guard !picked.isEmpty else { return }
             importer.start(picked.map { photo in
@@ -119,16 +126,16 @@ struct SettingsView: View {
         }
     }
 
-    private var photos: (title: String, detail: String) {
+    private var photos: (status: String?, note: String?) {
         switch importer.state {
         case .idle:
-            ("Photos", "Add pictures from your photo library.")
+            (nil, nil)
         case .running(let done, let total):
-            ("Importing Photos", "\(done) of \(total)")
+            ("\(done) of \(total)", nil)
         case .finished(let imported, let skipped, let failed):
             (
-                "Imported \(imported == 1 ? "1 Photo" : "\(imported) Photos")",
-                [
+                "\(imported) imported",
+                skipped + failed == 0 ? nil : [
                     skipped > 0 ? "\(skipped) already in River." : nil,
                     failed > 0 ? "\(failed) could not be read." : nil,
                 ].compactMap { $0 }.joined(separator: " ")

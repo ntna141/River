@@ -224,37 +224,23 @@ public struct ActionButtonStyle: ButtonStyle {
                 .foregroundStyle(ink(isHovered: isHovered, isEnabled: isEnabled))
                 .padding(.horizontal, tone == .raised ? 12 : 9)
                 .frame(height: Control.height)
-                .background { face(isHovered: isHovered, isEnabled: isEnabled) }
+                .background(face(isHovered: isHovered, isEnabled: isEnabled))
                 .opacity(configuration.isPressed ? 0.7 : 1)
                 .contentShape(Control.shape)
         }
     }
 
     private func ink(isHovered: Bool, isEnabled: Bool) -> Color {
-        guard isEnabled else { return Palette.gray.opacity(tone == .raised ? 1 : 0.55) }
+        guard isEnabled else { return Palette.gray.opacity(0.55) }
         switch tone {
         case .raised: return isHovered ? Palette.ink : Palette.body
         case .quiet: return isHovered ? Palette.ink : Palette.gray
         }
     }
 
-    @ViewBuilder private func face(isHovered: Bool, isEnabled: Bool) -> some View {
-        switch tone {
-        case .raised where isEnabled:
-            Control.shape
-                .fill(Palette.raised)
-                .shadow(color: Palette.lift, radius: 3, y: 1)
-            Control.shape
-                .fill(isHovered ? Palette.chip : .clear)
-            Control.shape
-                .strokeBorder(Palette.edge)
-        case .raised:
-            Control.shape
-                .fill(Palette.chip)
-        case .quiet:
-            Control.shape
-                .fill(isHovered ? Palette.chip : .clear)
-        }
+    private func face(isHovered: Bool, isEnabled: Bool) -> some View {
+        Control.shape
+            .fill(tone == .raised ? isHovered ? Palette.hover : Palette.chip : isHovered ? Palette.chip : .clear)
     }
 }
 
