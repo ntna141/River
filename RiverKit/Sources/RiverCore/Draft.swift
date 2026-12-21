@@ -6,6 +6,15 @@ import RiverKit
 public final class Draft {
     public var text = "" {
         didSet {
+            if !isUpdatingParts {
+                let parsed = Titled(text)
+                parsedTitle = parsed.title
+                parsedBody = parsed.body
+            }
+            let nonEmpty = !text.isEmpty
+            if hasText != nonEmpty {
+                hasText = nonEmpty
+            }
             if text != oldValue, !isShowing {
                 isSettled = false
                 schedule()
@@ -14,20 +23,31 @@ public final class Draft {
     }
 
     public var title: String {
-        get { Titled(text).title }
+        get {
+            _ = text
+            return parsedTitle
+        }
         set {
-            var note = Titled(text)
-            note.title = newValue
+            let clean = newValue.split(whereSeparator: \.isNewline).joined(separator: " ")
+            let note = Titled(title: clean, body: parsedBody)
+            parsedTitle = clean
+            isUpdatingParts = true
             text = note.text
+            isUpdatingParts = false
         }
     }
 
     public var body: String {
-        get { Titled(text).body }
+        get {
+            _ = text
+            return parsedBody
+        }
         set {
-            var note = Titled(text)
-            note.body = newValue
+            let note = Titled(title: parsedTitle, body: newValue)
+            parsedBody = newValue
+            isUpdatingParts = true
             text = note.text
+            isUpdatingParts = false
         }
     }
 
@@ -37,6 +57,7 @@ public final class Draft {
     public private(set) var isLoaded = false
     public private(set) var isGone = false
     public private(set) var isSettled = true
+    public private(set) var hasText = false
 
     private let library: Library
     private let quiet: Duration
@@ -46,6 +67,9 @@ public final class Draft {
     private var active: Task<Void, Never>?
     private var isShowing = false
     private var isEditing = false
+    @ObservationIgnored private var parsedTitle = ""
+    @ObservationIgnored private var parsedBody = ""
+    @ObservationIgnored private var isUpdatingParts = false
 
     public init(
         library: Library, id: Item.ID, initial: (text: String, version: Data)? = nil, isGone: Bool = false,
@@ -56,7 +80,11 @@ public final class Draft {
         self.quiet = quiet
         self.onCreated = nil
         if let initial {
+            let parsed = Titled(initial.text)
+            parsedTitle = parsed.title
+            parsedBody = parsed.body
             text = initial.text
+            hasText = !initial.text.isEmpty
             version = initial.version
             isLoaded = true
         } else if isGone {

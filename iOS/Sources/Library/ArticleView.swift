@@ -15,7 +15,6 @@ struct ArticleView: View {
     @Environment(Toast.self) private var toast
     @State private var draft: Draft
     @State private var tags: EntryTags
-    @State private var isKeyboardUp = false
     @State private var controller = MarkdownEditor.Controller()
     @State private var pictures: [String: EditorPicture] = [:]
     @State private var arePicturesLoaded: Bool
@@ -50,42 +49,41 @@ struct ArticleView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            DetailBar(close: {
-                leaveEditor()
-                dismiss()
-            }, horizontalPadding: 16) {
-                trail
-            } actions: {
-                if draft.isLoaded && !draft.isGone && !draft.text.isEmpty {
-                    ShareLink(item: draft.text) {
-                        Image(systemName: "square.and.arrow.up")
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                DetailBar(close: {
+                    leaveEditor()
+                    dismiss()
+                }, horizontalPadding: 16) {
+                    trail
+                } actions: {
+                    if draft.isLoaded && !draft.isGone && draft.hasText {
+                        ShareDraftButton(draft: draft)
                     }
-                    .buttonStyle(.icon(isFilled: false))
+                }
+
+                if draft.isGone {
+                    ContentUnavailableView("This note is gone", systemImage: "trash")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    tagBar
+                        .task { await tags.follow() }
+                        .sheet(isPresented: $isAddingTag) {
+                            ArticleTagPicker(tags: tags)
+                        }
+                    editor
                 }
             }
+            .ignoresSafeArea(.all, edges: .bottom)
 
-            if draft.isGone {
-                ContentUnavailableView("This note is gone", systemImage: "trash")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                tagBar
-                    .task { await tags.follow() }
-                    .sheet(isPresented: $isAddingTag) {
-                        ArticleTagPicker(tags: tags)
-                    }
-                editor
+            if draft.isLoaded && !draft.isGone {
+                EditorTools(controller: controller, draft: draft, toast: toast)
             }
         }
         .background(Palette.page.ignoresSafeArea())
         .background(InteractivePopEnabler(onLeave: leaveEditor))
         .onAppear { isLeaving = false }
         .toolbar(.hidden, for: .navigationBar)
-        .overlay(alignment: .bottom) {
-            if draft.isLoaded && !draft.isGone {
-                tools
-            }
-        }
         .task {
             await draft.follow()
         }
@@ -148,16 +146,13 @@ struct ArticleView: View {
 
     private var editor: some View {
         ZStack(alignment: .top) {
-            MarkdownEditor(
-                text: Bindable(draft).body,
-                title: Bindable(draft).title,
-                isLoaded: draft.isLoaded,
+            ArticleEditor(
+                draft: draft,
                 arePicturesLoaded: arePicturesLoaded,
                 pictures: pictures,
                 coverPicture: coverPicture,
                 library: library,
-                controller: controller,
-                prepared: nil
+                controller: controller
             ) {
                 if focusTitle && !isEditorShown && !isAddingTag && !isLeaving {
                     controller.focusTitle()
@@ -167,33 +162,6 @@ struct ArticleView: View {
             if !isEditorShown {
                 Palette.page
             }
-        }
-        .ignoresSafeArea(.container, edges: .bottom)
-    }
-
-    private var tools: some View {
-        HStack(spacing: Toolbar.gap) {
-            FormattingToolbar(controller: controller)
-            Group {
-                if isKeyboardUp {
-                    ToolButton(symbol: "keyboard.chevron.compact.down", help: "Hide keyboard", action: controller.endEditing)
-                } else {
-                    ToolButton(symbol: "square.on.square", help: "Copy text") {
-                        Clipboard.copy(draft.text)
-                        toast.show("Text copied")
-                    }
-                }
-            }
-            .toolbarGroup()
-        }
-        .confirming(toast)
-        .padding(.horizontal, 16)
-        .docked()
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            isKeyboardUp = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            isKeyboardUp = false
         }
     }
 
@@ -212,6 +180,100 @@ struct ArticleView: View {
             pictures = found
         }
         arePicturesLoaded = true
+    }
+}
+
+private struct ArticleEditor: View {
+    let draft: Draft
+    let arePicturesLoaded: Bool
+    let pictures: [String: EditorPicture]
+    let coverPicture: String?
+    let library: Library
+    let controller: MarkdownEditor.Controller
+    let shown: () -> Void
+
+    var body: some View {
+        MarkdownEditor(
+            text: Bindable(draft).body,
+            title: Bindable(draft).title,
+            isLoaded: draft.isLoaded,
+            arePicturesLoaded: arePicturesLoaded,
+            pictures: pictures,
+            coverPicture: coverPicture,
+            library: library,
+            controller: controller,
+            prepared: nil,
+            shown: shown
+        )
+    }
+}
+
+private struct EditorTools: View {
+    let controller: MarkdownEditor.Controller
+    let draft: Draft
+    let toast: Toast
+
+    var body: some View {
+        HStack(spacing: Toolbar.gap) {
+            FormattingToolbar(controller: controller)
+            KeyboardActionButton(controller: controller, draft: draft, toast: toast)
+                .toolbarGroup()
+        }
+        .confirming(toast)
+        .padding(.horizontal, 16)
+        .docked()
+    }
+}
+
+private struct KeyboardActionButton: View {
+    let controller: MarkdownEditor.Controller
+    let draft: Draft
+    let toast: Toast
+    @State private var isKeyboardUp = false
+
+    var body: some View {
+        Group {
+            if isKeyboardUp {
+                ToolButton(symbol: "keyboard.chevron.compact.down", help: "Hide keyboard", action: controller.endEditing)
+            } else {
+                ToolButton(symbol: "square.on.square", help: "Copy text") {
+                    Clipboard.copy(draft.text)
+                    toast.show("Text copied")
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            isKeyboardUp = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            isKeyboardUp = false
+        }
+    }
+}
+
+private struct ShareDraftButton: View {
+    let draft: Draft
+
+    var body: some View {
+        Button("Share", systemImage: "square.and.arrow.up", action: presentShare)
+            .buttonStyle(.icon(isFilled: false))
+    }
+
+    private func presentShare() {
+        let text = draft.text
+        guard !text.isEmpty,
+              let window = UIApplication.shared.connectedScenes
+                  .compactMap({ ($0 as? UIWindowScene)?.keyWindow })
+                  .first,
+              var top = window.rootViewController
+        else { return }
+        while let presented = top.presentedViewController {
+            top = presented
+        }
+        let sheet = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = top.view
+        sheet.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.maxX - 36, y: 60, width: 1, height: 1)
+        top.present(sheet, animated: true)
     }
 }
 

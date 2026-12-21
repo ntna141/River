@@ -61,10 +61,10 @@ const style = HighlightStyle.define([
 ])
 
 const theme = EditorView.theme({
-  "&": { color: "var(--body)", backgroundColor: "transparent", fontSize: "16px" },
+  "&": { color: "var(--body)", backgroundColor: "transparent", fontSize: "16px", flex: "1 0 auto" },
   "&.cm-focused": { outline: "none" },
-  ".cm-scroller": { fontFamily: "inherit", lineHeight: "1.62", overflow: "visible" },
-  ".cm-content": { padding: "0 0 2px", caretColor: "var(--ink)", minHeight: "28px" },
+  ".cm-scroller": { fontFamily: "inherit", lineHeight: "1.62", overflow: "visible", flex: "1 0 auto" },
+  ".cm-content": { padding: "0 0 var(--bottom-inset, 120px)", caretColor: "var(--ink)", minHeight: "28px", alignSelf: "stretch" },
   ".cm-line": { padding: "0" },
   ".cm-h1": { fontSize: "28px", lineHeight: "1.3", paddingTop: "14px", paddingBottom: "4px", letterSpacing: "-0.4px" },
   ".cm-h2": { fontSize: "21px", lineHeight: "1.35", paddingTop: "12px", paddingBottom: "2px", letterSpacing: "-0.2px" },
@@ -571,16 +571,21 @@ const isDrawing = (text) => /^\s*<svg[\s>]/.test(text) && /<\/svg>\s*$/.test(tex
 
 function pictureDecorations(state) {
   const found = []
+  const ranges = []
   const { lines } = cursors(state)
   for (let number = 1; number <= state.doc.lines; number++) {
     const line = state.doc.line(number)
     if (line.text.startsWith("<svg") || line.text.trimStart().startsWith("<svg")) {
-      if (isDrawing(line.text)) found.push(Decoration.replace({ widget: new Drawing(line.text), block: true }).range(line.from, line.to))
+      if (isDrawing(line.text)) {
+        ranges.push(number)
+        found.push(Decoration.replace({ widget: new Drawing(line.text), block: true }).range(line.from, line.to))
+      }
       continue
     }
     if (!line.text.includes("![")) continue
     const name = pictureName(line.text)
     if (!name || !known.has(name)) continue
+    ranges.push(number)
     const widget = new Picture(name, known.get(name))
     if (lines.has(number)) {
       found.push(Decoration.line({ class: "cm-picture-source" }).range(line.from))
@@ -589,18 +594,26 @@ function pictureDecorations(state) {
       found.push(Decoration.replace({ widget, block: true }).range(line.from, line.to))
     }
   }
-  return Decoration.set(found, true)
+  return { decorations: Decoration.set(found, true), lines: ranges }
 }
 
 const pictures = StateField.define({
   create: pictureDecorations,
   update(value, tr) {
-    if (tr.docChanged || tr.selection || isHoldChange(tr) || tr.effects.some((effect) => effect.is(setPictures))) {
+    if (tr.docChanged || tr.effects.some((effect) => effect.is(setPictures))) {
       return pictureDecorations(tr.state)
+    }
+    if (tr.selection || isHoldChange(tr)) {
+      if (!value.lines.length) return value
+      const before = cursors(tr.startState).lines
+      const after = cursors(tr.state).lines
+      for (const number of value.lines) {
+        if (before.has(number) !== after.has(number)) return pictureDecorations(tr.state)
+      }
     }
     return value
   },
-  provide: (field) => EditorView.decorations.from(field),
+  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 })
 
 const dollar = 36
@@ -696,13 +709,24 @@ function blockSource(state, node) {
   return text.replace(/^\$\$/, "").replace(/\$\$$/, "").trim()
 }
 
+function rangesTouched(ranges, heads) {
+  for (const [from, to] of ranges) {
+    for (const head of heads) {
+      if (head >= from && head <= to) return true
+    }
+  }
+  return false
+}
+
 function mathDecorations(state) {
   const found = []
+  const ranges = []
   const { heads } = cursors(state)
   const touches = (from, to) => heads.some((head) => head >= from && head <= to)
   syntaxTree(state).iterate({
     enter: (node) => {
       if (node.name === "InlineMath") {
+        ranges.push([node.from, node.to])
         const source = state.sliceDoc(node.from + 1, node.to - 1)
         if (touches(node.from, node.to)) {
           found.push(mathSource.range(node.from, node.to))
@@ -714,6 +738,7 @@ function mathDecorations(state) {
       if (node.name === "BlockMath") {
         const first = state.doc.lineAt(node.from)
         const last = state.doc.lineAt(node.to)
+        ranges.push([first.from, last.to])
         const widget = new Formula(blockSource(state, node), true)
         if (touches(first.from, last.to)) {
           for (let number = first.number; number <= last.number; number++) {
@@ -728,18 +753,24 @@ function mathDecorations(state) {
       if (/^(FencedCode|CodeBlock|InlineCode|HTMLBlock|Table)$/.test(node.name)) return false
     },
   })
-  return Decoration.set(found, true)
+  return { decorations: Decoration.set(found, true), ranges }
 }
 
 const math = StateField.define({
   create: mathDecorations,
   update(value, tr) {
-    if (tr.docChanged || tr.selection || isHoldChange(tr) || syntaxTree(tr.startState) !== syntaxTree(tr.state)) {
+    if (tr.docChanged || syntaxTree(tr.startState) !== syntaxTree(tr.state)) {
       return mathDecorations(tr.state)
+    }
+    if (tr.selection || isHoldChange(tr)) {
+      if (!value.ranges.length) return value
+      if (rangesTouched(value.ranges, cursors(tr.startState).heads) || rangesTouched(value.ranges, cursors(tr.state).heads)) {
+        return mathDecorations(tr.state)
+      }
     }
     return value
   },
-  provide: (field) => EditorView.decorations.from(field),
+  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 })
 
 const inlineParser = markdownLanguage.parser.configure([mathSyntax, highlightSyntax])
@@ -1013,8 +1044,19 @@ class TableWidget extends WidgetType {
   }
 }
 
+const parsedTables = new Map()
+
+function cachedTable(source) {
+  if (!parsedTables.has(source)) {
+    if (parsedTables.size > 500) parsedTables.clear()
+    parsedTables.set(source, parseTable(source))
+  }
+  return parsedTables.get(source)
+}
+
 function tableDecorations(state) {
   const found = []
+  const ranges = []
   const { heads } = cursors(state)
   const touches = (from, to) => heads.some((head) => head >= from && head <= to)
   syntaxTree(state).iterate({
@@ -1023,8 +1065,9 @@ function tableDecorations(state) {
         const first = state.doc.lineAt(node.from)
         const last = state.doc.lineAt(node.to)
         const source = state.sliceDoc(first.from, last.to)
-        const parsed = parseTable(source)
+        const parsed = cachedTable(source)
         if (!parsed) return false
+        ranges.push([first.from, last.to])
         const isEditing = touches(first.from, last.to)
         const widget = new TableWidget(parsed, source, first.from, last.to, isEditing)
         if (isEditing) {
@@ -1040,23 +1083,29 @@ function tableDecorations(state) {
       if (/^(FencedCode|CodeBlock|HTMLBlock)$/.test(node.name)) return false
     },
   })
-  return Decoration.set(found, true)
+  return { decorations: Decoration.set(found, true), ranges }
 }
 
 const tables = StateField.define({
   create: tableDecorations,
   update(value, tr) {
-    if (tr.docChanged || tr.selection || isHoldChange(tr) || syntaxTree(tr.startState) !== syntaxTree(tr.state)) {
+    if (tr.docChanged || syntaxTree(tr.startState) !== syntaxTree(tr.state)) {
       return tableDecorations(tr.state)
+    }
+    if (tr.selection || isHoldChange(tr)) {
+      if (!value.ranges.length) return value
+      if (rangesTouched(value.ranges, cursors(tr.startState).heads) || rangesTouched(value.ranges, cursors(tr.state).heads)) {
+        return tableDecorations(tr.state)
+      }
     }
     return value
   },
-  provide: (field) => EditorView.decorations.from(field),
+  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 })
 
 const drawingsAreAtomic = EditorView.atomicRanges.of((view) => {
   const ranges = []
-  const decorations = view.state.field(pictures)
+  const decorations = view.state.field(pictures).decorations
   decorations.between(0, view.state.doc.length, (from, to, value) => {
     if (value.spec.widget instanceof Drawing) ranges.push(Decoration.mark({}).range(from, to))
   })
@@ -1211,17 +1260,37 @@ function pointerAt(view, event) {
   return snapped === found.pos ? found : { pos: snapped, assoc: -1 }
 }
 
+function postCaretRect(rect, focus = false) {
+  if (!rect) return
+  post(focus ? { kind: "caret", top: rect.top, bottom: rect.bottom, scrollY: window.scrollY, focus: true } : { kind: "caret", top: rect.top, bottom: rect.bottom, scrollY: window.scrollY })
+}
+
 function touchSelection() {
   if (!navigator.maxTouchPoints) return []
-  let tapStart, tapCursor, expires
+  let tapStart, tapPoint, tapCursor, expires
   return [
     EditorView.domEventObservers({
       touchstart(event) {
         tapCursor = null
-        tapStart = event.touches.length === 1 && event.target.isContentEditable ? event.timeStamp : null
+        const target = event.target
+        const isCell = target instanceof Element && !target.closest(".cm-table-actions, a[data-href]") && Boolean(target.closest("th[data-pos], td[data-pos]"))
+        if (event.touches.length === 1 && (target.isContentEditable || isCell)) {
+          tapStart = event.timeStamp
+          tapPoint = { x: event.touches[0].clientX, y: event.touches[0].clientY }
+        } else {
+          tapStart = null
+          tapPoint = null
+        }
       },
-      touchmove() { tapStart = null },
-      touchcancel() { tapStart = null },
+      touchmove(event) {
+        if (!tapPoint || event.touches.length !== 1) {
+          tapStart = null
+          return
+        }
+        const touch = event.touches[0]
+        if (Math.hypot(touch.clientX - tapPoint.x, touch.clientY - tapPoint.y) > 10) tapStart = null
+      },
+      touchcancel() { tapStart = null; tapPoint = null },
       keydown() { tapCursor = null },
       blur() { tapCursor = null },
     }),
@@ -1229,13 +1298,24 @@ function touchSelection() {
       touchend(event, view) {
         const start = tapStart
         tapStart = null
+        tapPoint = null
         if (start == null || event.timeStamp - start >= 350 || !event.cancelable) return false
+        const wasEditable = event.target instanceof HTMLElement && event.target.isContentEditable
         const { pos, assoc } = pointerAt(view, event.changedTouches[0])
         view.dispatch({ selection: EditorSelection.cursor(pos, assoc), userEvent: "select.pointer" })
         tapCursor = view.state.selection.main
-        expires = performance.now() + 200
-        if (!view.hasFocus) view.focus()
-        return true
+        expires = performance.now() + 600
+        const needsFocus = !view.hasFocus && !(wasEditable && event.target.isConnected)
+        const rect = view.coordsAtPos(pos, assoc)
+        if (rect) {
+          postCaretRect(rect, needsFocus)
+        } else {
+          const block = view.lineBlockAt(pos)
+          const top = view.contentDOM.getBoundingClientRect().top + block.top
+          postCaretRect({ top, bottom: top + block.height }, needsFocus)
+        }
+        if (needsFocus) view.focus()
+        return view.hasFocus
       },
     }),
     EditorState.transactionFilter.of((tr) => {
@@ -1273,7 +1353,11 @@ const editorExtensions = [
   tables,
   findState,
   bridge,
-  EditorView.scrollMargins.of(() => ({ top: 40, bottom: bottomInset })),
+  EditorView.scrollMargins.of(() => {
+    if (!navigator.maxTouchPoints) return { top: 40, bottom: bottomInset }
+    const covered = window.visualViewport ? Math.max(0, window.innerHeight - window.visualViewport.height) : 0
+    return { top: 12, bottom: covered + 76 }
+  }),
   EditorView.mouseSelectionStyle.of((view, event) => {
     if (event.button !== 0 || event.detail !== 1) return null
     const down = { x: event.clientX, y: event.clientY }
@@ -1368,6 +1452,9 @@ title.addEventListener("keydown", (event) => {
   }
 })
 title.addEventListener("focus", reportHistory)
+title.addEventListener("touchend", () => {
+  if (navigator.maxTouchPoints > 0) postCaretRect(title.getBoundingClientRect())
+}, { passive: true })
 title.addEventListener("blur", reportHistory)
 new ResizeObserver(fitTitle).observe(title)
 
@@ -1442,6 +1529,7 @@ function clearResources() {
   drawings.clear()
   drawingSizes.clear()
   typeset.clear()
+  parsedTables.clear()
 }
 
 function reset() {

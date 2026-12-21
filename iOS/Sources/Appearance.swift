@@ -87,13 +87,18 @@ private struct Docked: ViewModifier {
         }
         .ignoresSafeArea(.container, edges: .bottom)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { notification in
-            if let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
+            if let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
+               abs(keyboardHeight - frame.height) > 0.5 {
                 keyboardHeight = frame.height
             }
-            isKeyboardShown = true
+            if !isKeyboardShown {
+                isKeyboardShown = true
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            isKeyboardShown = false
+            if isKeyboardShown {
+                isKeyboardShown = false
+            }
         }
     }
 }
@@ -116,9 +121,7 @@ private struct KeyboardDrag: ViewModifier {
         .scrollBounceBehavior(.always)
         .scrollDismissesKeyboard(.interactively)
         .background {
-            if let gap {
-                KeyboardDismissArea(padding: height + gap)
-            }
+            KeyboardDismissArea(padding: gap.map { height + $0 } ?? 0)
         }
     }
 }
@@ -136,7 +139,11 @@ private struct KeyboardDismissArea: UIViewControllerRepresentable {
 
     final class Controller: UIViewController {
         var padding: CGFloat = 0 {
-            didSet { parent?.view.keyboardLayoutGuide.keyboardDismissPadding = padding }
+            didSet {
+                if oldValue != padding {
+                    parent?.view.keyboardLayoutGuide.keyboardDismissPadding = padding
+                }
+            }
         }
 
         override func willMove(toParent parent: UIViewController?) {

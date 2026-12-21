@@ -164,6 +164,7 @@ public struct MarkdownEditor {
             #if os(macOS)
             view.window?.makeFirstResponder(view)
             #else
+            view.recordCaret(top: 0, bottom: 40, scrollY: 0)
             view.becomeFirstResponder()
             #endif
             view.call("river.focus(true)")
@@ -174,6 +175,9 @@ public struct MarkdownEditor {
             #if os(macOS)
             view.window?.makeFirstResponder(view)
             #else
+            let height = view.scrollView.contentSize.height
+            let scrollY = view.scrollView.contentOffset.y
+            view.recordCaret(top: max(0, height - 140 - scrollY), bottom: max(20, height - 110 - scrollY), scrollY: scrollY)
             view.becomeFirstResponder()
             #endif
             view.call("river.focus(false); river.view.dispatch({ selection: { anchor: river.view.state.doc.length }, scrollIntoView: true })")
@@ -184,6 +188,7 @@ public struct MarkdownEditor {
             #if os(macOS)
             view.window?.makeFirstResponder(view)
             #else
+            view.recordCaret(top: 0, bottom: 48, scrollY: 0)
             view.becomeFirstResponder()
             #endif
             view.call("river.focusTitle()")
@@ -276,6 +281,17 @@ public struct MarkdownEditor {
                 }
             case "openCover":
                 editor.openCover?()
+            case "caret":
+                #if !os(macOS)
+                if let top = body["top"] as? Double,
+                   let bottom = body["bottom"] as? Double,
+                   let scrollY = body["scrollY"] as? Double {
+                    view.recordCaret(top: CGFloat(top), bottom: CGFloat(bottom), scrollY: CGFloat(scrollY))
+                    if body["focus"] as? Bool == true {
+                        view.becomeFirstResponder()
+                    }
+                }
+                #endif
             case "error":
                 log.error("the editor page failed: \(body["message"] as? String ?? "", privacy: .public)")
             default:
@@ -796,6 +812,32 @@ public final class EditorWebView: WKWebView {
     public var canUndo = false
     public var canRedo = false
     public var focusesTitle = false
+    #if !os(macOS)
+    private struct PendingCaret {
+        let docTop: CGFloat
+        let docBottom: CGFloat
+        let baseOffsetY: CGFloat
+        let timestamp: CFTimeInterval
+    }
+
+    private struct KeyboardScrollLock {
+        let baseY: CGFloat
+        let targetY: CGFloat
+        let duration: Double
+        let options: UIView.AnimationOptions
+        let startedAt: CFTimeInterval
+        let deadline: CFTimeInterval
+    }
+
+    private static let keyboardToolbarClearance: CGFloat = 76
+    private var pendingCaret: PendingCaret?
+    private var isKeyboardShown = false
+    private var keyboardOverlap: CGFloat = 0
+    private var keyboardScrollLock: KeyboardScrollLock?
+    private var isApplyingKeyboardScroll = false
+    private var isKeyboardRestoreScheduled = false
+    private var offsetObservation: NSKeyValueObservation?
+    #endif
     private var readyWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var loadWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
@@ -818,8 +860,19 @@ public final class EditorWebView: WKWebView {
         scrollView.alwaysBounceVertical = true
         scrollView.keyboardDismissMode = .interactive
         removeInputAccessory()
+        offsetObservation = scrollView.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                self?.handleScrollOffsetChange()
+            }
+        }
         NotificationCenter.default.addObserver(
-            self, selector: #selector(revealSelection), name: UIResponder.keyboardDidShowNotification, object: nil
+            self, selector: #selector(keyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(keyboardDidShow(_:)), name: UIResponder.keyboardDidShowNotification, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(keyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil
         )
         #endif
         allowsBackForwardNavigationGestures = false
@@ -848,9 +901,166 @@ public final class EditorWebView: WKWebView {
         }
     }
     #else
-    @objc private func revealSelection() {
-        guard isReady, window != nil, !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating else { return }
-        call("if (river.view.hasFocus) river.view.dispatch({ scrollIntoView: true })")
+    public func recordCaret(top: CGFloat, bottom: CGFloat, scrollY: CGFloat) {
+        pendingCaret = PendingCaret(
+            docTop: scrollY + top,
+            docBottom: scrollY + bottom,
+            baseOffsetY: scrollY,
+            timestamp: CACurrentMediaTime()
+        )
+        guard isKeyboardShown, keyboardOverlap > 0, window != nil,
+              !scrollView.isTracking, !scrollView.isDragging,
+              keyboardScrollLock == nil
+        else { return }
+        let visibleTop: CGFloat = 12
+        let visibleBottom = bounds.height - keyboardOverlap - Self.keyboardToolbarClearance
+        guard visibleBottom > visibleTop else { return }
+        var targetY = scrollY
+        if bottom > visibleBottom {
+            targetY = scrollY + bottom - visibleBottom
+        } else if top < visibleTop {
+            targetY = max(0, scrollY + top - visibleTop)
+        } else {
+            return
+        }
+        let insetBottom = max(keyboardOverlap, scrollView.adjustedContentInset.bottom)
+        let maxOffsetY = max(0, scrollView.contentSize.height + insetBottom - bounds.height)
+        targetY = min(max(0, targetY), maxOffsetY)
+        if abs(targetY - scrollView.contentOffset.y) > 1 {
+            scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: targetY), animated: true)
+        }
+    }
+
+    @objc private func keyboardWillShow(_ notification: Notification) {
+        guard isReady, let window, !scrollView.isTracking, !scrollView.isDragging else { return }
+        guard let info = notification.userInfo,
+              let endFrame = info[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+        else { return }
+        let webFrame = convert(bounds, to: window)
+        let overlap = max(0, webFrame.maxY - endFrame.minY)
+        keyboardOverlap = overlap
+        guard overlap > 0 else { return }
+
+        let wasShown = isKeyboardShown
+        isKeyboardShown = true
+        guard !wasShown,
+              let caret = pendingCaret,
+              CACurrentMediaTime() - caret.timestamp < 2.0
+        else { return }
+        pendingCaret = nil
+
+        let duration = (info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+        let curve = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt) ?? 7
+        let options = UIView.AnimationOptions(rawValue: curve << 16)
+            .union([.beginFromCurrentState, .allowUserInteraction, .overrideInheritedDuration, .overrideInheritedCurve])
+
+        let visibleTop: CGFloat = 12
+        let visibleBottom = bounds.height - overlap - Self.keyboardToolbarClearance
+        var targetY = caret.baseOffsetY
+        if visibleBottom > visibleTop {
+            if caret.docBottom - targetY > visibleBottom {
+                targetY = caret.docBottom - visibleBottom
+            } else if caret.docTop - targetY < visibleTop {
+                targetY = max(0, caret.docTop - visibleTop)
+            }
+        }
+        let insetBottom = max(overlap, scrollView.adjustedContentInset.bottom)
+        let maxOffsetY = max(0, scrollView.contentSize.height + insetBottom - bounds.height)
+        targetY = min(max(0, targetY), maxOffsetY)
+
+        let now = CACurrentMediaTime()
+        let lock = KeyboardScrollLock(
+            baseY: caret.baseOffsetY,
+            targetY: targetY,
+            duration: duration,
+            options: options,
+            startedAt: now,
+            deadline: now + max(duration, 0.4) + 0.2
+        )
+        keyboardScrollLock = lock
+        applyKeyboardScroll(from: lock.baseY, to: lock.targetY, duration: lock.duration, options: lock.options)
+    }
+
+    private func applyKeyboardScroll(
+        from startY: CGFloat,
+        to targetY: CGFloat,
+        duration: Double,
+        options: UIView.AnimationOptions
+    ) {
+        guard !scrollView.isTracking, !scrollView.isDragging else { return }
+        isApplyingKeyboardScroll = true
+        defer { isApplyingKeyboardScroll = false }
+        let x = scrollView.contentOffset.x
+        let target = CGPoint(x: x, y: targetY)
+        if abs(targetY - startY) < 0.5 {
+            UIView.performWithoutAnimation {
+                scrollView.layer.removeAnimation(forKey: "bounds")
+                scrollView.setContentOffset(target, animated: false)
+            }
+        } else {
+            UIView.performWithoutAnimation {
+                scrollView.layer.removeAnimation(forKey: "bounds")
+                scrollView.setContentOffset(CGPoint(x: x, y: startY), animated: false)
+            }
+            UIView.animate(withDuration: duration, delay: 0, options: options) {
+                self.scrollView.setContentOffset(target, animated: false)
+            }
+        }
+    }
+
+    private func handleScrollOffsetChange() {
+        guard !isApplyingKeyboardScroll, let lock = keyboardScrollLock else { return }
+        if CACurrentMediaTime() > lock.deadline || scrollView.isTracking || scrollView.isDragging {
+            keyboardScrollLock = nil
+            return
+        }
+        guard abs(scrollView.contentOffset.y - lock.targetY) > 0.5 else { return }
+        guard !isKeyboardRestoreScheduled else { return }
+        isKeyboardRestoreScheduled = true
+        let visualY = scrollView.layer.presentation()?.bounds.origin.y
+        DispatchQueue.main.async { [weak self] in
+            self?.restoreKeyboardScroll(visualY: visualY)
+        }
+    }
+
+    private func restoreKeyboardScroll(visualY: CGFloat?) {
+        isKeyboardRestoreScheduled = false
+        guard let lock = keyboardScrollLock else { return }
+        if CACurrentMediaTime() > lock.deadline || scrollView.isTracking || scrollView.isDragging {
+            keyboardScrollLock = nil
+            return
+        }
+        guard abs(scrollView.contentOffset.y - lock.targetY) > 0.5 else { return }
+        if abs(lock.targetY - lock.baseY) < 0.5 {
+            applyKeyboardScroll(from: lock.targetY, to: lock.targetY, duration: 0, options: lock.options)
+            return
+        }
+        let low = min(lock.baseY, lock.targetY)
+        let high = max(lock.baseY, lock.targetY)
+        let startY = min(max(visualY ?? lock.baseY, low), high)
+        let elapsed = max(0, CACurrentMediaTime() - lock.startedAt)
+        let remaining = max(0.12, lock.duration - elapsed)
+        applyKeyboardScroll(from: startY, to: lock.targetY, duration: remaining, options: lock.options)
+    }
+
+    @objc private func keyboardDidShow(_ notification: Notification) {
+        guard isReady, window != nil else { return }
+        let lock = keyboardScrollLock
+        keyboardScrollLock = nil
+        guard !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating,
+              let lock, CACurrentMediaTime() <= lock.deadline
+        else { return }
+        if abs(scrollView.contentOffset.y - lock.targetY) > 2 {
+            applyKeyboardScroll(from: scrollView.contentOffset.y, to: lock.targetY, duration: 0.15, options: lock.options)
+        }
+    }
+
+    @objc private func keyboardWillHide(_ notification: Notification) {
+        isKeyboardShown = false
+        keyboardOverlap = 0
+        pendingCaret = nil
+        keyboardScrollLock = nil
+        isKeyboardRestoreScheduled = false
     }
 
     private func removeInputAccessory() {
@@ -973,10 +1183,22 @@ public final class EditorWebView: WKWebView {
         for waiter in loads {
             waiter.resume()
         }
+        #if !os(macOS)
+        offsetObservation?.invalidate()
+        offsetObservation = nil
+        NotificationCenter.default.removeObserver(self)
+        #endif
         files.reset()
         loaded = nil
         canUndo = false
         canRedo = false
+        #if !os(macOS)
+        pendingCaret = nil
+        isKeyboardShown = false
+        keyboardOverlap = 0
+        keyboardScrollLock = nil
+        isKeyboardRestoreScheduled = false
+        #endif
         removeFromSuperview()
         call("river.reset()")
     }
@@ -992,6 +1214,11 @@ public final class EditorWebView: WKWebView {
         for waiter in loads {
             waiter.resume()
         }
+        #if !os(macOS)
+        offsetObservation?.invalidate()
+        offsetObservation = nil
+        NotificationCenter.default.removeObserver(self)
+        #endif
         files.reset()
         messages.target = nil
         navigationDelegate = nil
