@@ -95,6 +95,12 @@ enum Schema {
                 }
             }
         }
+        migrator.registerMigration("20261221044313_shared_image_imports") { db in
+            try db.execute(sql: """
+                ALTER TABLE link_downloads ADD COLUMN image_asset TEXT;
+                CREATE UNIQUE INDEX queued_images ON link_downloads(image_asset) WHERE image_asset IS NOT NULL;
+                """)
+        }
         return migrator
     }
 

@@ -13,7 +13,7 @@ public struct WebDocument: Sendable {
         try await save(in: library, notes: notes, completing: nil)
     }
 
-    func save(in library: Library, notes: String, completing job: LinkDownload?) async throws -> Item.ID {
+    func save(in library: Library, notes: String, completing job: ImportJob?) async throws -> Item.ID {
         var files = attachments
         var temporary: URL?
         defer { if let temporary { try? FileManager.default.removeItem(at: temporary) } }

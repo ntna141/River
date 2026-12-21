@@ -94,9 +94,71 @@ public struct NoteBlockView: View {
         Self.inline(block.text)
     }
 
-    public static func inline(_ text: String) -> AttributedString {
+    public nonisolated static func inline(_ text: String) -> AttributedString {
         (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
+    }
+}
+
+public struct CapturedTextPreview: View {
+    private static let lines = PreparedCapture.previewLines
+    private let text: AttributedString
+    private let read: () -> Void
+    @State private var isTruncated = false
+
+    public init(text: AttributedString, read: @escaping () -> Void) {
+        self.text = text
+        self.read = read
+    }
+
+    private var content: some View {
+        Text(text)
+            .font(.system(size: 14))
+            .lineSpacing(5)
+            .foregroundStyle(Palette.body)
+    }
+
+    @ViewBuilder private var preview: some View {
+        if isTruncated {
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+                .onTapGesture(perform: read)
+        } else {
+            content.textSelection(.enabled)
+        }
+    }
+
+    public var body: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            preview
+                .lineLimit(Self.lines)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    content
+                        .lineLimit(Self.lines + 1)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .onPreferenceChange(Text.LayoutKey.self) { layouts in
+                            isTruncated = layouts.contains { $0.layout.count > Self.lines }
+                        }
+                }
+                .contextMenu {
+                    Button("Open reader", systemImage: "text.alignleft", action: read)
+                }
+            if isTruncated {
+                Button(action: read) {
+                    HStack(spacing: 4) {
+                        Text("Read more")
+                        Image(systemName: "chevron.forward")
+                            .font(.system(size: 10, weight: .semibold))
+                            .accessibilityHidden(true)
+                    }
+                }
+                .buttonStyle(.quiet)
+            }
+        }
     }
 }
 

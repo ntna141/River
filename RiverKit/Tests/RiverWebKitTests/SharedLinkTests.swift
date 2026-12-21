@@ -78,6 +78,7 @@ struct SharedLinkTests {
         #expect(entry.kind == .link && entry.kind.isCapture && entry.hasPreview)
         let capture = await PreparedCapture.prepare(entry: entry, scale: 1, library: library)
         #expect(capture.capturedText == "Article")
+        #expect(capture.linkPreview == nil)
         #expect(capture.initial?.text == item.text)
         #expect(capture.image != nil)
         #expect(try await library.search("Article", kind: .link).map(\.id) == [id])
@@ -112,6 +113,25 @@ struct SharedLinkTests {
         #expect(try String(contentsOf: path, encoding: .utf8) == document.markdown)
         let note = try await library.note(from: #require(capture.file))
         #expect(try await library.item(note).text == "# Updated\n\nPage body")
+    }
+
+    @Test func aLongLinkKeepsTheWholeArticleInTheReader() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = try Library(directory: folder)
+        let url = URL(string: "https://example.org/article")!
+        let body = (1...50).map { "Paragraph \($0)" }.joined(separator: "\n\n")
+        let document = try await WebCapture().download(ExtractedPage(url: url, title: "Article", markdown: body))
+        defer { document.removeTemporaryFiles() }
+        let id = try await document.save(in: library)
+        let entry = LibraryEntry(item: try await library.item(id), snippet: "", picture: nil)
+        let capture = await PreparedCapture.prepare(entry: entry, scale: 1, library: library)
+        let preview = try #require(capture.linkPreview)
+        #expect(String(preview.characters).hasPrefix("Paragraph 1\n\nParagraph 2"))
+        #expect(!String(preview.characters).contains("Paragraph 50"))
+        #expect(capture.captured.last?.text == "Paragraph 50")
+        #expect(capture.capturedText == body)
+        #expect(capture.initial?.text == "# Article")
     }
 
     @Test func aPDFLinkKeepsBothTheFileAndThePreview() async throws {

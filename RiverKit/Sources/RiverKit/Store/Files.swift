@@ -185,6 +185,23 @@ enum Files {
         return try String.fetchOne(statement, arguments: [page.file.rawValue, page.page])
     }
 
+    static func capturedPreviews(_ db: Database, of items: [Item.ID]) throws -> [Item.ID: String] {
+        let statement = try db.makeStatement(
+            literal: """
+                SELECT id, (
+                    SELECT substr(file_text.text, 1, \(Item.previewLength))
+                    FROM files JOIN file_text ON file_text.file_id = files.id
+                    WHERE files.item_id = items.id ORDER BY files.rowid, page LIMIT 1
+                ) AS preview FROM items WHERE id IN \(items.map(\.rawValue))
+                """
+        )
+        var previews: [Item.ID: String] = [:]
+        for row in try Row.fetchAll(statement) {
+            previews[Item.ID(rawValue: row["id"])] = row["preview"]
+        }
+        return previews
+    }
+
     static func parts(_ db: Database, of item: Item.ID) throws -> [Part] {
         let statement = try db.cachedStatement(
             sql: """

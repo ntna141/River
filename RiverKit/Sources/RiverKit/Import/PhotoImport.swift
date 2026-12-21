@@ -1,8 +1,7 @@
-import CoreGraphics
+package import CoreGraphics
 import CryptoKit
-import Foundation
+public import Foundation
 import ImageIO
-import RiverKit
 
 public struct PreparedImport: Sendable {
     public let record: CatchRecord
@@ -34,13 +33,24 @@ public enum PhotoImport {
         SHA256.hash(data: original).map { String(format: "%02x", $0) }.joined()
     }
 
+    static func key(of file: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        var hash = SHA256()
+        while let block = try handle.read(upToCount: 256 * 1024), !block.isEmpty {
+            try Task.checkCancellation()
+            hash.update(data: block)
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
     public static func prepare(_ original: Data, added: Date = Date()) async throws -> PreparedImport {
         try await prepare(original, added: added, recognize: CatchEncoder.recognizeText(in:))
     }
 
     @concurrent
     package static func prepare(
-        _ original: Data, added: Date, recognize: @Sendable (CGImage) async -> String
+        _ original: Data, added: Date, asset: String? = nil, recognize: @Sendable (CGImage) async -> String
     ) async throws -> PreparedImport {
         guard let source = CGImageSourceCreateWithData(original as CFData, nil) else { throw Failure.unreadable }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
@@ -48,10 +58,10 @@ public enum PhotoImport {
         async let words = recognize(image)
         let fitted = min(scale, Double(longestStored) / Double(max(image.width, image.height)))
         let picture = try await CatchEncoder.encode(image, scale: fitted, quality: quality)
-        let text = PageText.clean(await words)
+        let text = TextLines.clean(await words)
         return PreparedImport(
             record: CatchRecord(source: nil, type: picture.type), picture: picture, text: text, added: added,
-            asset: key(of: original)
+            asset: asset ?? key(of: original)
         )
     }
 
@@ -72,11 +82,47 @@ public enum PhotoImport {
 
     @discardableResult
     public static func store(_ prepared: PreparedImport, in library: Library) async throws -> (item: Item.ID, file: FileID) {
+        try await store(prepared, in: library, completing: nil, skipDuplicate: false)
+    }
+
+    @concurrent
+    package static func process(_ job: ImportJob, in library: Library) async throws -> Bool {
+        guard case .image(let asset) = job.source else { throw Failure.unreadable }
+        let file = library.downloadsDirectory.appending(path: job.originalPath)
+        let original = try Data(contentsOf: file, options: .mappedIfSafe)
+        return try await bring(original, asset: asset, into: library, completing: job)
+    }
+
+    @concurrent
+    static func bring(_ original: Data, asset: String, into library: Library, completing job: ImportJob? = nil) async throws -> Bool {
+        try Task.checkCancellation()
+        if try await library.read({ try Items.containsAsset($0, asset) }) {
+            if let job { try await library.finishImport(job) }
+            return false
+        }
+        let prepared = try await prepare(
+            original, added: job?.created ?? Date(), asset: asset, recognize: CatchEncoder.recognizeText(in:)
+        )
+        do {
+            _ = try await store(prepared, in: library, completing: job, skipDuplicate: true)
+            return true
+        } catch is Duplicate {
+            if let job { try await library.finishImport(job) }
+            return false
+        }
+    }
+
+    struct Duplicate: Error {}
+
+    private static func store(
+        _ prepared: PreparedImport, in library: Library, completing job: ImportJob?, skipDuplicate: Bool
+    ) async throws -> (item: Item.ID, file: FileID) {
         defer { try? FileManager.default.removeItem(at: prepared.picture.file) }
+        try Task.checkCancellation()
         return try await library.add(
-            .unembedded(prepared.record.note(prepared.text)), kind: .picture, title: prepared.record.title(),
+            .unembedded(prepared.record.note(prepared.text)), kind: .picture, title: prepared.record.title(), notes: job?.notes ?? "",
             source: prepared.record.source, asset: prepared.asset, at: prepared.added,
-            attaching: prepared.record.attachment(prepared.picture)
+            attaching: prepared.record.attachment(prepared.picture), additionalAttachments: [], completing: job, skipDuplicate: skipDuplicate
         )
     }
 }

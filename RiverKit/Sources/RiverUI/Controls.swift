@@ -49,15 +49,15 @@ public struct SoftButtonStyle: ButtonStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
-        Hovering { isHovered, _ in
+        Hovering { isHovered, isEnabled in
             configuration.label
                 .labelStyle(CompactLabelStyle())
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isHovered ? Palette.ink : Palette.body)
-                .padding(.horizontal, 11)
+                .font(Control.symbol)
+                .foregroundStyle(isEnabled ? isHovered ? Palette.ink : Palette.body : Palette.gray.opacity(0.55))
+                .padding(.leading, 9)
+                .padding(.trailing, 11)
                 .frame(height: Control.height)
-                .background(isHovered ? Palette.chip : .clear, in: Control.shape)
-                .surface(Control.shape, line: Palette.edge, shadow: Palette.lift, radius: 3, y: 1)
+                .background(isHovered ? Palette.hover : Palette.chip, in: Control.shape)
                 .opacity(configuration.isPressed ? 0.6 : 1)
                 .contentShape(Control.shape)
         }
@@ -65,9 +65,9 @@ public struct SoftButtonStyle: ButtonStyle {
 
     private struct CompactLabelStyle: LabelStyle {
         func makeBody(configuration: Configuration) -> some View {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 configuration.icon
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 12, weight: .semibold))
                 configuration.title
                     .lineLimit(1)
                     .fixedSize()

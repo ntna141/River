@@ -1,15 +1,15 @@
 import PhotosUI
 import RiverCore
-import RiverWebKit
+import RiverKit
 import SwiftUI
 
 struct SettingsView: View {
     let river: River
     let importer: PhotoImporter
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.downloadQueue) private var queue
-    @State private var jobs: [DownloadQueue.Job] = []
-    @State private var downloadError: String?
+    @Environment(\.importQueue) private var queue
+    @State private var jobs: [ImportQueue.Job] = []
+    @State private var importError: String?
     @State private var picked: [PhotosPickerItem] = []
     @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
     @AppStorage(LibraryLayout.storageKey) private var layout = LibraryLayout.grid
@@ -18,60 +18,60 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             SheetHeader(title: "Settings", close: { dismiss() })
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    SettingsRow("Appearance", "Light, dark, or match iOS.", symbol: "circle.lefthalf.filled", tint: .indigo) {
-                        Segments(options: Appearance.allCases.map { ($0, $0.title) }, selection: $appearance)
-                            .frame(width: 186)
-                    }
-                    SettingsDivider()
-                    SettingsRow("Layout", "Large cards in a list, or a denser grid.", symbol: "rectangle.grid.1x2", tint: .teal) {
-                        Segments(options: LibraryLayout.allCases.map { ($0, $0.title) }, selection: $layout)
-                            .frame(width: 124)
-                    }
-                    SettingsDivider()
-                    SettingsRow("iCloud Sync", "Keeps your library in sync across devices.", symbol: "icloud", tint: .blue) {
-                        SyncControl(river: river)
-                    }
-                    SettingsDivider()
-                    SettingsRow("Search Model", "Runs semantic search on device.", symbol: "sparkles", tint: .purple) {
-                        modelControl
-                    }
-                    SettingsDivider()
-                    SettingsRow(photos.title, photos.detail, symbol: "photo.on.rectangle", tint: .orange) {
-                        if importer.isRunning {
-                            Button("Stop", systemImage: "stop.fill") { importer.cancel() }
-                                .buttonStyle(.raised)
-                        } else {
-                            PhotosPicker(selection: $picked, matching: .images, preferredItemEncoding: .current) {
-                                Label("Import", systemImage: "square.and.arrow.down")
-                            }
-                            .buttonStyle(.raised)
+                VStack(alignment: .leading, spacing: 22) {
+                    SettingsGroup {
+                        SettingsRow("Appearance", symbol: "circle.lefthalf.filled") {
+                            Segments(options: Appearance.allCases.map { ($0, $0.title) }, selection: $appearance)
+                                .frame(width: 186)
+                        }
+                        SettingsRow("Layout", symbol: "rectangle.grid.1x2") {
+                            Segments(options: LibraryLayout.allCases.map { ($0, $0.title) }, selection: $layout)
+                                .frame(width: 124)
                         }
                     }
-                    if let queue {
-                        ForEach(jobs) { job in
-                            SettingsDivider()
-                            SettingsRow(
-                                job.url.host() ?? job.url.absoluteString, status(of: job),
-                                symbol: "link", tint: .blue
-                            ) {
-                                HStack {
-                                    if job.failed {
-                                        Button("Retry") { update(job, in: queue, retry: true) }
-                                            .buttonStyle(.raised)
+                    SettingsGroup("Library", note: photos.note) {
+                        SettingsRow("iCloud Sync", symbol: "icloud") {
+                            SyncControl(river: river)
+                        }
+                        SettingsRow("Search Model", symbol: "sparkles") {
+                            modelControl
+                        }
+                        SettingsRow("Photos", status: photos.status, symbol: "photo.on.rectangle") {
+                            if importer.isRunning {
+                                Button("Stop", systemImage: "stop.fill") { importer.cancel() }
+                                    .buttonStyle(.raised)
+                            } else {
+                                PhotosPicker(selection: $picked, matching: .images, preferredItemEncoding: .current) {
+                                    Label("Import", systemImage: "square.and.arrow.down")
+                                }
+                                .buttonStyle(.raised)
+                            }
+                        }
+                    }
+                    if let queue, !jobs.isEmpty {
+                        SettingsGroup("Imports") {
+                            ForEach(jobs) { job in
+                                SettingsRow(
+                                    job.url?.host() ?? job.url?.absoluteString ?? "Shared image", status: status(of: job),
+                                    symbol: job.url == nil ? "photo" : "link"
+                                ) {
+                                    HStack {
+                                        if job.failed {
+                                            Button("Retry") { update(job, in: queue, retry: true) }
+                                                .buttonStyle(.raised)
+                                        }
+                                        Button("Cancel", systemImage: "xmark") { update(job, in: queue, retry: false) }
+                                            .buttonStyle(.icon)
                                     }
-                                    Button("Cancel", systemImage: "xmark") { update(job, in: queue, retry: false) }
-                                        .labelStyle(.iconOnly)
-                                        .buttonStyle(.raised)
                                 }
                             }
                         }
                     }
-                    if let downloadError {
-                        Text(downloadError).font(.footnote).foregroundStyle(.red)
+                    if let importError {
+                        Text(importError).font(.footnote).foregroundStyle(.red)
                     }
                 }
-                .padding(EdgeInsets(top: 10, leading: 24, bottom: 24, trailing: 24))
+                .padding(EdgeInsets(top: 10, leading: 16, bottom: 24, trailing: 16))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -80,9 +80,16 @@ struct SettingsView: View {
             guard let queue else { return }
             for await _ in await river.library.updates() {
                 do { jobs = try await queue.jobs() }
-                catch { downloadError = error.localizedDescription }
+                catch { importError = error.localizedDescription }
             }
         }
+        .task(id: importer.state) {
+            guard case .finished = importer.state else { return }
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            importer.reset()
+        }
+        .onDisappear(perform: importer.reset)
         .onChange(of: picked) {
             guard !picked.isEmpty else { return }
             importer.start(picked.map { photo in
@@ -97,37 +104,38 @@ struct SettingsView: View {
         }
     }
 
-    private func status(of job: DownloadQueue.Job) -> String {
+    private func status(of job: ImportQueue.Job) -> String {
         switch job.status {
+        case .pending: "Waiting to import"
         case .downloading: "Downloading…"
-        case .processing: "Saving page…"
+        case .processing: job.url == nil ? "Importing image…" : "Saving page…"
         case .waitingForForeground: "Waiting for River to be active"
-        case .failed: "Download failed"
+        case .failed: job.url == nil ? "Import failed" : "Download failed"
         }
     }
 
-    private func update(_ job: DownloadQueue.Job, in queue: DownloadQueue, retry: Bool) {
+    private func update(_ job: ImportQueue.Job, in queue: ImportQueue, retry: Bool) {
         Task {
-            downloadError = nil
+            importError = nil
             do {
                 if retry { try await queue.retry(job.id) }
                 else { try await queue.cancel(job.id) }
             } catch {
-                downloadError = error.localizedDescription
+                importError = error.localizedDescription
             }
         }
     }
 
-    private var photos: (title: String, detail: String) {
+    private var photos: (status: String?, note: String?) {
         switch importer.state {
         case .idle:
-            ("Photos", "Add pictures from your photo library.")
+            (nil, nil)
         case .running(let done, let total):
-            ("Importing Photos", "\(done) of \(total)")
+            ("\(done) of \(total)", nil)
         case .finished(let imported, let skipped, let failed):
             (
-                "Imported \(imported == 1 ? "1 Photo" : "\(imported) Photos")",
-                [
+                "\(imported) imported",
+                skipped + failed == 0 ? nil : [
                     skipped > 0 ? "\(skipped) already in River." : nil,
                     failed > 0 ? "\(failed) could not be read." : nil,
                 ].compactMap { $0 }.joined(separator: " ")

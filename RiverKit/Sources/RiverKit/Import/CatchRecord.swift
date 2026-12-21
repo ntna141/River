@@ -1,6 +1,5 @@
 import Foundation
-import RiverKit
-import UniformTypeIdentifiers
+public import UniformTypeIdentifiers
 
 public struct CatchRecord: Equatable, Sendable {
     public let source: Item.Source?

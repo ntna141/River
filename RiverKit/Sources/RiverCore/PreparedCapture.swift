@@ -3,6 +3,7 @@ import Foundation
 import RiverKit
 
 public struct PreparedCapture: Sendable {
+    static let previewLines = 8
     public static let column: CGFloat = 620
     public static let displaySide = 2800
     public static let longestSide = 8192
@@ -27,6 +28,16 @@ public struct PreparedCapture: Sendable {
             entry: entry, file: text.file, image: image, captured: text.captured, files: text.files,
             capturedText: text.plain, initial: state, isGone: state == nil
         )
+    }
+
+    public var linkPreview: AttributedString? {
+        guard entry.kind == .link, image == nil else { return nil }
+        let paragraphs = captured.lazy.compactMap { block -> String? in
+            if case .image = block.kind { return nil }
+            return block.text.isEmpty ? nil : block.text
+        }
+        let text = paragraphs.prefix(Self.previewLines + 1).joined(separator: "\n\n")
+        return text.isEmpty ? nil : NoteBlockView.inline(text)
     }
 
     private static func loadImage(_ picture: LibraryEntry.Picture?, scale: CGFloat, library: Library) async -> CGImage? {

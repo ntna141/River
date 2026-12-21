@@ -1,6 +1,9 @@
 public import CoreGraphics
 public import Foundation
 import ImageIO
+#if os(iOS)
+import UIKit
+#endif
 import UniformTypeIdentifiers
 
 public struct ImageShape: Equatable, Sendable {
@@ -42,6 +45,9 @@ enum Thumbnails {
     }()
 
     static func decodedForDisplay(_ image: CGImage) -> CGImage {
+        #if os(iOS)
+        return UIImage(cgImage: image).preparingForDisplay()?.cgImage ?? image
+        #else
         let width = image.width
         let height = image.height
         guard width > 0, height > 0 else { return image }
@@ -61,6 +67,7 @@ enum Thumbnails {
         ) else { return image }
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         return context.makeImage() ?? image
+        #endif
     }
 
     static func shape(of source: CGImageSource) -> ImageShape? {
@@ -89,6 +96,11 @@ enum Thumbnails {
                 kCGImageSourceThumbnailMaxPixelSize: max(1, Int((max(whole.width, whole.height) * scale).rounded(.up))),
             ] as CFDictionary
             guard let scaled = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
+            #if os(iOS)
+            if crop == nil {
+                return decodedForDisplay(scaled)
+            }
+            #endif
             let rect = CGRect(
                 x: region.x * Double(scaled.width), y: region.y * Double(scaled.height),
                 width: region.width * Double(scaled.width), height: region.height * Double(scaled.height)
@@ -100,9 +112,14 @@ enum Thumbnails {
             let isOpaque = alpha == .none || alpha == .noneSkipFirst || alpha == .noneSkipLast
             let targetAlpha: CGImageAlphaInfo = isOpaque ? .noneSkipFirst : .premultipliedFirst
             let bitmapInfo = targetAlpha.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            #if os(iOS)
+            let colorSpace = scaled.colorSpace?.model == .rgb ? scaled.colorSpace! : displayColorSpace
+            #else
+            let colorSpace = displayColorSpace
+            #endif
             guard let context = CGContext(
                 data: nil, width: outWidth, height: outHeight, bitsPerComponent: 8, bytesPerRow: 0,
-                space: displayColorSpace, bitmapInfo: bitmapInfo
+                space: colorSpace, bitmapInfo: bitmapInfo
             ) else {
                 return scaled.cropping(to: rect)
             }
@@ -162,11 +179,7 @@ enum Thumbnails {
 
     static func image(at url: URL) -> CGImage? {
         autoreleasepool {
-            #if os(iOS)
-            let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-            #else
             let options = [kCGImageSourceShouldCacheImmediately: false, kCGImageSourceShouldCache: false] as CFDictionary
-            #endif
             return CGImageSourceCreateWithURL(url as CFURL, nil)
                 .flatMap { CGImageSourceCreateImageAtIndex($0, 0, options) }
                 .map(decodedForDisplay)

@@ -144,6 +144,38 @@ actor FakeModel {
         }
     }
 
+    @Test func textOnlyLinkCardsFollowSavedTextAndKeepNotesSeparate() async throws {
+        try await withRiver { river, _ in
+            let library = river.library
+            let source = Item.Source.link(URL(string: "https://example.org/story")!)
+            let link = try await library.add(
+                "# Report\n\nMy notes", source: source, kind: .link,
+                attaching: Attachment(name: "page.md", type: "net.daringfireball.markdown", text: "# Report\n\nA **short** post")
+            )
+            let empty = try await library.add("# Another", source: source, kind: .link)
+            let model = LibraryModel(library: library)
+            let watch = Task { await model.watch(.init()) }
+            defer { watch.cancel() }
+            try #require(await eventually { @Sendable in await model.isLoaded })
+            let entry = try #require(model.entries.first { $0.id == link.item })
+            #expect(entry.excerpt == "A short post")
+            #expect(!entry.isSnippet)
+            #expect(model.entries.first { $0.id == empty }?.excerpt == "example.org")
+            let capture = await PreparedCapture.prepare(entry: entry, scale: 1, library: library)
+            #expect(capture.linkPreview.map { String($0.characters) } == "A short post")
+            #expect(capture.initial?.text == "# Report\n\nMy notes")
+            let item = try await library.item(link.item)
+            let hit = LibraryEntry(item: item, snippet: "Search match", picture: nil, captured: "Page body")
+            #expect(hit.excerpt == "Search match" && hit.isSnippet)
+            let image = LibraryEntry.Picture(file: link.file, aspect: 1)
+            #expect(LibraryEntry(item: item, snippet: "", picture: image, captured: "Page body").excerpt == "My notes")
+            try await library.setText("# Report\n\nNew body", of: link.file)
+            #expect(try await eventually { @Sendable in await model.entries.first { $0.id == link.item }?.excerpt == "New body" })
+            try await library.setText("# Report", of: link.file)
+            #expect(try await eventually { @Sendable in await model.entries.first { $0.id == link.item }?.excerpt == "My notes" })
+        }
+    }
+
     @Test func tagMatchingRanksExactPrefixWordAndTypos() {
         let tags = ["reading-list", "speech-models", "design", "ai-tools", "dev"]
         #expect(TagNames.matching(tags, for: "") == tags)
@@ -154,5 +186,24 @@ actor FakeModel {
         #expect(TagNames.matching(tags, for: "speach") == ["speech-models"])
         #expect(TagNames.matching(tags, for: "zzz").isEmpty)
         #expect(TagNames.matching(["design-system", "my-design", "design"], for: "design") == ["design", "design-system", "my-design"])
+    }
+
+    @Test func loadMoreAppendsPagesWithoutRestartingWatch() async throws {
+        try await withRiver(installed: true) { river, _ in
+            let library = river.library
+            let start = Date().addingTimeInterval(-1000)
+            for index in 0..<(LibraryModel.Request.page + 15) {
+                try await library.add("Item \(index)", at: start.addingTimeInterval(Double(index)))
+            }
+            let model = LibraryModel(library: library)
+            let watch = Task { await model.watch(model.request) }
+            defer { watch.cancel() }
+            try #require(await eventually { @Sendable in await model.entries.count == LibraryModel.Request.page })
+            let initialRequest = model.request
+            model.loadMore()
+            try #require(await eventually { @Sendable in await model.entries.count == LibraryModel.Request.page + 15 })
+            #expect(model.request == initialRequest)
+            #expect(Set(model.entries.map(\.id)).count == LibraryModel.Request.page + 15)
+        }
     }
 }

@@ -52,7 +52,7 @@ public actor Library {
         try? FileManager.default.removeItem(at: outbox)
         try FileManager.default.createDirectory(at: outbox, withIntermediateDirectories: true)
         try database.write { [filesDirectory, downloadsDirectory] db in
-            try LinkDownload.removeOrphans(db, in: downloadsDirectory)
+            try ImportJob.removeOrphans(db, in: downloadsDirectory)
             let stored = Set(try Files.stored(db).map(\.rawValue))
             let strays = try FileManager.default.contentsOfDirectory(atPath: filesDirectory.path).filter { !stored.contains($0) }
             for name in strays {
@@ -119,7 +119,7 @@ public actor Library {
         _ text: EmbeddedText, kind: Item.Kind, title: String, notes: String,
         source: Item.Source?, sources: [SourceLink] = [], tags: Set<String> = [],
         asset: String? = nil, cloudAsset: String? = nil, at date: Date,
-        attaching attachment: Attachment, additionalAttachments: [Attachment], completing download: LinkDownload?
+        attaching attachment: Attachment, additionalAttachments: [Attachment], completing download: ImportJob?, skipDuplicate: Bool = false
     ) throws -> (item: Item.ID, file: FileID) {
         let isText = !kind.isCapture
         let file = isText ? attachment : Attachment(
@@ -129,7 +129,7 @@ public actor Library {
         let note = isText ? text.text : Titled(title: title, body: notes).text
         let added = try add(
             note: note, source: source, sources: sources, tags: tags, kind: kind, asset: asset, cloudAsset: cloudAsset,
-            at: date, attaching: [file] + additionalAttachments
+            at: date, attaching: [file] + additionalAttachments, skipDuplicate: skipDuplicate
         ) { db, item, _ in
             if let download { try download.finish(db) }
             if isText, !text.chunks.isEmpty {
@@ -177,7 +177,7 @@ public actor Library {
     private func add(
         note: String, source: Item.Source?, sources: [SourceLink] = [], tags: Set<String>, kind: Item.Kind?,
         asset: String? = nil, cloudAsset: String? = nil, at date: Date, attaching attachments: [Attachment],
-        then finish: (Database, Item.ID, [FileID]) throws -> Void
+        skipDuplicate: Bool = false, then finish: (Database, Item.ID, [FileID]) throws -> Void
     ) throws -> (item: Item.ID, files: [FileID]) {
         let doc = try ItemDoc(Item.ID(), author: author)
         try doc.fill(text: note, source: source, sources: sources, kind: kind, asset: asset, cloudAsset: cloudAsset, at: date)
@@ -187,6 +187,7 @@ public actor Library {
         }
         do {
             try write { db in
+                if skipDuplicate, let asset, try Items.containsAsset(db, asset) { throw PhotoImport.Duplicate() }
                 try Docs.save(db, doc, over: nil)
                 try CloudStore.markDirty(db, .item(doc.id))
                 try tag(db, doc.id, tags, at: date)
@@ -878,6 +879,11 @@ public actor Library {
         try await database.read { try Files.text($0, of: file) }
     }
 
+    package nonisolated func capturedPreviews(of items: [Item.ID]) async throws -> [Item.ID: String] {
+        guard !items.isEmpty else { return [:] }
+        return try await database.read { try Files.capturedPreviews($0, of: items) }
+    }
+
     package nonisolated func capturedText(of item: Item.ID, preferred: FileID?) async throws -> (file: FileID, text: String)? {
         try await database.read { db in
             let parts = try Files.parts(db, of: item)
@@ -914,6 +920,13 @@ public actor Library {
     @concurrent
     nonisolated func picture(_ file: FileID, crop: Crop?) async -> CGImage? {
         Thumbnails.render(location(file), crop: crop, maxSide: Indexer.pictureSide)
+    }
+
+    public nonisolated func setThumbnailWritingPaused(_ paused: Bool) {
+        let writer = thumbnailWriter
+        Task(priority: .utility) {
+            await writer.setPaused(paused)
+        }
     }
 
     @concurrent
@@ -1253,15 +1266,30 @@ public actor Library {
 }
 
 private actor ThumbnailWriter {
+    private static let maxQueued = 24
     private var running = false
+    private var paused = false
     private var queue: [@Sendable () async -> Void] = []
 
+    func setPaused(_ paused: Bool) {
+        self.paused = paused
+        if !paused {
+            scheduleDrain()
+        }
+    }
+
     func enqueue(_ work: @escaping @Sendable () async -> Void) {
-        if queue.count >= 2 {
+        if queue.count >= Self.maxQueued {
             queue.removeFirst()
         }
         queue.append(work)
-        guard !running else { return }
+        if !paused {
+            scheduleDrain()
+        }
+    }
+
+    private func scheduleDrain() {
+        guard !running, !paused, !queue.isEmpty else { return }
         running = true
         Task.detached(priority: .utility) {
             await self.drain()
@@ -1269,7 +1297,7 @@ private actor ThumbnailWriter {
     }
 
     private func drain() async {
-        while !queue.isEmpty {
+        while !paused, !queue.isEmpty {
             let next = queue.removeFirst()
             await next()
         }

@@ -1,5 +1,6 @@
 import BackgroundTasks
 import RiverCore
+import RiverKit
 import RiverWebKit
 import SwiftUI
 import UIKit
@@ -14,16 +15,17 @@ struct RiverApp: App {
         WindowGroup {
             RiverRoot(appDelegate.river) { river in
                 LibraryView(river: river)
-                    .environment(\.downloadQueue, appDelegate.downloads)
+                    .environment(\.importQueue, appDelegate.imports)
                     .task(id: scenePhase) {
                         if scenePhase == .active {
-                            await appDelegate.downloads?.resume()
+                            await appDelegate.imports?.resume()
                         } else {
-                            await appDelegate.downloads?.enteredBackground()
+                            await appDelegate.imports?.enteredBackground()
                         }
                     }
                     .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                         ImageCache.clear()
+                        LibraryCardView.clearCaches()
                         EditorPool.shared.clear()
                         river.library.releaseMemory()
                     }
@@ -34,13 +36,13 @@ struct RiverApp: App {
 }
 
 extension EnvironmentValues {
-    @Entry var downloadQueue: DownloadQueue? = nil
+    @Entry var importQueue: ImportQueue? = nil
 }
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
     let river = Result { try River() }
-    lazy var downloads = try? river.map { river in
-        DownloadQueue(library: river.library) {
+    lazy var imports = try? river.map { river in
+        ImportQueue(library: river.library) {
             if !(await AppDelegate.push(river)) {
                 await ShareSync.schedule()
             }
@@ -50,7 +52,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(
         _ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
-        if let identifier = ShareSync.identifier {
+        for identifier in [ShareSync.identifier, ShareSync.imports].compactMap({ $0 }) {
             BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
                 self.refresh(task)
             }
@@ -65,7 +67,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             return
         }
         let work = Task {
-            let success = await Self.push(river)
+            let processing = task is BGProcessingTask
+            var success = false
+            do {
+                _ = try await imports?.processImages(limit: processing ? .max : 1)
+                try Task.checkCancellation()
+                let pushed = await Self.push(river)
+                if processing && !pushed { await ShareSync.schedule() }
+                success = processing || pushed
+            } catch {
+                await ShareSync.scheduleImports()
+            }
             task.expirationHandler = nil
             task.setTaskCompleted(success: success && !Task.isCancelled)
         }
@@ -95,7 +107,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         nonisolated(unsafe) let finish = completionHandler
         if River.handleBackgroundEvents(forSession: identifier, completionHandler: { finish() }) { return }
         Task {
-            let handled = await downloads?.handleBackgroundEvents(forSession: identifier) {
+            let handled = await imports?.handleBackgroundEvents(forSession: identifier) {
                 DispatchQueue.main.async { finish() }
             }
             if handled != true { finish() }

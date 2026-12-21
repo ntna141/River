@@ -11,6 +11,7 @@ struct CaptureSheet: View {
     private static let side: CGFloat = 320
     private static let inset: CGFloat = 28
     private static let gap: CGFloat = 14
+    private static let footerHeight = Control.height + gap * 2
 
     let library: Library
     let entry: LibraryEntry
@@ -63,7 +64,7 @@ struct CaptureSheet: View {
     }
 
     private static func margin(hasToggle: Bool) -> CGFloat {
-        hasToggle ? Control.height + gap * 2 : inset
+        hasToggle ? footerHeight : inset
     }
 
     static func size(showing aspect: Double, within limit: CGSize, margin: CGFloat) -> CGSize {
@@ -85,15 +86,8 @@ struct CaptureSheet: View {
                     .background(Palette.well)
                     .overlay(alignment: .bottom) {
                         if canToggle {
-                            Button(
-                                showsText ? "Preview" : "Captured text",
-                                systemImage: showsText ? "photo" : "text.alignleft"
-                            ) {
-                                showsText.toggle()
-                            }
-                            .buttonStyle(.soft)
-                            .help(showsText ? "Show preview" : "Show captured text")
-                            .padding(Self.gap)
+                            CaptureModePicker(showsText: $showsText)
+                                .frame(height: Self.footerHeight)
                         }
                     }
             }
@@ -210,7 +204,7 @@ struct CaptureSheet: View {
                     .padding(.top, 4)
                 }
                 Spacer(minLength: 0)
-                CloseButton(action: close, isEscapeOn: !isAddingTag)
+                CloseButton(action: close, isEscapeOn: !isAddingTag, isFilled: false)
                     .offset(y: -3)
             }
             facts
@@ -222,7 +216,8 @@ struct CaptureSheet: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.top, 16)
         }
-        .padding(Self.inset)
+        .padding([.top, .horizontal], Self.inset)
+        .padding(.bottom, canToggle ? Self.gap : Self.inset)
     }
 
     @ViewBuilder private var title: some View {

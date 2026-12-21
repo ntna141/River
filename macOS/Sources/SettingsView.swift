@@ -46,71 +46,72 @@ struct SettingsView: View {
     }
 
     private var rows: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsRow("Appearance", "Light, dark, or match macOS.", symbol: "circle.lefthalf.filled", tint: .indigo) {
-                Segments(options: Appearance.allCases.map { ($0, $0.title) }, selection: $appearance)
-                    .frame(width: 204)
-            }
-            SettingsDivider()
-            SettingsRow("Capture Window", "Global shortcut to capture the window in front.", symbol: "viewfinder", tint: .red) {
-                ShortcutRecorder(shortcuts: shortcuts, target: .capture)
-            }
-            SettingsDivider()
-            SettingsRow("Continue in Notch", "Global shortcut to open the notch where you left it.", symbol: "arrow.uturn.backward", tint: .teal) {
-                ShortcutRecorder(shortcuts: shortcuts, target: .notch)
-            }
-            SettingsDivider()
-            SettingsRow("Search in Notch", "Global shortcut to open search in the notch.", symbol: "magnifyingglass", tint: .purple) {
-                ShortcutRecorder(shortcuts: shortcuts, target: .search)
-            }
-            SettingsDivider()
-            SettingsRow("New Note in Notch", "Global shortcut to start a note in the notch.", symbol: "square.and.pencil", tint: .green) {
-                ShortcutRecorder(shortcuts: shortcuts, target: .note)
-            }
-            SettingsDivider()
-            SettingsRow("Accessibility", "Reads the text of the window you capture.", symbol: "text.alignleft", tint: .blue) {
-                status(for: .accessibility)
-            }
-            SettingsDivider()
-            SettingsRow("Screen Recording", "Takes a picture of the window you capture.", symbol: "camera.viewfinder", tint: .orange) {
-                status(for: .screenRecording)
-            }
-            if chrome.hasBrowser {
-                SettingsDivider()
-                SettingsRow("Chrome Extension", "Reads the pages you capture in Chrome.", symbol: "puzzlepiece.extension", tint: .pink) {
-                    if chrome.isConnected {
-                        Chip(text: "Connected", symbol: "checkmark")
+        VStack(alignment: .leading, spacing: 22) {
+            SettingsGroup {
+                SettingsRow("Appearance", symbol: "circle.lefthalf.filled") {
+                    Segments(options: Appearance.allCases.map { ($0, $0.title) }, selection: $appearance)
+                        .frame(width: 204)
+                }
+                if let river {
+                    SettingsRow("iCloud Sync", symbol: "icloud") {
+                        SyncControl(river: river)
+                    }
+                    .help("Keeps your library in sync across devices")
+                }
+                SettingsRow("Updates", status: updateStatus, symbol: "arrow.down.circle") {
+                    if updates.availableVersion != nil {
+                        Button("Update", action: updates.install).buttonStyle(.raised)
                     } else {
-                        Button("Add to Chrome", action: chrome.add).buttonStyle(.raised)
+                        Button("Check for Updates", action: updates.check)
+                            .buttonStyle(.raised)
+                            .disabled(!updates.canCheck)
                     }
                 }
             }
-            SettingsDivider()
-            if let river {
-                SettingsRow("iCloud Sync", "Keeps your library in sync across devices.", symbol: "icloud", tint: .blue) {
-                    SyncControl(river: river)
+            SettingsGroup("Shortcuts") {
+                SettingsRow("Capture Window", symbol: "viewfinder") {
+                    ShortcutRecorder(shortcuts: shortcuts, target: .capture)
                 }
-                SettingsDivider()
+                .help("Global shortcut to capture the window in front")
+                SettingsRow("Continue in Notch", symbol: "arrow.uturn.backward") {
+                    ShortcutRecorder(shortcuts: shortcuts, target: .notch)
+                }
+                .help("Global shortcut to open the notch where you left it")
+                SettingsRow("Search in Notch", symbol: "magnifyingglass") {
+                    ShortcutRecorder(shortcuts: shortcuts, target: .search)
+                }
+                .help("Global shortcut to open search in the notch")
+                SettingsRow("New Note in Notch", symbol: "square.and.pencil") {
+                    ShortcutRecorder(shortcuts: shortcuts, target: .note)
+                }
+                .help("Global shortcut to start a note in the notch")
             }
-            SettingsRow("Updates", updateDetail, symbol: "arrow.down.circle", tint: .cyan) {
-                if updates.availableVersion != nil {
-                    Button("Update", action: updates.install).buttonStyle(.raised)
-                } else {
-                    Button("Check for Updates", action: updates.check)
-                        .buttonStyle(.raised)
-                        .disabled(!updates.canCheck)
+            SettingsGroup(
+                "Permissions", note: needsReopening ? "Already allowed? macOS applies it after River reopens." : nil
+            ) {
+                SettingsRow("Accessibility", symbol: "text.alignleft") {
+                    status(for: .accessibility)
                 }
-            }
-            if needsReopening {
-                HStack(spacing: 16) {
-                    Text("Already allowed? macOS applies it after River reopens.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.gray)
-                    Spacer()
-                    Button("Reopen River", systemImage: "arrow.clockwise", action: relaunch)
-                        .buttonStyle(.raised)
+                .help("Reads the text of the window you capture")
+                SettingsRow("Screen Recording", symbol: "camera.viewfinder") {
+                    status(for: .screenRecording)
                 }
-                .padding(.top, 22)
+                .help("Takes a picture of the window you capture")
+                if chrome.hasBrowser {
+                    SettingsRow("Chrome Extension", symbol: "puzzlepiece.extension") {
+                        if chrome.isConnected {
+                            Chip(text: "Connected", symbol: "checkmark")
+                        } else {
+                            Button("Add to Chrome", action: chrome.add).buttonStyle(.raised)
+                        }
+                    }
+                    .help("Reads the pages you capture in Chrome")
+                }
+                if needsReopening {
+                    SettingsRow("Reopen River", symbol: "arrow.clockwise") {
+                        Button("Reopen", action: relaunch).buttonStyle(.raised)
+                    }
+                }
             }
         }
         .padding(EdgeInsets(top: close == nil ? 24 : 10, leading: 24, bottom: 24, trailing: 24))
@@ -125,11 +126,11 @@ struct SettingsView: View {
         }
     }
 
-    private var updateDetail: String {
+    private var updateStatus: String {
         if let version = updates.availableVersion {
-            "River \(version) is available. You have \(updates.currentVersion)."
+            "\(version) available"
         } else {
-            "Version \(updates.currentVersion)."
+            updates.currentVersion
         }
     }
 
@@ -195,12 +196,7 @@ private struct ShortcutRecorder: View {
                         .padding(.horizontal, 12)
                         .frame(minWidth: 92)
                         .frame(height: Control.height)
-                        .background {
-                            Control.shape
-                                .fill(Palette.raised)
-                                .shadow(color: Palette.lift, radius: 3, y: 1)
-                                .overlay(Control.shape.strokeBorder(Palette.edge))
-                        }
+                        .background(Palette.chip, in: Control.shape)
                         .contentShape(Control.shape)
                 }
                 .buttonStyle(.plain)

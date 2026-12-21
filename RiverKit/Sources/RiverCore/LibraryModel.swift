@@ -72,7 +72,7 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
         self.isPinned = isPinned
     }
 
-    public init(item: Item, snippet: String, picture: Picture?) {
+    public init(item: Item, snippet: String, picture: Picture?, captured: String? = nil) {
         id = item.id
         link = item.link
         isPinned = item.isPinned
@@ -110,7 +110,18 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
         } else {
             title = "Untitled"
         }
-        excerpt = String(Plain.text(snippet.isEmpty ? note.body : snippet).prefix(400))
+        let needsText = kind == .link && picture == nil && snippet.isEmpty
+        var preview = ""
+        if needsText, let captured {
+            preview = Plain.text(Titled(captured).body)
+        }
+        if preview.isEmpty {
+            preview = Plain.text(snippet.isEmpty ? note.body : snippet)
+        }
+        if needsText, preview.isEmpty, let site = link.flatMap(Self.site(of:)), site != title {
+            preview = site
+        }
+        excerpt = String(preview.prefix(400))
 
         topics = item.tags.filter { $0 != item.origin }.sorted()
         tags = (item.origin.map { [$0] } ?? []) + topics
@@ -311,11 +322,17 @@ public final class LibraryModel {
         let item: Item
         let snippet: String
         let picture: LibraryEntry.Picture?
+        let captured: String?
     }
 
     private var pictures: [Item.ID: LibraryEntry.Picture] = [:]
     private var checkedPictures: Set<Item.ID> = []
     private var entryCache: [Item.ID: (key: EntryKey, entry: LibraryEntry)] = [:]
+    private var loadedLimit = Request.page
+    private var lastLoadedItem: Item?
+    private var hasMorePages = false
+    private var loadMoreTask: Task<Void, Never>?
+    private var loadMoreRequest: Request?
     private var isHoldingUpdates = false
     private var pendingEntries: [LibraryEntry]?
     private var pendingTabs: [String]?
@@ -419,6 +436,7 @@ public final class LibraryModel {
 
     public func search(_ query: String) {
         releaseUpdates()
+        resetPagination()
         request.query = query
         request.limit = Request.page
     }
@@ -522,11 +540,21 @@ public final class LibraryModel {
     }
 
     private func apply(_ filter: Filter) {
+        resetPagination()
         request.kind = filter.kind
         request.tag = filter.tag
         request.origin = filter.origin
         request.limit = Request.page
         pruneTagState()
+    }
+
+    private func resetPagination() {
+        loadMoreTask?.cancel()
+        loadMoreTask = nil
+        loadMoreRequest = nil
+        loadedLimit = Request.page
+        lastLoadedItem = nil
+        hasMorePages = false
     }
 
     private func cleanHistory() {
@@ -767,8 +795,24 @@ public final class LibraryModel {
     }
 
     public func loadMore() {
-        if entries.count == request.limit {
-            request.limit += Request.page
+        if request.isSearch {
+            if entries.count == request.limit {
+                request.limit += Request.page
+            }
+            return
+        }
+        guard hasMorePages, loadMoreTask == nil, let cursor = lastLoadedItem else { return }
+        let snapshot = request
+        loadMoreRequest = snapshot
+        loadMoreTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.loadMoreRequest == snapshot {
+                    self.loadMoreTask = nil
+                    self.loadMoreRequest = nil
+                }
+            }
+            await self.appendPage(after: cursor, for: snapshot)
         }
     }
 
@@ -888,6 +932,8 @@ public final class LibraryModel {
     public func watch(_ request: Request) async {
         var meaningTask: Task<Void, Never>?
         defer { meaningTask?.cancel() }
+        resetPagination()
+        loadedLimit = max(request.limit, Request.page)
         if !request.isSearch {
             similar = []
             isSearchingMeaning = false
@@ -895,7 +941,7 @@ public final class LibraryModel {
         for await _ in await library.updates() {
             if Task.isCancelled { break }
             meaningTask?.cancel()
-            guard let base = await load(request) else { continue }
+            guard let base = await load(request, limit: max(request.limit, loadedLimit)) else { continue }
             guard request.isSearch else {
                 similar = []
                 isSearchingMeaning = false
@@ -920,14 +966,14 @@ public final class LibraryModel {
         }
     }
 
-    private func load(_ request: Request) async -> [(Item, String)]? {
+    private func load(_ request: Request, limit: Int) async -> [(Item, String)]? {
         do {
             let found = request.isSearch
                 ? try await library.searchText(
-                    request.query, limit: request.limit, tagged: request.tag, kind: request.kind, origin: request.origin
+                    request.query, limit: limit, tagged: request.tag, kind: request.kind, origin: request.origin
                 ).map { ($0.item, $0.snippet) }
                 : try await library.items(
-                    limit: request.limit, tagged: request.tag, kind: request.kind, origin: request.origin, previewOnly: true
+                    limit: limit, tagged: request.tag, kind: request.kind, origin: request.origin, previewOnly: true
                 ).map { ($0, "") }
             let unchecked = found.map(\.0.id).filter { !checkedPictures.contains($0) || (pictures[$0] != nil && pictures[$0]?.aspect == nil) }
             let fresh = unchecked.isEmpty ? [:] : await Self.pictures(of: unchecked, in: library)
@@ -945,6 +991,8 @@ public final class LibraryModel {
             if let picked = request.tag ?? request.origin, !top.contains(picked) {
                 top.append(picked)
             }
+            lastLoadedItem = request.isSearch ? nil : found.last?.0
+            hasMorePages = !request.isSearch && found.count >= limit
             if isHoldingUpdates {
                 pendingEntries = nextEntries
                 pendingTabs = top
@@ -960,6 +1008,44 @@ public final class LibraryModel {
         } catch {
             failure = error.localizedDescription
             return nil
+        }
+    }
+
+    private func appendPage(after cursor: Item, for snapshot: Request) async {
+        do {
+            let more = try await library.items(
+                before: cursor, limit: Request.page, tagged: snapshot.tag, kind: snapshot.kind, origin: snapshot.origin,
+                previewOnly: true
+            ).map { ($0, "") }
+            guard !Task.isCancelled, snapshot == request else { return }
+            guard !more.isEmpty else {
+                hasMorePages = false
+                return
+            }
+            let unchecked = more.map(\.0.id).filter { !checkedPictures.contains($0) || (pictures[$0] != nil && pictures[$0]?.aspect == nil) }
+            let fresh = unchecked.isEmpty ? [:] : await Self.pictures(of: unchecked, in: library)
+            guard !Task.isCancelled, snapshot == request else { return }
+            for id in unchecked {
+                checkedPictures.insert(id)
+            }
+            pictures.merge(fresh) { _, new in new }
+            let built = await buildEntries(more)
+            guard !Task.isCancelled, snapshot == request else { return }
+            loadedLimit = max(loadedLimit, request.limit) + Request.page
+            lastLoadedItem = more.last?.0
+            hasMorePages = more.count >= Request.page
+            let existing = Set(entries.map(\.id))
+            let added = built.filter { !existing.contains($0.id) }
+            if !added.isEmpty {
+                entries.append(contentsOf: added)
+            }
+            if var pending = pendingEntries {
+                let pendingIDs = Set(pending.map(\.id))
+                pending.append(contentsOf: built.filter { !pendingIDs.contains($0.id) })
+                pendingEntries = pending
+            }
+        } catch {
+            log.error("could not load more items: \(String(describing: error), privacy: .public)")
         }
     }
 
@@ -995,34 +1081,42 @@ public final class LibraryModel {
         !created.contains(tag)
     }
 
+    public static func capturedPreviews(
+        for found: [(Item, String)], pictures: [Item.ID: LibraryEntry.Picture], in library: Library
+    ) async -> [Item.ID: String] {
+        let ids = found.compactMap { item, snippet in
+            item.kind == .link && pictures[item.id] == nil && snippet.isEmpty ? item.id : nil
+        }
+        return (try? await library.capturedPreviews(of: ids)) ?? [:]
+    }
+
     private func buildEntries(_ found: [(Item, String)]) async -> [LibraryEntry] {
+        let previews = await Self.capturedPreviews(for: found, pictures: pictures, in: library)
         var result = Array<LibraryEntry?>(repeating: nil, count: found.count)
-        var missing: [(Int, Item, String, LibraryEntry.Picture?)] = []
+        var missing: [(Int, EntryKey)] = []
         for (index, pair) in found.enumerated() {
-            let picture = pictures[pair.0.id]
-            let key = EntryKey(item: pair.0, snippet: pair.1, picture: picture)
-            if let cached = entryCache[pair.0.id], cached.key == key {
+            let (item, snippet) = pair
+            let key = EntryKey(item: item, snippet: snippet, picture: pictures[item.id], captured: previews[item.id])
+            if let cached = entryCache[item.id], cached.key == key {
                 result[index] = cached.entry
             } else {
-                missing.append((index, pair.0, pair.1, picture))
+                missing.append((index, key))
             }
         }
         if !missing.isEmpty {
             let built = await Self.makeEntries(missing)
-            for (index, item, snippet, picture, entry) in built {
+            for (index, key, entry) in built {
                 result[index] = entry
-                entryCache[item.id] = (EntryKey(item: item, snippet: snippet, picture: picture), entry)
+                entryCache[key.item.id] = (key, entry)
             }
         }
         return result.compactMap { $0 }
     }
 
     @concurrent
-    private static func makeEntries(
-        _ items: [(Int, Item, String, LibraryEntry.Picture?)]
-    ) async -> [(Int, Item, String, LibraryEntry.Picture?, LibraryEntry)] {
-        items.map { index, item, snippet, picture in
-            (index, item, snippet, picture, LibraryEntry(item: item, snippet: snippet, picture: picture))
+    private static func makeEntries(_ items: [(Int, EntryKey)]) async -> [(Int, EntryKey, LibraryEntry)] {
+        items.map { index, key in
+            (index, key, LibraryEntry(item: key.item, snippet: key.snippet, picture: key.picture, captured: key.captured))
         }
     }
 

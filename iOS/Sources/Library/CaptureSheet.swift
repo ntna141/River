@@ -15,6 +15,7 @@ struct CaptureSheet: View {
     private let captured: [NoteBlock]
     private let files: [String: FileInfo]
     private let capturedText: String
+    private let linkPreview: AttributedString?
 
     @Environment(\.dismiss) private var dismiss
     @State private var draft: Draft
@@ -39,6 +40,7 @@ struct CaptureSheet: View {
         captured = prepared.captured
         files = prepared.files
         capturedText = prepared.capturedText
+        linkPreview = prepared.linkPreview
         self.activeTag = activeTag
         self.pick = pick
         self.createNote = createNote
@@ -52,25 +54,33 @@ struct CaptureSheet: View {
         draft.isLoaded && !isLeaving
     }
 
+    private var isReading: Bool {
+        showsText && !captured.isEmpty
+    }
+
+    private var hasStage: Bool {
+        image != nil || entry.kind != .link
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
-            if showsText && !captured.isEmpty {
+            if isReading {
                 capturedPage
-                    .padding(16)
+                    .padding(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Palette.well)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        if image != nil || entry.kind != .link { stage }
+                        if hasStage { stage }
                         details
                     }
                 }
                 .scrollDismissesKeyboard(.interactively)
             }
+            footer
         }
-        .background(Palette.raised.ignoresSafeArea())
+        .background((isReading ? Palette.well : Palette.raised).ignoresSafeArea())
         .fullScreenCover(isPresented: $isZoomed) {
             if let image {
                 ZoomableImageViewer(image: image)
@@ -82,25 +92,34 @@ struct CaptureSheet: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            if !captured.isEmpty {
-                Button(
-                    showsText ? (entry.kind == .link ? "Link" : "Screenshot") : "Captured text",
-                    systemImage: showsText ? (entry.kind == .link ? "link" : "photo") : "text.alignleft"
-                ) {
-                    showsText.toggle()
+        ZStack(alignment: .leading) {
+            if image != nil && !captured.isEmpty {
+                CaptureModePicker(showsText: $showsText)
+                    .frame(maxWidth: .infinity)
+            } else if showsText {
+                Button("Details", systemImage: "chevron.left") {
+                    showsText = false
+                }
+                .buttonStyle(.soft)
+            } else if linkPreview == nil && !captured.isEmpty {
+                Button("Open reader", systemImage: "text.alignleft") {
+                    showsText = true
                 }
                 .buttonStyle(.soft)
             }
-            Spacer(minLength: 0)
-            CloseButton(action: { dismiss() })
+            Button("Close", systemImage: "xmark") { dismiss() }
+                .buttonStyle(.icon(isFilled: false, size: 44))
+                .frame(width: Control.height, height: Control.height)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(EdgeInsets(top: 16, leading: 20, bottom: 12, trailing: 20))
-        .background(Palette.raised)
+        .background(isReading || hasStage ? Palette.well : Palette.raised)
         .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Palette.line)
-                .frame(height: 1)
+            if !isReading && !hasStage {
+                Rectangle()
+                    .fill(Palette.line)
+                    .frame(height: 1)
+            }
         }
     }
 
@@ -151,12 +170,18 @@ struct CaptureSheet: View {
             ItemFacts(library: library, entry: entry, picked: activeTag, isAddingTag: $isAddingTag, pick: pick)
                 .padding(.top, 14)
 
+            if let linkPreview {
+                Rectangle()
+                    .fill(Palette.line)
+                    .frame(height: 1)
+                    .padding(.top, 9)
+                CapturedTextPreview(text: linkPreview) {
+                    showsText = true
+                }
+                .padding(.top, 14)
+            }
+
             notesSection
-            Button("Open in editor", systemImage: "arrow.up.left.and.arrow.down.right", action: leaveForEditor)
-                .buttonStyle(.soft)
-                .disabled(!canEdit)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.top, 16)
         }
         .padding(20)
         .background(Palette.raised)
@@ -188,7 +213,8 @@ struct CaptureSheet: View {
         Rectangle()
             .fill(Palette.line)
             .frame(height: 1)
-            .padding(.vertical, 20)
+            .padding(.top, linkPreview == nil ? 20 : 12)
+            .padding(.bottom, 20)
         Text("Notes")
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(Palette.gray)
@@ -224,30 +250,36 @@ struct CaptureSheet: View {
                     .frame(height: 52)
                     .allowsHitTesting(false)
                 }
-            HStack(spacing: 8) {
-                if let failure {
-                    Text(failure)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.danger)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 12)
-                Button("Create note", systemImage: "square.and.pencil", action: makeNote)
-                    .buttonStyle(.soft)
-                    .disabled(isLeaving)
-            }
-            .padding(EdgeInsets(top: 4, leading: 20, bottom: 14, trailing: 16))
-        }
-        .overlay(alignment: .topTrailing) {
             CopyButton(text: capturedText, help: "Copy text")
-                .background(Palette.card, in: Control.chip)
-                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(EdgeInsets(top: 4, leading: 20, bottom: 14, trailing: 16))
         }
         .surface(
             RoundedRectangle(cornerRadius: 10), fill: Palette.card, line: Palette.edge, shadow: Palette.float.opacity(0.6),
             radius: 12, y: 3
         )
         .clipShape(.rect(cornerRadius: 10))
+    }
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            if isReading, let failure {
+                Text(failure)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.danger)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 12)
+            if isReading {
+                Button("Create note", systemImage: "square.and.pencil", action: makeNote)
+                    .disabled(isLeaving)
+            } else {
+                Button("Open in editor", systemImage: "arrow.up.left.and.arrow.down.right", action: leaveForEditor)
+                    .disabled(!canEdit)
+            }
+        }
+        .buttonStyle(.soft)
+        .padding(EdgeInsets(top: 12, leading: 20, bottom: 16, trailing: 20))
     }
 
     private func leaveForEditor() {
