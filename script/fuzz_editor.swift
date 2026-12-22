@@ -44,19 +44,32 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     private let window: NSWindow
     private let webView: WKWebView
     private let editorDir: URL
+    private let touchMode: Bool
     private var readyContinuation: CheckedContinuation<Void, Never>?
     private var isReady = false
     private var jsErrors: [String] = []
+    private var caretMessages: [[String: Any]] = []
 
-    init(editorDir: URL) {
+    init(editorDir: URL, touchMode: Bool = false) {
         self.editorDir = editorDir
+        self.touchMode = touchMode
         let config = WKWebViewConfiguration()
         let controller = WKUserContentController()
+        if touchMode {
+            let script = WKUserScript(
+                source: "Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 5, configurable: true });",
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            )
+            controller.addUserScript(script)
+        }
         config.userContentController = controller
-        let frame = NSRect(x: 0, y: 0, width: 760, height: 1200)
+        let width: CGFloat = touchMode ? 393 : 760
+        let height: CGFloat = touchMode ? 852 : 1200
+        let frame = NSRect(x: 0, y: 0, width: width, height: height)
         self.webView = WKWebView(frame: frame, configuration: config)
         self.window = NSWindow(
-            contentRect: NSRect(x: -2400, y: 100, width: 760, height: 1200),
+            contentRect: NSRect(x: -2400, y: 100, width: width, height: height),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
@@ -74,6 +87,8 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             isReady = true
             readyContinuation?.resume()
             readyContinuation = nil
+        } else if kind == "caret" {
+            caretMessages.append(body)
         } else if kind == "error" {
             let text = body["message"] as? String ?? "unknown error"
             jsErrors.append(text)
@@ -91,8 +106,71 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         window.makeFirstResponder(webView)
         try await evalVoid("""
             window.__fuzzCompEvents = 0;
+            window.__fuzzFocusCount = 0;
+            window.__fuzzBlurCount = 0;
             window.river.view.contentDOM.addEventListener("compositionstart", () => { window.__fuzzCompEvents += 1; });
             window.river.view.contentDOM.addEventListener("compositionupdate", () => { window.__fuzzCompEvents += 1; });
+            window.river.view.contentDOM.addEventListener("focus", () => { window.__fuzzFocusCount += 1; });
+            window.river.view.contentDOM.addEventListener("blur", () => { window.__fuzzBlurCount += 1; });
+            window.__fuzzTouch = (opts) => {
+              const x = opts.x;
+              const y = opts.y;
+              const dx = opts.dx || 0;
+              const dy = opts.dy || 0;
+              const duration = opts.duration || 25;
+              const multi = Boolean(opts.multi);
+              const cancel = Boolean(opts.cancel);
+              const scrollDelta = opts.scrollDelta || 0;
+              let target = opts.selector ? document.querySelector(opts.selector) : document.elementFromPoint(x, y);
+              if (!target) target = document.body;
+              if (opts.useTextNode) {
+                const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+                const textNode = walker.nextNode();
+                if (textNode) target = textNode;
+              }
+              const makeTouch = (tx, ty, id = 1) => ({ identifier: id, target, clientX: tx, clientY: ty, pageX: tx + window.scrollX, pageY: ty + window.scrollY });
+              const startEv = new Event("touchstart", { bubbles: true, cancelable: true });
+              const t0 = makeTouch(x, y, 1);
+              const startTouches = multi ? [t0, makeTouch(x + 20, y + 20, 2)] : [t0];
+              Object.defineProperty(startEv, "touches", { value: startTouches });
+              Object.defineProperty(startEv, "targetTouches", { value: startTouches });
+              Object.defineProperty(startEv, "changedTouches", { value: startTouches });
+              target.dispatchEvent(startEv);
+              if (dx !== 0 || dy !== 0) {
+                const moveEv = new Event("touchmove", { bubbles: true, cancelable: true });
+                const tm = [makeTouch(x + dx, y + dy, 1)];
+                Object.defineProperty(moveEv, "touches", { value: tm });
+                Object.defineProperty(moveEv, "targetTouches", { value: tm });
+                Object.defineProperty(moveEv, "changedTouches", { value: tm });
+                target.dispatchEvent(moveEv);
+              }
+              if (scrollDelta !== 0) {
+                window.scrollTo(0, Math.max(0, window.scrollY + scrollDelta));
+              }
+              const endName = cancel ? "touchcancel" : "touchend";
+              const endEv = new Event(endName, { bubbles: true, cancelable: true });
+              const te = [makeTouch(x + dx, y + dy, 1)];
+              Object.defineProperty(endEv, "touches", { value: [] });
+              Object.defineProperty(endEv, "targetTouches", { value: [] });
+              Object.defineProperty(endEv, "changedTouches", { value: te });
+              Object.defineProperty(endEv, "timeStamp", { value: startEv.timeStamp + duration });
+              target.dispatchEvent(endEv);
+              const v = window.river.view;
+              const head = v.state.selection.main.head;
+              const line = v.state.doc.lineAt(head);
+              const rect = v.coordsAtPos(head);
+              return {
+                head,
+                lineNumber: line.number,
+                lineText: line.text,
+                hasFocus: document.activeElement === v.contentDOM,
+                scrollY: window.scrollY,
+                caretTop: rect ? rect.top : null,
+                caretBottom: rect ? rect.bottom : null,
+                targetTag: target.nodeType === 3 ? "#text" : target.tagName,
+                tableSourceCount: v.contentDOM.querySelectorAll(".cm-table-source").length,
+              };
+            };
             window.__fuzzRangeRect = (from, to) => {
               const view = window.river.view;
               const start = view.domAtPos(from);
@@ -789,6 +867,361 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         }
     }
 
+    func runTouchFuzz(seedCount: Int = 8, stepsPerSeed: Int = 25) async throws {
+        let richDoc = """
+        Intro line with **bold text**, *italic*, [River](https://river.app), and $x^2 + 1$.
+
+        ## Section Heading
+
+        > Quoted thought about smooth touch focus.
+
+        - Bullet item with **emphasis**
+
+        - [ ] Unchecked task
+
+        | Name | Score |
+        | :--- | ---: |
+        | Ada | 10 |
+        | Bob | 20 |
+
+        ---
+
+        Plain line near the bottom of the fixture.
+        """
+        var trace = ["touch reset(richDoc)"]
+        caretMessages.removeAll()
+        try await reset(title: "Touch Fixture", text: richDoc)
+        try await evalVoid("if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); window.scrollTo(0, 0);")
+        await settle(25)
+
+        let quoteTarget = try await evalDict("""
+            (() => {
+              const v = window.river.view;
+              const doc = v.state.doc.toString();
+              const idx = doc.indexOf("Quoted thought");
+              const r = window.__fuzzRangeRect(idx + 3, idx + 4);
+              const b = v.contentDOM.getBoundingClientRect();
+              return { x: r ? (r.left + r.right) / 2 : 120, y: r ? (r.top + r.bottom) / 2 : 240, left: b.left, right: b.right, expectedLine: v.state.doc.lineAt(idx).number };
+            })();
+            """)
+        let qx = quoteTarget["x"] as? Double ?? 120
+        let qy = quoteTarget["y"] as? Double ?? 240
+        let expectedQuoteLine = quoteTarget["expectedLine"] as? Int ?? 0
+
+        caretMessages.removeAll()
+        trace.append("touchTap(quote text node)")
+        let quoteRes = try await evalDict("window.__fuzzTouch({ x: \(qx), y: \(qy), useTextNode: true })")
+        await settle(20)
+        guard let lastQuoteCaret = caretMessages.last, (lastQuoteCaret["focus"] as? Bool) == true else {
+            fail(context: "touch quote tap", reason: "Expected caret focus message on hidden-markdown quote tap, got \(caretMessages)", trace: trace)
+        }
+        if (quoteRes["lineNumber"] as? Int) != expectedQuoteLine {
+            fail(context: "touch quote tap", reason: "Expected line \(expectedQuoteLine), got \(quoteRes)", trace: trace)
+        }
+
+        let headBeforeBounce = quoteRes["head"] as? Int ?? 0
+        trace.append("tapCursor lock check")
+        let headAfterBounce = try await evalDict("""
+            (() => {
+              const v = window.river.view;
+              v.dispatch({ selection: { anchor: 0 }, userEvent: "select" });
+              return { head: v.state.selection.main.head };
+            })();
+            """)["head"] as? Int ?? -1
+        if headAfterBounce != headBeforeBounce {
+            fail(context: "touch tapCursor lock", reason: "Native select bounced caret from \(headBeforeBounce) to \(headAfterBounce)", trace: trace)
+        }
+
+        try await evalVoid("if (document.activeElement instanceof HTMLElement) document.activeElement.blur();")
+        await settle(20)
+        let plainTarget = try await evalDict("""
+            (() => {
+              const v = window.river.view;
+              const doc = v.state.doc.toString();
+              const idx = doc.indexOf("Plain line near");
+              const r = window.__fuzzRangeRect(idx + 2, idx + 3);
+              const b = v.contentDOM.getBoundingClientRect();
+              return { y: r ? (r.top + r.bottom) / 2 : 500, left: b.left, right: b.right };
+            })();
+            """)
+        let py = plainTarget["y"] as? Double ?? 500
+        let leftMarginX = max(2.0, (plainTarget["left"] as? Double ?? 20) - 14)
+        let rightMarginX = min(391.0, (plainTarget["right"] as? Double ?? 373) + 14)
+        for (label, mx) in [("left-margin", leftMarginX), ("right-margin", rightMarginX)] {
+            caretMessages.removeAll()
+            trace.append("touchTap(\(label) x=\(mx) y=\(py))")
+            let res = try await evalDict("window.__fuzzTouch({ x: \(mx), y: \(py) })")
+            await settle(20)
+            guard let msg = caretMessages.last,
+                  (msg["focus"] as? Bool) == true,
+                  (msg["immediate"] as? Bool) == true
+            else {
+                fail(context: "touch \(label)", reason: "Expected immediate focus caret message for \(label), got \(caretMessages)", trace: trace)
+            }
+            if (res["hasFocus"] as? Bool) != true {
+                fail(context: "touch \(label)", reason: "Expected view.hasFocus after \(label) tap, got \(res)", trace: trace)
+            }
+            try await evalVoid("if (document.activeElement instanceof HTMLElement) document.activeElement.blur();")
+            await settle(15)
+        }
+
+        for widgetSelector in [".cm-bullet", ".cm-math-inline", ".cm-table td", ".cm-hr"] {
+            try await evalVoid("if (document.activeElement instanceof HTMLElement) document.activeElement.blur();")
+            await settle(15)
+            let geom = try await evalDict("""
+                (() => {
+                  const el = document.querySelector(\(jsonString(widgetSelector)));
+                  if (!el) return { found: false };
+                  el.scrollIntoView({ block: "center" });
+                  const r = el.getBoundingClientRect();
+                  return { found: true, x: r.left + Math.max(1, Math.min(r.width / 2, 12)), y: r.top + Math.max(1, r.height / 2) };
+                })();
+                """)
+            guard (geom["found"] as? Bool) == true,
+                  let wx = geom["x"] as? Double,
+                  let wy = geom["y"] as? Double
+            else {
+                fail(context: "touch widget \(widgetSelector)", reason: "Missing widget \(widgetSelector)", trace: trace)
+            }
+            caretMessages.removeAll()
+            trace.append("touchTap(widget \(widgetSelector))")
+            let res = try await evalDict("window.__fuzzTouch({ x: \(wx), y: \(wy), selector: \(jsonString(widgetSelector)) })")
+            await settle(20)
+            guard let msg = caretMessages.last,
+                  (msg["focus"] as? Bool) == true,
+                  (msg["immediate"] as? Bool) == true
+            else {
+                fail(context: "touch widget \(widgetSelector)", reason: "Expected immediate focus for \(widgetSelector), got \(caretMessages)", trace: trace)
+            }
+            if (res["hasFocus"] as? Bool) != true {
+                fail(context: "touch widget \(widgetSelector)", reason: "Widget tap did not focus editor: \(res)", trace: trace)
+            }
+            if widgetSelector == ".cm-table td", (res["tableSourceCount"] as? Int ?? 0) < 1 {
+                fail(context: "touch widget table", reason: "Table cell touch did not enter table source editing", trace: trace)
+            }
+        }
+
+        try await setCursor(0)
+        await settle(15)
+        for excluded in ["#title", ".cm-task", "a[data-href]", ".cm-table-action"] {
+            let geom = try await evalDict("""
+                (() => {
+                  const el = document.querySelector(\(jsonString(excluded)));
+                  if (!el) return { found: false };
+                  el.scrollIntoView({ block: "center" });
+                  const r = el.getBoundingClientRect();
+                  return { found: true, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+                })();
+                """)
+            if (geom["found"] as? Bool) == true,
+               let ex = geom["x"] as? Double,
+               let ey = geom["y"] as? Double {
+                caretMessages.removeAll()
+                trace.append("touchTap(excluded \(excluded))")
+                _ = try await evalDict("window.__fuzzTouch({ x: \(ex), y: \(ey), selector: \(jsonString(excluded)) })")
+                await settle(15)
+                let focusMessages = caretMessages.filter { ($0["focus"] as? Bool) == true }
+                if !focusMessages.isEmpty {
+                    fail(context: "touch excluded \(excluded)", reason: "Excluded target emitted body focus message: \(focusMessages)", trace: trace)
+                }
+            }
+        }
+
+        caretMessages.removeAll()
+        trace.append("touchDrag(dx=24)")
+        _ = try await evalDict("window.__fuzzTouch({ x: \(qx), y: \(qy), dx: 24, dy: 0 })")
+        trace.append("touchLongPress(duration=560)")
+        _ = try await evalDict("window.__fuzzTouch({ x: \(qx), y: \(qy), duration: 560 })")
+        trace.append("touchMulti")
+        _ = try await evalDict("window.__fuzzTouch({ x: \(qx), y: \(qy), multi: true })")
+        trace.append("touchCancel")
+        _ = try await evalDict("window.__fuzzTouch({ x: \(qx), y: \(qy), cancel: true })")
+        await settle(15)
+        if caretMessages.contains(where: { ($0["focus"] as? Bool) == true }) {
+            fail(context: "touch non-taps", reason: "Drag/long-press/multi-touch/cancel emitted focus: \(caretMessages)", trace: trace)
+        }
+
+        caretMessages.removeAll()
+        trace.append("touchJitter(dx=8,dy=6)")
+        _ = try await evalDict("window.__fuzzTouch({ x: \(qx), y: \(qy), dx: 8, dy: 6 })")
+        await settle(15)
+        if !caretMessages.contains(where: { ($0["focus"] as? Bool) == true }) {
+            fail(context: "touch jitter", reason: "Small 10px jitter should still register as tap", trace: trace)
+        }
+
+        trace.append("touch focusContent re-focus")
+        let focusCheck = try await evalDict("""
+            (() => {
+              window.river.view.contentDOM.focus({ preventScroll: true });
+              const beforeFocus = window.__fuzzFocusCount;
+              const beforeBlur = window.__fuzzBlurCount;
+              const beforeScroll = window.scrollY;
+              window.river.focusContent();
+              return {
+                focusDelta: window.__fuzzFocusCount - beforeFocus,
+                blurDelta: window.__fuzzBlurCount - beforeBlur,
+                scrollDelta: Math.abs(window.scrollY - beforeScroll),
+                hasFocus: document.activeElement === window.river.view.contentDOM,
+              };
+            })();
+            """)
+        if (focusCheck["hasFocus"] as? Bool) != true || (focusCheck["focusDelta"] as? Int ?? 0) < 1 || (focusCheck["blurDelta"] as? Int ?? 0) < 1 {
+            fail(context: "touch focusContent", reason: "focusContent did not cycle focus cleanly: \(focusCheck)", trace: trace)
+        }
+
+        try await reset(title: "Short Touch", text: "Line one\nLine two")
+        try await evalVoid("if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); window.scrollTo(0, 0);")
+        await settle(20)
+        caretMessages.removeAll()
+        trace.append("touchTap(short note empty bottom)")
+        let shortRes = try await evalDict("window.__fuzzTouch({ x: 190, y: 680 })")
+        await settle(20)
+        guard let shortCaret = caretMessages.last,
+              (shortCaret["focus"] as? Bool) == true
+        else {
+            fail(context: "touch short empty bottom", reason: "Expected focus below short note, got \(caretMessages)", trace: trace)
+        }
+        let shortLen = (try await inspect())["doc"].flatMap { ($0 as? String)?.utf16.count } ?? -1
+        if (shortRes["head"] as? Int) != shortLen {
+            fail(context: "touch short empty bottom", reason: "Expected caret at doc end \(shortLen), got \(shortRes)", trace: trace)
+        }
+
+        let snippets = [
+            "Plain paragraph with **bold** and *italic* words wrapping cleanly across lines.",
+            "## Heading With Hidden Syntax",
+            "> Quoted paragraph with hanging marker and smooth scrolling.",
+            "- Bullet list entry with **emphasis** and `inline code`.",
+            "Inline math formula $a^2 + b^2 = c^2$ inside a sentence.",
+            "---",
+            "| Col A | Col B |\n| :--- | ---: |\n| One | Two |",
+            "- [ ] Task item",
+            "Paragraph with [link](https://example.com) and trailing words.",
+        ]
+        for i in 0..<seedCount {
+            let seed = UInt64(5000 + i)
+            var rng = SplitMix64(seed: seed)
+            var seedTrace = ["touchSeed(\(seed))"]
+            let isShort = i % 3 == 0
+            let blockCount = isShort ? rng.int(below: 3) + 1 : rng.int(below: 20) + 18
+            var blocks: [String] = []
+            for _ in 0..<blockCount {
+                blocks.append(rng.pick(snippets))
+            }
+            try await reset(title: "Touch Seed \(seed)", text: blocks.joined(separator: "\n\n"))
+            await settle(25)
+
+            for step in 0..<stepsPerSeed {
+                let ctx = "touchSeed=\(seed) step=\(step)"
+                let metrics = try await evalDict("""
+                    (() => {
+                      const titleBottom = document.getElementById("title").getBoundingClientRect().bottom;
+                      const bounds = window.river.view.contentDOM.getBoundingClientRect();
+                      const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+                      return {
+                        titleBottom,
+                        left: bounds.left,
+                        right: bounds.right,
+                        width: window.innerWidth,
+                        height: window.innerHeight,
+                        maxScroll,
+                        scrollY: window.scrollY,
+                      };
+                    })();
+                    """)
+                let maxScroll = metrics["maxScroll"] as? Double ?? 0
+                if rng.unit() < 0.35 && maxScroll > 20 {
+                    let targetScroll = rng.unit() * maxScroll
+                    seedTrace.append("scrollTo(\(Int(targetScroll)))")
+                    try await evalVoid("window.scrollTo(0, \(targetScroll));")
+                    await settle(15)
+                }
+                if rng.unit() < 0.55 {
+                    try await evalVoid("if (document.activeElement instanceof HTMLElement) document.activeElement.blur();")
+                }
+
+                let geom = try await evalDict("""
+                    (() => {
+                      const titleBottom = document.getElementById("title").getBoundingClientRect().bottom;
+                      const bounds = window.river.view.contentDOM.getBoundingClientRect();
+                      return { titleBottom, left: bounds.left, right: bounds.right, width: window.innerWidth, height: window.innerHeight };
+                    })();
+                    """)
+                let minY = max(20.0, (geom["titleBottom"] as? Double ?? 80) + 12)
+                let maxY = max(minY + 40, (geom["height"] as? Double ?? 852) - 40)
+                let y = minY + rng.unit() * (maxY - minY)
+                let left = geom["left"] as? Double ?? 20
+                let right = geom["right"] as? Double ?? 373
+                let width = geom["width"] as? Double ?? 393
+
+                let roll = rng.unit()
+                let x: Double
+                let dx: Double
+                let dy: Double
+                let expectNonTap: Bool
+                if roll < 0.18 {
+                    x = max(2.0, left - 10)
+                    dx = 0
+                    dy = 0
+                    expectNonTap = false
+                } else if roll < 0.36 {
+                    x = min(width - 2, right + 10)
+                    dx = 0
+                    dy = 0
+                    expectNonTap = false
+                } else if roll < 0.52 {
+                    x = left + rng.unit() * max(10, right - left)
+                    dx = 22
+                    dy = 12
+                    expectNonTap = true
+                } else {
+                    x = left + rng.unit() * max(10, right - left)
+                    dx = (rng.unit() - 0.5) * 14
+                    dy = (rng.unit() - 0.5) * 14
+                    expectNonTap = false
+                }
+
+                let hitInfo = try await evalDict("""
+                    (() => {
+                      const el = document.elementFromPoint(\(x), \(y));
+                      const excluded = Boolean(el?.closest?.("#title, #cover, .cm-table-actions, a[data-href], input.cm-task"));
+                      const editable = Boolean(el?.isContentEditable);
+                      return { excluded, editable };
+                    })();
+                    """)
+                let isExcluded = (hitInfo["excluded"] as? Bool) == true
+                let wasEditable = (hitInfo["editable"] as? Bool) == true
+
+                caretMessages.removeAll()
+                seedTrace.append("touch(x=\(Int(x)),y=\(Int(y)),dx=\(Int(dx)),dy=\(Int(dy)),excl=\(isExcluded))")
+                let res = try await evalDict("window.__fuzzTouch({ x: \(x), y: \(y), dx: \(dx), dy: \(dy) })")
+                await settle(15)
+
+                if !jsErrors.isEmpty {
+                    fail(context: ctx, reason: "JS errors during touch fuzz: \(jsErrors.joined(separator: "; "))", trace: seedTrace)
+                }
+                let focusMsgs = caretMessages.filter { ($0["focus"] as? Bool) == true }
+                if expectNonTap || isExcluded {
+                    if !focusMsgs.isEmpty {
+                        fail(context: ctx, reason: "Unexpected focus caret on drag/excluded target: \(focusMsgs)", trace: seedTrace)
+                    }
+                } else {
+                    guard let msg = focusMsgs.last,
+                          let top = msg["top"] as? Double,
+                          let bottom = msg["bottom"] as? Double,
+                          top.isFinite, bottom.isFinite, bottom >= top - 0.5
+                    else {
+                        fail(context: ctx, reason: "Valid tap missed focus caret message (msgs=\(caretMessages), res=\(res))", trace: seedTrace)
+                    }
+                    if !wasEditable {
+                        if (msg["immediate"] as? Bool) != true || (res["hasFocus"] as? Bool) != true {
+                            fail(context: ctx, reason: "Non-editable tap did not immediately focus (msg=\(msg), res=\(res))", trace: seedTrace)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private func jsonString(_ string: String) -> String {
         let data = try! JSONSerialization.data(withJSONObject: [string])
         let raw = String(decoding: data, as: UTF8.self)
@@ -815,13 +1248,22 @@ let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 
 var activeRunner: FuzzRunner?
+var activeTouchRunner: FuzzRunner?
 
 Task { @MainActor in
     let runner = FuzzRunner(editorDir: editorDir)
     activeRunner = runner
     do {
         try await runner.boot()
-        if let singleSeed = env["FUZZ_SEED"].flatMap(UInt64.init) {
+        if env["FUZZ_TOUCH_ONLY"] == "1" {
+            let touchRunner = FuzzRunner(editorDir: editorDir, touchMode: true)
+            activeTouchRunner = touchRunner
+            try await touchRunner.boot()
+            let touchSeeds = env["FUZZ_TOUCH_SEEDS"].flatMap(Int.init) ?? 8
+            let touchSteps = env["FUZZ_TOUCH_STEPS"].flatMap(Int.init) ?? 25
+            try await touchRunner.runTouchFuzz(seedCount: touchSeeds, stepsPerSeed: touchSteps)
+            print("PASS WKWebView touch \(touchSeeds) seeds x \(touchSteps) steps")
+        } else if let singleSeed = env["FUZZ_SEED"].flatMap(UInt64.init) {
             let steps = env["FUZZ_STEPS"].flatMap(Int.init) ?? 40
             try await runner.runSeed(singleSeed, steps: steps)
             print("PASS WKWebView fuzz seed=\(singleSeed) steps=\(steps)")
@@ -833,7 +1275,13 @@ Task { @MainActor in
             for i in 0..<seedCount {
                 try await runner.runSeed(UInt64(2000 + i), steps: steps)
             }
-            print("PASS WKWebView anti-layout-shift + targeted regressions + \(seedCount) seeds x \(steps) steps")
+            let touchRunner = FuzzRunner(editorDir: editorDir, touchMode: true)
+            activeTouchRunner = touchRunner
+            try await touchRunner.boot()
+            let touchSeeds = env["FUZZ_TOUCH_SEEDS"].flatMap(Int.init) ?? 8
+            let touchSteps = env["FUZZ_TOUCH_STEPS"].flatMap(Int.init) ?? 25
+            try await touchRunner.runTouchFuzz(seedCount: touchSeeds, stepsPerSeed: touchSteps)
+            print("PASS WKWebView anti-layout-shift + targeted regressions + \(seedCount) seeds x \(steps) steps + touch \(touchSeeds) seeds x \(touchSteps) steps")
         }
         exit(0)
     } catch {
