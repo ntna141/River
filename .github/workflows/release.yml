@@ -70,6 +70,7 @@ jobs:
           IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
           IOS_APP_STORE_PROFILE: ${{ secrets.IOS_APP_STORE_PROFILE }}
           IOS_SHARE_STORE_PROFILE: ${{ secrets.IOS_SHARE_STORE_PROFILE }}
+          TESTFLIGHT_EXTERNAL_GROUP: ${{ vars.TESTFLIGHT_EXTERNAL_GROUP }}
         run: |
           set -euo pipefail
           umask 077

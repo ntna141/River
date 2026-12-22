@@ -57,8 +57,24 @@ xcodegen generate --quiet
 xcodebuild -project River.xcodeproj -scheme River -configuration Release \
   -destination 'generic/platform=iOS' \
   "${archive_args[@]}" "${VERSION_SETTINGS[@]}" "${archive_signing[@]}" archive
+
+upload_started=""
+pre_builds="$output/pre_builds.txt"
+if [[ "$destination" == upload && -n "${ASC_KEY_PATH:-}" ]]; then
+  upload_started="$(date -u +%s)"
+  swift script/testflight_distribute.swift --snapshot > "$pre_builds" || rm -f "$pre_builds"
+fi
+
 xcodebuild -exportArchive \
   -exportOptionsPlist "$options" -exportPath "$output/export" "${archive_args[@]}"
+
+if [[ "$destination" == upload && -n "${ASC_KEY_PATH:-}" ]]; then
+  distribute_args=(--distribute --upload-started "$upload_started")
+  if [[ -f "$pre_builds" ]]; then
+    distribute_args+=(--pre-builds "$pre_builds")
+  fi
+  swift script/testflight_distribute.swift "${distribute_args[@]}"
+fi
 
 if [[ "$destination" == export ]]; then
   ditto -x -k "$output"/export/*.ipa "$output/verified"
