@@ -518,6 +518,15 @@ function livePreview(view) {
           case "Autolink":
             if (!touches(node.from, node.to)) hideMarks(node, "LinkMark")
             return
+          case "InlineMath": {
+            const source = state.sliceDoc(node.from + 1, node.to - 1)
+            if (touches(node.from, node.to)) {
+              add(node.from, node.to, mathSource)
+            } else {
+              add(node.from, node.to, Decoration.replace({ widget: new Formula(source, false) }))
+            }
+            return false
+          }
           case "HTMLTag": {
             const tag = readTag(state.sliceDoc(node.from, node.to))
             if (!tag || tag.empty) return
@@ -725,16 +734,6 @@ function mathDecorations(state) {
   const touches = (from, to) => heads.some((head) => head >= from && head <= to)
   syntaxTree(state).iterate({
     enter: (node) => {
-      if (node.name === "InlineMath") {
-        ranges.push([node.from, node.to])
-        const source = state.sliceDoc(node.from + 1, node.to - 1)
-        if (touches(node.from, node.to)) {
-          found.push(mathSource.range(node.from, node.to))
-        } else {
-          found.push(Decoration.replace({ widget: new Formula(source, false) }).range(node.from, node.to))
-        }
-        return false
-      }
       if (node.name === "BlockMath") {
         const first = state.doc.lineAt(node.from)
         const last = state.doc.lineAt(node.to)
@@ -1250,7 +1249,8 @@ function snapToEnd(state, decorations, pos) {
 }
 
 function pointerAt(view, event) {
-  const cell = event.target instanceof Element ? event.target.closest("th[data-pos], td[data-pos]") : null
+  const target = event.target instanceof Element ? event.target : event.target?.parentElement
+  const cell = target ? target.closest("th[data-pos], td[data-pos]") : null
   if (cell) {
     const pos = Math.min(Number(cell.dataset.pos), view.state.doc.length)
     if (!Number.isNaN(pos)) return { pos, assoc: 1 }
@@ -1260,69 +1260,101 @@ function pointerAt(view, event) {
   return snapped === found.pos ? found : { pos: snapped, assoc: -1 }
 }
 
-function postCaretRect(rect, focus = false) {
+function postCaretRect(rect, focus = false, immediate = false) {
   if (!rect) return
-  post(focus ? { kind: "caret", top: rect.top, bottom: rect.bottom, scrollY: window.scrollY, focus: true } : { kind: "caret", top: rect.top, bottom: rect.bottom, scrollY: window.scrollY })
+  const payload = { kind: "caret", top: rect.top, bottom: rect.bottom, scrollY: window.scrollY }
+  if (focus) payload.focus = true
+  if (immediate) payload.immediate = true
+  post(payload)
 }
+
+let tapCursor = null
+let tapExpires = 0
 
 function touchSelection() {
   if (!navigator.maxTouchPoints) return []
-  let tapStart, tapPoint, tapCursor, expires
   return [
     EditorView.domEventObservers({
-      touchstart(event) {
-        tapCursor = null
-        const target = event.target
-        const isCell = target instanceof Element && !target.closest(".cm-table-actions, a[data-href]") && Boolean(target.closest("th[data-pos], td[data-pos]"))
-        if (event.touches.length === 1 && (target.isContentEditable || isCell)) {
-          tapStart = event.timeStamp
-          tapPoint = { x: event.touches[0].clientX, y: event.touches[0].clientY }
-        } else {
-          tapStart = null
-          tapPoint = null
-        }
-      },
-      touchmove(event) {
-        if (!tapPoint || event.touches.length !== 1) {
-          tapStart = null
-          return
-        }
-        const touch = event.touches[0]
-        if (Math.hypot(touch.clientX - tapPoint.x, touch.clientY - tapPoint.y) > 10) tapStart = null
-      },
-      touchcancel() { tapStart = null; tapPoint = null },
       keydown() { tapCursor = null },
       blur() { tapCursor = null },
     }),
-    EditorView.domEventHandlers({
-      touchend(event, view) {
-        const start = tapStart
-        tapStart = null
-        tapPoint = null
-        if (start == null || event.timeStamp - start >= 350 || !event.cancelable) return false
-        const wasEditable = event.target instanceof HTMLElement && event.target.isContentEditable
-        const { pos, assoc } = pointerAt(view, event.changedTouches[0])
-        view.dispatch({ selection: EditorSelection.cursor(pos, assoc), userEvent: "select.pointer" })
-        tapCursor = view.state.selection.main
-        expires = performance.now() + 600
-        const needsFocus = !view.hasFocus && !(wasEditable && event.target.isConnected)
-        const rect = view.coordsAtPos(pos, assoc)
-        if (rect) {
-          postCaretRect(rect, needsFocus)
-        } else {
-          const block = view.lineBlockAt(pos)
-          const top = view.contentDOM.getBoundingClientRect().top + block.top
-          postCaretRect({ top, bottom: top + block.height }, needsFocus)
-        }
-        if (needsFocus) view.focus()
-        return view.hasFocus
-      },
-    }),
     EditorState.transactionFilter.of((tr) => {
       const nativeMove = !tr.docChanged && tr.selection?.main.empty && tr.annotation(Transaction.userEvent) === "select"
-      return nativeMove && tr.startState.selection.main === tapCursor && performance.now() < expires ? [] : tr
+      return nativeMove && tr.startState.selection.main === tapCursor && performance.now() < tapExpires ? [] : tr
     }),
   ]
+}
+
+function installTouchFocus() {
+  if (!navigator.maxTouchPoints) return
+  let tapStart = null
+  let tapPoint = null
+  let tapScrollY = 0
+
+  document.body.addEventListener("touchstart", (event) => {
+    tapCursor = null
+    if (event.touches.length !== 1) {
+      tapStart = null
+      tapPoint = null
+      return
+    }
+    const touch = event.touches[0]
+    const target = event.target instanceof Element ? event.target : event.target?.parentElement
+    if (target?.closest("#title, #cover, .cm-table-actions, a[data-href], input.cm-task")) {
+      tapStart = null
+      tapPoint = null
+      return
+    }
+    if (touch.clientY < title.getBoundingClientRect().bottom) {
+      tapStart = null
+      tapPoint = null
+      return
+    }
+    tapStart = event.timeStamp
+    tapPoint = { x: touch.clientX, y: touch.clientY }
+    tapScrollY = window.scrollY
+  }, { passive: true })
+
+  document.body.addEventListener("touchmove", (event) => {
+    if (!tapPoint || event.touches.length !== 1) {
+      tapStart = null
+      return
+    }
+    const touch = event.touches[0]
+    if (Math.hypot(touch.clientX - tapPoint.x, touch.clientY - tapPoint.y) > 16) tapStart = null
+  }, { passive: true })
+
+  document.body.addEventListener("touchcancel", () => {
+    tapStart = null
+    tapPoint = null
+  }, { passive: true })
+
+  document.body.addEventListener("touchend", (event) => {
+    const start = tapStart
+    tapStart = null
+    tapPoint = null
+    if (start == null || event.timeStamp - start >= 500 || Math.abs(window.scrollY - tapScrollY) > 2) return
+    const touch = event.changedTouches[0]
+    if (!touch) return
+    const targetEl = touch.target instanceof Element ? touch.target : touch.target?.parentElement
+    const wasEditable = Boolean(targetEl?.isContentEditable)
+    const bounds = view.contentDOM.getBoundingClientRect()
+    const clientX = Math.min(Math.max(touch.clientX, bounds.left + 1), bounds.right - 1)
+    const { pos, assoc } = pointerAt(view, { target: touch.target, clientX, clientY: touch.clientY })
+    view.dispatch({ selection: EditorSelection.cursor(pos, assoc), userEvent: "select.pointer" })
+    tapCursor = view.state.selection.main
+    tapExpires = performance.now() + 600
+    const immediate = !wasEditable || !targetEl?.isConnected
+    const rect = view.coordsAtPos(pos, assoc)
+    if (rect) {
+      postCaretRect(rect, true, immediate)
+    } else {
+      const block = view.lineBlockAt(pos)
+      const top = bounds.top + block.top
+      postCaretRect({ top, bottom: top + block.height }, true, immediate)
+    }
+    if (immediate && document.activeElement !== view.contentDOM) view.contentDOM.focus({ preventScroll: true })
+  }, { passive: true })
 }
 
 let view
@@ -1426,6 +1458,7 @@ view = new EditorView({
   parent: document.getElementById("editor"),
   state: createState(""),
 })
+installTouchFocus()
 
 const release = () => {
   if (view.state.field(held)) view.dispatch({ effects: hold.of(null) })
@@ -1588,6 +1621,10 @@ function run(command) {
 
 window.river = {
   load, reset, set, setTitle, wrap, color, link, prefix, focus, show, painted, view,
+  focusContent: () => {
+    if (document.activeElement === view.contentDOM) view.contentDOM.blur()
+    view.contentDOM.focus({ preventScroll: true })
+  },
   find: (query, step, refresh, options) => find(view, title, query, step, refresh, options),
   endFind: () => endFind(view, title),
   focusTitle: () => title.focus(),
