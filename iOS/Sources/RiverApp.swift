@@ -13,27 +13,129 @@ struct RiverApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RiverRoot(appDelegate.river) { river in
-                LibraryView(river: river)
-                    .environment(\.importQueue, appDelegate.imports)
-                    .task(id: scenePhase) {
-                        if scenePhase == .active {
-                            await appDelegate.imports?.resume()
-                        } else {
-                            await appDelegate.imports?.enteredBackground()
-                        }
-                    }
-                    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
-                        ImageCache.clear()
-                        LibraryCardView.clearCaches()
-                        EditorPool.shared.clear()
-                        river.library.releaseMemory()
-                    }
+            #if DEBUG
+            if let mode = Self.fuzzEditorMode {
+                FuzzEditorRoot(mode: mode)
+                    .preferredColorScheme(appearance.colorScheme)
+            } else {
+                mainRoot
             }
-            .preferredColorScheme(appearance.colorScheme)
+            #else
+            mainRoot
+            #endif
+        }
+    }
+
+    private var mainRoot: some View {
+        RiverRoot(appDelegate.river) { river in
+            LibraryView(river: river)
+                .environment(\.importQueue, appDelegate.imports)
+                .task(id: scenePhase) {
+                    if scenePhase == .active {
+                        await appDelegate.imports?.resume()
+                    } else {
+                        await appDelegate.imports?.enteredBackground()
+                    }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                    ImageCache.clear()
+                    LibraryCardView.clearCaches()
+                    EditorPool.shared.clear()
+                    river.library.releaseMemory()
+                }
+        }
+        .preferredColorScheme(appearance.colorScheme)
+    }
+
+    #if DEBUG
+    private static var fuzzEditorMode: String? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let idx = args.firstIndex(of: "--fuzz-editor"), idx + 1 < args.count else { return nil }
+        return args[idx + 1]
+    }
+    #endif
+}
+
+#if DEBUG
+private struct FuzzEditorRoot: View {
+    let mode: String
+    @State private var library: Library?
+    @State private var entries: [LibraryEntry] = []
+    @State private var path: [Int] = []
+    @State private var toast = Toast()
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            List {
+                ForEach(Array(entries.enumerated()), id: \.offset) { idx, entry in
+                    Button(entry.title) {
+                        path.append(idx)
+                    }
+                }
+            }
+            .navigationDestination(for: Int.self) { idx in
+                if let library, entries.indices.contains(idx) {
+                    ArticleView(library: library, entry: entries[idx], activeTag: nil, pick: { _ in })
+                        .environment(toast)
+                }
+            }
+        }
+        .task {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("river-fuzz-\(UUID().uuidString)")
+            guard let lib = try? Library(directory: dir) else { return }
+            let primaryText: String
+            if mode == "short" {
+                primaryText = "# Short Fuzz Note\n\nFirst line of text.\nSecond line of text.\nThird line of text."
+            } else {
+                var lines = ["# Editor Fuzz Audit", ""]
+                lines.append("Intro paragraph with **bold text**, *italic text*, `inline code`, and [a sample link](https://example.com) plus math $E = mc^2$.")
+                lines.append("")
+                for i in 1...40 {
+                    if i % 8 == 1 {
+                        lines.append("## Section \(i / 8 + 1): Heading Example")
+                    } else if i % 8 == 3 {
+                        lines.append("- Bullet item number \(i) with **emphasis** and some wrapping words so lines fill the viewport nicely.")
+                    } else if i % 8 == 5 {
+                        lines.append("> Quoted thought \(i) about smooth keyboard animations and zero layout jumps on iOS.")
+                    } else if i == 14 {
+                        lines.append("| Feature | Status | Notes |")
+                        lines.append("| :--- | :---: | ---: |")
+                        lines.append("| Keyboard | Smooth | Check it |")
+                        lines.append("| Taps | Reliable | Measure it |")
+                    } else {
+                        lines.append("Line \(i): The quick brown fox jumps over the lazy dog while testing iOS WKWebView keyboard smoothness and tap reliability.")
+                    }
+                    lines.append("")
+                }
+                lines.append("Final bottom line of the long document for bottom tap testing.")
+                primaryText = lines.joined(separator: "\n")
+            }
+            var secondaryLines = ["# Second Pool Note", ""]
+            for i in 1...25 {
+                switch i % 4 {
+                case 1:
+                    secondaryLines.append("## Pool Heading \(i)")
+                case 2:
+                    secondaryLines.append("> Recycled quote \(i) checking observer retention and keyboard curve.")
+                case 3:
+                    secondaryLines.append("- Pool bullet \(i) with **bold** text and `code` span.")
+                default:
+                    secondaryLines.append("Pool paragraph \(i): Verifying recycled WKWebView observers and keyboard smoothness across varied line heights.")
+                }
+                secondaryLines.append("")
+            }
+            _ = try? await lib.add(secondaryLines.joined(separator: "\n"), tags: ["pool"])
+            _ = try? await lib.add(primaryText, tags: ["fuzz", "ios"])
+            if let items = try? await lib.items(limit: 4), !items.isEmpty {
+                let loaded = items.map { LibraryEntry(item: $0, snippet: "", picture: nil) }
+                library = lib
+                entries = loaded
+                path = [0]
+            }
         }
     }
 }
+#endif
 
 extension EnvironmentValues {
     @Entry var importQueue: ImportQueue? = nil

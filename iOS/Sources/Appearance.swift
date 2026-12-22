@@ -146,6 +146,11 @@ private struct KeyboardDismissArea: UIViewControllerRepresentable {
             }
         }
 
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.isUserInteractionEnabled = false
+        }
+
         override func willMove(toParent parent: UIViewController?) {
             if parent == nil {
                 self.parent?.view.keyboardLayoutGuide.keyboardDismissPadding = 0

@@ -286,10 +286,15 @@ public struct MarkdownEditor {
                 if let top = body["top"] as? Double,
                    let bottom = body["bottom"] as? Double,
                    let scrollY = body["scrollY"] as? Double {
-                    view.recordCaret(top: CGFloat(top), bottom: CGFloat(bottom), scrollY: CGFloat(scrollY))
-                    if body["focus"] as? Bool == true {
-                        view.becomeFirstResponder()
-                    }
+                    let focus = body["focus"] as? Bool == true
+                    let immediate = body["immediate"] as? Bool == true
+                    view.recordCaret(
+                        top: CGFloat(top),
+                        bottom: CGFloat(bottom),
+                        scrollY: CGFloat(scrollY),
+                        focus: focus,
+                        immediateFocus: immediate
+                    )
                 }
                 #endif
             case "error":
@@ -820,23 +825,25 @@ public final class EditorWebView: WKWebView {
         let timestamp: CFTimeInterval
     }
 
-    private struct KeyboardScrollLock {
-        let baseY: CGFloat
+    private struct KeyboardScrollAnimation {
+        let startY: CGFloat
         let targetY: CGFloat
-        let duration: Double
-        let options: UIView.AnimationOptions
+        let minY: CGFloat
         let startedAt: CFTimeInterval
+        let duration: Double
         let deadline: CFTimeInterval
+        var hasObservedInFlight: Bool = false
     }
 
     private static let keyboardToolbarClearance: CGFloat = 76
     private var pendingCaret: PendingCaret?
     private var isKeyboardShown = false
     private var keyboardOverlap: CGFloat = 0
-    private var keyboardScrollLock: KeyboardScrollLock?
-    private var isApplyingKeyboardScroll = false
-    private var isKeyboardRestoreScheduled = false
-    private var offsetObservation: NSKeyValueObservation?
+    private var suppressWebKitZoomUntil: CFTimeInterval = 0
+    private var keyboardScrollAnimation: KeyboardScrollAnimation?
+    private var keyboardDisplayLink: CADisplayLink?
+    private var focusFallbackWork: DispatchWorkItem?
+    private let keyboardScrollTracker = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
     #endif
     private var readyWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var loadWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
@@ -860,11 +867,10 @@ public final class EditorWebView: WKWebView {
         scrollView.alwaysBounceVertical = true
         scrollView.keyboardDismissMode = .interactive
         removeInputAccessory()
-        offsetObservation = scrollView.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
-            MainActor.assumeIsolated {
-                self?.handleScrollOffsetChange()
-            }
-        }
+        keyboardScrollTracker.backgroundColor = .clear
+        keyboardScrollTracker.isUserInteractionEnabled = false
+        addSubview(keyboardScrollTracker)
+        installZoomSuppression()
         NotificationCenter.default.addObserver(
             self, selector: #selector(keyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil
         )
@@ -901,33 +907,64 @@ public final class EditorWebView: WKWebView {
         }
     }
     #else
-    public func recordCaret(top: CGFloat, bottom: CGFloat, scrollY: CGFloat) {
+    fileprivate var shouldSuppressWebKitZoom: Bool {
+        keyboardDisplayLink != nil || CACurrentMediaTime() < suppressWebKitZoomUntil
+    }
+
+    public func recordCaret(
+        top: CGFloat,
+        bottom: CGFloat,
+        scrollY: CGFloat,
+        focus: Bool = false,
+        immediateFocus: Bool = false
+    ) {
+        let now = CACurrentMediaTime()
         pendingCaret = PendingCaret(
             docTop: scrollY + top,
             docBottom: scrollY + bottom,
             baseOffsetY: scrollY,
-            timestamp: CACurrentMediaTime()
+            timestamp: now
         )
+        suppressWebKitZoomUntil = max(suppressWebKitZoomUntil, now + 1.5)
+        focusFallbackWork?.cancel()
+        focusFallbackWork = nil
+        if focus, !isKeyboardShown {
+            if immediateFocus {
+                becomeFirstResponder()
+            }
+            let delay: TimeInterval = immediateFocus ? 0.06 : 0.03
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, !self.isKeyboardShown, self.window != nil,
+                      !self.scrollView.isTracking, !self.scrollView.isDragging
+                else { return }
+                self.call("river.focusContent()")
+                self.becomeFirstResponder()
+            }
+            focusFallbackWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            return
+        }
         guard isKeyboardShown, keyboardOverlap > 0, window != nil,
               !scrollView.isTracking, !scrollView.isDragging,
-              keyboardScrollLock == nil
+              keyboardDisplayLink == nil
         else { return }
         let visibleTop: CGFloat = 12
         let visibleBottom = bounds.height - keyboardOverlap - Self.keyboardToolbarClearance
         guard visibleBottom > visibleTop else { return }
+        let minOffsetY = -scrollView.adjustedContentInset.top
         var targetY = scrollY
         if bottom > visibleBottom {
             targetY = scrollY + bottom - visibleBottom
         } else if top < visibleTop {
-            targetY = max(0, scrollY + top - visibleTop)
+            targetY = max(minOffsetY, scrollY + top - visibleTop)
         } else {
             return
         }
         let insetBottom = max(keyboardOverlap, scrollView.adjustedContentInset.bottom)
-        let maxOffsetY = max(0, scrollView.contentSize.height + insetBottom - bounds.height)
-        targetY = min(max(0, targetY), maxOffsetY)
+        let maxOffsetY = max(minOffsetY, scrollView.contentSize.height + insetBottom - bounds.height)
+        targetY = min(max(minOffsetY, targetY), maxOffsetY)
         if abs(targetY - scrollView.contentOffset.y) > 1 {
-            scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: targetY), animated: true)
+            startKeyboardScrollAnimation(from: scrollView.contentOffset.y, to: targetY, duration: 0.25, curve: 7)
         }
     }
 
@@ -941,117 +978,120 @@ public final class EditorWebView: WKWebView {
         keyboardOverlap = overlap
         guard overlap > 0 else { return }
 
+        let duration = (info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+        let curve = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt) ?? 7
+        let now = CACurrentMediaTime()
+        suppressWebKitZoomUntil = max(suppressWebKitZoomUntil, now + max(duration, 0.5) + 0.5)
+
         let wasShown = isKeyboardShown
         isKeyboardShown = true
+        focusFallbackWork?.cancel()
+        focusFallbackWork = nil
         guard !wasShown,
               let caret = pendingCaret,
-              CACurrentMediaTime() - caret.timestamp < 2.0
+              now - caret.timestamp < 2.0
         else { return }
         pendingCaret = nil
 
-        let duration = (info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
-        let curve = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt) ?? 7
-        let options = UIView.AnimationOptions(rawValue: curve << 16)
-            .union([.beginFromCurrentState, .allowUserInteraction, .overrideInheritedDuration, .overrideInheritedCurve])
-
         let visibleTop: CGFloat = 12
         let visibleBottom = bounds.height - overlap - Self.keyboardToolbarClearance
+        let minOffsetY = -scrollView.adjustedContentInset.top
         var targetY = caret.baseOffsetY
         if visibleBottom > visibleTop {
             if caret.docBottom - targetY > visibleBottom {
                 targetY = caret.docBottom - visibleBottom
             } else if caret.docTop - targetY < visibleTop {
-                targetY = max(0, caret.docTop - visibleTop)
+                targetY = max(minOffsetY, caret.docTop - visibleTop)
             }
         }
         let insetBottom = max(overlap, scrollView.adjustedContentInset.bottom)
-        let maxOffsetY = max(0, scrollView.contentSize.height + insetBottom - bounds.height)
-        targetY = min(max(0, targetY), maxOffsetY)
+        let maxOffsetY = max(minOffsetY, scrollView.contentSize.height + insetBottom - bounds.height)
+        targetY = min(max(minOffsetY, targetY), maxOffsetY)
 
-        let now = CACurrentMediaTime()
-        let lock = KeyboardScrollLock(
-            baseY: caret.baseOffsetY,
-            targetY: targetY,
-            duration: duration,
-            options: options,
-            startedAt: now,
-            deadline: now + max(duration, 0.4) + 0.2
-        )
-        keyboardScrollLock = lock
-        applyKeyboardScroll(from: lock.baseY, to: lock.targetY, duration: lock.duration, options: lock.options)
+        if abs(targetY - caret.baseOffsetY) < 0.5 {
+            stopKeyboardScrollAnimation()
+            if abs(scrollView.contentOffset.y - targetY) > 0.5 {
+                scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: targetY), animated: false)
+            }
+            return
+        }
+        startKeyboardScrollAnimation(from: caret.baseOffsetY, to: targetY, duration: duration, curve: curve)
     }
 
-    private func applyKeyboardScroll(
-        from startY: CGFloat,
-        to targetY: CGFloat,
-        duration: Double,
-        options: UIView.AnimationOptions
-    ) {
+    private func startKeyboardScrollAnimation(from startY: CGFloat, to targetY: CGFloat, duration: Double, curve: UInt) {
+        stopKeyboardScrollAnimation()
         guard !scrollView.isTracking, !scrollView.isDragging else { return }
-        isApplyingKeyboardScroll = true
-        defer { isApplyingKeyboardScroll = false }
-        let x = scrollView.contentOffset.x
-        let target = CGPoint(x: x, y: targetY)
-        if abs(targetY - startY) < 0.5 {
-            UIView.performWithoutAnimation {
-                scrollView.layer.removeAnimation(forKey: "bounds")
-                scrollView.setContentOffset(target, animated: false)
+        let clampedDuration = max(0.15, duration)
+        let options = UIView.AnimationOptions(rawValue: curve << 16)
+            .union([.beginFromCurrentState, .overrideInheritedDuration, .overrideInheritedCurve])
+        UIView.performWithoutAnimation {
+            keyboardScrollTracker.layer.removeAllAnimations()
+            keyboardScrollTracker.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+        }
+        UIView.animate(withDuration: clampedDuration, delay: 0, options: options) {
+            self.keyboardScrollTracker.frame = CGRect(x: 0, y: 100, width: 1, height: 1)
+        }
+        let now = CACurrentMediaTime()
+        let effectiveDuration = curve == 7 ? max(clampedDuration, 0.52) : clampedDuration
+        keyboardScrollAnimation = KeyboardScrollAnimation(
+            startY: startY,
+            targetY: targetY,
+            minY: -scrollView.adjustedContentInset.top,
+            startedAt: now,
+            duration: clampedDuration,
+            deadline: now + effectiveDuration + 0.15
+        )
+        let link = CADisplayLink(target: self, selector: #selector(stepKeyboardScroll(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        keyboardDisplayLink = link
+    }
+
+    @objc private func stepKeyboardScroll(_ link: CADisplayLink) {
+        guard let animation = keyboardScrollAnimation else {
+            stopKeyboardScrollAnimation()
+            return
+        }
+        if scrollView.isTracking || scrollView.isDragging || window == nil {
+            stopKeyboardScrollAnimation()
+            return
+        }
+        let now = CACurrentMediaTime()
+        let hasLayerAnimation = !(keyboardScrollTracker.layer.animationKeys()?.isEmpty ?? true)
+        if now >= animation.deadline || !hasLayerAnimation {
+            scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: animation.targetY), animated: false)
+            stopKeyboardScrollAnimation()
+            return
+        }
+        if let presentation = keyboardScrollTracker.layer.presentation() {
+            let progress = presentation.frame.origin.y / 100
+            if !animation.hasObservedInFlight {
+                if progress >= 0.99 && now - animation.startedAt < animation.duration * 0.5 {
+                    return
+                }
+                keyboardScrollAnimation?.hasObservedInFlight = true
             }
-        } else {
-            UIView.performWithoutAnimation {
-                scrollView.layer.removeAnimation(forKey: "bounds")
-                scrollView.setContentOffset(CGPoint(x: x, y: startY), animated: false)
-            }
-            UIView.animate(withDuration: duration, delay: 0, options: options) {
-                self.scrollView.setContentOffset(target, animated: false)
+            let y = max(animation.minY, animation.startY + (animation.targetY - animation.startY) * progress)
+            if abs(scrollView.contentOffset.y - y) > 0.1 {
+                scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: y), animated: false)
             }
         }
     }
 
-    private func handleScrollOffsetChange() {
-        guard !isApplyingKeyboardScroll, let lock = keyboardScrollLock else { return }
-        if CACurrentMediaTime() > lock.deadline || scrollView.isTracking || scrollView.isDragging {
-            keyboardScrollLock = nil
-            return
-        }
-        guard abs(scrollView.contentOffset.y - lock.targetY) > 0.5 else { return }
-        guard !isKeyboardRestoreScheduled else { return }
-        isKeyboardRestoreScheduled = true
-        let visualY = scrollView.layer.presentation()?.bounds.origin.y
-        DispatchQueue.main.async { [weak self] in
-            self?.restoreKeyboardScroll(visualY: visualY)
-        }
-    }
-
-    private func restoreKeyboardScroll(visualY: CGFloat?) {
-        isKeyboardRestoreScheduled = false
-        guard let lock = keyboardScrollLock else { return }
-        if CACurrentMediaTime() > lock.deadline || scrollView.isTracking || scrollView.isDragging {
-            keyboardScrollLock = nil
-            return
-        }
-        guard abs(scrollView.contentOffset.y - lock.targetY) > 0.5 else { return }
-        if abs(lock.targetY - lock.baseY) < 0.5 {
-            applyKeyboardScroll(from: lock.targetY, to: lock.targetY, duration: 0, options: lock.options)
-            return
-        }
-        let low = min(lock.baseY, lock.targetY)
-        let high = max(lock.baseY, lock.targetY)
-        let startY = min(max(visualY ?? lock.baseY, low), high)
-        let elapsed = max(0, CACurrentMediaTime() - lock.startedAt)
-        let remaining = max(0.12, lock.duration - elapsed)
-        applyKeyboardScroll(from: startY, to: lock.targetY, duration: remaining, options: lock.options)
+    private func stopKeyboardScrollAnimation() {
+        keyboardDisplayLink?.invalidate()
+        keyboardDisplayLink = nil
+        keyboardScrollAnimation = nil
+        keyboardScrollTracker.layer.removeAllAnimations()
     }
 
     @objc private func keyboardDidShow(_ notification: Notification) {
         guard isReady, window != nil else { return }
-        let lock = keyboardScrollLock
-        keyboardScrollLock = nil
-        guard !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating,
-              let lock, CACurrentMediaTime() <= lock.deadline
-        else { return }
-        if abs(scrollView.contentOffset.y - lock.targetY) > 2 {
-            applyKeyboardScroll(from: scrollView.contentOffset.y, to: lock.targetY, duration: 0.15, options: lock.options)
+        if keyboardDisplayLink == nil, let animation = keyboardScrollAnimation {
+            keyboardScrollAnimation = nil
+            if !scrollView.isTracking, !scrollView.isDragging, abs(scrollView.contentOffset.y - animation.targetY) > 1 {
+                scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: animation.targetY), animated: false)
+            }
         }
     }
 
@@ -1059,8 +1099,36 @@ public final class EditorWebView: WKWebView {
         isKeyboardShown = false
         keyboardOverlap = 0
         pendingCaret = nil
-        keyboardScrollLock = nil
-        isKeyboardRestoreScheduled = false
+        suppressWebKitZoomUntil = 0
+        focusFallbackWork?.cancel()
+        focusFallbackWork = nil
+        stopKeyboardScrollAnimation()
+    }
+
+    private func installZoomSuppression() {
+        let target = scrollView
+        let base: AnyClass = type(of: target)
+        let name = NSStringFromClass(base) + "RiverEditor"
+        if let subclass = NSClassFromString(name) {
+            object_setClass(target, subclass)
+            return
+        }
+        let selector = #selector(UIScrollView.zoom(to:animated:))
+        guard let subclass = objc_allocateClassPair(base, name, 0),
+              let method = class_getInstanceMethod(base, selector)
+        else { return }
+        let original = method_getImplementation(method)
+        typealias ZoomIMP = @convention(c) (AnyObject, Selector, CGRect, Bool) -> Void
+        let callOriginal = unsafeBitCast(original, to: ZoomIMP.self)
+        let block: @convention(block) (UIScrollView, CGRect, Bool) -> Void = { scrollView, rect, animated in
+            if let webView = scrollView.superview as? EditorWebView, webView.shouldSuppressWebKitZoom {
+                return
+            }
+            callOriginal(scrollView, selector, rect, animated)
+        }
+        class_addMethod(subclass, selector, imp_implementationWithBlock(block), method_getTypeEncoding(method))
+        objc_registerClassPair(subclass)
+        object_setClass(target, subclass)
     }
 
     private func removeInputAccessory() {
@@ -1084,7 +1152,11 @@ public final class EditorWebView: WKWebView {
 
     public override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard focusesTitle, window != nil else { return }
+        if window == nil {
+            stopKeyboardScrollAnimation()
+            return
+        }
+        guard focusesTitle else { return }
         focusesTitle = false
         Task { @MainActor in
             guard window != nil else { return }
@@ -1183,11 +1255,6 @@ public final class EditorWebView: WKWebView {
         for waiter in loads {
             waiter.resume()
         }
-        #if !os(macOS)
-        offsetObservation?.invalidate()
-        offsetObservation = nil
-        NotificationCenter.default.removeObserver(self)
-        #endif
         files.reset()
         loaded = nil
         canUndo = false
@@ -1196,8 +1263,10 @@ public final class EditorWebView: WKWebView {
         pendingCaret = nil
         isKeyboardShown = false
         keyboardOverlap = 0
-        keyboardScrollLock = nil
-        isKeyboardRestoreScheduled = false
+        suppressWebKitZoomUntil = 0
+        focusFallbackWork?.cancel()
+        focusFallbackWork = nil
+        stopKeyboardScrollAnimation()
         #endif
         removeFromSuperview()
         call("river.reset()")
@@ -1215,8 +1284,9 @@ public final class EditorWebView: WKWebView {
             waiter.resume()
         }
         #if !os(macOS)
-        offsetObservation?.invalidate()
-        offsetObservation = nil
+        focusFallbackWork?.cancel()
+        focusFallbackWork = nil
+        stopKeyboardScrollAnimation()
         NotificationCenter.default.removeObserver(self)
         #endif
         files.reset()
