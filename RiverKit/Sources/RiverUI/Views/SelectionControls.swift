@@ -455,34 +455,3 @@ public struct FormattingToolbar: View {
         .toolbarGroup()
     }
 }
-
-public struct FloatingMenuRow: View {
-    public let title: String
-    public var isChecked = false
-    public let action: () -> Void
-
-    public init(_ title: String, isChecked: Bool = false, action: @escaping () -> Void) {
-        self.title = title
-        self.isChecked = isChecked
-        self.action = action
-    }
-
-    public var body: some View {
-        Button(action: action) {
-            Hovering { isHovered, _ in
-                HStack(spacing: 8) {
-                    Text(title)
-                        .font(Control.strong)
-                        .foregroundStyle(isChecked || isHovered ? Palette.ink : Palette.gray)
-                        .lineLimit(1)
-                    Spacer(minLength: 10)
-                }
-                .padding(.horizontal, 11)
-                .frame(height: Control.height + 4)
-                .background(isChecked || isHovered ? Palette.chip : .clear, in: Control.shape)
-                .contentShape(Control.shape)
-            }
-        }
-        .buttonStyle(.plain)
-    }
-}

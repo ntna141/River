@@ -30,62 +30,6 @@ struct LibraryView: View {
         }
     }
 
-    private enum Sheet: Identifiable {
-        case capture(PreparedCapture)
-        case settings
-
-        var id: String {
-            switch self {
-            case .capture(let prepared): "capture-\(prepared.entry.id.rawValue)"
-            case .settings: "settings"
-            }
-        }
-    }
-
-    @MainActor
-    private enum OpenPage {
-        case prepared(PreparedArticle)
-        case lazy(UUID, LibraryEntry)
-        case new(UUID, initialTag: String?, editor: PreparedEditor?, created: LibraryEntry?)
-
-        var id: UUID {
-            switch self {
-            case .prepared(let article): article.id
-            case .lazy(let id, _): id
-            case .new(let id, _, _, _): id
-            }
-        }
-
-        var entry: LibraryEntry? {
-            switch self {
-            case .prepared(let article): article.entry
-            case .lazy(_, let entry): entry
-            case .new(_, _, _, let created): created
-            }
-        }
-
-        var prepared: PreparedArticle? {
-            if case .prepared(let article) = self { article } else { nil }
-        }
-
-        var preparedEditor: PreparedEditor? {
-            switch self {
-            case .prepared(let article): article.editor
-            case .lazy: nil
-            case .new(_, _, let editor, _): editor
-            }
-        }
-
-        var initialTag: String? {
-            if case .new(_, let tag, _, _) = self { tag } else { nil }
-        }
-    }
-
-    private struct ForwardPage {
-        let id: UUID
-        let entry: LibraryEntry
-    }
-
     private enum GridMode: Equatable {
         case browse(searchOpen: Bool)
         case select(items: Set<Item.ID>, tagPickerOpen: Bool)
@@ -101,10 +45,6 @@ struct LibraryView: View {
         case discardSelection
     }
 
-    private enum CaptureOrigin {
-        case grid, page, beside
-    }
-
     private static let margin: CGFloat = 32
     private static let detailBarHeight: CGFloat = 56
     private static let discardWarning = 5
@@ -118,15 +58,12 @@ struct LibraryView: View {
     @Environment(\.displayScale) private var displayScale
     @State private var model: LibraryModel
     @State private var toast = Toast()
-    @State private var opened: OpenPage?
-    @State private var forward: ForwardPage?
+    @State private var pages = LibraryPages()
     @State private var swipe = SwipeProgress()
     @State private var tagBarRegion = HorizontalScrollRegion()
-    @State private var sheet: Sheet?
     @State private var isMatchesExpanded = false
     @State private var tagEdit: TagEdit?
     @State private var stage = EditorStage()
-    @State private var opening: Task<Void, Never>?
     @State private var gridMode: GridMode = .browse(searchOpen: false)
     @State private var barWidth: CGFloat?
     @State private var dialog: Dialog?
@@ -144,7 +81,7 @@ struct LibraryView: View {
 
     var body: some View {
         ZStack {
-            PaneStack(panes, canReorder: !isConfirming && sheet == nil, focus: focus) { pane, index in
+            PaneStack(panes, canReorder: !isConfirming && pages.sheet == nil, focus: focus) { pane, index in
                 paneContent(for: pane, at: index)
             }
             .background(Palette.page.ignoresSafeArea())
@@ -189,13 +126,13 @@ struct LibraryView: View {
                 }
             }
         }
-        .sheet(item: $sheet) { shown in
+        .sheet(item: $pages.sheet) { shown in
             content(of: shown)
-                .background(OutsideClick(action: closeSheet))
+                .background(OutsideClick { pages.closeSheet() })
                 .presentationSizing(.fitted)
         }
         .focusedSceneValue(settings)
-        .onChange(of: forward?.id) { _, next in
+        .onChange(of: pages.forward?.id) { _, next in
             swipe.canForwardPage = next != nil
         }
         .onChange(of: settings.opens) {
@@ -216,7 +153,7 @@ struct LibraryView: View {
             await restorePanes()
         }
         .onDisappear {
-            opening?.cancel()
+            pages.stopLoading()
             searchClicks.stop()
             model.releaseUpdates()
             ImageCache.clear()
@@ -261,7 +198,7 @@ struct LibraryView: View {
                     closePane: nil
                 ),
                 isKey: panes.isKey(pane.id), focusCount: pane.focusCount,
-                isEscapeOn: sheet == nil && !isConfirming,
+                isEscapeOn: pages.sheet == nil && !isConfirming,
                 pick: closeAndShow(tagged:),
                 openCapture: captureOpener(for: note.entry, from: .beside)
             )
@@ -273,14 +210,14 @@ struct LibraryView: View {
                     showLibrary: !panes.hasHome && index == 0 ? { showLibraryPane() } : nil
                 ),
                 isKey: panes.isKey(pane.id), focusCount: pane.focusCount,
-                isEscapeOn: sheet == nil && !isConfirming,
+                isEscapeOn: pages.sheet == nil && !isConfirming,
                 pick: closeAndShow(tagged:),
                 openCapture: captureOpener(for: note.entry, from: .beside)
             )
         }
     }
 
-    private func captureOpener(for entry: LibraryEntry, from origin: CaptureOrigin) -> (() -> Void)? {
+    private func captureOpener(for entry: LibraryEntry, from origin: LibraryPages.CaptureOrigin) -> (() -> Void)? {
         guard entry.kind.isCapture else { return nil }
         return { openCapture(entry, from: origin) }
     }
@@ -332,9 +269,9 @@ struct LibraryView: View {
                 filterSwipeIndicator
             }
             .background(Palette.window.ignoresSafeArea())
-            .allowsHitTesting(opened == nil)
-            .accessibilityHidden(opened != nil)
-            if let page = opened ?? preview {
+            .allowsHitTesting(pages.page == nil)
+            .accessibilityHidden(pages.page != nil)
+            if let page = pages.page ?? (swipe.isForwarding ? pages.forwardPage : nil) {
                 PageHost(content: detail(page).background(Palette.page.ignoresSafeArea()).environment(toast), swipe: swipe)
                     .ignoresSafeArea()
                     .transition(.move(edge: .trailing))
@@ -347,9 +284,9 @@ struct LibraryView: View {
                 canGoBack: canSwipeBack,
                 canGoForward: canSwipeForward,
                 isPageSwipe: { direction in
-                    direction == .back ? opened != nil : opened == nil && forward != nil
+                    direction == .back ? pages.page != nil : pages.forward != nil
                 },
-                strip: opened == nil ? tagBarRegion : HorizontalScrollRegion(),
+                strip: pages.page == nil ? tagBarRegion : HorizontalScrollRegion(),
                 progress: swipe,
                 scrollsSideways: { view, point, direction in
                     (view as? GridCardView)?.canScrollTags(at: point, forward: direction == .forward) ?? false
@@ -368,7 +305,7 @@ struct LibraryView: View {
                 .accessibilityHidden(true)
             Button("Search", action: startSearch)
                 .keyboardShortcut("f", modifiers: .command)
-                .disabled(opened != nil || !isMainKey)
+                .disabled(pages.page != nil || !isMainKey)
                 .opacity(0)
                 .accessibilityHidden(true)
             Button("Select All", action: selectAll)
@@ -410,7 +347,7 @@ struct LibraryView: View {
                 .accessibilityHidden(true)
             Button("New Note", action: newNote)
                 .keyboardShortcut("n", modifiers: .command)
-                .disabled(!panes.hasHome || !isMainKey || opened != nil || sheet != nil || isConfirming)
+                .disabled(!panes.hasHome || !isMainKey || pages.page != nil || pages.sheet != nil || isConfirming)
                 .opacity(0)
                 .accessibilityHidden(true)
             Button("Undo Auto-tag") { model.undoTagAction() }
@@ -428,10 +365,6 @@ struct LibraryView: View {
         panes.isHomeKey
     }
 
-    private var preview: OpenPage? {
-        swipe.isForwarding ? forward.map { .lazy($0.id, $0.entry) } : nil
-    }
-
     private var shown: Shown {
         Shown.allCases.first { $0.kind == model.request.kind } ?? .all
     }
@@ -445,11 +378,11 @@ struct LibraryView: View {
     }
 
     private var canSwipeBack: Bool {
-        sheet == nil && !isConfirming && (opened != nil || model.canGoBackFilter)
+        pages.sheet == nil && !isConfirming && (pages.page != nil || model.canGoBackFilter)
     }
 
     private var canSwipeForward: Bool {
-        sheet == nil && !isConfirming && opened == nil && (forward != nil || model.canGoForwardFilter)
+        pages.sheet == nil && !isConfirming && pages.page == nil && (pages.forward != nil || model.canGoForwardFilter)
     }
 
     @ViewBuilder private var filterSwipeIndicator: some View {
@@ -543,7 +476,7 @@ struct LibraryView: View {
                             accessibilityLabel: "New tag",
                             continuesOnSubmit: true,
                             commit: { name in
-                                forward = nil
+                                pages.clearForward()
                                 model.add(name)
                             },
                             cancel: { tagEdit = nil }
@@ -573,11 +506,11 @@ struct LibraryView: View {
                         },
                         cancelRename: { tagEdit = nil },
                         autoTag: {
-                            forward = nil
+                            pages.clearForward()
                             model.autoTag($0)
                         },
                         refreshAutoTag: {
-                            forward = nil
+                            pages.clearForward()
                             model.refreshAutoTag($0)
                         },
                         removeAutoTags: { model.removeAutoTags(from: $0) },
@@ -637,12 +570,12 @@ struct LibraryView: View {
     }
 
     private func navigate(kind: Item.Kind?, tag: String?) {
-        forward = nil
+        pages.clearForward()
         model.navigate(kind: kind, tag: tag)
     }
 
     private func togglePick(_ tag: String) {
-        forward = nil
+        pages.clearForward()
         model.togglePick(tag)
     }
 
@@ -664,7 +597,7 @@ struct LibraryView: View {
     }
 
     private var canUseGridShortcuts: Bool {
-        isMainKey && opened == nil && sheet == nil && !isSearching && tagEdit == nil && !isTagPickerOpen && !isConfirming
+        isMainKey && pages.page == nil && pages.sheet == nil && !isSearching && tagEdit == nil && !isTagPickerOpen && !isConfirming
     }
 
     private var selected: Set<Item.ID> {
@@ -746,7 +679,7 @@ struct LibraryView: View {
                     }
                 }
                 if !isPicking {
-                    ToolButton(symbol: "gearshape", help: "Settings (⌘,)") { sheet = .settings }
+                    ToolButton(symbol: "gearshape", help: "Settings (⌘,)") { pages.sheet = .settings }
                         .toolbarGroup()
                 }
                 if let version = updates.availableVersion {
@@ -882,22 +815,20 @@ struct LibraryView: View {
         }
     }
 
-    private func detail(_ page: OpenPage) -> some View {
+    private func detail(_ page: LibraryPage) -> some View {
         ArticleView(
             library: model.library, entry: page.entry, prepared: page.prepared,
-            preparedEditor: page.preparedEditor, initialTag: page.initialTag, tag: model.picked,
+            preparedEditor: page.editor, initialTag: page.initialTag, tag: model.picked,
             chrome: .detail(
                 back: goBack,
                 moveToSide: { entry, caret in keepBeside(entry, caret: caret) },
                 closePane: panes.isSplit ? { closePane(.home) } : nil
             ),
-            isEscapeOn: opened != nil && sheet == nil && !isConfirming,
+            isEscapeOn: pages.page != nil && pages.sheet == nil && !isConfirming,
             isKey: isMainKey,
             pick: closeAndShow(tagged:),
             onCreated: { created in
-                if case .new(let id, let tag, let editor, _) = opened, id == page.id {
-                    opened = .new(id, initialTag: tag, editor: editor, created: created)
-                }
+                pages.created(created, on: page.id)
             },
             openCapture: page.entry.flatMap { captureOpener(for: $0, from: .page) }
         )
@@ -905,19 +836,10 @@ struct LibraryView: View {
     }
 
     private func closeAndShow(tagged tag: String) {
-        if !panes.hasHome {
-            panes.showHome(replacingOnlySide: true)
-        } else if opened != nil {
-            opening?.cancel()
-            model.releaseUpdates()
-            swipe.release()
-            withAnimation(.smooth(duration: 0.26)) {
-                opened = nil
-            }
-            panes.focus(.home)
-        } else {
-            panes.focus(.home)
+        if panes.hasHome {
+            closePage()
         }
+        focusLibrary()
         navigate(kind: nil, tag: tag)
     }
 
@@ -929,18 +851,11 @@ struct LibraryView: View {
         }
     }
 
-    private func openCapture(_ entry: LibraryEntry, from origin: CaptureOrigin = .grid) {
-        opening?.cancel()
+    private func openCapture(_ entry: LibraryEntry, from origin: LibraryPages.CaptureOrigin = .grid) {
         let scale = displayScale
-        opening = Task {
+        pages.load {
             let prepared = await PreparedCapture.prepare(entry: entry, scale: scale, library: model.library)
-            let isStillThere = switch origin {
-            case .grid: opened == nil
-            case .page: opened?.entry?.id == entry.id
-            case .beside: isBeside(entry.id)
-            }
-            guard !Task.isCancelled, sheet == nil, isStillThere else { return }
-            sheet = .capture(prepared)
+            pages.showLoaded(prepared, from: origin, isBeside: isBeside(entry.id))
         }
     }
 
@@ -954,40 +869,38 @@ struct LibraryView: View {
     }
 
     private func openBeside(_ entry: LibraryEntry) {
-        opening?.cancel()
-        if forward?.entry.id == entry.id {
-            forward = nil
-        }
+        pages.stopLoading()
+        pages.clearForward(to: [entry.id])
         panes.place(BesideNote(entry: entry))
     }
 
     private func keepBeside(_ entry: LibraryEntry, caret: MarkdownEditor.Controller.Place?) {
-        guard opened?.entry?.id == entry.id, sheet == nil, !isConfirming else { return }
-        opening?.cancel()
-        model.releaseUpdates()
-        swipe.release()
-        forward = nil
-        withAnimation(.smooth(duration: 0.26)) {
-            opened = nil
-        }
+        guard pages.page?.entry?.id == entry.id, pages.sheet == nil, !isConfirming else { return }
+        closePage()
         panes.place(BesideNote(entry: entry, caret: caret))
     }
 
     private func closePane(_ id: PaneID) {
         guard panes.isSplit else { return }
         if id == .home {
-            opening?.cancel()
-            model.releaseUpdates()
-            swipe.release()
-            forward = nil
-            opened = nil
+            pages.stopLoading()
+            closePage(duration: nil)
+            pages.clearForward()
         }
         panes.close(id)
     }
 
     private func returnToLibrary(from note: BesideNote) {
-        forward = ForwardPage(id: UUID(), entry: note.entry)
+        pages.setForward(note.entry)
         panes.closeSides()
+    }
+
+    private func focusLibrary(isAnimated: Bool = true) {
+        if panes.hasHome {
+            panes.focus(.home)
+        } else {
+            panes.showHome(replacingOnlySide: true, isAnimated: isAnimated)
+        }
     }
 
     private func showLibraryPane() {
@@ -1010,7 +923,10 @@ struct LibraryView: View {
             notes[id] = BesideNote(entry: LibraryEntry(item: item, snippet: "", picture: pictures[id]))
         }
         panes.restore(layout) { id in
-            id == opened?.entry?.id ? nil : notes[id]
+            id == pages.page?.entry?.id ? nil : notes[id]
+        }
+        if pages.page != nil, !panes.hasHome {
+            panes.showHome(isAnimated: false)
         }
     }
 
@@ -1018,25 +934,34 @@ struct LibraryView: View {
         if panes.focus(side: entry.id) {
             return
         }
-        opening?.cancel()
-        opening = Task {
+        pages.load {
             guard let prepared = await prepareArticle(for: entry) else { return }
-            guard !Task.isCancelled, sheet == nil, opened == nil, !isBeside(entry.id) else {
+            guard pages.canShowLoadedPage, !isBeside(entry.id) else {
                 prepared.editor?.discard()
                 return
             }
-            present(prepared)
+            show(.prepared(prepared))
         }
     }
 
-    private func present(_ prepared: PreparedArticle, duration: TimeInterval = 0.26) {
+    private func show(_ page: LibraryPage, duration: TimeInterval = 0.26) {
         swipe.settle(open: true)
-        forward = nil
         isSearching = false
-        panes.focus(.home)
-        withAnimation(.smooth(duration: duration)) {
-            opened = .prepared(prepared)
-        }
+        focusLibrary()
+        change(duration: duration) { pages.show(page) }
+    }
+
+    private func closePage(keepsForward: Bool = false, duration: TimeInterval? = 0.26) {
+        guard pages.page != nil else { return }
+        model.releaseUpdates()
+        swipe.release()
+        change(duration: duration) { pages.close(keepsForward: keepsForward) }
+    }
+
+    private func change(duration: TimeInterval?, _ change: () -> Void) {
+        var transaction = Transaction(animation: duration.map { .smooth(duration: $0) })
+        transaction.disablesAnimations = duration == nil
+        withTransaction(transaction, change)
     }
 
     private func prepareArticle(for entry: LibraryEntry) async -> PreparedArticle? {
@@ -1063,87 +988,62 @@ struct LibraryView: View {
     }
 
     private func goBack() {
-        guard sheet == nil, !isConfirming else { return }
-        if let page = opened {
-            opening?.cancel()
-            model.releaseUpdates()
-            forward = page.entry.map { ForwardPage(id: UUID(), entry: $0) }
-            swipe.release()
-            withAnimation(.smooth(duration: 0.26)) {
-                opened = nil
-            }
-            return
-        }
-        if model.goBackFilter() {
-            forward = nil
+        guard pages.sheet == nil, !isConfirming else { return }
+        if pages.page != nil {
+            closePage(keepsForward: true)
+        } else if model.goBackFilter() {
+            pages.clearForward()
         }
     }
 
     private func goForward() {
-        guard sheet == nil, !isConfirming, opened == nil else { return }
-        if let page = forward {
-            edit(page.entry)
-            return
+        guard pages.sheet == nil, !isConfirming, pages.page == nil else { return }
+        if let forward = pages.forward {
+            edit(forward.entry)
+        } else {
+            model.goForwardFilter()
         }
-        model.goForwardFilter()
     }
 
     private func finishSwipe(_ direction: SwipeDirection?) {
-        if opened != nil {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                if direction == .back, let page = opened {
-                    forward = page.entry.map { ForwardPage(id: UUID(), entry: $0) }
-                    opened = nil
-                }
-                swipe.settle(open: opened != nil)
-            }
-            return
-        }
-        if direction == .forward, let page = forward {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                opened = .lazy(page.id, page.entry)
-                isSearching = false
-                panes.focus(.home)
-                swipe.settle(open: opened != nil)
-            }
-            return
-        }
         switch direction {
+        case .back where pages.page != nil:
+            closePage(keepsForward: true, duration: nil)
+            return
         case .back:
             if model.goBackFilter() {
-                forward = nil
+                pages.clearForward()
             }
-        case .forward:
+        case .forward where pages.page == nil:
+            if let page = pages.forwardPage {
+                change(duration: nil) {
+                    pages.show(page)
+                    isSearching = false
+                    panes.focus(.home)
+                    swipe.settle(open: true)
+                }
+                return
+            }
             model.goForwardFilter()
-        case nil:
+        case .forward, nil:
             break
         }
-        swipe.settle(open: false)
+        change(duration: nil) { swipe.settle(open: pages.page != nil) }
     }
 
     private func newNote() {
-        opening?.cancel()
         clearSelection()
         let tag = model.request.tag
-        opening = Task {
+        pages.load {
             let editor = await stage.prepare(focusesTitle: true) {
                 EditorNote(pictures: [:], title: "", text: "", library: model.library)
             }
             guard let editor else { return }
-            guard !Task.isCancelled, sheet == nil, opened == nil else {
+            guard pages.canShowLoadedPage else {
                 editor.discard()
                 return
             }
-            swipe.settle(open: true)
-            forward = nil
-            isSearching = false
-            withAnimation(.smooth(duration: 0.18)) {
-                opened = .new(UUID(), initialTag: tag, editor: editor, created: nil)
-            }
+            show(.new(UUID(), initialTag: tag, editor: editor, created: nil), duration: 0.18)
         }
     }
 
@@ -1181,9 +1081,7 @@ struct LibraryView: View {
                     items.remove(entry.id)
                     gridMode = .select(items: items, tagPickerOpen: open && !items.isEmpty)
                 }
-                if forward?.entry.id == entry.id {
-                    forward = nil
-                }
+                pages.clearForward(to: [entry.id])
                 toast.show("Deleted", symbol: "trash")
             } else {
                 toast.show("Could not delete", symbol: "exclamationmark.triangle")
@@ -1262,9 +1160,7 @@ struct LibraryView: View {
                         gridMode = .select(items: items, tagPickerOpen: open)
                     }
                 }
-                if let forward, ids.contains(forward.entry.id) {
-                    self.forward = nil
-                }
+                pages.clearForward(to: ids)
                 toast.show(count == 1 ? "Deleted" : "Deleted \(count) items", symbol: "trash")
             } else {
                 toast.show("Could not delete", symbol: "exclamationmark.triangle")
@@ -1333,47 +1229,35 @@ struct LibraryView: View {
 
     private func openSettingsIfPending() {
         guard settings.consume() else { return }
-        opening?.cancel()
         clearSelection()
-        sheet = .settings
+        pages.showSettings()
     }
 
     private func openItemIfPending() {
         if let query = openItem.consumeQuery() {
-            opening?.cancel()
             clearSelection()
-            sheet = nil
+            pages.closeSheet()
             if !panes.hasHome {
                 showLibraryPane()
             }
-            if opened != nil {
-                swipe.release()
-                opened = nil
-            }
+            closePage(duration: nil)
             panes.focus(.home)
             model.search(query)
             gridMode = .browse(searchOpen: true)
         }
         guard let id = openItem.consume() else { return }
-        opening?.cancel()
         clearSelection()
-        sheet = nil
+        pages.closeSheet()
         if panes.focus(side: id) {
             return
         }
-        if !panes.hasHome {
-            panes.showHome(replacingOnlySide: true, isAnimated: false)
-        }
-        if opened?.entry?.id == id {
-            panes.focus(.home)
+        focusLibrary(isAnimated: false)
+        if pages.page?.entry?.id == id {
             return
         }
-        if opened != nil {
-            swipe.release()
-            opened = nil
-        }
+        closePage(duration: nil)
         let library = model.library
-        opening = Task {
+        pages.load {
             guard let item = try? await library.item(id) else { return }
             let pictures = await LibraryModel.pictures(of: [id], in: library)
             guard !Task.isCancelled else { return }
@@ -1382,44 +1266,31 @@ struct LibraryView: View {
         }
     }
 
-    private func closeSheet() {
-        opening?.cancel()
-        sheet = nil
-    }
-
-    private func isShowing(_ entry: LibraryEntry) -> Bool {
-        if case .capture(let prepared) = sheet {
-            prepared.entry.id == entry.id
-        } else {
-            false
-        }
-    }
-
-    @ViewBuilder private func content(of sheet: Sheet) -> some View {
+    @ViewBuilder private func content(of sheet: LibraryPages.Sheet) -> some View {
         switch sheet {
         case .capture(let prepared):
             let entry = prepared.entry
             CaptureSheet(
-                library: model.library, prepared: prepared, tag: model.picked, close: closeSheet,
+                library: model.library, prepared: prepared, tag: model.picked, close: { pages.closeSheet() },
                 pick: { tag in
-                    closeSheet()
+                    pages.closeSheet()
                     closeAndShow(tagged: tag)
                 },
                 createNote: { file in
                     model.holdUpdates()
                     do {
                         let note = try await model.note(from: file, of: entry)
-                        guard isShowing(entry), let article = await prepareArticle(for: note) else {
+                        guard pages.isShowing(capture: entry.id), let article = await prepareArticle(for: note) else {
                             model.releaseUpdates()
                             return
                         }
-                        guard isShowing(entry) else {
+                        guard pages.isShowing(capture: entry.id) else {
                             article.editor?.discard()
                             model.releaseUpdates()
                             return
                         }
-                        closeSheet()
-                        present(article, duration: 0.18)
+                        pages.closeSheet()
+                        show(.prepared(article), duration: 0.18)
                         model.releaseUpdates(after: .milliseconds(220))
                         toast.show("Note created", symbol: "doc.text")
                     } catch {
@@ -1428,21 +1299,21 @@ struct LibraryView: View {
                     }
                 },
                 openEditor: {
-                    if opened?.entry?.id == entry.id || isBeside(entry.id) {
-                        closeSheet()
+                    if pages.page?.entry?.id == entry.id || isBeside(entry.id) {
+                        pages.closeSheet()
                         return
                     }
-                    guard isShowing(entry), let article = await prepareArticle(for: entry) else { return }
-                    guard isShowing(entry) else {
+                    guard pages.isShowing(capture: entry.id), let article = await prepareArticle(for: entry) else { return }
+                    guard pages.isShowing(capture: entry.id) else {
                         article.editor?.discard()
                         return
                     }
-                    closeSheet()
-                    present(article)
+                    pages.closeSheet()
+                    show(.prepared(article))
                 }
             )
         case .settings:
-            SettingsView(river: river, close: closeSheet)
+            SettingsView(river: river, close: { pages.closeSheet() })
         }
     }
 }

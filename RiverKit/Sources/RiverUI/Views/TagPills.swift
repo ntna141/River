@@ -244,28 +244,3 @@ public struct TagDraftPill: View {
         cancel()
     }
 }
-
-public struct TagLine: View {
-    public let tags: [String]
-    public let picked: String?
-    public let pick: (String) -> Void
-
-    public init(tags: [String], picked: String?, pick: @escaping (String) -> Void) {
-        self.tags = tags
-        self.picked = picked
-        self.pick = pick
-    }
-
-    public var body: some View {
-        FittingRow(spacing: 10) {
-            ForEach(Array(tags.enumerated()), id: \.element) { place, tag in
-                Button(place == 0 ? tag : "#\(tag)") { pick(tag) }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(tag == picked ? Palette.ink : Palette.gray)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .clipped()
-    }
-}
