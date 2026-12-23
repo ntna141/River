@@ -52,11 +52,38 @@ struct AutoTagger {
         let query: [Float]
         let textStats: Distribution
         let pictureStats: Distribution
+        let centre: Centre
         let embeddedCount: Int
     }
 
+    struct Centre: Sendable {
+        static let none = Centre(text: nil, picture: nil)
+
+        let text: [Float]?
+        let picture: [Float]?
+
+        init(text: [Float]?, picture: [Float]?) {
+            self.text = text
+            self.picture = picture
+        }
+
+        init(of items: some Collection<ItemVectors>) {
+            text = Self.mean(items.compactMap { $0.textRepresentation() })
+            picture = Self.mean(items.compactMap { $0.pictureRepresentation() })
+        }
+
+        private static func mean(_ vectors: [[Float]]) -> [Float]? {
+            guard vectors.count >= Distribution.minimumBackground, let size = vectors.first?.count else { return nil }
+            var sum = [Float](repeating: 0, count: size)
+            for vector in vectors where vector.count == size {
+                vDSP_vadd(sum, 1, vector, 1, &sum, 1, vDSP_Length(size))
+            }
+            return vDSP.divide(sum, Float(vectors.count))
+        }
+    }
+
     struct ItemVectors {
-        var textChunks: [(position: Int, data: Data)] = []
+        var textChunks: [(position: Int, data: Data, isBody: Bool)] = []
         var picture: Data?
 
         func textRepresentation() -> [Float]? {
@@ -86,6 +113,9 @@ struct AutoTagger {
         let link: String?
         let kind: Item.Kind?
         let fileTextLength: Int
+        let hasFiles: Bool
+
+        var isLink: Bool { kind == .link }
 
         var isEligibleText: Bool {
             if fileTextLength >= AutoTagger.minimumTextLength {
@@ -103,12 +133,12 @@ struct AutoTagger {
     static let titleLexicalBoost: Float = 0.04
     static let bodyLexicalBoost: Float = 0.02
     static let viewportAlignmentFloor: Float = 0.50
+    static let learningStrength: Float = 0.15
+    static let removalBar: Float = 0.05
+    static let autoExampleWeight: Float = 0.5
+    static let nearestExamples = 3
     static let rejectionSimilarity: Float = 0.85
     static let rejectionMargin: Float = 0.03
-    static let positiveSimilarity: Float = 0.80
-    static let positiveBoost: Float = 0.03
-    static let positivePenaltySimilarity: Float = 0.55
-    static let positivePenalty: Float = 0.03
 
     static func queryText(for tag: String) -> String {
         tag.replacingOccurrences(of: "-", with: " ")
@@ -141,14 +171,14 @@ struct AutoTagger {
 
     static func matchesForTag(
         _ db: Database, tagID: String, name: String, query: [Float], embedder: TextEmbedder
-    ) throws -> (items: [Item.ID], textStats: Distribution, pictureStats: Distribution, embeddedCount: Int) {
+    ) throws -> (items: [Item.ID], textStats: Distribution, pictureStats: Distribution, centre: Centre, embeddedCount: Int) {
         guard let unitQuery = Vectors.normalised(query) else {
-            return ([], .empty, .empty, 0)
+            return ([], .empty, .empty, .none, 0)
         }
         let byItem = try loadVectors(db, model: embedder.model)
         let embeddedCount = byItem.count
         guard !byItem.isEmpty else {
-            return ([], .empty, .empty, 0)
+            return ([], .empty, .empty, .none, 0)
         }
         let existingLinks = Dictionary(uniqueKeysWithValues: try Tags.links(db, tagged: tagID).map { ($0.item, $0.kind) })
         let metas = try loadMetadata(db, ids: Array(byItem.keys))
@@ -157,6 +187,7 @@ struct AutoTagger {
 
         var scratch = [Float](repeating: 0, count: unitQuery.count)
         var textScores: [Item.ID: Float] = [:]
+        var bodyScores: [Item.ID: Float] = [:]
         var backgroundTextScores: [Float] = []
         var pictureScores: [Item.ID: Float] = [:]
         textScores.reserveCapacity(byItem.count)
@@ -167,6 +198,9 @@ struct AutoTagger {
             let scored = score(vectors: vectors, query: unitQuery, scratch: &scratch)
             if let textScore = scored.text {
                 textScores[id] = textScore
+            }
+            if let bodyScore = scored.body {
+                bodyScores[id] = bodyScore
             }
             if let base = scored.backgroundText {
                 backgroundTextScores.append(base)
@@ -181,11 +215,15 @@ struct AutoTagger {
         let textFloor = textStats.threshold(
             floor: embedder.autoTagScore, spread: embedder.autoTagSpread, minimumGap: Self.textMinimumGap
         )
+        let linkBodyFloor = textStats.threshold(
+            floor: embedder.minimumScore, spread: embedder.autoTagSpread, minimumGap: Self.textMinimumGap
+        )
         let pictureFloor = pictureStats.threshold(
             floor: embedder.autoTagPictureScore, spread: embedder.autoTagSpread, minimumGap: Self.pictureMinimumGap
         )
 
-        let exemplars = collectExemplars(links: existingLinks, vectors: byItem)
+        let centre = Centre(of: byItem.values)
+        let examples = Examples(links: existingLinks, vectors: byItem, centre: centre)
 
         var matched: [(id: Item.ID, margin: Float)] = []
         for (id, vectors) in byItem {
@@ -197,29 +235,32 @@ struct AutoTagger {
             let hasEligibleText = textScores[id] != nil && meta.isEligibleText
             if let margin = bestMargin(
                 textScore: textScores[id],
+                linkBodyScore: meta.isLink ? bodyScores[id] : nil,
                 pictureScore: pictureScores[id],
                 hasEligibleText: hasEligibleText,
+                isLink: meta.isLink,
                 textRep: hasEligibleText ? vectors.textRepresentation() : nil,
                 pictureRep: pictureScores[id] != nil ? vectors.pictureRepresentation() : nil,
                 lexical: lexical,
                 textFloor: textFloor,
+                linkBodyFloor: linkBodyFloor,
                 pictureFloor: pictureFloor,
-                exemplars: exemplars
+                examples: examples
             ) {
                 matched.append((id, margin))
             }
         }
 
         matched.sort { $0.margin != $1.margin ? $0.margin > $1.margin : $0.id.rawValue < $1.id.rawValue }
-        return (matched.map(\.id), textStats, pictureStats, embeddedCount)
+        return (matched.map(\.id), textStats, pictureStats, centre, embeddedCount)
     }
 
     static func backgroundStats(
         _ db: Database, queries: [String: [Float]], model: String
-    ) throws -> (stats: [String: (textStats: Distribution, pictureStats: Distribution)], embeddedCount: Int) {
+    ) throws -> (stats: [String: (textStats: Distribution, pictureStats: Distribution)], centre: Centre, embeddedCount: Int) {
         let unitQueries = queries.compactMapValues(Vectors.normalised)
         guard !unitQueries.isEmpty else {
-            return ([:], 0)
+            return ([:], .none, 0)
         }
         let byItem = try loadVectors(db, model: model)
         var result: [String: (textStats: Distribution, pictureStats: Distribution)] = [:]
@@ -236,13 +277,16 @@ struct AutoTagger {
             }
             result[id] = (Distribution(scores: textScores), Distribution(scores: pictureScores))
         }
-        return (result, byItem.count)
+        return (result, Centre(of: byItem.values), byItem.count)
     }
 
     static func tagsForNewItem(
         _ db: Database, item: Item.ID, profiles: [TagProfile], embedder: TextEmbedder
     ) throws -> (eligible: Bool, tags: [String]) {
         guard let meta = try loadMetadata(db, ids: [item])[item] else {
+            return (false, [])
+        }
+        guard !meta.isLink || meta.hasFiles else {
             return (false, [])
         }
         let vectors = try loadItemVectors(db, item: item, model: embedder.model)
@@ -265,17 +309,13 @@ struct AutoTagger {
         let pictureRep = hasPicture ? vectors.pictureRepresentation() : nil
 
         var linksByTag: [String: [Item.ID: TagLinkKind]] = [:]
-        var exemplarItemIDs: Set<Item.ID> = []
+        var exampleIDs: Set<Item.ID> = []
         for profile in candidates {
-            let relevant = Dictionary(
-                uniqueKeysWithValues: try Tags.links(db, tagged: profile.id)
-                    .filter { $0.kind == .manual || $0.kind == .rejected }
-                    .map { ($0.item, $0.kind) }
-            )
-            linksByTag[profile.id] = relevant
-            exemplarItemIDs.formUnion(relevant.keys)
+            let links = Dictionary(uniqueKeysWithValues: try Tags.links(db, tagged: profile.id).map { ($0.item, $0.kind) })
+            linksByTag[profile.id] = links
+            exampleIDs.formUnion(links.keys)
         }
-        let exemplarVectors = try loadVectors(db, model: embedder.model, items: exemplarItemIDs)
+        let exampleVectors = try loadVectors(db, model: embedder.model, items: exampleIDs)
 
         var scoredTags: [(id: String, margin: Float)] = []
         for profile in candidates {
@@ -288,21 +328,27 @@ struct AutoTagger {
             let textFloor = profile.textStats.threshold(
                 floor: embedder.autoTagScore, spread: embedder.autoTagSpread, minimumGap: Self.textMinimumGap
             )
+            let linkBodyFloor = profile.textStats.threshold(
+                floor: embedder.minimumScore, spread: embedder.autoTagSpread, minimumGap: Self.textMinimumGap
+            )
             let pictureFloor = profile.pictureStats.threshold(
                 floor: embedder.autoTagPictureScore, spread: embedder.autoTagSpread, minimumGap: Self.pictureMinimumGap
             )
-            let exemplars = collectExemplars(links: linksByTag[profile.id] ?? [:], vectors: exemplarVectors)
+            let examples = Examples(links: linksByTag[profile.id] ?? [:], vectors: exampleVectors, centre: profile.centre)
 
             if let margin = bestMargin(
                 textScore: scored.text,
+                linkBodyScore: meta.isLink ? scored.body : nil,
                 pictureScore: hasPicture ? scored.picture : nil,
                 hasEligibleText: hasEligibleText,
+                isLink: meta.isLink,
                 textRep: textRep,
                 pictureRep: pictureRep,
                 lexical: lexical,
                 textFloor: textFloor,
+                linkBodyFloor: linkBodyFloor,
                 pictureFloor: pictureFloor,
-                exemplars: exemplars
+                examples: examples
             ) {
                 scoredTags.append((profile.id, margin))
             }
@@ -314,36 +360,35 @@ struct AutoTagger {
 
     private static func bestMargin(
         textScore: Float?,
+        linkBodyScore: Float?,
         pictureScore: Float?,
         hasEligibleText: Bool,
+        isLink: Bool,
         textRep: [Float]?,
         pictureRep: [Float]?,
         lexical: Float,
         textFloor: Float,
+        linkBodyFloor: Float,
         pictureFloor: Float,
-        exemplars: Exemplars
+        examples: Examples
     ) -> Float? {
         var best: Float?
-        if hasEligibleText, let rawText = textScore {
-            if let adjusted = adjustWithExemplars(
-                score: rawText + lexical,
-                representation: textRep,
-                positives: exemplars.textPositives,
-                rejecteds: exemplars.textRejecteds
-            ), adjusted >= textFloor {
-                best = max(best ?? -.infinity, adjusted - textFloor)
+        func consider(_ score: Float, floor: Float) {
+            let margin = score + lexical - examples.bar - floor
+            if margin >= 0 {
+                best = max(best ?? 0, margin)
             }
         }
-        if let rawPicture = pictureScore {
-            let effectivePictureFloor = hasEligibleText ? max(pictureFloor, textFloor) : pictureFloor
-            if let adjusted = adjustWithExemplars(
-                score: rawPicture + lexical,
-                representation: pictureRep,
-                positives: exemplars.picturePositives,
-                rejecteds: exemplars.pictureRejecteds
-            ), adjusted >= effectivePictureFloor {
-                best = max(best ?? -.infinity, adjusted - effectivePictureFloor)
+        if hasEligibleText, let learned = examples.text.adjustment(for: textRep) {
+            if let textScore {
+                consider(textScore + learned, floor: textFloor)
             }
+            if let linkBodyScore {
+                consider(linkBodyScore + learned, floor: linkBodyFloor)
+            }
+        }
+        if let pictureScore, let learned = examples.picture.adjustment(for: pictureRep) {
+            consider(pictureScore + learned, floor: hasEligibleText && !isLink ? max(pictureFloor, textFloor) : pictureFloor)
         }
         return best
     }
@@ -353,79 +398,101 @@ struct AutoTagger {
         return try Int.fetchOne(statement, arguments: [model]) ?? 0
     }
 
-    private struct Exemplars {
-        var textPositives: [[Float]] = []
-        var textRejecteds: [[Float]] = []
-        var picturePositives: [[Float]] = []
-        var pictureRejecteds: [[Float]] = []
+    private struct Example {
+        let vector: [Float]
+        let direction: [Float]?
+        let kind: TagLinkKind
+
+        var weight: Float { kind == .auto ? AutoTagger.autoExampleWeight : 1 }
     }
 
-    private static func collectExemplars(
-        links: [Item.ID: TagLinkKind], vectors: [Item.ID: ItemVectors]
-    ) -> Exemplars {
-        var result = Exemplars()
-        for (id, kind) in links where kind == .manual || kind == .rejected {
-            guard let itemVectors = vectors[id] else { continue }
-            if let textRep = itemVectors.textRepresentation() {
-                if kind == .manual {
-                    result.textPositives.append(textRep)
-                } else {
-                    result.textRejecteds.append(textRep)
-                }
-            }
-            if let picRep = itemVectors.pictureRepresentation() {
-                if kind == .manual {
-                    result.picturePositives.append(picRep)
-                } else {
-                    result.pictureRejecteds.append(picRep)
-                }
+    private struct ExampleSet {
+        let centre: [Float]?
+        private var members: [Example] = []
+        private var removed: [Example] = []
+
+        init(centre: [Float]?) {
+            self.centre = centre
+        }
+
+        mutating func add(_ vector: [Float]?, kind: TagLinkKind) {
+            guard let vector else { return }
+            let example = Example(vector: vector, direction: direction(of: vector), kind: kind)
+            if kind == .rejected {
+                removed.append(example)
+            } else {
+                members.append(example)
             }
         }
-        return result
+
+        func adjustment(for vector: [Float]?) -> Float? {
+            guard let vector else { return 0 }
+            if let closest = removed.map({ Vectors.dot(vector, $0.vector) }).max(), closest >= AutoTagger.rejectionSimilarity {
+                let member = members.filter { $0.kind == .manual }.map { Vectors.dot(vector, $0.vector) }.max()
+                if closest > (member ?? -.infinity) + AutoTagger.rejectionMargin {
+                    return nil
+                }
+            }
+            guard let direction = direction(of: vector) else { return 0 }
+            let toward = Self.closeness(of: direction, to: members)
+            let away = max(0, Self.closeness(of: direction, to: removed))
+            return AutoTagger.learningStrength * (toward - away)
+        }
+
+        private func direction(of vector: [Float]) -> [Float]? {
+            guard let centre, centre.count == vector.count else { return nil }
+            return Vectors.normalised(vDSP.subtract(vector, centre))
+        }
+
+        private static func closeness(of direction: [Float], to examples: [Example]) -> Float {
+            let nearest = examples
+                .compactMap { $0.direction.map { Vectors.dot(direction, $0) } }
+                .sorted(by: >).prefix(AutoTagger.nearestExamples)
+            guard !nearest.isEmpty else { return 0 }
+            let evidence = examples.reduce(0) { $0 + $1.weight }
+            return nearest.reduce(0, +) / Float(nearest.count) * evidence / (evidence + 2)
+        }
     }
 
-    private static func adjustWithExemplars(
-        score: Float, representation: [Float]?, positives: [[Float]], rejecteds: [[Float]]
-    ) -> Float? {
-        guard let rep = representation else { return score }
-        let posSims = positives.map { Vectors.dot(rep, $0) }.sorted(by: >)
-        let maxPos = posSims.first
-        if !rejecteds.isEmpty {
-            let maxRej = rejecteds.map { Vectors.dot(rep, $0) }.max() ?? -.infinity
-            if maxRej >= Self.rejectionSimilarity, maxPos == nil || maxRej > maxPos! + Self.rejectionMargin {
-                return nil
+    private struct Examples {
+        private(set) var text: ExampleSet
+        private(set) var picture: ExampleSet
+        let bar: Float
+
+        init(links: [Item.ID: TagLinkKind], vectors: [Item.ID: ItemVectors], centre: Centre) {
+            text = ExampleSet(centre: centre.text)
+            picture = ExampleSet(centre: centre.picture)
+            for (id, kind) in links {
+                guard let item = vectors[id] else { continue }
+                text.add(item.textRepresentation(), kind: kind)
+                picture.add(item.pictureRepresentation(), kind: kind)
             }
+            let removed = links.values.filter { $0 == .rejected }.count
+            let excess = max(0, 2 * removed - links.count)
+            bar = AutoTagger.removalBar * Float(removed + excess) / Float(links.count + 3)
         }
-        var adjusted = score
-        if posSims.count >= 2 {
-            let topCount = min(3, posSims.count)
-            let posMean = posSims.prefix(topCount).reduce(0, +) / Float(topCount)
-            if posMean >= Self.positiveSimilarity {
-                adjusted += Self.positiveBoost
-            } else if posSims.count >= 5, posMean < Self.positivePenaltySimilarity {
-                adjusted -= Self.positivePenalty
-            }
-        }
-        return adjusted
     }
 
     private static func score(
         vectors: ItemVectors, query: [Float], scratch: inout [Float]
-    ) -> (text: Float?, backgroundText: Float?, picture: Float?) {
+    ) -> (text: Float?, body: Float?, backgroundText: Float?, picture: Float?) {
         var textResult: Float?
+        var bodyResult: Float?
         var backgroundTextResult: Float?
         if !vectors.textChunks.isEmpty {
             var chunkScores: [Float] = []
+            var bodyScores: [Float] = []
             chunkScores.reserveCapacity(vectors.textChunks.count)
             for chunk in vectors.textChunks {
                 if let s = Vectors.dot(chunk.data, query, scratch: &scratch) {
                     chunkScores.append(s)
+                    if chunk.isBody {
+                        bodyScores.append(s)
+                    }
                 }
             }
-            if !chunkScores.isEmpty {
-                let first = chunkScores[0]
-                let mean = chunkScores.reduce(0, +) / Float(chunkScores.count)
-                let overall = chunkScores.count == 1 ? first : 0.4 * first + 0.6 * mean
+            bodyResult = overall(bodyScores)
+            if let overall = overall(chunkScores) {
                 backgroundTextResult = overall
                 var value = overall
                 if let picData = vectors.picture, chunkScores.count > 1, chunkScores.count == vectors.textChunks.count {
@@ -448,7 +515,13 @@ struct AutoTagger {
             }
         }
         let pictureResult = vectors.picture.flatMap { Vectors.dot($0, query, scratch: &scratch) }
-        return (textResult, backgroundTextResult, pictureResult)
+        return (textResult, bodyResult, backgroundTextResult, pictureResult)
+    }
+
+    private static func overall(_ scores: [Float]) -> Float? {
+        guard let first = scores.first else { return nil }
+        guard scores.count > 1 else { return first }
+        return 0.4 * first + 0.6 * scores.reduce(0, +) / Float(scores.count)
     }
 
     private static func lexicalBoost(meta: ItemMeta, tagWords: [String], bodyHits: Set<Item.ID>) -> Float {
@@ -530,7 +603,7 @@ struct AutoTagger {
         if fileID != nil && start == end {
             vectors.picture = data
         } else {
-            vectors.textChunks.append((position, data))
+            vectors.textChunks.append((position, data, fileID != nil))
         }
     }
 
@@ -591,7 +664,8 @@ struct AutoTagger {
             sql: """
                 SELECT items.id, items.text, items.window_title, items.link, items.kind,
                     coalesce((SELECT sum(length(file_text.text)) FROM file_text JOIN files ON files.id = file_text.file_id
-                        WHERE files.item_id = items.id), 0) AS file_len
+                        WHERE files.item_id = items.id), 0) AS file_len,
+                    EXISTS (SELECT 1 FROM files WHERE files.item_id = items.id) AS has_files
                 FROM items WHERE items.id = ?
                 """
         )
@@ -603,7 +677,8 @@ struct AutoTagger {
                     windowTitle: row["window_title"],
                     link: row["link"],
                     kind: (row["kind"] as String?).flatMap(Item.Kind.init(rawValue:)),
-                    fileTextLength: row["file_len"]
+                    fileTextLength: row["file_len"],
+                    hasFiles: row["has_files"]
                 )
             }
         }

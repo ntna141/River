@@ -217,6 +217,50 @@ actor FakeModel {
         }
     }
 
+    @Test func cardShowsItsPictureWhenTheFileSyncsAfterTheItem() async throws {
+        let cloud = FakeCloud()
+        let sender = try await Device(cloud)
+        let receiver = try await Device(cloud)
+        let url = try PictureTests().picture(width: 400, height: 200, in: sender.directory)
+        let added = try await sender.library.add(
+            .unembedded("A garden in summer"), kind: .link, title: "Flowers",
+            attaching: Attachment(name: "preview.png", type: "public.png", contents: url)
+        )
+        try await settle([sender])
+        let item = try #require(cloud.records.first { $0.recordID == CloudKey.item(added.item).recordID })
+        let file = try #require(cloud.records.first { $0.recordID == CloudKey.file(added.file).recordID })
+
+        let model = LibraryModel(library: receiver.library)
+        let watch = Task { await model.watch(.init()) }
+        defer { watch.cancel() }
+        try await receiver.library.cloudReceived(modified: [item], deleted: [])
+        try #require(await eventually { @Sendable in await model.entries.first?.id == added.item })
+        #expect(model.entries.first?.picture == nil)
+
+        try await receiver.library.cloudReceived(modified: [file], deleted: [])
+        #expect(try await eventually { @Sendable in
+            await model.entries.first?.picture == LibraryEntry.Picture(file: added.file, aspect: 2)
+        })
+    }
+
+    @Test func clearingTheImageCacheKeepsLoadsThatAreRunning() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("river-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = try PictureTests().picture(width: 40, height: 20, in: directory)
+        let started = Moments()
+        let load = Task {
+            await ImageCache.load(file: FileID(), maxSide: 40) { _, maxSide in
+                await started.mark()
+                do { try await Task.sleep(for: .milliseconds(200)) } catch { return nil }
+                return Thumbnails.render(url, crop: nil, maxSide: maxSide)
+            }
+        }
+        try #require(await eventually { @Sendable in await !started.all.isEmpty })
+        ImageCache.clear()
+        #expect(await load.value != nil)
+    }
+
     @Test func tagMatchingRanksExactPrefixWordAndTypos() {
         let tags = ["reading-list", "speech-models", "design", "ai-tools", "dev"]
         #expect(TagNames.matching(tags, for: "") == tags)

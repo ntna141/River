@@ -326,7 +326,6 @@ public final class LibraryModel {
     }
 
     private var pictures: [Item.ID: LibraryEntry.Picture] = [:]
-    private var checkedPictures: Set<Item.ID> = []
     private var entryCache: [Item.ID: (key: EntryKey, entry: LibraryEntry)] = [:]
     private var loadedLimit = Request.page
     private var lastLoadedItem: Item?
@@ -975,13 +974,10 @@ public final class LibraryModel {
                 : try await library.items(
                     limit: limit, tagged: request.tag, kind: request.kind, origin: request.origin, previewOnly: true
                 ).map { ($0, "") }
-            let unchecked = found.map(\.0.id).filter { !checkedPictures.contains($0) || (pictures[$0] != nil && pictures[$0]?.aspect == nil) }
-            let fresh = unchecked.isEmpty ? [:] : await Self.pictures(of: unchecked, in: library)
+            let missing = found.map(\.0.id).filter { pictures[$0]?.aspect == nil }
+            let fresh = missing.isEmpty ? [:] : await Self.pictures(of: missing, in: library)
             let infos = try await library.tagInfos()
             guard !Task.isCancelled else { return nil }
-            for id in unchecked {
-                checkedPictures.insert(id)
-            }
             pictures.merge(fresh) { _, new in new }
             let nextEntries = await buildEntries(found)
             guard !Task.isCancelled else { return nil }
@@ -1024,12 +1020,9 @@ public final class LibraryModel {
                 hasMorePages = false
                 return
             }
-            let unchecked = more.map(\.0.id).filter { !checkedPictures.contains($0) || (pictures[$0] != nil && pictures[$0]?.aspect == nil) }
-            let fresh = unchecked.isEmpty ? [:] : await Self.pictures(of: unchecked, in: library)
+            let missing = more.map(\.0.id).filter { pictures[$0]?.aspect == nil }
+            let fresh = missing.isEmpty ? [:] : await Self.pictures(of: missing, in: library)
             guard !Task.isCancelled, snapshot == request else { return }
-            for id in unchecked {
-                checkedPictures.insert(id)
-            }
             pictures.merge(fresh) { _, new in new }
             let built = await buildEntries(more)
             guard !Task.isCancelled, snapshot == request else { return }
@@ -1062,12 +1055,9 @@ public final class LibraryModel {
                 similar = []
                 return
             }
-            let unchecked = extra.map(\.0.id).filter { !checkedPictures.contains($0) || (pictures[$0] != nil && pictures[$0]?.aspect == nil) }
-            let fresh = unchecked.isEmpty ? [:] : await Self.pictures(of: unchecked, in: library)
+            let missing = extra.map(\.0.id).filter { pictures[$0]?.aspect == nil }
+            let fresh = missing.isEmpty ? [:] : await Self.pictures(of: missing, in: library)
             guard !Task.isCancelled else { return }
-            for id in unchecked {
-                checkedPictures.insert(id)
-            }
             pictures.merge(fresh) { _, new in new }
             similar = await buildEntries(extra)
         } catch {

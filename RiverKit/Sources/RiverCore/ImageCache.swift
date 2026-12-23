@@ -97,9 +97,6 @@ public enum ImageCache {
     }
 
     public static func clear() {
-        for task in inflight.values {
-            task.cancel()
-        }
         inflight.removeAll()
         cache.removeAll()
     }

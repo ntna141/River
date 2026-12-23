@@ -170,6 +170,150 @@ import UniformTypeIdentifiers
         }
     }
 
+    @Test func linkIsTaggedByItsBodyWhenTheTitleSaysNothing() async throws {
+        try await withLibrary { library, directory in
+            await library.startEmbedding(with: tagEmbedder(), quiet: .seconds(3600))
+            try await library.createTag("travel")
+            let page = try source(in: directory, "page")
+            let link = try await library.add(
+                .unembedded("airport flight plane"), kind: .link, title: "Someone on X",
+                attaching: Attachment(name: "page.md", type: "net.daringfireball.markdown", contents: page)
+            ).item
+            let other = try await library.add(
+                .unembedded("committee minutes and notices"), kind: .link, title: "Somebody on X",
+                attaching: Attachment(name: "page.md", type: "net.daringfireball.markdown", contents: page)
+            ).item
+            await library.flushEmbedding()
+            #expect(try await library.item(link).tags == ["travel"])
+            #expect(try await library.item(other).tags.isEmpty)
+        }
+    }
+
+    @Test func linkPreviewPictureIsNotHeldToTheTextFloor() async throws {
+        try await withLibrary { library, directory in
+            let fake = fakeEmbedder()
+            let embedder = TextEmbedder(
+                model: "fake", maxTokens: 500, minimumScore: 0.5, autoTagScore: 1.5, autoTagPictureScore: 0.65, autoTagSpread: 0,
+                countTokens: fake.countTokens, embedDocuments: fake.embedDocuments, embedQuery: fake.embedQuery,
+                embedPictures: { images in images.map { _ in .success(meaning("garden")) } }
+            )
+            await library.startEmbedding(with: embedder, quiet: .seconds(3600))
+            try await library.createTag("garden")
+            let url = try picture(width: 300, height: 200, in: directory)
+            func add(_ kind: Item.Kind) async throws -> Item.ID {
+                try await library.add(
+                    .unembedded("committee minutes and notices"), kind: kind, title: "Someone on X",
+                    attaching: Attachment(name: "preview.png", type: "public.png", contents: url)
+                ).item
+            }
+            let link = try await add(.link)
+            let doc = try await add(.doc)
+            await library.flushEmbedding()
+            #expect(try await library.item(link).tags == ["garden"])
+            #expect(try await library.item(doc).tags.isEmpty)
+        }
+    }
+
+    @Test func linkArrivingBeforeItsFileIsTaggedOnceTheFileArrives() async throws {
+        let cloud = FakeCloud()
+        let phone = try await Device(cloud)
+        let mac = try await Device(cloud)
+        try await phone.library.createTag("travel")
+        try await settle([phone, mac])
+        await mac.library.startEmbedding(with: tagEmbedder(), quiet: .seconds(3600))
+
+        let page = try source(in: phone.directory, "page")
+        let added = try await phone.library.add(
+            .unembedded("airport flight plane"), kind: .link, title: "Someone on X",
+            attaching: Attachment(name: "page.md", type: "net.daringfireball.markdown", contents: page)
+        )
+        try await settle([phone])
+        let item = try #require(cloud.records.first { $0.recordID == CloudKey.item(added.item).recordID })
+        let file = try #require(cloud.records.first { $0.recordID == CloudKey.file(added.file).recordID })
+
+        try await mac.library.cloudReceived(modified: [item], deleted: [])
+        await mac.library.flushEmbedding()
+        #expect(try await mac.library.item(added.item).tags.isEmpty)
+
+        try await mac.library.cloudReceived(modified: [file], deleted: [])
+        await mac.library.flushEmbedding()
+        #expect(try await mac.library.item(added.item).tags == ["travel"])
+    }
+
+    func addBackground(to library: Library) async throws {
+        for text in ["receipt for the invoice", "bill and payment due", "garden soil and plant", "committee minutes attached", "stairwell lighting budget"] {
+            _ = try await library.add(text)
+        }
+    }
+
+    @Test func tagLearnsFromItsMembers() async throws {
+        try await withLibrary { library, _ in
+            await library.startEmbedding(with: tagEmbedder(), quiet: .seconds(3600))
+            try await addBackground(to: library)
+            let like = try await library.add("airport flight cook dinner food")
+            let unlike = try await library.add("airport flight garden plant flower")
+            var members: [Item.ID] = []
+            for text in ["plane flight recipe dinner food", "airport plane cook recipe food", "flight airport food recipe cook", "plane airport dinner cook food", "flight plane recipe cook dinner"] {
+                members.append(try await library.add(text))
+            }
+            await library.flushEmbedding()
+            try await library.createTag("travel")
+            #expect(try await library.autoTagExisting("travel").added.isEmpty)
+
+            for member in members {
+                try await library.tag(member, "travel")
+            }
+            #expect(try await library.autoTagExisting("travel").added == [like])
+
+            let newLike = try await library.add("flight airport dinner recipe food")
+            let newUnlike = try await library.add("flight airport plant garden soil")
+            await library.flushEmbedding()
+            #expect(try await library.item(newLike).tags == ["travel"])
+            #expect(try await library.item(newUnlike).tags.isEmpty)
+            #expect(try await library.item(unlike).tags.isEmpty)
+        }
+    }
+
+    @Test func tagLearnsFromWhatWasRemovedFromIt() async throws {
+        try await withLibrary { library, directory in
+            await library.startEmbedding(with: tagEmbedder(), quiet: .seconds(3600))
+            try await addBackground(to: library)
+            let like = try await library.add("airport beside the garden")
+            let unlike = try await library.add("airport beside the recipe")
+            var removed: [Item.ID] = []
+            for text in ["airport garden plant receipt invoice", "flight flower soil bill payment", "plane plant garden invoice bill"] {
+                removed.append(try await library.add(text))
+            }
+            var members: [Item.ID] = []
+            for text in ["airport cook recipe receipt invoice", "flight dinner food bill payment", "plane food cook invoice bill"] {
+                members.append(try await library.add(text))
+            }
+            await library.flushEmbedding()
+            try await library.createTag("travel")
+            let before = try await library.autoTagExisting("travel")
+            #expect(Set(before.added) == [like, unlike])
+            try await library.undoAutoTag(before, for: "travel")
+
+            for member in members {
+                try await library.tag(member, "travel")
+            }
+            for item in removed {
+                try execute(
+                    directory, "INSERT INTO item_tags (item_id, tag_id, kind) SELECT ?, id, 2 FROM tags WHERE name = 'travel'",
+                    [item.rawValue]
+                )
+            }
+            #expect(try await library.autoTagExisting("travel").added == [unlike])
+
+            let newLike = try await library.add("flight above the flower")
+            await library.flushEmbedding()
+            let newUnlike = try await library.add("flight above the dinner")
+            await library.flushEmbedding()
+            #expect(try await library.item(newLike).tags.isEmpty)
+            #expect(try await library.item(newUnlike).tags == ["travel"])
+        }
+    }
+
     @Test func autoTagLinkPrioritiesSyncAcrossDevices() async throws {
         let cloud = FakeCloud()
         let a = try await Device(cloud)

@@ -432,7 +432,7 @@ public actor Library {
         }
         tagProfiles[tagID] = AutoTagger.TagProfile(
             id: tagID, name: name, query: unitQuery,
-            textStats: found.textStats, pictureStats: found.pictureStats, embeddedCount: found.embeddedCount
+            textStats: found.textStats, pictureStats: found.pictureStats, centre: found.centre, embeddedCount: found.embeddedCount
         )
 
         let added: [Item.ID]
@@ -1114,7 +1114,7 @@ public actor Library {
                     guard let stats = batch.stats[entry.tag.id] else { continue }
                     let profile = AutoTagger.TagProfile(
                         id: entry.tag.id, name: entry.tag.name, query: entry.query,
-                        textStats: stats.textStats, pictureStats: stats.pictureStats, embeddedCount: batch.embeddedCount
+                        textStats: stats.textStats, pictureStats: stats.pictureStats, centre: batch.centre, embeddedCount: batch.embeddedCount
                     )
                     tagProfiles[entry.tag.id] = profile
                     profiles.append(profile)
