@@ -12,6 +12,7 @@ struct SettingsView: View {
     @State private var importError: String?
     @State private var picked: [PhotosPickerItem] = []
     @State private var isShowingTips = false
+    @State private var isShowingActionButton = false
     @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
     @AppStorage(LibraryLayout.storageKey) private var layout = LibraryLayout.grid
 
@@ -78,6 +79,12 @@ struct SettingsView: View {
                             Button("Open") { isShowingTips = true }
                                 .buttonStyle(.raised)
                         }
+                        if ActionButton.isAvailable {
+                            SettingsRow("Action Button", symbol: "button.vertical.left.press") {
+                                Button("Set up") { isShowingActionButton = true }
+                                    .buttonStyle(.raised)
+                            }
+                        }
                     }
                     if let importError {
                         Text(importError).font(.footnote).foregroundStyle(.red)
@@ -103,6 +110,7 @@ struct SettingsView: View {
         }
         .onDisappear(perform: importer.reset)
         .sheet(isPresented: $isShowingTips) { SharingTips() }
+        .sheet(isPresented: $isShowingActionButton) { SharingTips(page: .action) }
         .onChange(of: picked) {
             guard !picked.isEmpty else { return }
             importer.start(picked.map { photo in

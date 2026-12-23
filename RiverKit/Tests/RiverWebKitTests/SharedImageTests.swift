@@ -72,6 +72,22 @@ import UniformTypeIdentifiers
         #expect(try await share([first, second], in: queue) == 0)
     }
 
+    @Test func aScreenshotImportsLikeASharedImage() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try Library(directory: root)
+        let queue = ImportQueue(library: library)
+        let screenshot = try image()
+        #expect(try await queue.enqueueImage(screenshot))
+        #expect(try await !queue.enqueueImage(screenshot))
+        #expect(try await share([screenshot], in: queue) == 0)
+        #expect(try await queue.jobs().map(\.status) == [.pending])
+        #expect(try await queue.processImages(limit: 1) == 1)
+        let saved = try #require(try await library.items().first)
+        #expect(saved.kind == .picture && saved.asset == PhotoImport.key(of: screenshot))
+        #expect(try await queue.jobs().isEmpty)
+        #expect(try await !queue.enqueueImage(screenshot))
+    }
+
     @Test func retriesWithTheSameOriginalAndCancelsFailedJobs() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try Library(directory: root)

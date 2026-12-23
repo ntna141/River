@@ -1,3 +1,4 @@
+import AppIntents
 import BackgroundTasks
 import RiverCore
 import RiverKit
@@ -159,8 +160,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                 self.refresh(task)
             }
         }
+        AppDependencyManager.shared.add(dependency: self)
         application.registerForRemoteNotifications()
         return true
+    }
+
+    func importImage(_ image: Data) async throws {
+        _ = try river.get()
+        guard let imports, try await imports.enqueueImage(image) else { return }
+        await ShareSync.scheduleImports()
+        await ShareSync.schedule()
+        _ = try? await imports.processImages(limit: 1)
     }
 
     private func refresh(_ task: BGTask) {

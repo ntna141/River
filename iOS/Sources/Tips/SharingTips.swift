@@ -6,19 +6,25 @@ import UIKit
 struct SharingTips: View {
     static let seenKey = "sharingTipsSeen"
 
-    private enum Page {
-        case pin, save
+    enum Page {
+        case pin, save, action
     }
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
+    @Environment(\.openURL) private var openURL
     @AppStorage(SharingTips.seenKey) private var hasSeen = false
-    @State private var page = Page.pin
+    @State private var page: Page
     @State private var progress: CGFloat = 0
     @State private var isTrying = false
     @State private var hasTried = false
 
-    private var isLocked: Bool { !hasSeen && !isVoiceOverOn }
+    init(page: Page = .pin) {
+        _page = State(initialValue: page)
+    }
+
+    private var isLocked: Bool { page == .pin && !hasSeen && !isVoiceOverOn }
+    private var isLast: Bool { page == .action || page == .save && !ActionButton.isAvailable }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -49,17 +55,30 @@ struct SharingTips: View {
                     ) { (beat: SaveBeat) in
                         SaveScene(beat: beat)
                     }
+                case .action:
+                    TipDemo(
+                        steps: [
+                            Text("Tap **Open Shortcuts** below, then **Edit** if you see it"),
+                            Text("Search for **Take Screenshot** and add it"),
+                            Text("Search for River’s **Save Screenshot** and add it next"),
+                            Text("Open **Settings**, tap **Action Button**, then swipe to **Shortcut**"),
+                            Text("Choose the shortcut you made"),
+                        ],
+                        isPaused: false
+                    ) { (beat: ActionBeat) in
+                        ActionScene(beat: beat)
+                    }
                 }
             }
             .transition(.crossfade)
             VStack(spacing: 4) {
                 if hasTried {
-                    Button(page == .pin ? "Next" : "Done", action: advance)
+                    Button(isLast ? "Done" : "Next", action: advance)
                         .buttonStyle(WideButtonStyle(tone: .filled))
-                    Button("Try again", action: tryIt)
+                    Button(page == .action ? "Open Shortcuts again" : "Try again", action: tryIt)
                         .buttonStyle(WideButtonStyle(tone: .plain))
                 } else {
-                    Button("Try it", systemImage: "square.and.arrow.up", action: tryIt)
+                    tryButton
                         .buttonStyle(WideButtonStyle(tone: .filled))
                         .background {
                             if isLocked {
@@ -70,7 +89,7 @@ struct SharingTips: View {
                                     }
                             }
                         }
-                    Button(page == .pin ? "Later" : "Done", action: advance)
+                    Button(skipTitle, action: advance)
                         .buttonStyle(WideButtonStyle(tone: .plain))
                 }
             }
@@ -87,7 +106,6 @@ struct SharingTips: View {
     }
 
     @ViewBuilder private var header: some View {
-        let title = page == .pin ? "Put River first" : "Save to River"
         if isLocked {
             Text(title)
                 .font(.system(size: 18, weight: .semibold))
@@ -100,6 +118,30 @@ struct SharingTips: View {
         }
     }
 
+    private var title: String {
+        switch page {
+        case .pin: "Put River first"
+        case .save: "Save to River"
+        case .action: "Save with the Action button"
+        }
+    }
+
+    private var skipTitle: String {
+        switch page {
+        case .pin: "Later"
+        case .save: isLast ? "Done" : "Next"
+        case .action: "Skip"
+        }
+    }
+
+    @ViewBuilder private var tryButton: some View {
+        if page == .action {
+            Button("Open Shortcuts", systemImage: "arrow.up.forward.app", action: tryIt)
+        } else {
+            Button("Try it", systemImage: "square.and.arrow.up", action: tryIt)
+        }
+    }
+
     private static var doneName: Text {
         if #available(iOS 26.0, *) {
             Text("the checkmark \(Image(systemName: "checkmark.circle.fill"))")
@@ -109,18 +151,15 @@ struct SharingTips: View {
     }
 
     private func advance() {
-        switch page {
-        case .pin:
-            withAnimation(.bar) {
-                page = .save
-                hasTried = false
-            }
-        case .save:
-            dismiss()
+        guard !isLast else { return dismiss() }
+        withAnimation(.bar) {
+            page = page == .pin ? .save : .action
+            hasTried = false
         }
     }
 
     private func tryIt() {
+        guard page != .action else { return openShortcuts() }
         guard let link = URL(string: "https://abstractions.sh/river"),
               var presenter = UIApplication.shared.connectedScenes
               .compactMap({ ($0 as? UIWindowScene)?.keyWindow?.rootViewController })
@@ -140,5 +179,11 @@ struct SharingTips: View {
         )
         isTrying = true
         presenter.present(share, animated: true)
+    }
+
+    private func openShortcuts() {
+        guard let url = URL(string: "shortcuts://create-shortcut") else { return }
+        openURL(url)
+        hasTried = true
     }
 }

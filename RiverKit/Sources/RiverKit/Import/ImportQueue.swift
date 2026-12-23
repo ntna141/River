@@ -57,6 +57,13 @@ public actor ImportQueue {
         return try await library.enqueueImages(images, notes: notes, tags: tags)
     }
 
+    public func enqueueImage(_ image: Data) async throws -> Bool {
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try image.write(to: file)
+        return try await enqueueImages([file]) == 1
+    }
+
     public func jobs() async throws -> [Job] {
         try await library.downloads().map(Job.init)
     }
