@@ -10,44 +10,13 @@ import RiverUI
 import SwiftUI
 
 struct LibraryView: View {
-    private enum Shown: String, CaseIterable, Identifiable {
-        case all = "Library"
-        case notes = "Notes"
-        case docs = "Docs"
-        case screens = "Screens"
-        case links = "Links"
-
-        var id: Self { self }
-
-        var kind: Item.Kind? {
-            switch self {
-            case .all: nil
-            case .notes: .note
-            case .docs: .doc
-            case .screens: .picture
-            case .links: .link
-            }
-        }
-    }
-
-    private enum GridMode: Equatable {
-        case browse(searchOpen: Bool)
-        case select(items: Set<Item.ID>, tagPickerOpen: Bool)
-    }
-
     private enum TagEdit: Equatable {
         case adding
         case renaming(String)
     }
 
-    private enum Dialog: Equatable {
-        case delete(Set<Item.ID>)
-        case discardSelection
-    }
-
     private static let margin: CGFloat = 32
     private static let detailBarHeight: CGFloat = 56
-    private static let discardWarning = 5
     nonisolated private static let swipeSpace = "library-swipe"
 
     let river: River
@@ -64,9 +33,9 @@ struct LibraryView: View {
     @State private var isMatchesExpanded = false
     @State private var tagEdit: TagEdit?
     @State private var stage = EditorStage()
-    @State private var gridMode: GridMode = .browse(searchOpen: false)
+    @State private var selection = ItemSelection(allowsEmpty: true)
+    @State private var isSearchOpen = false
     @State private var barWidth: CGFloat?
-    @State private var dialog: Dialog?
     @State private var searchClicks = ClickAway()
     private var panes = PaneModel<BesideNote>()
     @FocusState private var isSearching: Bool
@@ -87,9 +56,9 @@ struct LibraryView: View {
             .background(Palette.page.ignoresSafeArea())
             .allowsHitTesting(!isConfirming)
             .accessibilityHidden(isConfirming)
-            if let dialog {
-                dialogView(dialog)
-                    .background(EscapeKey(isEnabled: true) { self.dialog = nil })
+            if let question = selection.question {
+                dialogView(question)
+                    .background(EscapeKey(isEnabled: true) { selection.dismissQuestion() })
                     .transition(.opacity)
                     .zIndex(2)
             }
@@ -113,6 +82,7 @@ struct LibraryView: View {
         }
         .onChange(of: entries) { pruneSelection() }
         .onChange(of: similar) { pruneSelection() }
+        .onChange(of: model.isSearchingMeaning) { pruneSelection() }
         .onChange(of: isSearching) {
             if isSearching {
                 searchClicks.start {
@@ -121,8 +91,8 @@ struct LibraryView: View {
                 }
             } else {
                 searchClicks.stop()
-                if model.request.query.isEmpty, case .browse(true) = gridMode {
-                    gridMode = .browse(searchOpen: false)
+                if model.request.query.isEmpty {
+                    isSearchOpen = false
                 }
             }
         }
@@ -162,24 +132,21 @@ struct LibraryView: View {
         }
     }
 
-    @ViewBuilder private func dialogView(_ dialog: Dialog) -> some View {
-        switch dialog {
+    @ViewBuilder private func dialogView(_ question: ItemSelection.Question) -> some View {
+        switch question {
         case .delete(let ids):
             DeleteConfirmDialog(
                 count: ids.count,
-                cancel: { self.dialog = nil },
-                confirm: {
-                    self.dialog = nil
-                    deleteItems(ids)
-                }
+                cancel: { selection.dismissQuestion() },
+                confirm: { deleteItems(selection.confirmDelete()) }
             )
-        case .discardSelection:
+        case .discard:
             ConfirmDialog(
                 title: "Discard selection?",
-                detail: "\(selected.count) items are selected.",
+                detail: "\(selection.items.count) items are selected.",
                 cancelTitle: "Keep Selecting",
                 confirmTitle: "Discard",
-                cancel: { self.dialog = nil },
+                cancel: { selection.dismissQuestion() },
                 confirm: clearSelection
             )
         }
@@ -256,10 +223,10 @@ struct LibraryView: View {
                 .animation(.easeOut(duration: 0.12), value: tip?.label)
             }
             .overlay {
-                if isTagPickerOpen {
+                if selection.isTagPickerOpen {
                     Color.clear
                         .contentShape(.rect)
-                        .onTapGesture { setTagPickerOpen(false) }
+                        .onTapGesture { selection.closeTagPicker() }
                 }
             }
             .overlay(alignment: .bottom) {
@@ -313,36 +280,36 @@ struct LibraryView: View {
                 .disabled(!canUseGridShortcuts || (entries.isEmpty && similar.isEmpty))
                 .opacity(0)
                 .accessibilityHidden(true)
-            EscapeKey(isEnabled: isTagPickerOpen && !isConfirming) {
-                setTagPickerOpen(false)
+            EscapeKey(isEnabled: selection.isTagPickerOpen && !isConfirming) {
+                selection.closeTagPicker()
             }
-            EscapeKey(isEnabled: canUseGridShortcuts && isPicking, action: clearSelection)
-            EscapeKey(isEnabled: canUseGridShortcuts && !isPicking && model.canUndoTag) {
+            EscapeKey(isEnabled: canUseGridShortcuts && selection.isSelecting, action: clearSelection)
+            EscapeKey(isEnabled: canUseGridShortcuts && !selection.isSelecting && model.canUndoTag) {
                 model.clearTagUndo()
             }
             Button("Clear Selection", action: clearSelection)
                 .keyboardShortcut(.escape, modifiers: [])
-                .disabled(!canUseGridShortcuts || selected.isEmpty)
+                .disabled(!canUseGridShortcuts || selection.items.isEmpty)
                 .opacity(0)
                 .accessibilityHidden(true)
-            Button("Close Tag Picker") { setTagPickerOpen(false) }
+            Button("Close Tag Picker") { selection.closeTagPicker() }
                 .keyboardShortcut(.escape, modifiers: [])
-                .disabled(!isTagPickerOpen || isConfirming)
+                .disabled(!selection.isTagPickerOpen || isConfirming)
                 .opacity(0)
                 .accessibilityHidden(true)
-            Button("Tag Selected") { setTagPickerOpen(true) }
+            Button("Tag Selected") { selection.openTagPicker() }
                 .keyboardShortcut("t", modifiers: [])
-                .disabled(!canUseGridShortcuts || selected.isEmpty)
+                .disabled(!canUseGridShortcuts || selection.items.isEmpty)
                 .opacity(0)
                 .accessibilityHidden(true)
-            Button("Delete Selected") { requestDelete(selected) }
+            Button("Delete Selected") { requestDelete(selection.items) }
                 .keyboardShortcut(.delete, modifiers: [])
-                .disabled(!canUseGridShortcuts || selected.isEmpty)
+                .disabled(!canUseGridShortcuts || selection.items.isEmpty)
                 .opacity(0)
                 .accessibilityHidden(true)
-            Button("Delete Selected with Command") { requestDelete(selected) }
+            Button("Delete Selected with Command") { requestDelete(selection.items) }
                 .keyboardShortcut(.delete, modifiers: .command)
-                .disabled(!canUseGridShortcuts || selected.isEmpty)
+                .disabled(!canUseGridShortcuts || selection.items.isEmpty)
                 .opacity(0)
                 .accessibilityHidden(true)
             Button("New Note", action: newNote)
@@ -365,8 +332,12 @@ struct LibraryView: View {
         panes.isHomeKey
     }
 
-    private var shown: Shown {
-        Shown.allCases.first { $0.kind == model.request.kind } ?? .all
+    private var shown: LibraryTab {
+        LibraryTab(kind: model.request.kind)
+    }
+
+    private var actions: ItemActions {
+        ItemActions(model: model, toast: toast)
     }
 
     private var entries: [LibraryEntry] {
@@ -430,7 +401,7 @@ struct LibraryView: View {
         VStack(alignment: .leading, spacing: 0) {
             if isCompact {
                 HStack(spacing: 6) {
-                    ForEach(Shown.allCases) { tab($0.rawValue, kind: $0, tag: nil) }
+                    ForEach(LibraryTab.allCases) { tab($0.rawValue, kind: $0, tag: nil) }
                     Spacer(minLength: 8)
                     if panes.isSplit {
                         closeLibraryButton
@@ -463,7 +434,7 @@ struct LibraryView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     if !isCompact {
-                        ForEach(Shown.allCases) { tab($0.rawValue, kind: $0, tag: nil) }
+                        ForEach(LibraryTab.allCases) { tab($0.rawValue, kind: $0, tag: nil) }
                         Rectangle()
                             .fill(Palette.faint)
                             .frame(width: 1, height: 14)
@@ -517,7 +488,7 @@ struct LibraryView: View {
                         undoTagAction: { model.undoTagAction() },
                         hoverUndo: { model.setUndoHovered($0) },
                         deleteTag: { model.remove($0) },
-                        move: moveTag,
+                        move: actions.moveTag,
                         dragging: { $0 ? model.holdUpdates() : model.releaseUpdates() }
                     )
                     if let source = model.tabs.first(where: { model.isSource($0) }) {
@@ -597,60 +568,39 @@ struct LibraryView: View {
     }
 
     private var canUseGridShortcuts: Bool {
-        isMainKey && pages.page == nil && pages.sheet == nil && !isSearching && tagEdit == nil && !isTagPickerOpen && !isConfirming
-    }
-
-    private var selected: Set<Item.ID> {
-        if case .select(let items, _) = gridMode { items } else { [] }
-    }
-
-    private var isPicking: Bool {
-        if case .select = gridMode { true } else { false }
-    }
-
-    private var isTagPickerOpen: Bool {
-        if case .select(_, true) = gridMode { true } else { false }
-    }
-
-    private var isSearchOpen: Bool {
-        if case .browse(true) = gridMode { true } else { false }
+        isMainKey && pages.page == nil && pages.sheet == nil && !isSearching && tagEdit == nil && !selection.isTagPickerOpen && !isConfirming
     }
 
     private var selectedEntries: [LibraryEntry] {
-        guard !selected.isEmpty else { return [] }
-        return (entries + similar).filter { selected.contains($0.id) }
+        guard !selection.items.isEmpty else { return [] }
+        return (entries + similar).filter { selection.items.contains($0.id) }
     }
 
     private var isConfirming: Bool {
-        dialog != nil
-    }
-
-    private func setTagPickerOpen(_ open: Bool) {
-        guard case .select(let items, _) = gridMode else { return }
-        gridMode = .select(items: items, tagPickerOpen: open && !items.isEmpty)
+        selection.question != nil
     }
 
     private var bottomBar: some View {
         VStack(spacing: Toolbar.gap) {
-            if isTagPickerOpen {
+            if selection.isTagPickerOpen {
                 SelectionTagPicker(
                     tags: model.userTags,
                     selected: selectedEntries,
-                    toggle: { tag, add in toggleTag(selected, tag: tag, add: add) },
-                    create: { tag in createAndApplyTag(tag, to: selected) },
-                    close: { setTagPickerOpen(false) }
+                    toggle: { tag, add in actions.toggleTag(selection.items, tag: tag, add: add) },
+                    create: { tag in createAndApplyTag(tag, to: selection.items) },
+                    close: { selection.closeTagPicker() }
                 )
                 .floating()
                 .transition(.bar())
             }
             HStack(spacing: Toolbar.gap) {
-                MorphingBar(isPicking) {
-                    if isPicking {
+                MorphingBar(selection.isSelecting) {
+                    if selection.isSelecting {
                         SelectionToolbar(
-                            count: selected.count,
-                            isTagPickerOpen: isTagPickerOpen,
-                            toggleTagPicker: { setTagPickerOpen(!isTagPickerOpen) },
-                            deleteSelected: { requestDelete(selected) },
+                            count: selection.items.count,
+                            isTagPickerOpen: selection.isTagPickerOpen,
+                            toggleTagPicker: { selection.toggleTagPicker() },
+                            deleteSelected: { requestDelete(selection.items) },
                             clearSelection: nil
                         )
                         .frame(width: barWidth)
@@ -667,18 +617,18 @@ struct LibraryView: View {
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
                     }
                 }
-                MorphingBar(isPicking) {
-                    if isPicking {
+                MorphingBar(selection.isSelecting) {
+                    if selection.isSelecting {
                         ToolButton(symbol: "xmark", help: "Stop selecting (esc)", action: clearSelection)
                             .toolbarGroup()
                     } else {
                         ToolButton(symbol: "checkmark.circle", help: "Select items") {
-                            gridMode = .select(items: [], tagPickerOpen: false)
+                            changeSelection { $0.select([]) }
                         }
                         .toolbarGroup()
                     }
                 }
-                if !isPicking {
+                if !selection.isSelecting {
                     ToolButton(symbol: "gearshape", help: "Settings (⌘,)") { pages.sheet = .settings }
                         .toolbarGroup()
                 }
@@ -692,8 +642,8 @@ struct LibraryView: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 20)
-        .animation(.bar, value: isPicking)
-        .animation(.bar, value: isTagPickerOpen)
+        .animation(.bar, value: selection.isSelecting)
+        .animation(.bar, value: selection.isTagPickerOpen)
         .animation(.bar, value: updates.availableVersion)
     }
 
@@ -739,14 +689,15 @@ struct LibraryView: View {
 
     private func startSearch() {
         let wasOpen = isSearchOpen
-        dialog = nil
-        gridMode = .browse(searchOpen: true)
+        selection.dismissQuestion()
+        selection.clear()
+        isSearchOpen = true
         if wasOpen {
             Task { isSearching = true }
         }
     }
 
-    private func tab(_ title: String, kind: Shown, tag: String?) -> some View {
+    private func tab(_ title: String, kind: LibraryTab, tag: String?) -> some View {
         Button(title) {
             if let tag, !model.isSource(tag), NSApp.currentEvent?.clickCount == 2 {
                 startRenaming(tag)
@@ -762,21 +713,21 @@ struct LibraryView: View {
             entries: entries, similar: similar, isSimilarLoading: model.isSearchingMeaning,
             isMatchesExpanded: isMatchesExpanded, library: model.library, query: model.request.query,
             tag: model.picked, loading: progress.loading,
-            selected: selected, isSelecting: isPicking, userTags: model.userTags,
+            selected: selection.items, isSelecting: selection.isSelecting, userTags: model.userTags,
             open: open,
             openBeside: openBeside,
             toggleSelect: toggleSelect,
             clearSelection: leaveSelection,
             pick: togglePick,
-            pin: togglePin,
-            move: movePin,
+            pin: actions.togglePin,
+            move: actions.movePin,
             dragging: { $0 ? model.holdUpdates() : model.releaseUpdates() },
-            delete: delete,
+            delete: { deleteItems([$0.id]) },
             deleteSelected: requestDelete,
-            toggleTag: toggleTag,
-            copyText: copyText,
-            copyImage: copyImage,
-            copyLink: copyLink,
+            toggleTag: actions.toggleTag,
+            copyText: actions.copyText,
+            copyImage: actions.copyImage,
+            copyLink: actions.copyLink,
             loadMore: model.loadMore,
             toggleMatches: { isMatchesExpanded.toggle() },
             create: showsNewNote && !isCompact ? { newNote() } as () -> Void : nil
@@ -1047,184 +998,53 @@ struct LibraryView: View {
         }
     }
 
-    private func togglePin(_ entry: LibraryEntry) {
-        Task {
-            if await model.setPinned(!entry.isPinned, entry) {
-                toast.show(entry.isPinned ? "Unpinned" : "Pinned", symbol: entry.isPinned ? "pin.slash" : "pin")
-            } else {
-                toast.show(entry.isPinned ? "Could not unpin" : "Could not pin", symbol: "exclamationmark.triangle")
-            }
-        }
-    }
-
-    private func movePin(_ entry: LibraryEntry, after previous: LibraryEntry?, before next: LibraryEntry?) {
-        Task {
-            if await !model.movePin(entry, after: previous, before: next) {
-                toast.show("Could not move", symbol: "exclamationmark.triangle")
-            }
-        }
-    }
-
-    private func moveTag(_ tag: String, after previous: String?, before next: String?) {
-        Task {
-            if await !model.moveTag(tag, after: previous, before: next) {
-                toast.show("Could not move", symbol: "exclamationmark.triangle")
-            }
-        }
-    }
-
-    private func delete(_ entry: LibraryEntry) {
-        Task {
-            if await model.delete(entry) {
-                panes.remove([entry.id])
-                if case .select(var items, let open) = gridMode {
-                    items.remove(entry.id)
-                    gridMode = .select(items: items, tagPickerOpen: open && !items.isEmpty)
-                }
-                pages.clearForward(to: [entry.id])
-                toast.show("Deleted", symbol: "trash")
-            } else {
-                toast.show("Could not delete", symbol: "exclamationmark.triangle")
-            }
-        }
-    }
-
     private func toggleSelect(_ id: Item.ID) {
-        var items = selected
-        var open = isTagPickerOpen
-        if items.contains(id) {
-            items.remove(id)
-            if items.isEmpty {
-                open = false
-            }
-        } else {
-            items.insert(id)
-        }
-        gridMode = .select(items: items, tagPickerOpen: open)
+        changeSelection { $0.toggle(id) }
     }
 
     private func selectAll() {
-        let ids = Set((entries + similar).map(\.id).filter { !progress.loading.contains($0) })
-        gridMode = .select(items: ids, tagPickerOpen: isTagPickerOpen)
+        let ids = Set((entries + similar).map(\.id)).subtracting(progress.loading)
+        changeSelection { $0.select(ids) }
     }
 
     private func clearSelection() {
-        if dialog == .discardSelection {
-            dialog = nil
-        }
-        if case .select = gridMode {
-            gridMode = .browse(searchOpen: isSearching || !model.request.query.isEmpty)
-        }
+        changeSelection { $0.clear() }
     }
 
     private func leaveSelection() {
-        if selected.count >= Self.discardWarning {
-            dialog = .discardSelection
-        } else {
-            clearSelection()
-        }
+        changeSelection { $0.leave() }
     }
 
     private func pruneSelection() {
-        guard case .select(let items, let open) = gridMode, !items.isEmpty else { return }
+        guard !selection.items.isEmpty, !model.isSearchingMeaning else { return }
         let visible = Set(entries.map(\.id)).union(similar.map(\.id))
-        let kept = items.intersection(visible)
-        if kept != items {
-            if kept.isEmpty, dialog == .discardSelection {
-                dialog = nil
-            }
-            gridMode = .select(items: kept, tagPickerOpen: open && !kept.isEmpty)
+        changeSelection { $0.keep(visible) }
+    }
+
+    private func changeSelection(_ change: (inout ItemSelection) -> Void) {
+        let wasSelecting = selection.isSelecting
+        change(&selection)
+        if selection.isSelecting != wasSelecting {
+            isSearchOpen = wasSelecting && (isSearching || !model.request.query.isEmpty)
         }
     }
 
     private func requestDelete(_ ids: Set<Item.ID>) {
-        guard !ids.isEmpty else { return }
-        setTagPickerOpen(false)
-        if ids.count == 1 {
-            deleteItems(ids)
-        } else {
-            dialog = .delete(ids)
-        }
+        deleteItems(selection.requestDelete(ids))
     }
 
     private func deleteItems(_ ids: Set<Item.ID>) {
-        let count = ids.count
-        Task {
-            if await model.delete(ids) {
-                panes.remove(ids)
-                if case .select(var items, let open) = gridMode {
-                    items.subtract(ids)
-                    if items.isEmpty {
-                        gridMode = .browse(searchOpen: !model.request.query.isEmpty)
-                    } else {
-                        gridMode = .select(items: items, tagPickerOpen: open)
-                    }
-                }
-                pages.clearForward(to: ids)
-                toast.show(count == 1 ? "Deleted" : "Deleted \(count) items", symbol: "trash")
-            } else {
-                toast.show("Could not delete", symbol: "exclamationmark.triangle")
-            }
+        actions.delete(ids) {
+            panes.remove(ids)
+            changeSelection { $0.remove(ids) }
+            pages.clearForward(to: ids)
         }
-    }
-
-    private func toggleTag(_ ids: Set<Item.ID>, tag: String, add: Bool) {
-        Task {
-            let ok = add ? await model.tag(ids, with: tag) : await model.untag(ids, from: tag)
-            if ok {
-                toast.show(add ? "Tagged #\(tag)" : "Removed #\(tag)", symbol: "number")
-            } else {
-                toast.show("Could not update tag", symbol: "exclamationmark.triangle")
-            }
-        }
-    }
-
-    private func copyText(_ entry: LibraryEntry) {
-        let library = model.library
-        Task {
-            let text: String
-            if entry.kind.isCapture {
-                let captured = await PreparedCapture.capturedText(for: entry, library: library)
-                if !captured.isEmpty {
-                    text = captured
-                } else {
-                    text = (try? await library.item(entry.id).text) ?? ""
-                }
-            } else {
-                text = (try? await library.item(entry.id).text) ?? ""
-            }
-            if text.isEmpty {
-                toast.show("No text to copy", symbol: "exclamationmark.triangle")
-            } else {
-                Clipboard.copy(text)
-                toast.show("Text copied")
-            }
-        }
-    }
-
-    private func copyImage(_ entry: LibraryEntry) {
-        guard let picture = entry.picture else { return }
-        let library = model.library
-        Task {
-            if let image = try? await library.thumbnail(of: picture.file, maxSide: 8192) {
-                Clipboard.copy(image)
-                toast.show("Image copied")
-            } else {
-                toast.show("Could not copy image", symbol: "exclamationmark.triangle")
-            }
-        }
-    }
-
-    private func copyLink(_ entry: LibraryEntry) {
-        guard let link = entry.link else { return }
-        Clipboard.copy(link.absoluteString)
-        toast.show("Link copied")
     }
 
     private func createAndApplyTag(_ raw: String, to ids: Set<Item.ID>) {
         let name = TagNames.draft(raw)
         guard !name.isEmpty else { return }
-        toggleTag(ids, tag: name, add: true)
+        actions.toggleTag(ids, tag: name, add: true)
     }
 
     private func openSettingsIfPending() {
@@ -1240,7 +1060,7 @@ struct LibraryView: View {
         case .search(let query):
             returnToGrid()
             model.search(query)
-            gridMode = .browse(searchOpen: true)
+            isSearchOpen = true
         case .startSearch:
             returnToGrid(keepsForward: true, duration: 0.26)
             startSearch()
@@ -1266,7 +1086,7 @@ struct LibraryView: View {
     }
 
     private func startNewNote() {
-        dialog = nil
+        selection.dismissQuestion()
         pages.closeSheet()
         if case .new(_, _, _, nil) = pages.page {
             panes.focus(.home)

@@ -1,0 +1,99 @@
+import RiverDesign
+import RiverLibrary
+
+@MainActor
+public struct ItemActions {
+    private static let failed = "exclamationmark.triangle"
+
+    private let model: LibraryModel
+    private let toast: Toast
+
+    public init(model: LibraryModel, toast: Toast) {
+        self.model = model
+        self.toast = toast
+    }
+
+    public func togglePin(_ entry: LibraryEntry) {
+        Task {
+            if await model.setPinned(!entry.isPinned, entry) {
+                toast.show(entry.isPinned ? "Unpinned" : "Pinned", symbol: entry.isPinned ? "pin.slash" : "pin")
+            } else {
+                toast.show(entry.isPinned ? "Could not unpin" : "Could not pin", symbol: Self.failed)
+            }
+        }
+    }
+
+    public func movePin(_ entry: LibraryEntry, after previous: LibraryEntry?, before next: LibraryEntry?) {
+        Task {
+            if await !model.movePin(entry, after: previous, before: next) {
+                toast.show("Could not move", symbol: Self.failed)
+            }
+        }
+    }
+
+    public func moveTag(_ tag: String, after previous: String?, before next: String?) {
+        Task {
+            if await !model.moveTag(tag, after: previous, before: next) {
+                toast.show("Could not move", symbol: Self.failed)
+            }
+        }
+    }
+
+    public func toggleTag(_ ids: Set<Item.ID>, tag: String, add: Bool) {
+        Task {
+            let ok = add ? await model.tag(ids, with: tag) : await model.untag(ids, from: tag)
+            if ok {
+                toast.show(add ? "Tagged #\(tag)" : "Removed #\(tag)", symbol: "number")
+            } else {
+                toast.show("Could not update tag", symbol: Self.failed)
+            }
+        }
+    }
+
+    public func delete(_ ids: Set<Item.ID>, then cleanUp: @escaping () -> Void) {
+        guard !ids.isEmpty else { return }
+        Task {
+            if await model.delete(ids) {
+                cleanUp()
+                toast.show(ids.count == 1 ? "Deleted" : "Deleted \(ids.count) items", symbol: "trash")
+            } else {
+                toast.show("Could not delete", symbol: Self.failed)
+            }
+        }
+    }
+
+    public func copyText(_ entry: LibraryEntry) {
+        let library = model.library
+        Task {
+            var text = entry.kind.isCapture ? await PreparedCapture.capturedText(for: entry, library: library) : ""
+            if text.isEmpty {
+                text = (try? await library.item(entry.id).text) ?? ""
+            }
+            if text.isEmpty {
+                toast.show("No text to copy", symbol: Self.failed)
+            } else {
+                Clipboard.copy(text)
+                toast.show("Text copied")
+            }
+        }
+    }
+
+    public func copyImage(_ entry: LibraryEntry) {
+        guard let picture = entry.picture else { return }
+        let library = model.library
+        Task {
+            if let image = try? await library.thumbnail(of: picture.file, maxSide: 8192) {
+                Clipboard.copy(image)
+                toast.show("Image copied")
+            } else {
+                toast.show("Could not copy image", symbol: Self.failed)
+            }
+        }
+    }
+
+    public func copyLink(_ entry: LibraryEntry) {
+        guard let link = entry.link else { return }
+        Clipboard.copy(link.absoluteString)
+        toast.show("Link copied")
+    }
+}

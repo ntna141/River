@@ -565,18 +565,6 @@ public final class LibraryModel {
         }
     }
 
-    public func delete(_ entry: LibraryEntry) async -> Bool {
-        do {
-            try await library.delete(entry.id)
-            entries.removeAll { $0.id == entry.id }
-            similar.removeAll { $0.id == entry.id }
-            return true
-        } catch {
-            log.error("could not delete \(entry.id.rawValue, privacy: .public): \(String(describing: error), privacy: .public)")
-            return false
-        }
-    }
-
     public func delete(_ ids: Set<Item.ID>) async -> Bool {
         guard !ids.isEmpty else { return true }
         do {
