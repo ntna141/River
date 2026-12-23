@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import RiverGrid
 
@@ -5,8 +6,8 @@ import RiverGrid
 enum GridLooks {
     static func draw(into folder: URL) async throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let cards = GridScene.cards(0..<60, pins: 3)
-        let similar = GridScene.cards(0..<12, prefix: "similar")
+        let cards = GridSample.cards(0..<60, pins: 3)
+        let similar = GridSample.cards(0..<12, prefix: "similar")
         for isDark in [false, true] {
             let shade = isDark ? "dark" : "light"
             func page(
@@ -14,7 +15,7 @@ enum GridLooks {
             ) async throws {
                 let scene = GridScene(presentation, size: NSSize(width: width, height: height), isDark: isDark)
                 defer { scene.window.close() }
-                scene.content.userTags = GridScene.tags
+                scene.content.userTags = GridSample.tags
                 fill(&scene.content)
                 scene.show()
                 try await Task.sleep(for: .milliseconds(150))
@@ -64,3 +65,4 @@ enum GridLooks {
         try data.write(to: file)
     }
 }
+#endif

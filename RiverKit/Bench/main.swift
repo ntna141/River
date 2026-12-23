@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import Foundation
 
@@ -38,3 +39,8 @@ Task { @MainActor in
     }
 }
 app.run()
+#else
+import UIKit
+
+UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(PhoneBench.self))
+#endif

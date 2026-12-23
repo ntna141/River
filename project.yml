@@ -89,6 +89,10 @@ targets:
         product: RiverUI
       - package: RiverKit
         product: RiverEditor
+      - package: RiverKit
+        product: RiverGrid
+      - package: RiverKit
+        product: RiverImages
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(RIVER_BUNDLE_PREFIX).river.tests

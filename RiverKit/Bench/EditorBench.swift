@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import RiverEditor
 import WebKit
@@ -120,3 +121,4 @@ enum EditorBench {
         return median(samples)
     }
 }
+#endif

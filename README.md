@@ -37,9 +37,9 @@ For TestFlight, the app needs an App Store Connect record and the production Clo
 
 ## Engines
 
-`RiverEditor` (the note editor), `RiverGrid` (the library grid on the Mac) and `RiverImages` (the image cache) are tuned for speed. They do not know about notes, storage or sync. Run `python3 script/check_engine.py` with `editor`, `grid` or `images` after changing one. It runs the engine's tests, then compares its speed with the last commit on the same Mac. Use `--base` to compare with another commit.
+`RiverEditor` (the note editor), `RiverGrid` (the library grid, one for the Mac and one for iOS) and `RiverImages` (the image cache) are tuned for speed. They do not know about notes, storage or sync. Run `python3 script/check_engine.py` with `editor`, `grid`, `ios-grid` or `images` after changing one. It runs the engine's tests, then compares its speed with the last commit on the same Mac. Use `--base` to compare with another commit.
 
-It stops if the tests or benchmarks have changed, so a change cannot pass by weakening its own checks. Pass `--allow-changed-checks` when you mean to change them. For the grid it also draws a set of pages before and after, and stops if they look different. Pass `--allow-changed-looks` when you mean to change how it looks. It does not run the iOS keyboard tests. Run `script/fuzz_ios_editor.sh` for those.
+It stops if the tests or benchmarks have changed, so a change cannot pass by weakening its own checks. Pass `--allow-changed-checks` when you mean to change them. For the grids it also draws a set of pages before and after, and stops if they look different. Pass `--allow-changed-looks` when you mean to change how it looks. `ios-grid` runs in an iPhone simulator: the one that is open, or the one named by `SIMULATOR_UDID`. No engine check runs the iOS keyboard tests. Run `script/fuzz_ios_editor.sh` for those.
 
 ## Keybinds
 

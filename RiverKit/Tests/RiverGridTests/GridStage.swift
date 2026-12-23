@@ -44,7 +44,7 @@ enum Sample {
     }
 
     static func image(_ name: String, tall: Bool) -> CGImage {
-        let shade = CGFloat(name.utf8.reduce(7) { ($0 &* 31 &+ Int($1)) % 251 }) / 251
+        let shade = CGFloat(name.utf8.reduce(7) { ($0 &* 31 &+ Int($1)) % 251 } * 97 % 251) / 251
         let size = tall ? CGSize(width: 150, height: 300) : CGSize(width: 300, height: 200)
         return draw(size) { context in
             context.setFillColor(CGColor(srgbRed: shade, green: 0.4, blue: 1 - shade, alpha: 1))

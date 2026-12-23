@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import RiverGrid
 import RiverImages
@@ -6,7 +7,7 @@ import RiverImages
 enum GridBench {
     static func run() async throws -> [String: Double] {
         let warmUp = GridScene()
-        warmUp.content.entries = GridScene.cards(0..<200)
+        warmUp.content.entries = GridSample.cards(0..<200)
         warmUp.show()
         for step in 0..<100 {
             warmUp.scroll(to: CGFloat(step) * 60)
@@ -15,9 +16,9 @@ enum GridBench {
         ImageCache.clear()
 
         let scene = GridScene()
-        let all = GridScene.cards(0..<1500, pins: 3)
+        let all = GridSample.cards(0..<1500, pins: 3)
         scene.content.showsCreate = true
-        scene.content.userTags = GridScene.tags
+        scene.content.userTags = GridSample.tags
         scene.content.entries = all
         scene.show()
         try await Task.sleep(for: .milliseconds(200))
@@ -38,15 +39,15 @@ enum GridBench {
         }
         scores["unchanged update us"] = repeated(100) { _ in scene.show() }
 
-        let more = all + GridScene.cards(1500..<1560)
+        let more = all + GridSample.cards(1500..<1560)
         scores["append us"] = repeated(24, onlyEven: true) { round in
             scene.content.entries = round.isMultiple(of: 2) ? more : all
             scene.show()
         }
 
-        let found = GridScene.cards(0..<60, prefix: "found")
+        let found = GridSample.cards(0..<60, prefix: "found")
         scene.content.showsCreate = false
-        scene.content.similar = GridScene.cards(0..<40, prefix: "similar")
+        scene.content.similar = GridSample.cards(0..<40, prefix: "similar")
         scores["search us"] = repeated(40) { round in
             scene.content.query = round.isMultiple(of: 2) ? "river" : "design"
             scene.content.entries = round.isMultiple(of: 2) ? found : all
@@ -91,3 +92,4 @@ enum GridBench {
         return median(samples)
     }
 }
+#endif

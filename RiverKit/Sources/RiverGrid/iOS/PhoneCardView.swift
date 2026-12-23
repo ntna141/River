@@ -1,14 +1,12 @@
+#if os(iOS)
 import CoreText
-import os
 import QuartzCore
 import RiverDesign
 import RiverImages
-import RiverLibrary
-import RiverUI
 import UIKit
 
 @MainActor
-final class LibraryCardView: UIView, UIGestureRecognizerDelegate {
+final class PhoneCardView: UIView, UIGestureRecognizerDelegate {
     private struct TagSlot {
         let name: String
         let isChip: Bool
@@ -63,16 +61,16 @@ final class LibraryCardView: UIView, UIGestureRecognizerDelegate {
     private let selectionBadgeLayer = CALayer()
     private let tagPanRecognizer = UIPanGestureRecognizer()
 
-    private var entry: LibraryEntry?
+    private var entry: GridCard?
     private var isCompact = true
-    private var library: Library?
+    private var pictures: PhoneGridPictures?
     private var query = ""
     private var activeTag: String?
     private var isSelectedCard = false
     private var hasSelection = false
     private var onPick: (String) -> Void = { _ in }
 
-    private var loadedFile: FileID?
+    private var loadedName: String?
     private var loadedMaxSide = 0
     private var loadedImage: CGImage?
     private var imageTask: Task<Void, Never>?
@@ -90,7 +88,7 @@ final class LibraryCardView: UIView, UIGestureRecognizerDelegate {
     private var tagsDirty = true
     private var cachedShowsCaption = false
 
-    static func thumbnailSize(for entry: LibraryEntry, compact: Bool) -> Int {
+    static func thumbnailSize(for entry: GridCard, compact: Bool) -> Int {
         compact ? (entry.isTall ? 900 : 600) : 900
     }
 
@@ -105,11 +103,11 @@ final class LibraryCardView: UIView, UIGestureRecognizerDelegate {
         BadgeImages.clear()
     }
 
-    static func showsCaption(for entry: LibraryEntry) -> Bool {
+    static func showsCaption(for entry: GridCard) -> Bool {
         entry.isSnippet && entry.excerpt.split { !$0.isLetter }.filter { $0.count >= 2 }.count >= 4
     }
 
-    static func measureListHeight(for entry: LibraryEntry, query: String, cardWidth: CGFloat, isDark: Bool) -> CGFloat {
+    static func measureListHeight(for entry: GridCard, query: String, cardWidth: CGFloat, isDark: Bool) -> CGFloat {
         if entry.hasPreview {
             return entry.isTall ? 380 : 252
         }
@@ -272,8 +270,8 @@ final class LibraryCardView: UIView, UIGestureRecognizerDelegate {
 
     func willDisplay() {
         guard let entry else { return }
-        if entry.hasPreview, loadedImage == nil, let library {
-            loadImage(for: entry, library: library)
+        if entry.hasPreview, loadedImage == nil, let pictures {
+            loadImage(for: entry, pictures: pictures)
         }
         if textLayer.contents == nil, !textLayer.isHidden, !textLayer.frame.isEmpty {
             textLayer.setNeedsDisplay()
@@ -299,16 +297,16 @@ final class LibraryCardView: UIView, UIGestureRecognizerDelegate {
     }
 
     func configure(
-        entry: LibraryEntry,
+        entry: GridCard,
         isCompact: Bool,
-        library: Library,
+        pictures: PhoneGridPictures,
         query: String,
         activeTag: String?,
         isSelected: Bool,
         hasSelection: Bool,
         pick: @escaping (String) -> Void
     ) {
-        self.library = library
+        self.pictures = pictures
         onPick = pick
 
         let selectionChanged = isSelected != isSelectedCard || hasSelection != self.hasSelection
@@ -343,7 +341,7 @@ final class LibraryCardView: UIView, UIGestureRecognizerDelegate {
         if entry.hasPreview {
             imageClipLayer.isHidden = false
             dividerLayer.isHidden = false
-            loadImage(for: entry, library: library)
+            loadImage(for: entry, pictures: pictures)
         } else {
             cancelImage()
             imageClipLayer.isHidden = true
@@ -385,7 +383,7 @@ final class LibraryCardView: UIView, UIGestureRecognizerDelegate {
         return abs(velocity.x) > abs(velocity.y) * 1.2
     }
 
-    @objc private func handleTagPan(_ gesture: UIPanGestureRecognizer) {
+    @objc func handleTagPan(_ gesture: UIPanGestureRecognizer) {
         let maxOffset = max(0, tagContentWidth - tagClipLayer.bounds.width)
         guard maxOffset > 0.5 else { return }
         switch gesture.state {
@@ -538,7 +536,7 @@ final class LibraryCardView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    private func configureTags(for entry: LibraryEntry, activeTag: String?) {
+    private func configureTags(for entry: GridCard, activeTag: String?) {
         guard !entry.tags.isEmpty else {
             tagSlots = []
             tagContentWidth = 0
@@ -547,7 +545,7 @@ final class LibraryCardView: UIView, UIGestureRecognizerDelegate {
         let topics = entry.topics
         let ordered: [String]
         if let activeTag, topics.contains(activeTag) {
-            ordered = TagNames.ordered(entry.tags, picked: activeTag, keepingLeading: entry.tags.count > topics.count)
+            ordered = GridCard.ordered(entry.tags, picked: activeTag, keepingLeading: entry.tags.count > topics.count)
         } else {
             ordered = entry.tags
         }
@@ -629,27 +627,28 @@ final class LibraryCardView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    private func loadImage(for entry: LibraryEntry, library: Library) {
-        guard let file = entry.picture?.file else {
+    private func loadImage(for entry: GridCard, pictures: PhoneGridPictures) {
+        guard let name = entry.image else {
             cancelImage()
             return
         }
         let maxSide = Self.thumbnailSize(for: entry, compact: isCompact)
-        if loadedFile == file, loadedMaxSide == maxSide, loadedImage != nil {
+        if loadedName == name, loadedMaxSide == maxSide, loadedImage != nil {
             return
         }
         imageTask?.cancel()
         imageTask = nil
-        loadedFile = file
+        loadedName = name
         loadedMaxSide = maxSide
-        if let cached = ImageCache.image(for: file, maxSide: maxSide) {
+        if let cached = ImageCache.image(for: name, maxSide: maxSide) {
             setImage(cached)
             return
         }
         setImage(nil)
+        let fetchImage = pictures.fetchImage
         imageTask = Task { [weak self] in
-            let made = await ImageCache.load(file: file, maxSide: maxSide, from: library)
-            guard !Task.isCancelled, let self, self.loadedFile == file, self.loadedMaxSide == maxSide else { return }
+            let made = await ImageCache.load(name, maxSide: maxSide) { await fetchImage(name, maxSide) }
+            guard !Task.isCancelled, let self, self.loadedName == name, self.loadedMaxSide == maxSide else { return }
             self.setImage(made)
         }
     }
@@ -657,7 +656,7 @@ final class LibraryCardView: UIView, UIGestureRecognizerDelegate {
     private func cancelImage() {
         imageTask?.cancel()
         imageTask = nil
-        loadedFile = nil
+        loadedName = nil
         loadedMaxSide = 0
         setImage(nil)
     }
@@ -688,7 +687,7 @@ final class LibraryCardView: UIView, UIGestureRecognizerDelegate {
     }
 
     private static func textLayout(
-        entry: LibraryEntry,
+        entry: GridCard,
         query: String,
         isCompact: Bool,
         showsCaption: Bool,
@@ -890,352 +889,4 @@ final class LibraryCardView: UIView, UIGestureRecognizerDelegate {
         return attributed
     }
 }
-
-@MainActor
-private struct CardColors {
-    let card: CGColor
-    let cardClear: CGColor
-    let line: CGColor
-    let chip: CGColor
-    let dim: CGColor
-    let ink: CGColor
-    let inkUI: UIColor
-    let grayUI: UIColor
-    let bodyUI: UIColor
-
-    private static let light = make(isDark: false)
-    private static let dark = make(isDark: true)
-
-    static func forMode(isDark: Bool) -> CardColors {
-        isDark ? dark : light
-    }
-
-    private static func make(isDark: Bool) -> CardColors {
-        let traits = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
-        let cardUI = Palette.cardColor.resolvedColor(with: traits)
-        let inkUI = Palette.inkColor.resolvedColor(with: traits)
-        let grayUI = Palette.grayColor.resolvedColor(with: traits)
-        let bodyUI = Palette.bodyColor.resolvedColor(with: traits)
-        let lineUI = Palette.lineColor.resolvedColor(with: traits)
-        let chipUI = Palette.chipColor.resolvedColor(with: traits)
-        let dimUI = Palette.dimColor.resolvedColor(with: traits)
-        return CardColors(
-            card: cardUI.cgColor,
-            cardClear: cardUI.withAlphaComponent(0).cgColor,
-            line: lineUI.cgColor,
-            chip: chipUI.cgColor,
-            dim: dimUI.cgColor,
-            ink: inkUI.cgColor,
-            inkUI: inkUI,
-            grayUI: grayUI,
-            bodyUI: bodyUI
-        )
-    }
-}
-
-@MainActor
-private enum CardTextLayoutCache {
-    struct Key: Hashable {
-        let id: Item.ID
-        let title: String
-        let excerpt: String
-        let query: String
-        let hasPreview: Bool
-        let isTall: Bool
-        let isCompact: Bool
-        let showsCaption: Bool
-        let textWidth: Int
-        let contentHeight: Int
-        let isDark: Bool
-    }
-
-    struct Entry {
-        let lines: [CardTextLayer.DrawnLine]
-        let textY: CGFloat
-        let textHeight: CGFloat
-        let imageHeight: CGFloat
-    }
-
-    private static let limit = 1200
-    private static var cache: [Key: Entry] = [:]
-
-    static func get(_ key: Key) -> Entry? {
-        cache[key]
-    }
-
-    static func set(_ item: Entry, for key: Key) {
-        if cache.count >= limit {
-            cache.removeAll(keepingCapacity: true)
-        }
-        cache[key] = item
-    }
-
-    static func trim() {
-        if cache.count > 240 {
-            cache.removeAll(keepingCapacity: false)
-        }
-    }
-
-    static func clear() {
-        cache.removeAll(keepingCapacity: false)
-    }
-}
-
-@MainActor
-private enum TagLineCache {
-    struct Item {
-        let line: CTLine
-        let width: CGFloat
-        let ascent: CGFloat
-        let descent: CGFloat
-    }
-
-    private struct Key: Hashable {
-        let tag: String
-        let isChip: Bool
-        let isCompact: Bool
-        let isDark: Bool
-    }
-
-    private static let compactFont = UIFont.systemFont(ofSize: 11, weight: .medium)
-    private static let listFont = UIFont.systemFont(ofSize: 12, weight: .medium)
-    private static var cache: [Key: Item] = [:]
-
-    static func trim() {
-        if cache.count > 256 {
-            cache.removeAll(keepingCapacity: false)
-        }
-    }
-
-    static func clear() {
-        cache.removeAll(keepingCapacity: false)
-    }
-
-    static func item(tag: String, isChip: Bool, isCompact: Bool, isDark: Bool) -> Item {
-        let key = Key(tag: tag, isChip: isChip, isCompact: isCompact, isDark: isDark)
-        if let existing = cache[key] {
-            return existing
-        }
-        if cache.count > 1024 {
-            cache.removeAll(keepingCapacity: true)
-        }
-        let colors = CardColors.forMode(isDark: isDark)
-        let font = isCompact ? compactFont : listFont
-        let attr = NSAttributedString(
-            string: isChip ? "#\(tag)" : tag,
-            attributes: [.font: font, .foregroundColor: isChip ? colors.bodyUI : colors.grayUI]
-        )
-        let line = CTLineCreateWithAttributedString(attr)
-        var ascent: CGFloat = 0
-        var descent: CGFloat = 0
-        var leading: CGFloat = 0
-        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
-        let made = Item(line: line, width: width, ascent: ascent, descent: descent)
-        cache[key] = made
-        return made
-    }
-}
-
-@MainActor
-private enum BadgeImages {
-    private struct Key: Hashable {
-        let isDark: Bool
-        let scale: Int
-    }
-
-    private static var pins: [Key: CGImage] = [:]
-    private static var selections: [Key: CGImage] = [:]
-
-    static func clear() {
-        pins.removeAll()
-        selections.removeAll()
-    }
-
-    static func pin(isDark: Bool, scale: CGFloat) -> CGImage? {
-        let s = max(1, Int(scale.rounded()))
-        let key = Key(isDark: isDark, scale: s)
-        if let cached = pins[key] { return cached }
-        let traits = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
-        let raised = UIColor(Palette.raised).resolvedColor(with: traits)
-        let edge = UIColor(Palette.edge).resolvedColor(with: traits)
-        let ink = Palette.inkColor.resolvedColor(with: traits)
-        let image = render(side: 24, scale: CGFloat(s)) { ctx, rect in
-            raised.setFill()
-            UIBezierPath(ovalIn: rect).fill()
-            edge.setStroke()
-            let stroke = UIBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
-            stroke.lineWidth = 1
-            stroke.stroke()
-            let config = UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
-            if let glyph = UIImage(systemName: "pin.fill", withConfiguration: config)?.withTintColor(ink, renderingMode: .alwaysOriginal) {
-                ctx.saveGState()
-                ctx.translateBy(x: rect.midX, y: rect.midY)
-                ctx.rotate(by: .pi / 4)
-                let size = glyph.size
-                glyph.draw(in: CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height))
-                ctx.restoreGState()
-            }
-        }
-        if let image { pins[key] = image }
-        return image
-    }
-
-    static func selection(isDark: Bool, scale: CGFloat) -> CGImage? {
-        let s = max(1, Int(scale.rounded()))
-        let key = Key(isDark: isDark, scale: s)
-        if let cached = selections[key] { return cached }
-        let traits = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
-        let ink = Palette.inkColor.resolvedColor(with: traits)
-        let page = Palette.pageColor.resolvedColor(with: traits)
-        let image = render(side: 24, scale: CGFloat(s)) { _, rect in
-            ink.setFill()
-            UIBezierPath(ovalIn: rect).fill()
-            page.setStroke()
-            let stroke = UIBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
-            stroke.lineWidth = 2
-            stroke.stroke()
-            let config = UIImage.SymbolConfiguration(pointSize: 10, weight: .bold)
-            if let glyph = UIImage(systemName: "checkmark", withConfiguration: config)?.withTintColor(page, renderingMode: .alwaysOriginal) {
-                let size = glyph.size
-                glyph.draw(in: CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height))
-            }
-        }
-        if let image { selections[key] = image }
-        return image
-    }
-
-    private static func render(side: CGFloat, scale: CGFloat, draw: (CGContext, CGRect) -> Void) -> CGImage? {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = scale
-        format.opaque = false
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format)
-        let image = renderer.image { context in
-            draw(context.cgContext, CGRect(x: 0, y: 0, width: side, height: side))
-        }
-        return image.cgImage
-    }
-}
-
-private final class CardTextLayer: CALayer {
-    struct DrawnLine: @unchecked Sendable {
-        let line: CTLine
-        let x: CGFloat
-        let baselineFromTop: CGFloat
-    }
-
-    private let state = OSAllocatedUnfairLock(initialState: [DrawnLine]())
-
-    override init() {
-        super.init()
-        drawsAsynchronously = false
-        contentsFormat = .RGBA8Uint
-        isOpaque = false
-    }
-
-    override init(layer: Any) {
-        super.init(layer: layer)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        nil
-    }
-
-    func update(lines: [DrawnLine]) {
-        state.withLock { $0 = lines }
-        setNeedsDisplay()
-    }
-
-    func clearBacking() {
-        contents = nil
-    }
-
-    override func draw(in ctx: CGContext) {
-        let lines = state.withLock { $0 }
-        guard !lines.isEmpty else { return }
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldAntialias(true)
-        ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        for item in lines {
-            ctx.textPosition = CGPoint(x: item.x, y: item.baselineFromTop)
-            CTLineDraw(item.line, ctx)
-        }
-    }
-}
-
-private final class CardTagLayer: CALayer {
-    struct Item: @unchecked Sendable {
-        let frame: CGRect
-        let isChip: Bool
-        let line: CTLine
-        let ascent: CGFloat
-        let descent: CGFloat
-    }
-
-    private struct State: @unchecked Sendable {
-        var items: [Item] = []
-        var chipColor: CGColor?
-        var chipPadding: CGFloat = 7
-        var chipCornerRadius: CGFloat = 6
-    }
-
-    private let state = OSAllocatedUnfairLock(initialState: State())
-
-    override init() {
-        super.init()
-        drawsAsynchronously = false
-        contentsFormat = .RGBA8Uint
-        isOpaque = false
-    }
-
-    override init(layer: Any) {
-        super.init(layer: layer)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        nil
-    }
-
-    func update(items: [Item], chipColor: CGColor, chipPadding: CGFloat, chipCornerRadius: CGFloat) {
-        state.withLock {
-            $0.items = items
-            $0.chipColor = chipColor
-            $0.chipPadding = chipPadding
-            $0.chipCornerRadius = chipCornerRadius
-        }
-        setNeedsDisplay()
-    }
-
-    func clearBacking() {
-        contents = nil
-    }
-
-    override func draw(in ctx: CGContext) {
-        let snapshot = state.withLock { $0 }
-        guard !snapshot.items.isEmpty else { return }
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldAntialias(true)
-        if let chipColor = snapshot.chipColor {
-            ctx.setFillColor(chipColor)
-            for item in snapshot.items where item.isChip {
-                let path = CGPath(
-                    roundedRect: item.frame,
-                    cornerWidth: snapshot.chipCornerRadius,
-                    cornerHeight: snapshot.chipCornerRadius,
-                    transform: nil
-                )
-                ctx.addPath(path)
-                ctx.fillPath()
-            }
-        }
-        ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        for item in snapshot.items {
-            let textHeight = item.ascent + item.descent
-            let baseline = item.frame.minY + (item.frame.height - textHeight) / 2 + item.ascent
-            let x = item.isChip ? item.frame.minX + snapshot.chipPadding : item.frame.minX
-            ctx.textPosition = CGPoint(x: x, y: baseline)
-            CTLineDraw(item.line, ctx)
-        }
-    }
-}
+#endif

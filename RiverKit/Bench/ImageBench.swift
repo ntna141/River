@@ -1,3 +1,4 @@
+#if os(macOS)
 import CoreGraphics
 import RiverImages
 
@@ -94,3 +95,4 @@ enum ImageBench {
         return median(samples)
     }
 }
+#endif

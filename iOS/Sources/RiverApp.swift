@@ -2,6 +2,7 @@ import AppIntents
 import BackgroundTasks
 import RiverDesign
 import RiverEditor
+import RiverGrid
 import RiverImages
 import RiverLibrary
 import RiverUI
@@ -43,7 +44,7 @@ struct RiverApp: App {
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                     ImageCache.clear()
-                    LibraryCardView.clearCaches()
+                    PhoneGridController.releaseMemory()
                     MarkdownEditor.releaseMemory()
                     river.library.releaseMemory()
                 }
