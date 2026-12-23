@@ -1,5 +1,7 @@
 import AppKit
 import OSLog
+import RiverEditor
+import RiverImages
 import RiverLibrary
 import RiverUI
 import SwiftUI

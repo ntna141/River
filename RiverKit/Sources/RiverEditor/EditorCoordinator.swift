@@ -1,0 +1,192 @@
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
+import OSLog
+import WebKit
+
+private let log = Logger(subsystem: "River", category: "Editor")
+
+extension MarkdownEditor {
+    @MainActor
+    public final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        var editor: MarkdownEditor
+        weak var view: EditorWebView?
+        private var isShown = false
+        private var isLoadingInitial = false
+        private var shownText: String?
+        private var shownTitle: String?
+        private var shownImages: [String: EditorImage]?
+        private var shownCover: String?
+        private var textVersion = 0
+        private var titleVersion = 0
+
+        init(editor: MarkdownEditor) {
+            self.editor = editor
+        }
+
+        func attach(_ view: EditorWebView) {
+            self.view = view
+            view.messages.target = self
+            view.navigationDelegate = self
+            if let loaded = view.loaded {
+                shownImages = loaded.images
+                shownCover = loaded.cover
+                shownTitle = loaded.title
+                shownText = loaded.text
+                textVersion = 0
+                titleVersion = 0
+                isShown = true
+                isLoadingInitial = false
+                update()
+            } else if view.isReady {
+                restart()
+            }
+        }
+
+        public func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let body = message.body as? [String: Any], let kind = body["kind"] as? String, let view else { return }
+            switch kind {
+            case "ready":
+                view.markReady()
+                restart()
+            case "text":
+                guard let typed = (body["text"] as? String).map(Self.native), let version = body["version"] as? Int else { return }
+                textVersion = version
+                shownText = typed
+                if editor.text != typed {
+                    editor.text = typed
+                }
+            case "title":
+                guard let typed = (body["title"] as? String).map(Self.native), let version = body["version"] as? Int else { return }
+                titleVersion = version
+                shownTitle = typed
+                if editor.title != typed {
+                    editor.title = typed
+                }
+            case "history":
+                view.canUndo = body["canUndo"] as? Bool ?? false
+                view.canRedo = body["canRedo"] as? Bool ?? false
+            case "open":
+                if let link = (body["url"] as? String).flatMap(URL.init(string:)),
+                   ["http", "https", "mailto"].contains(link.scheme?.lowercased()) {
+                    #if os(macOS)
+                    NSWorkspace.shared.open(link)
+                    #else
+                    UIApplication.shared.open(link)
+                    #endif
+                }
+            case "openCover":
+                editor.openCover?()
+            case "caret":
+                #if !os(macOS)
+                if let top = body["top"] as? Double,
+                   let bottom = body["bottom"] as? Double,
+                   let scrollY = body["scrollY"] as? Double {
+                    let focus = body["focus"] as? Bool == true
+                    let immediate = body["immediate"] as? Bool == true
+                    view.recordCaret(
+                        top: CGFloat(top),
+                        bottom: CGFloat(bottom),
+                        scrollY: CGFloat(scrollY),
+                        focus: focus,
+                        immediateFocus: immediate
+                    )
+                }
+                #endif
+            case "error":
+                log.error("the editor page failed: \(body["message"] as? String ?? "", privacy: .public)")
+            default:
+                break
+            }
+        }
+
+        public func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+            action.request.url == EditorFiles.page ? .allow : .cancel
+        }
+
+        public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            view?.isReady = false
+            view?.isWarmed = false
+            view?.loaded = nil
+            isLoadingInitial = false
+            isShown = false
+            webView.load(URLRequest(url: EditorFiles.page))
+        }
+
+        func update() {
+            guard let view else { return }
+            view.files.loadImage = editor.loadImage
+            view.files.images = editor.images
+            guard view.isReady else { return }
+            if !isShown {
+                guard editor.isLoaded, editor.areImagesLoaded, !isLoadingInitial else { return }
+                isLoadingInitial = true
+                let images = editor.images
+                let cover = editor.cover
+                let title = editor.title
+                let text = editor.text
+                let bottomInset = editor.bottomInset
+                let loadImage = editor.loadImage
+                Task { @MainActor [weak self, weak view] in
+                    guard let self, let view, self.view === view else { return }
+                    await view.load(
+                        images: images, cover: cover, title: title, text: text,
+                        bottomInset: bottomInset, loadImage: loadImage
+                    )
+                    guard self.view === view, view.isReady else { return }
+                    self.shownImages = images
+                    self.shownCover = cover
+                    self.shownTitle = title
+                    self.shownText = text
+                    self.textVersion = 0
+                    self.titleVersion = 0
+                    self.isLoadingInitial = false
+                    self.isShown = true
+                    self.editor.shown()
+                    self.update()
+                }
+                return
+            }
+            if editor.images != shownImages || editor.cover != shownCover {
+                shownImages = editor.images
+                shownCover = editor.cover
+                view.call(
+                    "river.show(pictures, cover)",
+                    ["pictures": EditorWebView.imagePayload(editor.images), "cover": editor.cover ?? ""]
+                )
+            }
+            guard editor.isLoaded else { return }
+            if editor.title != shownTitle {
+                shownTitle = editor.title
+                view.call("river.setTitle(title, basedOn)", ["title": editor.title, "basedOn": titleVersion])
+            }
+            if editor.text != shownText {
+                shownText = editor.text
+                view.call("river.set(text, basedOn)", ["text": editor.text, "basedOn": textVersion])
+            }
+        }
+
+        private func restart() {
+            shownText = nil
+            shownTitle = nil
+            shownImages = nil
+            shownCover = nil
+            textVersion = 0
+            titleVersion = 0
+            isShown = false
+            isLoadingInitial = false
+            view?.loaded = nil
+            view?.canUndo = false
+            view?.canRedo = false
+            update()
+        }
+
+        private static func native(_ bridged: String) -> String {
+            var text = bridged
+            text.makeContiguousUTF8()
+            return text
+        }
+    }
+}

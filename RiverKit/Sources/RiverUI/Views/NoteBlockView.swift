@@ -5,6 +5,7 @@ import ImageIO
 import UIKit
 #endif
 import RiverDesign
+import RiverImages
 import RiverLibrary
 import SwiftUI
 import UniformTypeIdentifiers

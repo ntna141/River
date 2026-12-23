@@ -1,5 +1,7 @@
 import AppKit
 import RiverDesign
+import RiverEditor
+import RiverImages
 import RiverLibrary
 import RiverMacCapture
 import RiverUI

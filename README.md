@@ -35,6 +35,12 @@ The local CloudKit schema is in [iOS/River.ckdb](iOS/River.ckdb). River uses the
 
 For TestFlight, the app needs an App Store Connect record and the production CloudKit schema. Sign in to Xcode with the same team. Run `./script/testflight.sh --upload` to archive, sign, and upload the current checkout. Xcode manages the build number. To distribute the build to external testers, add it to the external group in App Store Connect and submit it for TestFlight review if required.
 
+## Engines
+
+`RiverEditor` (the note editor) and `RiverImages` (the image cache) are tuned for speed and do not depend on the rest of River. Run `python3 script/check_engine.py editor` or `python3 script/check_engine.py images` after changing one. It runs the engine's tests, then compares its speed with the last commit on the same Mac. Use `--base` to compare with another commit.
+
+It stops if the tests or benchmarks have changed, so a change cannot pass by weakening its own checks. Pass `--allow-changed-checks` when you mean to change them. It does not run the iOS keyboard tests. Run `script/fuzz_ios_editor.sh` for those.
+
 ## Keybinds
 
 ### Global (customizable in Settings)

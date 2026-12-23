@@ -243,24 +243,6 @@ actor FakeModel {
         })
     }
 
-    @Test func clearingTheImageCacheKeepsLoadsThatAreRunning() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("river-tests-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let url = try PictureTests().picture(width: 40, height: 20, in: directory)
-        let started = Moments()
-        let load = Task {
-            await ImageCache.load(file: FileID(), maxSide: 40) { _, maxSide in
-                await started.mark()
-                do { try await Task.sleep(for: .milliseconds(200)) } catch { return nil }
-                return Thumbnails.render(url, crop: nil, maxSide: maxSide)
-            }
-        }
-        try #require(await eventually { @Sendable in await !started.all.isEmpty })
-        ImageCache.clear()
-        #expect(await load.value != nil)
-    }
-
     @Test func loadMoreAppendsPagesWithoutRestartingWatch() async throws {
         try await withRiver(installed: true) { river, _ in
             let library = river.library

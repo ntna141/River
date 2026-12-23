@@ -1,6 +1,8 @@
 import AppKit
 import Darwin
+import RiverEditor
 import RiverHelperLink
+import RiverImages
 import RiverLibrary
 import RiverMacCapture
 import RiverUI

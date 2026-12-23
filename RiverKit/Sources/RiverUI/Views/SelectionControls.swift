@@ -1,4 +1,5 @@
 import RiverDesign
+import RiverEditor
 import SwiftUI
 
 public enum TagPickerMark: Equatable, Sendable {

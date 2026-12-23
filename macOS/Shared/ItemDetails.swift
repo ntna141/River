@@ -1,5 +1,6 @@
 import AppKit
 import RiverDesign
+import RiverEditor
 import RiverLibrary
 import RiverUI
 import SwiftUI

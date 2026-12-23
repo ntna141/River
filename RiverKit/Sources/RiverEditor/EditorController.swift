@@ -1,0 +1,151 @@
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
+import WebKit
+
+extension MarkdownEditor {
+    @MainActor
+    public final class Controller {
+        public struct Place: Sendable {
+            let isInTitle: Bool
+            let anchor: Int
+            let head: Int
+            let top: Double
+        }
+
+        weak var view: EditorWebView?
+
+        public init() {}
+
+        #if os(macOS)
+        public struct FindQuery: Equatable {
+            public var text = ""
+            public var matchCase = false
+            public var wholeWord = false
+
+            public init() {}
+        }
+
+        public func find(_ query: FindQuery, step: Int, refresh: Bool, result: @escaping (Int, Int) -> Void) {
+            view?.callAsyncJavaScript(
+                "return river.find(query, step, refresh, options)",
+                arguments: [
+                    "query": query.text, "step": step, "refresh": refresh,
+                    "options": ["matchCase": query.matchCase, "wholeWord": query.wholeWord],
+                ], in: nil, in: .page
+            ) { response in
+                guard case .success(let value) = response, let counts = value as? [Int], counts.count == 2 else { return }
+                result(counts[0], counts[1])
+            }
+        }
+
+        public func endFind() {
+            guard let view else { return }
+            view.window?.makeFirstResponder(view)
+            view.call("river.endFind()")
+        }
+        #else
+        public func endEditing() {
+            view?.endEditing(true)
+        }
+        #endif
+
+        public func place() async -> Place? {
+            guard let view else { return nil }
+            let script = """
+                const field = document.getElementById("title")
+                const inTitle = document.activeElement === field
+                const selection = river.view.state.selection.main
+                return {
+                    inTitle,
+                    anchor: inTitle ? field.selectionStart : selection.anchor,
+                    head: inTitle ? field.selectionEnd : selection.head,
+                    top: window.scrollY,
+                }
+                """
+            let found = try? await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
+            guard let values = found as? [String: Any],
+                  let isInTitle = values["inTitle"] as? Bool,
+                  let anchor = values["anchor"] as? Int,
+                  let head = values["head"] as? Int,
+                  let top = values["top"] as? Double
+            else { return nil }
+            return Place(isInTitle: isInTitle, anchor: anchor, head: head, top: top)
+        }
+
+        public func focus(at place: Place) {
+            guard let view else { return }
+            #if os(macOS)
+            view.window?.makeFirstResponder(view)
+            #else
+            view.becomeFirstResponder()
+            #endif
+            let script = """
+                if (place.inTitle) {
+                    const field = document.getElementById("title")
+                    field.focus({ preventScroll: true })
+                    field.setSelectionRange(Math.min(place.anchor, field.value.length), Math.min(place.head, field.value.length))
+                } else {
+                    const length = river.view.state.doc.length
+                    river.focus(false)
+                    river.view.dispatch({ selection: { anchor: Math.min(place.anchor, length), head: Math.min(place.head, length) } })
+                }
+                window.scrollTo(0, place.top)
+                """
+            view.call(script, ["place": ["inTitle": place.isInTitle, "anchor": place.anchor, "head": place.head, "top": place.top]])
+        }
+
+        public func focus() {
+            guard let view else { return }
+            #if os(macOS)
+            view.window?.makeFirstResponder(view)
+            #else
+            view.recordCaret(top: 0, bottom: 40, scrollY: 0)
+            view.becomeFirstResponder()
+            #endif
+            view.call("river.focus(true)")
+        }
+
+        public func focusEnd() {
+            guard let view else { return }
+            #if os(macOS)
+            view.window?.makeFirstResponder(view)
+            #else
+            let height = view.scrollView.contentSize.height
+            let scrollY = view.scrollView.contentOffset.y
+            view.recordCaret(top: max(0, height - 140 - scrollY), bottom: max(20, height - 110 - scrollY), scrollY: scrollY)
+            view.becomeFirstResponder()
+            #endif
+            view.call("river.focus(false); river.view.dispatch({ selection: { anchor: river.view.state.doc.length }, scrollIntoView: true })")
+        }
+
+        public func focusTitle() {
+            guard let view else { return }
+            #if os(macOS)
+            view.window?.makeFirstResponder(view)
+            #else
+            view.recordCaret(top: 0, bottom: 48, scrollY: 0)
+            view.becomeFirstResponder()
+            #endif
+            view.call("river.focusTitle()")
+        }
+
+        public func wrap(_ mark: String) {
+            view?.call("river.wrap(mark)", ["mark": mark])
+        }
+
+        public func color(_ kind: String, _ color: String) {
+            view?.call("river.color(kind, color)", ["kind": kind, "color": color])
+        }
+
+        public func link() {
+            view?.call("river.link()")
+        }
+
+        public func prefix(_ mark: String) {
+            view?.call("river.prefix(mark)", ["mark": mark])
+        }
+    }
+}

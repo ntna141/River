@@ -1,4 +1,5 @@
 import RiverDesign
+import RiverImages
 import RiverLibrary
 import RiverUI
 import SwiftUI

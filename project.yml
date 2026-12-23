@@ -39,6 +39,10 @@ targets:
       - package: RiverKit
         product: RiverUI
       - package: RiverKit
+        product: RiverImages
+      - package: RiverKit
+        product: RiverEditor
+      - package: RiverKit
         product: RiverDesign
       - package: RiverKit
         product: RiverWeb
@@ -81,6 +85,8 @@ targets:
       - target: River
       - package: RiverKit
         product: RiverUI
+      - package: RiverKit
+        product: RiverEditor
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(RIVER_BUNDLE_PREFIX).river.tests
@@ -168,6 +174,10 @@ targets:
       - package: RiverKit
         product: RiverUI
       - package: RiverKit
+        product: RiverImages
+      - package: RiverKit
+        product: RiverEditor
+      - package: RiverKit
         product: RiverDesign
       - package: RiverKit
         product: RiverHelperLink
@@ -191,6 +201,10 @@ targets:
     dependencies:
       - package: RiverKit
         product: RiverUI
+      - package: RiverKit
+        product: RiverImages
+      - package: RiverKit
+        product: RiverEditor
       - package: RiverKit
         product: RiverDesign
       - package: RiverKit

@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import RiverDesign
+import RiverEditor
 import RiverHelperLink
 import RiverLibrary
 import RiverUI

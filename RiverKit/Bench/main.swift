@@ -1,0 +1,34 @@
+import AppKit
+import Foundation
+
+struct Usage: Error {}
+
+@MainActor func scores(_ arguments: [String]) async throws -> [String: Double] {
+    switch arguments.first {
+    case "images":
+        return try await ImageBench.run()
+    case "editor":
+        guard arguments.count == 2 else { throw Usage() }
+        return try await EditorBench.run(assets: URL(fileURLWithPath: arguments[1], isDirectory: true))
+    default:
+        throw Usage()
+    }
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+Task { @MainActor in
+    do {
+        let found = try await scores(Array(CommandLine.arguments.dropFirst()))
+        let data = try JSONSerialization.data(withJSONObject: found, options: [.sortedKeys])
+        print(String(decoding: data, as: UTF8.self))
+        exit(0)
+    } catch is Usage {
+        FileHandle.standardError.write(Data("usage: RiverBench images | editor <assets folder>\n".utf8))
+        exit(2)
+    } catch {
+        FileHandle.standardError.write(Data("\(error)\n".utf8))
+        exit(1)
+    }
+}
+app.run()

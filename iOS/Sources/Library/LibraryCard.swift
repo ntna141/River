@@ -2,6 +2,7 @@ import CoreText
 import os
 import QuartzCore
 import RiverDesign
+import RiverImages
 import RiverLibrary
 import RiverUI
 import UIKit

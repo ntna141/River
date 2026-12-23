@@ -1,3 +1,4 @@
+import RiverEditor
 import RiverUI
 import UIKit
 import WebKit
