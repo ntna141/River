@@ -214,6 +214,8 @@ targets:
       - package: RiverKit
         product: RiverGrid
       - package: RiverKit
+        product: RiverPanes
+      - package: RiverKit
         product: RiverEditor
       - package: RiverKit
         product: RiverDesign

@@ -1,9 +1,11 @@
 import AppKit
 import RiverDesign
 import RiverEditor
+import RiverGrid
 import RiverImages
 import RiverLibrary
 import RiverMacCapture
+import RiverPanes
 import RiverUI
 import SwiftUI
 
@@ -129,10 +131,7 @@ struct LibraryView: View {
     @State private var barWidth: CGFloat?
     @State private var dialog: Dialog?
     @State private var searchClicks = ClickAway()
-    @State private var workspace = Workspace()
-    @State private var mainWidth: CGFloat = 0
-    @State private var paneSettleToken = 0
-    @State private var paneEscapeMonitor: Any?
+    private var panes = PaneModel<BesideNote>()
     @FocusState private var isSearching: Bool
 
     init(river: River, progress: CatchProgress, settings: SettingsRequest, openItem: OpenItemRequest) {
@@ -145,20 +144,8 @@ struct LibraryView: View {
 
     var body: some View {
         ZStack {
-            SplitLayout {
-                ForEach(Array(workspace.displayedPanes.enumerated()), id: \.element.id) { index, pane in
-                    let isLifted = workspace.reorder.liftedID == pane.id
-                    let isRaised = workspace.reorder.raisedID == pane.id
-                    paneView(for: pane, at: index)
-                        .layoutValue(key: SplitWidth.self, value: pane.width)
-                        .offset(x: PaneReorder.xOffset(index: index, phase: workspace.reorder))
-                        .zIndex(isRaised ? 1 : 0)
-                        .transaction { transaction in
-                            if isLifted {
-                                transaction.animation = nil
-                            }
-                        }
-                }
+            PaneStack(panes, canReorder: !isConfirming && sheet == nil, focus: focus) { pane, index in
+                paneContent(for: pane, at: index)
             }
             .background(Palette.page.ignoresSafeArea())
             .allowsHitTesting(!isConfirming)
@@ -217,19 +204,8 @@ struct LibraryView: View {
         .onChange(of: openItem.opens) {
             openItemIfPending()
         }
-        .onChange(of: workspace.panes.map(\.kept)) {
-            Pane.save(workspace.panes)
-        }
-        .onChange(of: workspace.panes.map(\.id)) { _, next in
-            guard let baseOrder = workspace.reorder.baseOrder, Set(next) != Set(baseOrder) else { return }
-            switch workspace.reorder {
-            case .dragging:
-                cancelPaneDrag(animated: false)
-            case .settling:
-                clearPaneSettling()
-            case .idle:
-                break
-            }
+        .onChange(of: panes.layout) { _, layout in
+            layout.save()
         }
         .onAppear {
             MarkdownEditor.warmUp()
@@ -240,7 +216,6 @@ struct LibraryView: View {
             await restorePanes()
         }
         .onDisappear {
-            cancelPaneDrag(animated: false)
             opening?.cancel()
             searchClicks.stop()
             model.releaseUpdates()
@@ -273,28 +248,11 @@ struct LibraryView: View {
         }
     }
 
-    private func paneView(for pane: Pane, at index: Int) -> some View {
-        PaneSlot(
-            width: pane.shownWidth,
-            limit: workspace.maxWidth(of: pane.id),
-            state: workspace.slotState(for: pane, at: index),
-            focus: { focus(pane.id) },
-            resize: { width in workspace.resize(pane.id, to: width) },
-            measure: { width in measurePane(pane.id, width) },
-            onDragBegan: { beginPaneDrag(of: pane.id, translation: $0) },
-            onDragChanged: { movePaneDrag(of: pane.id, translation: $0) },
-            onDragEnded: { endPaneDrag(of: pane.id) }
-        ) {
-            paneContent(for: pane, at: index)
-        }
-        .transition(.move(edge: pane.isLibrary ? .leading : .trailing))
-    }
-
-    @ViewBuilder private func paneContent(for pane: Pane, at index: Int) -> some View {
-        switch workspace.role(for: pane, at: index) {
-        case .soloLibrary, .splitLibrary:
+    @ViewBuilder private func paneContent(for pane: Pane<BesideNote>, at index: Int) -> some View {
+        switch pane.side {
+        case nil:
             main
-        case .soloNote(let note):
+        case let note? where !panes.isSplit:
             BesidePane(
                 library: model.library, note: note, tag: model.picked,
                 chrome: .detail(
@@ -302,19 +260,19 @@ struct LibraryView: View {
                     moveToSide: { _, _ in showLibraryPane() },
                     closePane: nil
                 ),
-                isKey: workspace.isKey(pane.id),
+                isKey: panes.isKey(pane.id), focusCount: pane.focusCount,
                 isEscapeOn: sheet == nil && !isConfirming,
                 pick: closeAndShow(tagged:),
                 openCapture: captureOpener(for: note.entry, from: .beside)
             )
-        case .splitNote(let note, let showsLibraryButton):
+        case let note?:
             BesidePane(
                 library: model.library, note: note, tag: model.picked,
                 chrome: .beside(
                     close: { closePane(pane.id) },
-                    showLibrary: showsLibraryButton ? { showLibraryPane() } : nil
+                    showLibrary: !panes.hasHome && index == 0 ? { showLibraryPane() } : nil
                 ),
-                isKey: workspace.isKey(pane.id),
+                isKey: panes.isKey(pane.id), focusCount: pane.focusCount,
                 isEscapeOn: sheet == nil && !isConfirming,
                 pick: closeAndShow(tagged:),
                 openCapture: captureOpener(for: note.entry, from: .beside)
@@ -391,8 +349,12 @@ struct LibraryView: View {
                 isPageSwipe: { direction in
                     direction == .back ? opened != nil : opened == nil && forward != nil
                 },
-                tagBarRegion: opened == nil ? tagBarRegion : HorizontalScrollRegion(),
-                progress: swipe, finish: finishSwipe, go: { $0 == .back ? goBack() : goForward() }
+                strip: opened == nil ? tagBarRegion : HorizontalScrollRegion(),
+                progress: swipe,
+                scrollsSideways: { view, point, direction in
+                    (view as? GridCardView)?.canScrollTags(at: point, forward: direction == .forward) ?? false
+                },
+                finish: finishSwipe, go: { $0 == .back ? goBack() : goForward() }
             )
             Button("Back", action: goBack)
                 .keyboardShortcut("[", modifiers: .command)
@@ -448,7 +410,7 @@ struct LibraryView: View {
                 .accessibilityHidden(true)
             Button("New Note", action: newNote)
                 .keyboardShortcut("n", modifiers: .command)
-                .disabled(!workspace.hasLibrary || !isMainKey || opened != nil || sheet != nil || isConfirming)
+                .disabled(!panes.hasHome || !isMainKey || opened != nil || sheet != nil || isConfirming)
                 .opacity(0)
                 .accessibilityHidden(true)
             Button("Undo Auto-tag") { model.undoTagAction() }
@@ -459,11 +421,11 @@ struct LibraryView: View {
         }
         .background(Palette.window.ignoresSafeArea())
         .frame(minHeight: 420)
-        .transaction(value: workspace.panes.map(\.id)) { $0.animation = nil }
+        .transaction(value: panes.ids) { $0.animation = nil }
     }
 
     private var isMainKey: Bool {
-        workspace.isMainKey
+        panes.isHomeKey
     }
 
     private var preview: OpenPage? {
@@ -491,7 +453,7 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private var filterSwipeIndicator: some View {
-        let amount = swipe.filterAmount
+        let amount = swipe.hintAmount
         if amount > 0.02, let label = model.backFilterLabel {
             let p = min(amount, 1)
             HStack(spacing: 5) {
@@ -537,7 +499,7 @@ struct LibraryView: View {
                 HStack(spacing: 6) {
                     ForEach(Shown.allCases) { tab($0.rawValue, kind: $0, tag: nil) }
                     Spacer(minLength: 8)
-                    if workspace.isSplit {
+                    if panes.isSplit {
                         closeLibraryButton
                     }
                 }
@@ -547,7 +509,7 @@ struct LibraryView: View {
             } else {
                 HStack(alignment: .top, spacing: 0) {
                     tagRow
-                    if workspace.isSplit {
+                    if panes.isSplit {
                         closeLibraryButton
                             .padding(.top, 16)
                             .padding(.trailing, margin)
@@ -558,7 +520,7 @@ struct LibraryView: View {
     }
 
     private var closeLibraryButton: some View {
-        Button("Close", systemImage: "xmark") { closePane(.library) }
+        Button("Close", systemImage: "xmark") { closePane(.home) }
             .buttonStyle(.icon)
             .help("Close library")
     }
@@ -694,7 +656,7 @@ struct LibraryView: View {
     }
 
     private var isCompact: Bool {
-        mainWidth > 0 && mainWidth < LibraryGrid.Presentation.Grid.compactWidth
+        panes.homeWidth > 0 && panes.homeWidth < LibraryGrid.Presentation.Grid.compactWidth
     }
 
     private var margin: CGFloat {
@@ -927,7 +889,7 @@ struct LibraryView: View {
             chrome: .detail(
                 back: goBack,
                 moveToSide: { entry, caret in keepBeside(entry, caret: caret) },
-                closePane: workspace.isSplit ? { closePane(.library) } : nil
+                closePane: panes.isSplit ? { closePane(.home) } : nil
             ),
             isEscapeOn: opened != nil && sheet == nil && !isConfirming,
             isKey: isMainKey,
@@ -943,12 +905,8 @@ struct LibraryView: View {
     }
 
     private func closeAndShow(tagged tag: String) {
-        if !workspace.hasLibrary {
-            cancelPaneDrag(animated: false)
-            clearPaneSettling()
-            withAnimation(.smooth(duration: 0.26)) {
-                workspace.showLibrary(replaceSolo: true)
-            }
+        if !panes.hasHome {
+            panes.showHome(replacingOnlySide: true)
         } else if opened != nil {
             opening?.cancel()
             model.releaseUpdates()
@@ -956,9 +914,9 @@ struct LibraryView: View {
             withAnimation(.smooth(duration: 0.26)) {
                 opened = nil
             }
-            _ = workspace.focus(.library)
+            panes.focus(.home)
         } else {
-            _ = workspace.focus(.library)
+            panes.focus(.home)
         }
         navigate(kind: nil, tag: tag)
     }
@@ -987,11 +945,11 @@ struct LibraryView: View {
     }
 
     private func isBeside(_ id: Item.ID) -> Bool {
-        workspace.containsNote(id)
+        panes.contains(id)
     }
 
     private func focus(_ pane: PaneID) {
-        guard !isConfirming, workspace.focus(pane) else { return }
+        guard !isConfirming, panes.focus(pane) else { return }
         NSApp.keyWindow?.makeFirstResponder(nil)
     }
 
@@ -1000,9 +958,7 @@ struct LibraryView: View {
         if forward?.entry.id == entry.id {
             forward = nil
         }
-        withAnimation(.smooth(duration: 0.26)) {
-            workspace.place(entry)
-        }
+        panes.place(BesideNote(entry: entry))
     }
 
     private func keepBeside(_ entry: LibraryEntry, caret: MarkdownEditor.Controller.Place?) {
@@ -1013,203 +969,53 @@ struct LibraryView: View {
         forward = nil
         withAnimation(.smooth(duration: 0.26)) {
             opened = nil
-            workspace.place(entry, caret: caret)
         }
+        panes.place(BesideNote(entry: entry, caret: caret))
     }
 
     private func closePane(_ id: PaneID) {
-        guard workspace.isSplit else { return }
-        cancelPaneDrag(animated: false)
-        clearPaneSettling()
-        if id == .library {
+        guard panes.isSplit else { return }
+        if id == .home {
             opening?.cancel()
             model.releaseUpdates()
             swipe.release()
             forward = nil
             opened = nil
         }
-        withAnimation(.smooth(duration: 0.26)) {
-            _ = workspace.close(id)
-        }
+        panes.close(id)
     }
 
     private func returnToLibrary(from note: BesideNote) {
-        cancelPaneDrag(animated: false)
-        clearPaneSettling()
         forward = ForwardPage(id: UUID(), entry: note.entry)
-        withAnimation(.smooth(duration: 0.26)) {
-            workspace.returnToLibrary()
-        }
+        panes.closeSides()
     }
 
     private func showLibraryPane() {
-        if workspace.hasLibrary {
-            focus(.library)
+        if panes.hasHome {
+            focus(.home)
             return
         }
-        cancelPaneDrag(animated: false)
-        clearPaneSettling()
-        withAnimation(.smooth(duration: 0.26)) {
-            workspace.showLibrary()
-        }
-    }
-
-    private func closeBeside(holding ids: Set<Item.ID>) {
-        guard workspace.panes.contains(where: { pane in
-            pane.note.map { ids.contains($0.entry.id) } ?? false
-        }) else { return }
-        cancelPaneDrag(animated: false)
-        clearPaneSettling()
-        _ = workspace.removeNotes(holding: ids)
-    }
-
-    private func measurePane(_ id: PaneID, _ width: CGFloat) {
-        if id == .library, mainWidth != width {
-            mainWidth = width
-        }
-        workspace.measure(id, width)
-    }
-
-    private func beginPaneDrag(of id: PaneID, translation: CGFloat) {
-        guard !workspace.reorder.isActive, !isConfirming, sheet == nil else { return }
-        guard let drag = PaneReorder.begin(id: id, panes: workspace.panes, translation: translation) else { return }
-        workspace.reorder = .dragging(drag)
-        installPaneEscapeMonitor()
-    }
-
-    private func movePaneDrag(of id: PaneID, translation: CGFloat) {
-        guard case .dragging(var current) = workspace.reorder, current.id == id else { return }
-        let changed = PaneReorder.update(&current, translation: translation)
-        if changed {
-            withAnimation(PaneReorder.animation) {
-                workspace.reorder = .dragging(current)
-            }
-        } else {
-            workspace.reorder = .dragging(current)
-        }
-    }
-
-    private func endPaneDrag(of id: PaneID) {
-        guard case .dragging(let current) = workspace.reorder, current.id == id else { return }
-        removePaneEscapeMonitor()
-        paneSettleToken += 1
-        let token = paneSettleToken
-        let targetOffset = current.slots[current.place] - current.homeX[current.origin]
-        let nextSettling = PaneReorder.Settle(
-            id: current.id,
-            origin: current.origin,
-            baseOrder: current.baseOrder,
-            widths: current.widths,
-            place: current.place,
-            targetOffset: targetOffset
-        )
-        withAnimation(PaneReorder.animation, completionCriteria: .removed) {
-            workspace.reorder = .settling(nextSettling)
-        } completion: {
-            guard paneSettleToken == token else { return }
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                if current.place != current.origin {
-                    workspace.commitOrder(from: current.origin, to: current.place, widths: current.widths)
-                }
-                workspace.reorder = .idle
-            }
-        }
-    }
-
-    private func cancelPaneDrag(animated: Bool) {
-        guard case .dragging(let current) = workspace.reorder else { return }
-        removePaneEscapeMonitor()
-        if animated {
-            paneSettleToken += 1
-            let token = paneSettleToken
-            let nextSettling = PaneReorder.Settle(
-                id: current.id,
-                origin: current.origin,
-                baseOrder: current.baseOrder,
-                widths: current.widths,
-                place: current.origin,
-                targetOffset: 0
-            )
-            withAnimation(PaneReorder.animation, completionCriteria: .removed) {
-                workspace.reorder = .settling(nextSettling)
-            } completion: {
-                guard paneSettleToken == token else { return }
-                clearPaneSettling()
-            }
-        } else {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                workspace.reorder = .idle
-            }
-        }
-    }
-
-    private func clearPaneSettling() {
-        paneSettleToken += 1
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            if case .settling = workspace.reorder {
-                workspace.reorder = .idle
-            }
-        }
-    }
-
-    private func installPaneEscapeMonitor() {
-        removePaneEscapeMonitor()
-        paneEscapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard event.keyCode == 53 else { return event }
-            cancelPaneDrag(animated: true)
-            return nil
-        }
-    }
-
-    private func removePaneEscapeMonitor() {
-        if let paneEscapeMonitor {
-            NSEvent.removeMonitor(paneEscapeMonitor)
-        }
-        paneEscapeMonitor = nil
+        panes.showHome()
     }
 
     private func restorePanes() async {
-        let saved = Pane.saved().prefix(BesideNote.limit + 1)
-        guard !workspace.isSplit, workspace.hasLibrary, !saved.isEmpty else { return }
-        let itemIDs = saved.compactMap { kept -> Item.ID? in
-            if case .note(let id) = kept.kind { id } else { nil }
-        }
+        let layout = PaneLayout.saved()
+        let ids = panes.sides(in: layout)
+        guard !ids.isEmpty else { return }
         let library = model.library
-        let pictures = await LibraryModel.pictures(of: itemIDs, in: library)
-        var restored: [Pane] = []
-        var hasSavedLibrary = false
-        var noteCount = 0
-        for kept in saved {
-            switch kept.kind {
-            case .library:
-                guard !hasSavedLibrary else { continue }
-                hasSavedLibrary = true
-                var pane = Pane.library
-                pane.width = kept.width
-                restored.append(pane)
-            case .note(let id):
-                guard noteCount < BesideNote.limit, id != opened?.entry?.id,
-                      let item = try? await library.item(id)
-                else { continue }
-                noteCount += 1
-                let entry = LibraryEntry(item: item, snippet: "", picture: pictures[id])
-                restored.append(Pane.note(BesideNote(entry: entry), width: kept.width))
-            }
+        let pictures = await LibraryModel.pictures(of: ids, in: library)
+        var notes: [Item.ID: BesideNote] = [:]
+        for id in ids {
+            guard let item = try? await library.item(id) else { continue }
+            notes[id] = BesideNote(entry: LibraryEntry(item: item, snippet: "", picture: pictures[id]))
         }
-        if !hasSavedLibrary && restored.count == 1 {
-            restored.insert(.library, at: 0)
+        panes.restore(layout) { id in
+            id == opened?.entry?.id ? nil : notes[id]
         }
-        workspace.restore(restored)
     }
 
     private func edit(_ entry: LibraryEntry) {
-        if workspace.focusNote(entry.id) {
+        if panes.focus(side: entry.id) {
             return
         }
         opening?.cancel()
@@ -1227,7 +1033,7 @@ struct LibraryView: View {
         swipe.settle(open: true)
         forward = nil
         isSearching = false
-        _ = workspace.focus(.library)
+        panes.focus(.home)
         withAnimation(.smooth(duration: duration)) {
             opened = .prepared(prepared)
         }
@@ -1282,7 +1088,7 @@ struct LibraryView: View {
         model.goForwardFilter()
     }
 
-    private func finishSwipe(_ direction: SwipeNavigation.Direction?) {
+    private func finishSwipe(_ direction: SwipeDirection?) {
         if opened != nil {
             var transaction = Transaction()
             transaction.disablesAnimations = true
@@ -1301,7 +1107,7 @@ struct LibraryView: View {
             withTransaction(transaction) {
                 opened = .lazy(page.id, page.entry)
                 isSearching = false
-                _ = workspace.focus(.library)
+                panes.focus(.home)
                 swipe.settle(open: opened != nil)
             }
             return
@@ -1370,7 +1176,7 @@ struct LibraryView: View {
     private func delete(_ entry: LibraryEntry) {
         Task {
             if await model.delete(entry) {
-                closeBeside(holding: [entry.id])
+                panes.remove([entry.id])
                 if case .select(var items, let open) = gridMode {
                     items.remove(entry.id)
                     gridMode = .select(items: items, tagPickerOpen: open && !items.isEmpty)
@@ -1447,7 +1253,7 @@ struct LibraryView: View {
         let count = ids.count
         Task {
             if await model.delete(ids) {
-                closeBeside(holding: ids)
+                panes.remove(ids)
                 if case .select(var items, let open) = gridMode {
                     items.subtract(ids)
                     if items.isEmpty {
@@ -1537,14 +1343,14 @@ struct LibraryView: View {
             opening?.cancel()
             clearSelection()
             sheet = nil
-            if !workspace.hasLibrary {
+            if !panes.hasHome {
                 showLibraryPane()
             }
             if opened != nil {
                 swipe.release()
                 opened = nil
             }
-            _ = workspace.focus(.library)
+            panes.focus(.home)
             model.search(query)
             gridMode = .browse(searchOpen: true)
         }
@@ -1552,16 +1358,14 @@ struct LibraryView: View {
         opening?.cancel()
         clearSelection()
         sheet = nil
-        if workspace.focusNote(id) {
+        if panes.focus(side: id) {
             return
         }
-        if !workspace.hasLibrary {
-            cancelPaneDrag(animated: false)
-            clearPaneSettling()
-            workspace.showLibrary(replaceSolo: true)
+        if !panes.hasHome {
+            panes.showHome(replacingOnlySide: true, isAnimated: false)
         }
         if opened?.entry?.id == id {
-            _ = workspace.focus(.library)
+            panes.focus(.home)
             return
         }
         if opened != nil {

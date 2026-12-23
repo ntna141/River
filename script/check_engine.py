@@ -41,6 +41,11 @@ ENGINES = {
         "looks": "ios-grid-looks",
         "phone": True,
     },
+    "panes": {
+        "tests": [("package tests", ["swift", "test", "--filter", "RiverPanesTests"], "RiverKit")],
+        "bench": ["panes"],
+        "looks": "panes-looks",
+    },
 }
 UNKNOWN_BENCH = 2
 CHECKS = [
