@@ -112,7 +112,9 @@ import Testing
         pages.closeSheet()
         #expect(pages.canShowLoadedPage)
         pages.show(note("a"))
-        #expect(!pages.canShowLoadedPage)
+        #expect(!pages.canShowLoadedPage && pages.canReplacePage)
+        pages.showSettings()
+        #expect(!pages.canReplacePage)
     }
 
     @Test(arguments: Interruption.allCases)
@@ -127,7 +129,7 @@ import Testing
         pages.load {
             await Task { for await _ in gate { break } }.value
             let loaded = LibraryPages()
-            let showsPage = loaded.canShowLoadedPage
+            let showsPage = loaded.canShowLoadedPage && loaded.canReplacePage
             let showsCapture = isShown(shot, over: loaded, from: .grid)
             report.yield(showsPage)
             report.yield(showsCapture)

@@ -5,31 +5,26 @@ import RiverHelperLink
 import RiverLibrary
 
 @MainActor @Observable
-final class OpenItemRequest {
-    private(set) var opens = 0
-    private var pendingID: Item.ID?
-    private var pendingQuery: String?
-
-    func open(_ id: Item.ID) {
-        pendingID = id
-        opens += 1
+final class LibraryRequest {
+    enum Action {
+        case open(Item.ID)
+        case search(String)
+        case startSearch
+        case newNote
+        case reopenLast
     }
 
-    func search(_ query: String) {
-        pendingQuery = query
-        opens += 1
+    private(set) var count = 0
+    private var pending: Action?
+
+    func ask(_ action: Action) {
+        pending = action
+        count += 1
     }
 
-    func consumeQuery() -> String? {
-        guard let query = pendingQuery else { return nil }
-        pendingQuery = nil
-        return query
-    }
-
-    func consume() -> Item.ID? {
-        guard let id = pendingID else { return nil }
-        pendingID = nil
-        return id
+    func consume() -> Action? {
+        defer { pending = nil }
+        return pending
     }
 }
 

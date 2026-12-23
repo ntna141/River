@@ -12,7 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let river = Result { try River() }
     let progress = CatchProgress()
     let settings = SettingsRequest()
-    let openItem = OpenItemRequest()
+    let request = LibraryRequest()
     let shortcuts = ShortcutStore()
     let helper = HelperBridge()
     let chrome = ChromeExtension()
@@ -149,7 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showWindow()
             return
         }
-        openItem.open(id)
+        request.ask(.open(id))
         showWindow()
     }
 
@@ -202,12 +202,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if inRiver, isOnboardingOpen || action == .capture { return }
         switch action {
         case .capture: catcher?.catchNow()
-        case .notch, .search, .note: helper.press(action)
+        case .notch: pressed(action, inLibrary: .reopenLast)
+        case .search: pressed(action, inLibrary: .startSearch)
+        case .note: pressed(action, inLibrary: .newNote)
         }
+    }
+
+    private func pressed(_ action: ShortcutAction, inLibrary libraryAction: LibraryRequest.Action) {
+        if isLibraryInFront {
+            request.ask(libraryAction)
+            showWindow()
+        } else {
+            helper.press(action)
+        }
+    }
+
+    private var isLibraryInFront: Bool {
+        guard NSApp.isActive, !isOnboardingOpen, case .success = river, let mainWindow else { return false }
+        return mainWindow.isVisible && !mainWindow.isMiniaturized && mainWindow.isOnActiveSpace
     }
 
     private func handle(_ event: HelperEvent) {
         switch event {
+        case .press(let action):
+            chords?.interrupt()
+            pressed(action, inRiver: false)
         case .toggleRiver:
             toggleWindow()
         case .interruptCatch:
@@ -218,7 +237,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openInApp(Item.ID(rawValue: id))
         case .openSearch(let query):
             if !isOnboardingOpen {
-                openItem.search(query)
+                request.ask(.search(query))
             }
             showWindow()
         case .catchWindow:

@@ -90,10 +90,11 @@ import Testing
         let decoded = try JSONDecoder().decode(HelperCommand.self, from: payload)
         #expect(decoded == command)
 
-        let event = HelperEvent.notchSearch(requestID: requestID, query: "notch", limit: 30)
-        var eventBuffer = try HelperFrame.encode(event)
-        let eventPayload = try #require(HelperFrame.take(from: &eventBuffer))
-        let decodedEvent = try JSONDecoder().decode(HelperEvent.self, from: eventPayload)
-        #expect(decodedEvent == event)
+        for event in [HelperEvent.notchSearch(requestID: requestID, query: "notch", limit: 30), .press(.note)] {
+            var eventBuffer = try HelperFrame.encode(event)
+            let eventPayload = try #require(HelperFrame.take(from: &eventBuffer))
+            let decodedEvent = try JSONDecoder().decode(HelperEvent.self, from: eventPayload)
+            #expect(decodedEvent == event)
+        }
     }
 }

@@ -73,7 +73,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
         self.notch = notch
 
         shortcut = WindowShortcut(hotKeys) { [weak self] action in
-            self?.pressed(action)
+            self?.pressedShortcut(action)
         }
 
         statusItem = StatusItem(
@@ -130,6 +130,14 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
         case "light": NSAppearance(named: .aqua)
         case "dark": NSAppearance(named: .darkAqua)
         default: nil
+        }
+    }
+
+    private func pressedShortcut(_ action: ShortcutAction) {
+        if action != .capture, river?.isActive == true {
+            send(.press(action))
+        } else {
+            pressed(action)
         }
     }
 

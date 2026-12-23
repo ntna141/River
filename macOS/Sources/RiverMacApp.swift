@@ -59,7 +59,7 @@ private struct MainHost: View {
         Group {
             switch appDelegate.river {
             case .success(let river):
-                LibraryView(river: river, progress: appDelegate.progress, settings: appDelegate.settings, openItem: appDelegate.openItem)
+                LibraryView(river: river, progress: appDelegate.progress, settings: appDelegate.settings, request: appDelegate.request)
             case .failure(let error):
                 ContentUnavailableView(
                     "River could not open its library", systemImage: "exclamationmark.triangle",

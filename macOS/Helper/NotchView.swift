@@ -108,7 +108,7 @@ final class NotchCaptureSession {
     }
 }
 
-enum NotchMode {
+enum NotchMode: NotchContent {
     case search
     case note(NotchNoteSession)
     case capture(NotchCaptureSession)
@@ -129,6 +129,14 @@ enum NotchMode {
         if case .capture = self { true } else { false }
     }
 
+    var draft: NotchDraft? {
+        switch self {
+        case .search: nil
+        case .note(let session): session.draft
+        case .capture(let session): session.draft
+        }
+    }
+
     var kind: Int {
         switch self {
         case .search: 0
@@ -141,8 +149,7 @@ enum NotchMode {
 @MainActor @Observable
 final class NotchState {
     var geometry: NotchGeometry
-    var isExpanded = false
-    var mode: NotchMode = .search
+    var window = NotchWindowState<NotchMode>()
     var returnEntry: LibraryEntry?
     var searchFocusToken = 0
     let toast = Toast()
@@ -150,6 +157,14 @@ final class NotchState {
 
     init(geometry: NotchGeometry) {
         self.geometry = geometry
+    }
+
+    var isExpanded: Bool {
+        window.isExpanded
+    }
+
+    var mode: NotchMode {
+        window.content
     }
 }
 

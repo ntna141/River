@@ -167,6 +167,7 @@ public enum HelperCommand: Codable, Equatable, Sendable {
 }
 
 public enum HelperEvent: Codable, Equatable, Sendable {
+    case press(ShortcutAction)
     case toggleRiver
     case interruptCatch
     case openRiver

@@ -88,7 +88,11 @@ public struct LibraryPages {
     }
 
     public var canShowLoadedPage: Bool {
-        !Task.isCancelled && sheet == nil && page == nil
+        canReplacePage && page == nil
+    }
+
+    public var canReplacePage: Bool {
+        !Task.isCancelled && sheet == nil
     }
 
     public func isShowing(capture id: Item.ID) -> Bool {

@@ -53,7 +53,7 @@ struct LibraryView: View {
     let river: River
     let progress: CatchProgress
     let settings: SettingsRequest
-    let openItem: OpenItemRequest
+    let request: LibraryRequest
     @Environment(Updater.self) private var updates
     @Environment(\.displayScale) private var displayScale
     @State private var model: LibraryModel
@@ -71,11 +71,11 @@ struct LibraryView: View {
     private var panes = PaneModel<BesideNote>()
     @FocusState private var isSearching: Bool
 
-    init(river: River, progress: CatchProgress, settings: SettingsRequest, openItem: OpenItemRequest) {
+    init(river: River, progress: CatchProgress, settings: SettingsRequest, request: LibraryRequest) {
         self.river = river
         self.progress = progress
         self.settings = settings
-        self.openItem = openItem
+        self.request = request
         _model = State(initialValue: LibraryModel(library: river.library))
     }
 
@@ -138,8 +138,8 @@ struct LibraryView: View {
         .onChange(of: settings.opens) {
             openSettingsIfPending()
         }
-        .onChange(of: openItem.opens) {
-            openItemIfPending()
+        .onChange(of: request.count) {
+            answerRequest()
         }
         .onChange(of: panes.layout) { _, layout in
             layout.save()
@@ -147,7 +147,7 @@ struct LibraryView: View {
         .onAppear {
             MarkdownEditor.warmUp()
             openSettingsIfPending()
-            openItemIfPending()
+            answerRequest()
         }
         .task {
             await restorePanes()
@@ -742,7 +742,7 @@ struct LibraryView: View {
         dialog = nil
         gridMode = .browse(searchOpen: true)
         if wasOpen {
-            isSearching = true
+            Task { isSearching = true }
         }
     }
 
@@ -1039,7 +1039,7 @@ struct LibraryView: View {
                 EditorNote(pictures: [:], title: "", text: "", library: model.library)
             }
             guard let editor else { return }
-            guard pages.canShowLoadedPage else {
+            guard pages.canReplacePage else {
                 editor.discard()
                 return
             }
@@ -1233,19 +1233,49 @@ struct LibraryView: View {
         pages.showSettings()
     }
 
-    private func openItemIfPending() {
-        if let query = openItem.consumeQuery() {
-            clearSelection()
-            pages.closeSheet()
-            if !panes.hasHome {
-                showLibraryPane()
-            }
-            closePage(duration: nil)
-            panes.focus(.home)
+    private func answerRequest() {
+        switch request.consume() {
+        case .open(let id):
+            openItem(id)
+        case .search(let query):
+            returnToGrid()
             model.search(query)
             gridMode = .browse(searchOpen: true)
+        case .startSearch:
+            returnToGrid(keepsForward: true, duration: 0.26)
+            startSearch()
+        case .newNote:
+            startNewNote()
+        case .reopenLast:
+            if pages.forward != nil {
+                goForward()
+            }
+        case nil:
+            break
         }
-        guard let id = openItem.consume() else { return }
+    }
+
+    private func returnToGrid(keepsForward: Bool = false, duration: TimeInterval? = nil) {
+        clearSelection()
+        pages.closeSheet()
+        if !panes.hasHome {
+            showLibraryPane()
+        }
+        closePage(keepsForward: keepsForward, duration: duration)
+        panes.focus(.home)
+    }
+
+    private func startNewNote() {
+        dialog = nil
+        pages.closeSheet()
+        if case .new(_, _, _, nil) = pages.page {
+            panes.focus(.home)
+        } else {
+            newNote()
+        }
+    }
+
+    private func openItem(_ id: Item.ID) {
         clearSelection()
         pages.closeSheet()
         if panes.focus(side: id) {
