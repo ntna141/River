@@ -10,6 +10,12 @@ struct Usage: Error {}
     case "editor":
         guard arguments.count == 2 else { throw Usage() }
         return try await EditorBench.run(assets: URL(fileURLWithPath: arguments[1], isDirectory: true))
+    case "grid":
+        return try await GridBench.run()
+    case "grid-looks":
+        guard arguments.count == 2 else { throw Usage() }
+        try await GridLooks.draw(into: URL(fileURLWithPath: arguments[1], isDirectory: true))
+        return [:]
     default:
         throw Usage()
     }
@@ -24,7 +30,7 @@ Task { @MainActor in
         print(String(decoding: data, as: UTF8.self))
         exit(0)
     } catch is Usage {
-        FileHandle.standardError.write(Data("usage: RiverBench images | editor <assets folder>\n".utf8))
+        FileHandle.standardError.write(Data("usage: RiverBench images | editor <assets folder> | grid | grid-looks <output folder>\n".utf8))
         exit(2)
     } catch {
         FileHandle.standardError.write(Data("\(error)\n".utf8))

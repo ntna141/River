@@ -41,6 +41,8 @@ targets:
       - package: RiverKit
         product: RiverImages
       - package: RiverKit
+        product: RiverGrid
+      - package: RiverKit
         product: RiverEditor
       - package: RiverKit
         product: RiverDesign
@@ -176,6 +178,8 @@ targets:
       - package: RiverKit
         product: RiverImages
       - package: RiverKit
+        product: RiverGrid
+      - package: RiverKit
         product: RiverEditor
       - package: RiverKit
         product: RiverDesign
@@ -203,6 +207,8 @@ targets:
         product: RiverUI
       - package: RiverKit
         product: RiverImages
+      - package: RiverKit
+        product: RiverGrid
       - package: RiverKit
         product: RiverEditor
       - package: RiverKit

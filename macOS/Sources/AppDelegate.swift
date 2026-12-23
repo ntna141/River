@@ -163,7 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         idleCleanup = Task {
             try? await Task.sleep(for: .seconds(60))
             guard !Task.isCancelled, !NSApp.isActive else { return }
-            EditorPool.shared.clear()
+            MarkdownEditor.releaseMemory()
             if case .success(let river) = river {
                 river.library.releaseMemory()
             }
@@ -176,7 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         idleCleanup = nil
         helper.dismissNotch()
         if NSApp.windows.contains(where: \.isVisible) {
-            EditorPool.shared.prepareDeferred()
+            MarkdownEditor.warmUp()
         }
     }
 
@@ -184,7 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         idleCleanup?.cancel()
         idleCleanup = nil
         ImageCache.clear()
-        EditorPool.shared.clear()
+        MarkdownEditor.releaseMemory()
         if case .success(let river) = river {
             river.library.releaseMemory()
         }
@@ -193,7 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidUnhide(_ notification: Notification) {
         if NSApp.windows.contains(where: \.isVisible) {
-            EditorPool.shared.prepareDeferred()
+            MarkdownEditor.warmUp()
         }
     }
 

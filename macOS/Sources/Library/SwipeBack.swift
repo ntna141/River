@@ -1,5 +1,6 @@
 import AppKit
 import RiverDesign
+import RiverGrid
 import RiverUI
 import SwiftUI
 
@@ -220,7 +221,7 @@ struct SwipeNavigation: NSViewRepresentable {
             }
             var view = event.window?.contentView?.hitTest(event.locationInWindow)
             while let current = view {
-                if let card = current as? LibraryCardView,
+                if let card = current as? GridCardView,
                    card.canScrollTags(at: event.locationInWindow, forward: direction == .forward) {
                     return true
                 }

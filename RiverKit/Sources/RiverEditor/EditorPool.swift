@@ -9,15 +9,15 @@ import WebKit
 private let log = Logger(subsystem: "River", category: "Editor")
 
 @MainActor
-public final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
-    public static let shared = EditorPool()
+package final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    package static let shared = EditorPool()
 
     private weak var hostStage: EditorStage?
     private weak var active: EditorWebView?
     private var spare: EditorWebView?
     private var prepareTask: Task<Void, Never>?
 
-    public func attach(_ stage: EditorStage) {
+    func attach(_ stage: EditorStage) {
         hostStage = stage
         if let spare {
             stage.holdSpare(spare)
@@ -25,13 +25,13 @@ public final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDel
         }
     }
 
-    public func detach(_ stage: EditorStage) {
+    func detach(_ stage: EditorStage) {
         if hostStage === stage {
             hostStage = nil
         }
     }
 
-    public func prepareDeferred() {
+    func prepareDeferred() {
         guard spare == nil, active == nil, prepareTask == nil else { return }
         prepareTask = Task { @MainActor in
             await Task.yield()
@@ -41,7 +41,7 @@ public final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDel
         }
     }
 
-    public func prepare() {
+    func prepare() {
         prepareTask?.cancel()
         prepareTask = nil
         guard spare == nil, active == nil, canPrepareSpare else { return }
@@ -53,7 +53,7 @@ public final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDel
         spare = view
     }
 
-    public func take() -> EditorWebView {
+    package func take() -> EditorWebView {
         prepareTask?.cancel()
         prepareTask = nil
         if let view = spare {
@@ -69,14 +69,14 @@ public final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDel
         return view
     }
 
-    public func keep(_ controller: MarkdownEditor.Controller) {
+    func keep(_ controller: MarkdownEditor.Controller) {
         if let view = controller.view, active === view {
             active = nil
         }
         prepareDeferred()
     }
 
-    public func recycle(_ view: EditorWebView) {
+    func recycle(_ view: EditorWebView) {
         if active === view {
             active = nil
         }
@@ -93,14 +93,14 @@ public final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDel
         warmIfNeeded()
     }
 
-    public func clear() {
+    func clear() {
         prepareTask?.cancel()
         prepareTask = nil
         spare?.teardown()
         spare = nil
     }
 
-    public func warmIfNeeded() {
+    func warmIfNeeded() {
         guard let view = spare, view.isReady, !view.isWarmed,
               view.window != nil, view.bounds.width > 0, view.bounds.height > 0
         else { return }
@@ -124,7 +124,7 @@ public final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDel
         #endif
     }
 
-    public func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    package func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return }
         switch kind {
         case "ready":
@@ -141,7 +141,7 @@ public final class EditorPool: NSObject, WKScriptMessageHandler, WKNavigationDel
         }
     }
 
-    public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    package func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         if let view = webView as? EditorWebView {
             if view === spare {
                 clear()

@@ -18,7 +18,7 @@ import Testing
         }
     }
 
-    private let window: NSWindow
+    let window: NSWindow
 
     init() {
         _ = NSApplication.shared
@@ -43,11 +43,11 @@ import Testing
         window.close()
     }
 
-    private func value(_ script: String, in view: EditorWebView) async throws -> String? {
+    func value(_ script: String, in view: EditorWebView) async throws -> String? {
         try await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page) as? String
     }
 
-    private func eventually(_ condition: () async throws -> Bool) async throws -> Bool {
+    func eventually(_ condition: () async throws -> Bool) async throws -> Bool {
         for _ in 0..<200 {
             if try await condition() { return true }
             try await Task.sleep(for: .milliseconds(25))
@@ -96,9 +96,9 @@ import Testing
         let editor = MarkdownEditor(
             text: Binding(get: { note.text }, set: { note.text = $0 }),
             title: Binding(get: { note.title }, set: { note.title = $0 }),
-            isLoaded: true, areImagesLoaded: true, images: [:], controller: .init(), prepared: view
+            isLoaded: true, areImagesLoaded: true, images: [:], controller: .init()
         ) { shown = true }
-        let coordinator = editor.makeCoordinator()
+        let coordinator = editor.surface.makeCoordinator()
         coordinator.attach(view)
         #expect(try await eventually { shown })
 

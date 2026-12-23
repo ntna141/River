@@ -1,4 +1,4 @@
-import RiverUI
+import RiverGrid
 import Testing
 
 @Suite struct GridPackingTests {

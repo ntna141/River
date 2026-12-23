@@ -1,15 +1,11 @@
+#if os(macOS)
 import AppKit
 import CoreText
-import os
 import QuartzCore
-import RiverDesign
 import RiverImages
-import RiverLibrary
-import RiverUI
-import SwiftUI
 
 @MainActor
-final class LibraryCardView: NSView {
+public final class GridCardView: NSView {
     enum Drag {
         case began(NSPoint)
         case moved(NSPoint)
@@ -28,9 +24,9 @@ final class LibraryCardView: NSView {
         let tags: [MenuTag]
 
         static func make(
-            for entry: LibraryEntry,
-            selected: Set<Item.ID> = [],
-            byID: [Item.ID: LibraryEntry] = [:],
+            for entry: GridCard,
+            selected: Set<GridCard.ID> = [],
+            byID: [GridCard.ID: GridCard] = [:],
             activeTag: String? = nil,
             userTags: [String]
         ) -> MenuState {
@@ -47,6 +43,21 @@ final class LibraryCardView: NSView {
             let deleteTitle = isBatch ? "Delete \(selected.count) Items" : "Delete"
             return MenuState(isBatch: isBatch, deleteTitle: deleteTitle, removeTag: removeTag, tags: tags)
         }
+    }
+
+    struct Actions {
+        var open: () -> Void = {}
+        var openBeside: (() -> Void)?
+        var select: () -> Void = {}
+        var pick: (String) -> Void = { _ in }
+        var pin: () -> Void = {}
+        var drag: ((Drag) -> Void)?
+        var delete: () -> Void = {}
+        var toggleTag: (String, Bool) -> Void = { _, _ in }
+        var copyText: () -> Void = {}
+        var copyImage: () -> Void = {}
+        var copyLink: () -> Void = {}
+        var menuState: () -> MenuState = { MenuState(isBatch: false, deleteTitle: "Delete", removeTag: nil, tags: []) }
     }
 
     private struct TagSlot {
@@ -87,8 +98,8 @@ final class LibraryCardView: NSView {
         "colors": NSNull(),
     ]
 
-    override class var isCompatibleWithResponsiveScrolling: Bool { true }
-    override var isFlipped: Bool { true }
+    public override class var isCompatibleWithResponsiveScrolling: Bool { true }
+    public override var isFlipped: Bool { true }
 
     private let bodyLayer = CALayer()
     private let contentLayer = CALayer()
@@ -108,26 +119,14 @@ final class LibraryCardView: NSView {
     private let selectionBadgeLayer = CALayer()
     private var spinner: NSProgressIndicator?
 
-    private var entry: LibraryEntry?
-    private var fetchImage: (@Sendable (FileID, Int) async -> CGImage?)?
+    private var entry: GridCard?
+    private var pictures: GridPictures?
     private var query = ""
     private var pickedTag: String?
     private var isLoading = false
     private var isSelected = false
     private var hasSelection = false
-    private var showsPin = true
-    private var onOpen: () -> Void = {}
-    private var onOpenBeside: (() -> Void)?
-    private var onSelect: () -> Void = {}
-    private var onPick: (String) -> Void = { _ in }
-    private var onPin: () -> Void = {}
-    private var onDrag: ((Drag) -> Void)?
-    private var onDelete: () -> Void = {}
-    private var onToggleTag: (String, Bool) -> Void = { _, _ in }
-    private var onCopyText: () -> Void = {}
-    private var onCopyImage: () -> Void = {}
-    private var onCopyLink: () -> Void = {}
-    private var menuState: () -> MenuState = { MenuState(isBatch: false, deleteTitle: "Delete", removeTag: nil, tags: []) }
+    private var actions = Actions()
 
     private var loadedKey: String?
     private var loadedImage: CGImage?
@@ -164,7 +163,7 @@ final class LibraryCardView: NSView {
     private var textDirty = true
     private var tagsDirty = true
     private var cachedShowsCaption = false
-    var inset = LibraryCardView.horizontalInset {
+    var inset = GridCardView.horizontalInset {
         didSet {
             guard inset != oldValue else { return }
             textDirty = true
@@ -178,7 +177,7 @@ final class LibraryCardView: NSView {
         TagLineCache.trim()
     }
 
-    override init(frame frameRect: NSRect) {
+    public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
@@ -262,21 +261,21 @@ final class LibraryCardView: NSView {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
+    public required init?(coder: NSCoder) {
         nil
     }
 
-    override func animation(forKey key: NSAnimatablePropertyKey) -> Any? {
+    public override func animation(forKey key: NSAnimatablePropertyKey) -> Any? {
         nil
     }
 
-    override var fittingSize: NSSize { bounds.size }
+    public override var fittingSize: NSSize { bounds.size }
 
-    override var intrinsicContentSize: NSSize {
+    public override var intrinsicContentSize: NSSize {
         NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
     }
 
-    override func prepareForReuse() {
+    public override func prepareForReuse() {
         super.prepareForReuse()
         cancelImage()
         iconTask?.cancel()
@@ -314,8 +313,8 @@ final class LibraryCardView: NSView {
 
     func willDisplay() {
         guard let entry else { return }
-        if entry.hasPreview, loadedImage == nil, let fetchImage {
-            loadImage(for: entry, fetch: fetchImage)
+        if entry.hasPreview, loadedImage == nil, let pictures {
+            loadImage(for: entry, fetch: pictures.fetchImage)
         }
         if textLayer.contents == nil, !textLayer.isHidden, !textLayer.frame.isEmpty {
             textLayer.setNeedsDisplay()
@@ -326,58 +325,15 @@ final class LibraryCardView: NSView {
     }
 
     func configure(
-        entry: LibraryEntry, library: Library, query: String, tag: String?, isLoading: Bool,
-        isSelected: Bool, hasSelection: Bool, showsPin: Bool = true, canSelect: Bool = true,
-        open: @escaping () -> Void, openBeside: (() -> Void)? = nil,
-        select: @escaping () -> Void,
-        pick: @escaping (String) -> Void, pin: @escaping () -> Void,
-        drag: ((Drag) -> Void)?, delete: @escaping () -> Void,
-        toggleTag: @escaping (String, Bool) -> Void,
-        copyText: @escaping () -> Void, copyImage: @escaping () -> Void, copyLink: @escaping () -> Void,
-        menuState: @escaping () -> MenuState
+        entry: GridCard, pictures: GridPictures, query: String, tag: String?, isLoading: Bool,
+        isSelected: Bool, hasSelection: Bool, canSelect: Bool, actions: Actions
     ) {
-        configure(
-            entry: entry,
-            fetchImage: { file, maxSide in try? await library.thumbnail(of: file, maxSide: maxSide) },
-            query: query, tag: tag, isLoading: isLoading,
-            isSelected: isSelected, hasSelection: hasSelection, showsPin: showsPin, canSelect: canSelect,
-            open: open, openBeside: openBeside, select: select,
-            pick: pick, pin: pin, drag: drag, delete: delete,
-            toggleTag: toggleTag, copyText: copyText, copyImage: copyImage, copyLink: copyLink, menuState: menuState
-        )
-    }
+        self.pictures = pictures
+        self.actions = actions
 
-    func configure(
-        entry: LibraryEntry,
-        fetchImage: @escaping @Sendable (FileID, Int) async -> CGImage?,
-        query: String, tag: String?, isLoading: Bool,
-        isSelected: Bool, hasSelection: Bool, showsPin: Bool = true, canSelect: Bool = true,
-        open: @escaping () -> Void, openBeside: (() -> Void)? = nil,
-        select: @escaping () -> Void,
-        pick: @escaping (String) -> Void, pin: @escaping () -> Void,
-        drag: ((Drag) -> Void)?, delete: @escaping () -> Void,
-        toggleTag: @escaping (String, Bool) -> Void,
-        copyText: @escaping () -> Void, copyImage: @escaping () -> Void, copyLink: @escaping () -> Void,
-        menuState: @escaping () -> MenuState
-    ) {
-        self.fetchImage = fetchImage
-        onOpen = open
-        onOpenBeside = openBeside
-        onSelect = select
-        onPick = pick
-        onPin = pin
-        onDrag = drag
-        onDelete = delete
-        onToggleTag = toggleTag
-        onCopyText = copyText
-        onCopyImage = copyImage
-        onCopyLink = copyLink
-        self.menuState = menuState
-
-        let selectionChanged = isSelected != self.isSelected || hasSelection != self.hasSelection || showsPin != self.showsPin
+        let selectionChanged = isSelected != self.isSelected || hasSelection != self.hasSelection
         self.isSelected = isSelected
         self.hasSelection = hasSelection
-        self.showsPin = showsPin
         self.canSelect = canSelect
         if selectionChanged {
             applySelection()
@@ -427,7 +383,7 @@ final class LibraryCardView: NSView {
         } else {
             imageClipLayer.isHidden = false
             dividerLayer.isHidden = false
-            loadImage(for: entry, fetch: fetchImage)
+            loadImage(for: entry, fetch: pictures.fetchImage)
         }
 
         configureTags(entry.tags, picked: tag)
@@ -438,7 +394,7 @@ final class LibraryCardView: NSView {
         needsLayout = true
     }
 
-    override func viewDidChangeEffectiveAppearance() {
+    public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyAppearance()
         if let entry {
@@ -449,7 +405,7 @@ final class LibraryCardView: NSView {
         needsLayout = true
     }
 
-    override func viewDidMoveToWindow() {
+    public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         let nextScale = window?.backingScaleFactor ?? 2
         if nextScale != backingScale {
@@ -462,7 +418,7 @@ final class LibraryCardView: NSView {
         applyAppearance()
     }
 
-    override func layout() {
+    public override func layout() {
         super.layout()
         guard let entry else { return }
 
@@ -502,7 +458,7 @@ final class LibraryCardView: NSView {
         contentLayer.frame = NSRect(x: 0, y: 0, width: width, height: contentHeight)
 
         let textWidth = max(0, width - inset * 2)
-        let sizeChanged = abs(textWidth - lastTextWidth) > 0.5 || abs(contentHeight - lastTextHeight) > 0.5
+        let sizeChanged = abs(textWidth - lastTextWidth) >= 0.5 || abs(contentHeight - lastTextHeight) >= 0.5
         if textDirty || sizeChanged {
             lastTextWidth = textWidth
             lastTextHeight = contentHeight
@@ -513,7 +469,7 @@ final class LibraryCardView: NSView {
         }
     }
 
-    private func layoutTextAndImage(entry: LibraryEntry, width: CGFloat, contentHeight: CGFloat, textWidth: CGFloat) {
+    private func layoutTextAndImage(entry: GridCard, width: CGFloat, contentHeight: CGFloat, textWidth: CGFloat) {
         let key = CardTextLayoutCache.Key(
             id: entry.id,
             title: entry.title,
@@ -613,11 +569,11 @@ final class LibraryCardView: NSView {
         }
     }
 
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         true
     }
 
-    override func hitTest(_ point: NSPoint) -> NSView? {
+    public override func hitTest(_ point: NSPoint) -> NSView? {
         let local = superview.map { convert(point, from: $0) } ?? point
         let modified = Self.isCardModifier(NSEvent.modifierFlags)
         if !modified, !pinLayer.isHidden, pinCovers(local) {
@@ -641,7 +597,7 @@ final class LibraryCardView: NSView {
         return nil
     }
 
-    func canScrollTags(at windowPoint: NSPoint, forward: Bool) -> Bool {
+    public func canScrollTags(at windowPoint: NSPoint, forward: Bool) -> Bool {
         let local = convert(windowPoint, from: nil)
         guard tagClipLayer.frame.contains(local) else { return false }
         let maxOffset = tagContentWidth - tagClipLayer.bounds.width
@@ -657,7 +613,7 @@ final class LibraryCardView: NSView {
         if flags.contains(.shift) {
             return .select
         }
-        if flags.contains(.command), !hasSelection, onOpenBeside != nil {
+        if flags.contains(.command), !hasSelection, actions.openBeside != nil {
             return .openBeside
         }
         return .open
@@ -701,7 +657,7 @@ final class LibraryCardView: NSView {
         CATransaction.commit()
     }
 
-    override func scrollWheel(with event: NSEvent) {
+    public override func scrollWheel(with event: NSEvent) {
         let local = convert(event.locationInWindow, from: nil)
         let maxOffset = tagContentWidth - tagClipLayer.bounds.width
         if maxOffset > 0.5, tagClipLayer.frame.contains(local) {
@@ -727,7 +683,7 @@ final class LibraryCardView: NSView {
         super.scrollWheel(with: event)
     }
 
-    override func mouseDown(with event: NSEvent) {
+    public override func mouseDown(with event: NSEvent) {
         guard !isLoading else { return }
         let local = convert(event.locationInWindow, from: nil)
         let intent = pressIntent(for: event.modifierFlags)
@@ -748,7 +704,7 @@ final class LibraryCardView: NSView {
         showFace()
     }
 
-    override func mouseDragged(with event: NSEvent) {
+    public override func mouseDragged(with event: NSEvent) {
         if isPressingPin {
             let local = convert(event.locationInWindow, from: nil)
             let inside = pinCovers(local)
@@ -764,15 +720,15 @@ final class LibraryCardView: NSView {
         guard isPressing else { return }
         let point = event.locationInWindow
         if isDragging {
-            onDrag?(.moved(point))
+            actions.drag?(.moved(point))
             return
         }
-        if pressIntent == .open, let onDrag, hypot(point.x - pressPoint.x, point.y - pressPoint.y) > Self.dragSlack {
+        if pressIntent == .open, let drag = actions.drag, hypot(point.x - pressPoint.x, point.y - pressPoint.y) > Self.dragSlack {
             isDragging = true
             isPressedIn = false
             showFace()
-            onDrag(.began(pressPoint))
-            onDrag(.moved(point))
+            drag(.began(pressPoint))
+            drag(.moved(point))
             return
         }
         isPressedIn = bounds.contains(convert(point, from: nil))
@@ -793,21 +749,21 @@ final class LibraryCardView: NSView {
         CATransaction.commit()
     }
 
-    override func mouseUp(with event: NSEvent) {
+    public override func mouseUp(with event: NSEvent) {
         let local = convert(event.locationInWindow, from: nil)
         if isPressingPin {
             isPressingPin = false
             isPinHighlighted = false
             updatePinContents()
             if !isLoading, pinCovers(local) {
-                onPin()
+                actions.pin()
             }
             return
         }
         if let tag = pressedTagName {
             pressedTagName = nil
             if !isLoading, tagHit(at: local) == tag {
-                onPick(tag)
+                actions.pick(tag)
             }
             return
         }
@@ -819,7 +775,7 @@ final class LibraryCardView: NSView {
         if isDragging {
             isDragging = false
             isPressing = false
-            onDrag?(.ended)
+            actions.drag?(.ended)
             return
         }
         guard isPressing, !isLoading else {
@@ -829,20 +785,20 @@ final class LibraryCardView: NSView {
         isPressing = false
         if bounds.contains(local) {
             if downIntent == .select || upIntent == .select || hasSelection {
-                onSelect()
-            } else if (downIntent == .openBeside || upIntent == .openBeside), let onOpenBeside {
-                onOpenBeside()
+                actions.select()
+            } else if (downIntent == .openBeside || upIntent == .openBeside), let openBeside = actions.openBeside {
+                openBeside()
             } else {
-                onOpen()
+                actions.open()
             }
         }
     }
 
-    override func menu(for event: NSEvent) -> NSMenu? {
+    public override func menu(for event: NSEvent) -> NSMenu? {
         guard !isLoading else { return nil }
-        let state = menuState()
+        let state = actions.menuState()
         let menu = NSMenu()
-        if !state.isBatch, onOpenBeside != nil {
+        if !state.isBatch, actions.openBeside != nil {
             let besideItem = NSMenuItem(title: "Open to the Side", action: #selector(openBeside), keyEquivalent: "")
             besideItem.target = self
             besideItem.image = NSImage(systemSymbolName: "rectangle.righthalf.inset.filled", accessibilityDescription: nil)
@@ -886,7 +842,7 @@ final class LibraryCardView: NSView {
             copyTextItem.image = NSImage(systemSymbolName: "square.on.square", accessibilityDescription: nil)
             menu.addItem(copyTextItem)
 
-            if entry?.link != nil {
+            if entry?.hasLink == true {
                 let copyLinkItem = NSMenuItem(title: "Copy Link", action: #selector(copyLink), keyEquivalent: "")
                 copyLinkItem.target = self
                 copyLinkItem.image = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
@@ -918,46 +874,46 @@ final class LibraryCardView: NSView {
 
     @objc private func removeActiveTag(_ sender: NSMenuItem) {
         guard !isLoading, let tag = sender.representedObject as? String else { return }
-        onToggleTag(tag, false)
+        actions.toggleTag(tag, false)
     }
 
     @objc private func toggleMenuTag(_ sender: NSMenuItem) {
         guard !isLoading, let tag = sender.representedObject as? String else { return }
-        onToggleTag(tag, sender.state != .on)
+        actions.toggleTag(tag, sender.state != .on)
     }
 
     @objc private func toggleSelection() {
         guard !isLoading else { return }
-        onSelect()
+        actions.select()
     }
 
     @objc private func openBeside() {
         guard !isLoading else { return }
-        onOpenBeside?()
+        actions.openBeside?()
     }
 
     @objc private func copyText() {
         guard !isLoading else { return }
-        onCopyText()
+        actions.copyText()
     }
 
     @objc private func copyImage() {
         guard !isLoading else { return }
-        onCopyImage()
+        actions.copyImage()
     }
 
     @objc private func copyLink() {
         guard !isLoading else { return }
-        onCopyLink()
+        actions.copyLink()
     }
 
     @objc private func deleteCard() {
-        onDelete()
+        actions.delete()
     }
 
     @objc private func togglePin() {
         guard !isLoading else { return }
-        onPin()
+        actions.pin()
     }
 
     private func applySelection() {
@@ -974,7 +930,7 @@ final class LibraryCardView: NSView {
 
     private func applyPin() {
         let isPinned = entry?.isPinned == true
-        let hidden = !showsPin || isLoading || hasSelection || !(isPinned || isHovered)
+        let hidden = isLoading || hasSelection || !(isPinned || isHovered)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         pinLayer.isHidden = hidden
@@ -993,7 +949,7 @@ final class LibraryCardView: NSView {
         )
     }
 
-    private func showsCaption(_ entry: LibraryEntry) -> Bool {
+    private func showsCaption(_ entry: GridCard) -> Bool {
         entry.isSnippet && entry.excerpt.split { !$0.isLetter }.filter { $0.count >= 2 }.count >= 4
     }
 
@@ -1025,18 +981,18 @@ final class LibraryCardView: NSView {
         let topics = Set(entry?.topics ?? [])
         let hasLeadingOrigin = tags.first.map { !topics.contains($0) } ?? false
         let ordered = picked.map(topics.contains) == true
-            ? TagNames.ordered(tags, picked: picked, keepingLeading: hasLeadingOrigin)
+            ? GridCard.ordered(tags, picked: picked, keepingLeading: hasLeadingOrigin)
             : tags
         iconTask?.cancel()
         iconTask = nil
-        if hasLeadingOrigin, let appID = entry?.appID {
-            if let cached = AppIcons.cachedCGIcon(for: appID) {
+        if hasLeadingOrigin, let appID = entry?.appID, let pictures {
+            if let cached = pictures.cachedIcon(appID) {
                 originIconImage = cached
             } else {
                 originIconImage = nil
                 let expectedID = entry?.id
                 iconTask = Task { [weak self] in
-                    let loaded = await AppIcons.loadCGIcon(for: appID)
+                    let loaded = await pictures.loadIcon(appID)
                     guard !Task.isCancelled, let self, let loaded, self.entry?.id == expectedID else { return }
                     self.originIconImage = loaded
                     if let current = self.entry {
@@ -1071,7 +1027,7 @@ final class LibraryCardView: NSView {
 
     private func layoutTags(clipWidth: CGFloat) {
         let layerWidth = hasExpandedTags ? max(tagContentWidth, clipWidth) : min(max(tagContentWidth, 0), clipWidth)
-        if abs(clipWidth - lastTagClipWidth) > 0.5 {
+        if abs(clipWidth - lastTagClipWidth) >= 0.5 {
             lastTagClipWidth = clipWidth
             tagsDirty = true
         }
@@ -1122,13 +1078,13 @@ final class LibraryCardView: NSView {
         trailingFadeLayer.isHidden = !(canScroll && tagScrollOffset + clipWidth < tagContentWidth - 0.5)
     }
 
-    private func loadImage(for entry: LibraryEntry, fetch: @escaping @Sendable (FileID, Int) async -> CGImage?) {
-        guard let file = entry.picture?.file else {
+    private func loadImage(for entry: GridCard, fetch: @escaping @Sendable (String, Int) async -> CGImage?) {
+        guard let file = entry.image else {
             cancelImage()
             return
         }
         let maxSide = entry.isTall ? 900 : 600
-        let key = "\(file.rawValue)-\(maxSide)"
+        let key = "\(file)-\(maxSide)"
         if loadedKey == key, loadedImage != nil {
             return
         }
@@ -1141,7 +1097,7 @@ final class LibraryCardView: NSView {
         }
         setImage(nil)
         imageTask = Task { [weak self] in
-            let made = await ImageCache.load(file: file, maxSide: maxSide, fetch: fetch)
+            let made = await ImageCache.load(file, maxSide: maxSide) { await fetch(file, maxSide) }
             guard !Task.isCancelled, let self, self.loadedKey == key else { return }
             self.setImage(made)
         }
@@ -1245,389 +1201,4 @@ final class LibraryCardView: NSView {
         return attributed
     }
 }
-
-@MainActor
-private struct CardColors {
-    let card: CGColor
-    let cardClear: CGColor
-    let line: CGColor
-    let chip: CGColor
-    let dim: CGColor
-    let rim: CGColor
-    let ink: CGColor
-    let inkNS: NSColor
-    let grayNS: NSColor
-    let bodyNS: NSColor
-
-    private static let light = make(isDark: false)
-    private static let dark = make(isDark: true)
-
-    static func forMode(isDark: Bool) -> CardColors {
-        isDark ? dark : light
-    }
-
-    private static func make(isDark: Bool) -> CardColors {
-        let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)!
-        var result: CardColors?
-        appearance.performAsCurrentDrawingAppearance {
-            let cardNS = Palette.cardColor.usingColorSpace(.sRGB) ?? Palette.cardColor
-            result = CardColors(
-                card: cardNS.cgColor,
-                cardClear: cardNS.withAlphaComponent(0).cgColor,
-                line: Palette.lineColor.cgColor,
-                chip: Palette.chipColor.cgColor,
-                dim: Palette.dimColor.cgColor,
-                rim: Palette.rimColor.cgColor,
-                ink: Palette.inkColor.cgColor,
-                inkNS: Palette.inkColor.usingColorSpace(.sRGB) ?? Palette.inkColor,
-                grayNS: Palette.grayColor.usingColorSpace(.sRGB) ?? Palette.grayColor,
-                bodyNS: Palette.bodyColor.usingColorSpace(.sRGB) ?? Palette.bodyColor
-            )
-        }
-        return result!
-    }
-}
-
-@MainActor
-private enum CardTextLayoutCache {
-    struct Key: Hashable {
-        let id: Item.ID
-        let title: String
-        let excerpt: String
-        let query: String
-        let hasPreview: Bool
-        let isTall: Bool
-        let showsCaption: Bool
-        let textWidth: Int
-        let contentHeight: Int
-        let isDark: Bool
-        let inset: Int
-    }
-
-    struct Entry {
-        let lines: [CardTextLayer.DrawnLine]
-        let textY: CGFloat
-        let textHeight: CGFloat
-        let imageHeight: CGFloat
-    }
-
-    private static let limit = 200
-    private static var cache: [Key: Entry] = [:]
-
-    static func get(_ key: Key) -> Entry? {
-        cache[key]
-    }
-
-    static func set(_ item: Entry, for key: Key) {
-        if cache.count >= limit {
-            cache.removeAll(keepingCapacity: true)
-        }
-        cache[key] = item
-    }
-
-    static func trim() {
-        if cache.count > 48 {
-            cache.removeAll(keepingCapacity: false)
-        }
-    }
-}
-
-@MainActor
-private enum TagLineCache {
-    struct Item {
-        let line: CTLine
-        let width: CGFloat
-        let ascent: CGFloat
-        let descent: CGFloat
-    }
-
-    private struct Key: Hashable {
-        let tag: String
-        let isChip: Bool
-        let isDark: Bool
-    }
-
-    private static let font = NSFont.systemFont(ofSize: 11, weight: .medium)
-    private static var cache: [Key: Item] = [:]
-
-    static func trim() {
-        if cache.count > 128 {
-            cache.removeAll(keepingCapacity: false)
-        }
-    }
-
-    static func item(tag: String, isChip: Bool, isDark: Bool) -> Item {
-        let key = Key(tag: tag, isChip: isChip, isDark: isDark)
-        if let existing = cache[key] {
-            return existing
-        }
-        if cache.count > 512 {
-            cache.removeAll(keepingCapacity: true)
-        }
-        let colors = CardColors.forMode(isDark: isDark)
-        let attr = NSAttributedString(
-            string: isChip ? "#\(tag)" : tag,
-            attributes: [.font: font, .foregroundColor: isChip ? colors.bodyNS : colors.grayNS]
-        )
-        let line = CTLineCreateWithAttributedString(attr)
-        var ascent: CGFloat = 0
-        var descent: CGFloat = 0
-        var leading: CGFloat = 0
-        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
-        let made = Item(line: line, width: width, ascent: ascent, descent: descent)
-        cache[key] = made
-        return made
-    }
-}
-
-@MainActor
-private enum BadgeImages {
-    private struct PinKey: Hashable {
-        let isDark: Bool
-        let isPinned: Bool
-        let isPointed: Bool
-        let isHighlighted: Bool
-        let scale: Int
-    }
-
-    private struct SelectionKey: Hashable {
-        let isDark: Bool
-        let scale: Int
-    }
-
-    private static var pins: [PinKey: CGImage] = [:]
-    private static var selections: [SelectionKey: CGImage] = [:]
-
-    static func pin(isDark: Bool, isPinned: Bool, isPointed: Bool, isHighlighted: Bool, scale: CGFloat) -> CGImage? {
-        let s = max(1, Int(scale.rounded()))
-        let key = PinKey(isDark: isDark, isPinned: isPinned, isPointed: isPointed, isHighlighted: isHighlighted, scale: s)
-        if let cached = pins[key] { return cached }
-        let image = render(side: 34, scale: CGFloat(s), isDark: isDark) { context, bounds in
-            let badge: CGFloat = 22
-            let circle = NSRect(x: bounds.midX - badge / 2, y: bounds.midY - badge / 2, width: badge, height: badge)
-            context.saveGState()
-            context.setShadow(offset: CGSize(width: 0, height: -1), blur: 4, color: NSColor.black.withAlphaComponent(0.22).cgColor)
-            Palette.badgeColor.setFill()
-            NSBezierPath(ovalIn: circle).fill()
-            context.restoreGState()
-
-            Palette.rimColor.setStroke()
-            NSBezierPath(ovalIn: circle.insetBy(dx: 0.5, dy: 0.5)).stroke()
-
-            let ink = isPinned || isPointed || isHighlighted ? Palette.inkColor : Palette.grayColor
-            let look = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
-                .applying(NSImage.SymbolConfiguration(paletteColors: [ink]))
-            guard let glyph = NSImage(systemSymbolName: isPinned ? "pin.fill" : "pin", accessibilityDescription: nil)?
-                .withSymbolConfiguration(look)
-            else { return }
-            context.saveGState()
-            context.translateBy(x: circle.midX, y: circle.midY)
-            context.rotate(by: -.pi / 4)
-            glyph.draw(
-                in: NSRect(x: -glyph.size.width / 2, y: -glyph.size.height / 2, width: glyph.size.width, height: glyph.size.height),
-                from: .zero, operation: .sourceOver, fraction: isHighlighted ? 0.6 : 1, respectFlipped: false, hints: nil
-            )
-            context.restoreGState()
-        }
-        if let image { pins[key] = image }
-        return image
-    }
-
-    static func selection(isDark: Bool, scale: CGFloat) -> CGImage? {
-        let s = max(1, Int(scale.rounded()))
-        let key = SelectionKey(isDark: isDark, scale: s)
-        if let cached = selections[key] { return cached }
-        let image = render(side: 34, scale: CGFloat(s), isDark: isDark) { context, bounds in
-            let badge: CGFloat = 22
-            let circle = NSRect(x: bounds.midX - badge / 2, y: bounds.midY - badge / 2, width: badge, height: badge)
-            context.saveGState()
-            context.setShadow(offset: CGSize(width: 0, height: -1), blur: 4, color: NSColor.black.withAlphaComponent(0.24).cgColor)
-            Palette.inkColor.setFill()
-            NSBezierPath(ovalIn: circle).fill()
-            context.restoreGState()
-
-            Palette.pageColor.setStroke()
-            let border = NSBezierPath(ovalIn: circle.insetBy(dx: 0.75, dy: 0.75))
-            border.lineWidth = 1.5
-            border.stroke()
-
-            let look = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .bold)
-                .applying(NSImage.SymbolConfiguration(paletteColors: [Palette.pageColor]))
-            guard let glyph = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
-                .withSymbolConfiguration(look)
-            else { return }
-            glyph.draw(
-                in: NSRect(
-                    x: circle.midX - glyph.size.width / 2, y: circle.midY - glyph.size.height / 2,
-                    width: glyph.size.width, height: glyph.size.height
-                ),
-                from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil
-            )
-        }
-        if let image { selections[key] = image }
-        return image
-    }
-
-    private static func render(
-        side: CGFloat, scale: CGFloat, isDark: Bool, draw: (CGContext, NSRect) -> Void
-    ) -> CGImage? {
-        let px = Int((side * scale).rounded())
-        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
-        let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        guard let ctx = CGContext(
-            data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0,
-            space: colorSpace, bitmapInfo: bitmapInfo
-        ) else { return nil }
-        ctx.scaleBy(x: scale, y: scale)
-        let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)!
-        appearance.performAsCurrentDrawingAppearance {
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-            draw(ctx, NSRect(x: 0, y: 0, width: side, height: side))
-            NSGraphicsContext.restoreGraphicsState()
-        }
-        return ctx.makeImage()
-    }
-}
-
-private final class CardTextLayer: CALayer {
-    struct DrawnLine: @unchecked Sendable {
-        let line: CTLine
-        let x: CGFloat
-        let baselineFromTop: CGFloat
-    }
-
-    private struct State: @unchecked Sendable {
-        var lines: [DrawnLine] = []
-        var height: CGFloat = 0
-    }
-
-    private let state = OSAllocatedUnfairLock(initialState: State())
-
-    override init() {
-        super.init()
-        drawsAsynchronously = false
-        contentsFormat = .RGBA8Uint
-        isOpaque = false
-    }
-
-    override init(layer: Any) {
-        super.init(layer: layer)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        nil
-    }
-
-    func update(lines: [DrawnLine], height: CGFloat) {
-        state.withLock {
-            $0.lines = lines
-            $0.height = height
-        }
-        setNeedsDisplay()
-    }
-
-    func clearBacking() {
-        contents = nil
-    }
-
-    override func draw(in ctx: CGContext) {
-        let snapshot = state.withLock { $0 }
-        guard !snapshot.lines.isEmpty else { return }
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldAntialias(true)
-        ctx.setAllowsFontSmoothing(true)
-        ctx.setShouldSmoothFonts(false)
-        ctx.textMatrix = .identity
-        let height = snapshot.height
-        for item in snapshot.lines {
-            ctx.textPosition = CGPoint(x: item.x, y: height - item.baselineFromTop)
-            CTLineDraw(item.line, ctx)
-        }
-    }
-}
-
-private final class CardTagLayer: CALayer {
-    struct Item: @unchecked Sendable {
-        let frame: CGRect
-        let isChip: Bool
-        let line: CTLine
-        let ascent: CGFloat
-        let descent: CGFloat
-    }
-
-    private struct State: @unchecked Sendable {
-        var icon: CGImage?
-        var items: [Item] = []
-        var chipColor: CGColor?
-        var height: CGFloat = 24
-        var chipPadding: CGFloat = 7
-    }
-
-    private let state = OSAllocatedUnfairLock(initialState: State())
-
-    override init() {
-        super.init()
-        drawsAsynchronously = false
-        contentsFormat = .RGBA8Uint
-        isOpaque = false
-    }
-
-    override init(layer: Any) {
-        super.init(layer: layer)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        nil
-    }
-
-    func update(icon: CGImage?, items: [Item], chipColor: CGColor, height: CGFloat, chipPadding: CGFloat) {
-        state.withLock {
-            $0.icon = icon
-            $0.items = items
-            $0.chipColor = chipColor
-            $0.height = height
-            $0.chipPadding = chipPadding
-        }
-        setNeedsDisplay()
-    }
-
-    func clearBacking() {
-        contents = nil
-    }
-
-    override func draw(in ctx: CGContext) {
-        let snapshot = state.withLock { $0 }
-        let height = snapshot.height
-        if let icon = snapshot.icon {
-            let side: CGFloat = 14
-            ctx.draw(icon, in: CGRect(x: 0, y: (height - side) / 2, width: side, height: side))
-        }
-        guard !snapshot.items.isEmpty else { return }
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldAntialias(true)
-        ctx.setAllowsFontSmoothing(true)
-        ctx.setShouldSmoothFonts(false)
-        ctx.textMatrix = .identity
-        for item in snapshot.items {
-            let rect = CGRect(
-                x: item.frame.minX,
-                y: height - item.frame.maxY,
-                width: item.frame.width,
-                height: item.frame.height
-            )
-            if item.isChip, let chipColor = snapshot.chipColor {
-                let path = CGPath(roundedRect: rect, cornerWidth: 5, cornerHeight: 5, transform: nil)
-                ctx.setFillColor(chipColor)
-                ctx.addPath(path)
-                ctx.fillPath()
-            }
-            let textX = item.isChip ? rect.minX + snapshot.chipPadding : rect.minX + 1
-            let baselineY = rect.midY - (item.ascent - item.descent) / 2
-            ctx.textPosition = CGPoint(x: textX, y: baselineY)
-            CTLineDraw(item.line, ctx)
-        }
-    }
-}
+#endif

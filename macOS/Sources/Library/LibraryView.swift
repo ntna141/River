@@ -44,7 +44,7 @@ struct LibraryView: View {
     private enum OpenPage {
         case prepared(PreparedArticle)
         case lazy(UUID, LibraryEntry)
-        case new(UUID, initialTag: String?, webView: EditorWebView?, created: LibraryEntry?)
+        case new(UUID, initialTag: String?, editor: PreparedEditor?, created: LibraryEntry?)
 
         var id: UUID {
             switch self {
@@ -66,11 +66,11 @@ struct LibraryView: View {
             if case .prepared(let article) = self { article } else { nil }
         }
 
-        var preparedWebView: EditorWebView? {
+        var preparedEditor: PreparedEditor? {
             switch self {
-            case .prepared(let article): article.webView
+            case .prepared(let article): article.editor
             case .lazy: nil
-            case .new(_, _, let webView, _): webView
+            case .new(_, _, let editor, _): editor
             }
         }
 
@@ -232,7 +232,7 @@ struct LibraryView: View {
             }
         }
         .onAppear {
-            EditorPool.shared.prepareDeferred()
+            MarkdownEditor.warmUp()
             openSettingsIfPending()
             openItemIfPending()
         }
@@ -245,7 +245,7 @@ struct LibraryView: View {
             searchClicks.stop()
             model.releaseUpdates()
             ImageCache.clear()
-            EditorPool.shared.clear()
+            MarkdownEditor.releaseMemory()
             river.library.releaseMemory()
         }
     }
@@ -923,7 +923,7 @@ struct LibraryView: View {
     private func detail(_ page: OpenPage) -> some View {
         ArticleView(
             library: model.library, entry: page.entry, prepared: page.prepared,
-            preparedWebView: page.preparedWebView, initialTag: page.initialTag, tag: model.picked,
+            preparedEditor: page.preparedEditor, initialTag: page.initialTag, tag: model.picked,
             chrome: .detail(
                 back: goBack,
                 moveToSide: { entry, caret in keepBeside(entry, caret: caret) },
@@ -933,8 +933,8 @@ struct LibraryView: View {
             isKey: isMainKey,
             pick: closeAndShow(tagged:),
             onCreated: { created in
-                if case .new(let id, let tag, let webView, _) = opened, id == page.id {
-                    opened = .new(id, initialTag: tag, webView: webView, created: created)
+                if case .new(let id, let tag, let editor, _) = opened, id == page.id {
+                    opened = .new(id, initialTag: tag, editor: editor, created: created)
                 }
             },
             openCapture: page.entry.flatMap { captureOpener(for: $0, from: .page) }
@@ -1216,9 +1216,7 @@ struct LibraryView: View {
         opening = Task {
             guard let prepared = await prepareArticle(for: entry) else { return }
             guard !Task.isCancelled, sheet == nil, opened == nil, !isBeside(entry.id) else {
-                if let webView = prepared.webView {
-                    EditorPool.shared.recycle(webView)
-                }
+                prepared.editor?.discard()
                 return
             }
             present(prepared)
@@ -1237,35 +1235,25 @@ struct LibraryView: View {
 
     private func prepareArticle(for entry: LibraryEntry) async -> PreparedArticle? {
         let library = model.library
-        let webView = EditorPool.shared.take()
-        stage.stage(webView)
-        async let stateTask = try? await library.state(of: entry.id)
-        async let picturesTask = EditorPicture.pictures(of: entry.id, in: library)
-        async let readyTask: Void = webView.waitUntilReady()
-        let (state, pictures, _) = await (stateTask, picturesTask, readyTask)
-        guard !Task.isCancelled else {
-            stage.discard(webView)
-            return nil
+        var initial: (text: String, version: Data)?
+        var pictures: [String: EditorPicture] = [:]
+        let editor = await stage.prepare {
+            async let state = try? await library.state(of: entry.id)
+            async let found = EditorPicture.pictures(of: entry.id, in: library)
+            (initial, pictures) = await (state, found)
+            guard let initial else { return nil }
+            let titled = Titled(initial.text)
+            let cover: String? = if entry.kind.isCapture, let fileID = entry.picture?.file {
+                pictures.first { $0.value.file.id == fileID }?.key
+            } else {
+                nil
+            }
+            return EditorNote(pictures: pictures, cover: cover, title: titled.title, text: titled.body, library: library)
         }
-        guard let state else {
-            stage.discard(webView)
-            return PreparedArticle(id: UUID(), entry: entry, initial: nil, isGone: true, pictures: pictures, webView: nil)
-        }
-        let titled = Titled(state.text)
-        let cover: String? = if entry.kind.isCapture, let fileID = entry.picture?.file {
-            pictures.first { $0.value.file.id == fileID }?.key
-        } else {
-            nil
-        }
-        await webView.load(
-            pictures: pictures, cover: cover, title: titled.title, text: titled.body, library: library
+        guard editor != nil || (initial == nil && !Task.isCancelled) else { return nil }
+        return PreparedArticle(
+            id: UUID(), entry: entry, initial: initial, isGone: initial == nil, pictures: pictures, editor: editor
         )
-        guard !Task.isCancelled else {
-            stage.discard(webView)
-            return nil
-        }
-        stage.release(webView)
-        return PreparedArticle(id: UUID(), entry: entry, initial: state, isGone: false, pictures: pictures, webView: webView)
     }
 
     private func goBack() {
@@ -1336,27 +1324,19 @@ struct LibraryView: View {
         clearSelection()
         let tag = model.request.tag
         opening = Task {
-            let webView = EditorPool.shared.take()
-            stage.stage(webView)
-            await webView.waitUntilReady()
-            guard !Task.isCancelled else {
-                stage.discard(webView)
-                return
+            let editor = await stage.prepare(focusesTitle: true) {
+                EditorNote(pictures: [:], title: "", text: "", library: model.library)
             }
-            await webView.load(
-                pictures: [:], title: "", text: "", library: model.library
-            )
+            guard let editor else { return }
             guard !Task.isCancelled, sheet == nil, opened == nil else {
-                stage.discard(webView)
+                editor.discard()
                 return
             }
-            stage.release(webView)
-            webView.focusesTitle = true
             swipe.settle(open: true)
             forward = nil
             isSearching = false
             withAnimation(.smooth(duration: 0.18)) {
-                opened = .new(UUID(), initialTag: tag, webView: webView, created: nil)
+                opened = .new(UUID(), initialTag: tag, editor: editor, created: nil)
             }
         }
     }
@@ -1630,9 +1610,7 @@ struct LibraryView: View {
                             return
                         }
                         guard isShowing(entry) else {
-                            if let webView = article.webView {
-                                EditorPool.shared.recycle(webView)
-                            }
+                            article.editor?.discard()
                             model.releaseUpdates()
                             return
                         }
@@ -1652,9 +1630,7 @@ struct LibraryView: View {
                     }
                     guard isShowing(entry), let article = await prepareArticle(for: entry) else { return }
                     guard isShowing(entry) else {
-                        if let webView = article.webView {
-                            EditorPool.shared.recycle(webView)
-                        }
+                        article.editor?.discard()
                         return
                     }
                     closeSheet()

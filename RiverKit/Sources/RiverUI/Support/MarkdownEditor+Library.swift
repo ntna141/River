@@ -15,7 +15,7 @@ extension MarkdownEditor {
         library: Library? = nil,
         loadThumbnail: EditorThumbnailLoader? = nil,
         controller: Controller,
-        prepared: EditorWebView?,
+        prepared: PreparedEditor? = nil,
         shown: @escaping () -> Void
     ) {
         self.init(
@@ -35,8 +35,8 @@ extension MarkdownEditor {
     }
 }
 
-extension EditorWebView {
-    public func load(
+extension EditorNote {
+    public init(
         pictures: [String: EditorPicture],
         cover: String? = nil,
         title: String,
@@ -44,8 +44,8 @@ extension EditorWebView {
         bottomInset: CGFloat = 120,
         library: Library? = nil,
         loadThumbnail: EditorThumbnailLoader? = nil
-    ) async {
-        await load(
+    ) {
+        self.init(
             images: pictures.mapValues(\.image),
             cover: cover,
             title: title,

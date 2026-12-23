@@ -22,7 +22,13 @@ ENGINES = {
         ],
         "bench": ["editor", "Shared/Editor"],
     },
+    "grid": {
+        "tests": [("package tests", ["swift", "test", "--filter", "RiverGridTests|EntryCardsTests"], "RiverKit")],
+        "bench": ["grid"],
+        "looks": "grid-looks",
+    },
 }
+UNKNOWN_BENCH = 2
 CHECKS = [
     "RiverKit/Tests", "RiverKit/Bench", "iOS/Tests", "editor/test",
     "script/check_engine.py", "script/fuzz_editor.swift", "script/fuzz_ios_editor.sh", "script/check_editor_video.py",
@@ -77,11 +83,36 @@ def export(base):
     return source
 
 
+def run_bench(binary, source, arguments):
+    return subprocess.run([str(binary), *arguments], cwd=source, capture_output=True, text=True, timeout=120)
+
+
 def score(binary, source, arguments):
-    done = subprocess.run([str(binary), *arguments], cwd=source, capture_output=True, text=True, timeout=120)
+    done = run_bench(binary, source, arguments)
     if done.returncode:
         sys.exit(f"the benchmark failed in {source}\n{done.stderr}")
     return json.loads(done.stdout)
+
+
+def draw(binary, source, command, folder):
+    shutil.rmtree(folder, ignore_errors=True)
+    done = run_bench(binary, source, [command, str(folder)])
+    if done.returncode:
+        sys.exit(f"the pictures could not be drawn in {source}\n{done.stderr}")
+    return {file.name: file.read_bytes() for file in folder.glob("*.png")}
+
+
+def looks_same(command, old, new, source):
+    before = draw(old, source, command, WORK / "looks-before")
+    after = draw(new, ROOT, command, WORK / "looks-after")
+    changed = sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
+    if not changed:
+        print(f"pass  looks the same in {len(after)} pictures")
+        return True
+    print("CHANGED  these pictures look different:")
+    for name in changed:
+        print(f"  {WORK / 'looks-before' / name}\n  {WORK / 'looks-after' / name}")
+    return False
 
 
 def compare(old, new):
@@ -111,6 +142,7 @@ def main():
     parser.add_argument("--base", default="HEAD", help="the commit to compare with")
     parser.add_argument("--rounds", type=int, default=7)
     parser.add_argument("--allow-changed-checks", action="store_true")
+    parser.add_argument("--allow-changed-looks", action="store_true")
     options = parser.parse_args()
     engine = ENGINES[options.engine]
     base = git("rev-parse", "--verify", f"{options.base}^{{commit}}")
@@ -129,8 +161,12 @@ def main():
     if subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", f"{base}:RiverKit/Bench"], capture_output=True).returncode == 0:
         source = export(base)
         old = build(source, WORK / "base-build")
-    else:
-        print(f"\n{base[:7]} has no benchmark, so there is nothing to compare with.")
+        if run_bench(old, source, engine["bench"]).returncode == UNKNOWN_BENCH:
+            source = None
+    if not source:
+        print(f"\n{base[:7]} has no benchmark for this, so there is nothing to compare with.")
+    elif "looks" in engine and not looks_same(engine["looks"], old, new, source) and not options.allow_changed_looks:
+        sys.exit("Undo that, or pass --allow-changed-looks if you meant to change how it looks.")
 
     before, after = [], []
     for round in range(options.rounds):

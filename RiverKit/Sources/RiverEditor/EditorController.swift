@@ -52,6 +52,10 @@ extension MarkdownEditor {
         }
         #endif
 
+        public func keepOpen() {
+            EditorPool.shared.keep(self)
+        }
+
         public func place() async -> Place? {
             guard let view else { return nil }
             let script = """

@@ -8,10 +8,10 @@ import WebKit
 
 private let log = Logger(subsystem: "River", category: "Editor")
 
-extension MarkdownEditor {
+extension EditorSurface {
     @MainActor
-    public final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
-        var editor: MarkdownEditor
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        var editor: EditorSurface
         weak var view: EditorWebView?
         private var isShown = false
         private var isLoadingInitial = false
@@ -22,7 +22,7 @@ extension MarkdownEditor {
         private var textVersion = 0
         private var titleVersion = 0
 
-        init(editor: MarkdownEditor) {
+        init(editor: EditorSurface) {
             self.editor = editor
         }
 
@@ -45,7 +45,7 @@ extension MarkdownEditor {
             }
         }
 
-        public func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let body = message.body as? [String: Any], let kind = body["kind"] as? String, let view else { return }
             switch kind {
             case "ready":
@@ -102,11 +102,11 @@ extension MarkdownEditor {
             }
         }
 
-        public func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
             action.request.url == EditorFiles.page ? .allow : .cancel
         }
 
-        public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             view?.isReady = false
             view?.isWarmed = false
             view?.loaded = nil

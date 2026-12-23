@@ -8,22 +8,22 @@ import WebKit
 
 private let log = Logger(subsystem: "River", category: "Editor")
 
-public final class EditorWebView: WKWebView {
-    public struct Loaded: Equatable {
-        public let images: [String: EditorImage]
-        public let cover: String?
-        public let title: String
-        public let text: String
+package final class EditorWebView: WKWebView {
+    struct Loaded: Equatable {
+        let images: [String: EditorImage]
+        let cover: String?
+        let title: String
+        let text: String
     }
 
-    public let files: EditorFiles
-    public let messages: MessageRelay
-    public var isReady = false
-    public var isWarmed = false
-    public var loaded: Loaded?
-    public var canUndo = false
-    public var canRedo = false
-    public var focusesTitle = false
+    let files: EditorFiles
+    let messages: MessageRelay
+    package var isReady = false
+    var isWarmed = false
+    var loaded: Loaded?
+    var canUndo = false
+    var canRedo = false
+    var focusesTitle = false
     #if !os(macOS)
     private struct PendingCaret {
         let docTop: CGFloat
@@ -55,7 +55,7 @@ public final class EditorWebView: WKWebView {
     private var readyWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var loadWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
-    public init() {
+    init() {
         let files = EditorFiles()
         let messages = MessageRelay()
         let configuration = WKWebViewConfiguration()
@@ -94,16 +94,16 @@ public final class EditorWebView: WKWebView {
         #endif
     }
 
-    public required init?(coder: NSCoder) {
+    package required init?(coder: NSCoder) {
         nil
     }
 
     #if os(macOS)
-    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+    package override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         true
     }
 
-    public override func viewDidMoveToWindow() {
+    package override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard focusesTitle, window != nil else { return }
         focusesTitle = false
@@ -118,7 +118,7 @@ public final class EditorWebView: WKWebView {
         keyboardDisplayLink != nil || CACurrentMediaTime() < suppressWebKitZoomUntil
     }
 
-    public func recordCaret(
+    func recordCaret(
         top: CGFloat,
         bottom: CGFloat,
         scrollY: CGFloat,
@@ -357,7 +357,7 @@ public final class EditorWebView: WKWebView {
         object_setClass(content, bare)
     }
 
-    public override func didMoveToWindow() {
+    package override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
             stopKeyboardScrollAnimation()
@@ -373,7 +373,7 @@ public final class EditorWebView: WKWebView {
     }
     #endif
 
-    public func markReady() {
+    func markReady() {
         isReady = true
         let waiters = Array(readyWaiters.values)
         readyWaiters.removeAll()
@@ -382,7 +382,7 @@ public final class EditorWebView: WKWebView {
         }
     }
 
-    public func waitUntilReady() async {
+    package func waitUntilReady() async {
         guard !isReady else { return }
         let id = UUID()
         await withTaskCancellationHandler {
@@ -400,7 +400,7 @@ public final class EditorWebView: WKWebView {
         }
     }
 
-    public static func imagePayload(_ images: [String: EditorImage]) -> [String: Any] {
+    static func imagePayload(_ images: [String: EditorImage]) -> [String: Any] {
         images.mapValues { image in
             var entry: [String: Any] = ["id": image.id]
             if let size = image.size {
@@ -410,7 +410,7 @@ public final class EditorWebView: WKWebView {
         }
     }
 
-    public func load(
+    package func load(
         images: [String: EditorImage],
         cover: String? = nil,
         title: String,
@@ -454,7 +454,7 @@ public final class EditorWebView: WKWebView {
         loaded = Loaded(images: images, cover: cover, title: title, text: text)
     }
 
-    public func resetForReuse() {
+    func resetForReuse() {
         let loads = Array(loadWaiters.values)
         loadWaiters.removeAll()
         for waiter in loads {
@@ -477,7 +477,7 @@ public final class EditorWebView: WKWebView {
         call("river.reset()")
     }
 
-    public func teardown() {
+    package func teardown() {
         let ready = Array(readyWaiters.values)
         readyWaiters.removeAll()
         for waiter in ready {
@@ -511,11 +511,11 @@ public final class EditorWebView: WKWebView {
         call("river.redo()")
     }
 
-    public override func selectAll(_ sender: Any?) {
+    package override func selectAll(_ sender: Any?) {
         call("river.selectAll()")
     }
 
-    public override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+    package override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
         switch item.action {
         case #selector(undo(_:)):
             canUndo
@@ -529,7 +529,7 @@ public final class EditorWebView: WKWebView {
     }
     #endif
 
-    public func call(_ script: String, _ arguments: [String: Any] = [:]) {
+    func call(_ script: String, _ arguments: [String: Any] = [:]) {
         callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page) { result in
             if case .failure(let error) = result {
                 log.error("\(script, privacy: .public) failed: \(String(describing: error), privacy: .public)")

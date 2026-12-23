@@ -1,15 +1,12 @@
+import RiverGrid
+
 public enum TagNames {
     public static func draft(_ raw: String) -> String {
         raw.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: "-")
     }
 
     public static func ordered(_ tags: [String], picked: String?, keepingLeading: Bool = false) -> [String] {
-        let start = keepingLeading ? 1 : 0
-        guard let picked, let index = tags.firstIndex(of: picked), index > start else { return tags }
-        var ordered = tags
-        ordered.remove(at: index)
-        ordered.insert(picked, at: start)
-        return ordered
+        GridCard.ordered(tags, picked: picked, keepingLeading: keepingLeading)
     }
 
     public static func matching(_ tags: [String], for raw: String) -> [String] {

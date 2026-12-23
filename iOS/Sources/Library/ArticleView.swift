@@ -204,7 +204,6 @@ private struct ArticleEditor: View {
             coverPicture: coverPicture,
             library: library,
             controller: controller,
-            prepared: nil,
             shown: shown
         )
     }

@@ -1,4 +1,5 @@
 import RiverDesign
+import RiverGrid
 import RiverImages
 import RiverLibrary
 import RiverUI

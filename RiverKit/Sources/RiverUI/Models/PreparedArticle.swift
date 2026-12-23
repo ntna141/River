@@ -9,7 +9,7 @@ public struct PreparedArticle {
     public nonisolated let initial: (text: String, version: Data)?
     public nonisolated let isGone: Bool
     public nonisolated let pictures: [String: EditorPicture]
-    public let webView: EditorWebView?
+    public let editor: PreparedEditor?
 
     public init(
         id: UUID,
@@ -17,13 +17,13 @@ public struct PreparedArticle {
         initial: (text: String, version: Data)?,
         isGone: Bool,
         pictures: [String: EditorPicture],
-        webView: EditorWebView?
+        editor: PreparedEditor?
     ) {
         self.id = id
         self.entry = entry
         self.initial = initial
         self.isGone = isGone
         self.pictures = pictures
-        self.webView = webView
+        self.editor = editor
     }
 }

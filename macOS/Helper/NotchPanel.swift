@@ -64,7 +64,7 @@ final class NotchPanelController: NSObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 _ = self.ensurePanel(geometry: self.state.geometry)
-                EditorPool.shared.prepareDeferred()
+                MarkdownEditor.warmUp()
             }
         }
     }
@@ -154,13 +154,13 @@ final class NotchPanelController: NSObject {
         bridge.opened(note: true)
         notePrepareTask = Task { [weak self] in
             guard let self else { return }
-            let webView = await self.prepareNoteWebView(title: "", text: "", pictures: [:], focusesTitle: true)
+            let editor = await self.prepareNewNote()
             guard !Task.isCancelled, !self.isClosing else {
-                if let webView { EditorPool.shared.recycle(webView) }
+                editor?.discard()
                 return
             }
             self.notePrepareTask = nil
-            self.state.mode = .note(NotchNoteSession(bridge: self.bridge, openedDirectly: true, prepared: webView))
+            self.state.mode = .note(NotchNoteSession(bridge: self.bridge, openedDirectly: true, prepared: editor))
             self.presentPanel()
         }
     }
@@ -178,13 +178,13 @@ final class NotchPanelController: NSObject {
         notePrepareTask = Task { [weak self] in
             guard let self else { return }
             let draft = NotchDraft(bridge: self.bridge, entry: entry)
-            let webView = await self.prepareExistingNote(draft: draft, focusesTitle: false)
+            let editor = await self.prepareExistingNote(draft: draft)
             guard !Task.isCancelled, !self.isClosing else {
-                if let webView { EditorPool.shared.recycle(webView) }
+                editor?.discard()
                 return
             }
             self.notePrepareTask = nil
-            self.state.mode = .note(NotchNoteSession(bridge: self.bridge, entry: entry, draft: draft, prepared: webView))
+            self.state.mode = .note(NotchNoteSession(bridge: self.bridge, entry: entry, draft: draft, prepared: editor))
             self.presentPanel()
         }
     }
@@ -255,7 +255,7 @@ final class NotchPanelController: NSObject {
 
     private func presentPanel() {
         guard let panel else { return }
-        EditorPool.shared.prepareDeferred()
+        MarkdownEditor.warmUp()
         if isPinned {
             panel.orderFrontRegardless()
         } else {
@@ -349,14 +349,14 @@ final class NotchPanelController: NSObject {
             notePrepareTask = Task { [weak self] in
                 guard let self else { return }
                 let draft = NotchDraft(bridge: self.bridge, entry: entry)
-                let webView = await self.prepareExistingNote(draft: draft, focusesTitle: false)
+                let editor = await self.prepareExistingNote(draft: draft)
                 guard !Task.isCancelled, !self.isClosing else {
-                    if let webView { EditorPool.shared.recycle(webView) }
+                    editor?.discard()
                     return
                 }
                 self.notePrepareTask = nil
                 let session = NotchNoteSession(
-                    bridge: self.bridge, entry: entry, draft: draft, openedDirectly: true, prepared: webView
+                    bridge: self.bridge, entry: entry, draft: draft, openedDirectly: true, prepared: editor
                 )
                 session.tags = savedTags
                 session.place = savedPlace
@@ -367,13 +367,13 @@ final class NotchPanelController: NSObject {
             bridge.opened(note: true)
             notePrepareTask = Task { [weak self] in
                 guard let self else { return }
-                let webView = await self.prepareNoteWebView(title: "", text: "", pictures: [:], focusesTitle: true)
+                let editor = await self.prepareNewNote()
                 guard !Task.isCancelled, !self.isClosing else {
-                    if let webView { EditorPool.shared.recycle(webView) }
+                    editor?.discard()
                     return
                 }
                 self.notePrepareTask = nil
-                self.state.mode = .note(NotchNoteSession(bridge: self.bridge, openedDirectly: true, prepared: webView))
+                self.state.mode = .note(NotchNoteSession(bridge: self.bridge, openedDirectly: true, prepared: editor))
                 self.presentPanel()
             }
         }
@@ -387,14 +387,14 @@ final class NotchPanelController: NSObject {
                 await activeDraft.flush()
             }
             guard let self, !Task.isCancelled, self.state.isExpanded, !self.isClosing else { return }
-            let webView = await self.prepareNoteWebView(title: "", text: "", pictures: [:], focusesTitle: true)
+            let editor = await self.prepareNewNote()
             guard !Task.isCancelled, self.state.isExpanded, !self.isClosing else {
-                if let webView { EditorPool.shared.recycle(webView) }
+                editor?.discard()
                 return
             }
             self.notePrepareTask = nil
             self.state.returnEntry = nil
-            self.state.mode = .note(NotchNoteSession(bridge: self.bridge, openedDirectly: openedDirectly, prepared: webView))
+            self.state.mode = .note(NotchNoteSession(bridge: self.bridge, openedDirectly: openedDirectly, prepared: editor))
             self.bridge.opened(note: true)
         }
     }
@@ -409,64 +409,32 @@ final class NotchPanelController: NSObject {
         notePrepareTask = Task { [weak self] in
             guard let self else { return }
             let draft = NotchDraft(bridge: self.bridge, entry: entry)
-            let webView = await self.prepareExistingNote(draft: draft, focusesTitle: false)
+            let editor = await self.prepareExistingNote(draft: draft)
             guard !Task.isCancelled, self.state.isExpanded, !self.isClosing else {
-                if let webView { EditorPool.shared.recycle(webView) }
+                editor?.discard()
                 return
             }
             self.notePrepareTask = nil
-            self.state.mode = .note(NotchNoteSession(bridge: self.bridge, entry: entry, draft: draft, prepared: webView))
+            self.state.mode = .note(NotchNoteSession(bridge: self.bridge, entry: entry, draft: draft, prepared: editor))
         }
     }
 
-    private func prepareExistingNote(draft: NotchDraft, focusesTitle: Bool) async -> EditorWebView? {
-        let webView = EditorPool.shared.take()
-        state.stage.stage(webView)
-        let draftTask = Task { @MainActor in
+    private func prepareExistingNote(draft: NotchDraft) async -> PreparedEditor? {
+        await state.stage.prepare {
             await draft.loadExisting()
+            guard !draft.isGone else { return nil }
+            return editorNote(title: draft.title, text: draft.body, pictures: draft.pictures)
         }
-        await withTaskCancellationHandler {
-            await webView.waitUntilReady()
-            await draftTask.value
-        } onCancel: {
-            draftTask.cancel()
-        }
-        guard !Task.isCancelled else {
-            state.stage.discard(webView)
-            return nil
-        }
-        if draft.isGone {
-            state.stage.discard(webView)
-            return nil
-        }
-        await webView.load(
-            pictures: draft.pictures, title: draft.title, text: draft.body,
-            bottomInset: NotchNoteContent.bottomInset,
-            loadThumbnail: { [weak bridge] file, maxSide in
-                guard let data = await bridge?.fetchThumbnailData(file: file, maxSide: maxSide) else { return nil }
-                return (data, "image/png")
-            }
-        )
-        guard !Task.isCancelled else {
-            state.stage.discard(webView)
-            return nil
-        }
-        state.stage.release(webView)
-        webView.focusesTitle = focusesTitle
-        return webView
     }
 
-    private func prepareNoteWebView(
-        title: String, text: String, pictures: [String: EditorPicture], focusesTitle: Bool
-    ) async -> EditorWebView? {
-        let webView = EditorPool.shared.take()
-        state.stage.stage(webView)
-        await webView.waitUntilReady()
-        guard !Task.isCancelled else {
-            state.stage.discard(webView)
-            return nil
+    private func prepareNewNote() async -> PreparedEditor? {
+        await state.stage.prepare(focusesTitle: true) {
+            editorNote(title: "", text: "", pictures: [:])
         }
-        await webView.load(
+    }
+
+    private func editorNote(title: String, text: String, pictures: [String: EditorPicture]) -> EditorNote {
+        EditorNote(
             pictures: pictures, title: title, text: text,
             bottomInset: NotchNoteContent.bottomInset,
             loadThumbnail: { [weak bridge] file, maxSide in
@@ -474,13 +442,6 @@ final class NotchPanelController: NSObject {
                 return (data, "image/png")
             }
         )
-        guard !Task.isCancelled else {
-            state.stage.discard(webView)
-            return nil
-        }
-        state.stage.release(webView)
-        webView.focusesTitle = focusesTitle
-        return webView
     }
 
     private func switchToSearch() {

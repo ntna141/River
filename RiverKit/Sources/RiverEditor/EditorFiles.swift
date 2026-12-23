@@ -2,18 +2,18 @@ import Foundation
 import WebKit
 
 @MainActor
-public final class EditorFiles: NSObject, WKURLSchemeHandler {
-    public static let scheme = "river"
-    public static let page = URL(string: "\(scheme)://editor/index.html")!
-    nonisolated public static let largestSide = 1600
+package final class EditorFiles: NSObject, WKURLSchemeHandler {
+    static let scheme = "river"
+    static let page = URL(string: "\(scheme)://editor/index.html")!
+    nonisolated static let largestSide = 1600
 
-    public static var folder = Bundle.main.resourceURL?.appendingPathComponent("Editor", isDirectory: true)
+    package static var folder = Bundle.main.resourceURL?.appendingPathComponent("Editor", isDirectory: true)
 
-    public var images: [String: EditorImage] = [:]
-    public var loadImage: EditorImageLoader?
+    var images: [String: EditorImage] = [:]
+    var loadImage: EditorImageLoader?
     private var loading: [ObjectIdentifier: Task<Void, Never>] = [:]
 
-    public func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+    package func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
         guard let url = task.request.url else {
             task.didFailWithError(URLError(.badURL))
             return
@@ -38,11 +38,11 @@ public final class EditorFiles: NSObject, WKURLSchemeHandler {
         }
     }
 
-    public func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
+    package func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
         loading.removeValue(forKey: ObjectIdentifier(task))?.cancel()
     }
 
-    public func reset() {
+    func reset() {
         for task in loading.values {
             task.cancel()
         }
@@ -72,10 +72,10 @@ public final class EditorFiles: NSObject, WKURLSchemeHandler {
     }
 }
 
-public final class MessageRelay: NSObject, WKScriptMessageHandler {
-    public weak var target: (any WKScriptMessageHandler)?
+final class MessageRelay: NSObject, WKScriptMessageHandler {
+    weak var target: (any WKScriptMessageHandler)?
 
-    public func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         target?.userContentController(controller, didReceive: message)
     }
 }

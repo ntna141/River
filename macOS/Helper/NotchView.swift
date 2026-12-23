@@ -2,6 +2,7 @@ import AppKit
 import Observation
 import RiverDesign
 import RiverEditor
+import RiverGrid
 import RiverHelperLink
 import RiverLibrary
 import RiverUI
@@ -47,7 +48,7 @@ final class NotchNoteSession {
     let openedDirectly: Bool
     let draft: NotchDraft
     let controller = MarkdownEditor.Controller()
-    let preparedWebView: EditorWebView?
+    let preparedEditor: PreparedEditor?
     var isEditorShown: Bool
     var tags: [String]
     var isAddingTag = false
@@ -59,23 +60,23 @@ final class NotchNoteSession {
         controller.endFind()
     }
 
-    init(bridge: NotchBridge, openedDirectly: Bool, prepared: EditorWebView? = nil) {
+    init(bridge: NotchBridge, openedDirectly: Bool, prepared: PreparedEditor? = nil) {
         isNew = true
         self.openedDirectly = openedDirectly
         draft = NotchDraft(bridge: bridge)
-        preparedWebView = prepared
+        preparedEditor = prepared
         isEditorShown = prepared != nil
         tags = []
     }
 
     init(
         bridge: NotchBridge, entry: LibraryEntry, draft: NotchDraft? = nil,
-        openedDirectly: Bool = false, prepared: EditorWebView? = nil
+        openedDirectly: Bool = false, prepared: PreparedEditor? = nil
     ) {
         isNew = false
         self.openedDirectly = openedDirectly
         self.draft = draft ?? NotchDraft(bridge: bridge, entry: entry)
-        preparedWebView = prepared
+        preparedEditor = prepared
         isEditorShown = prepared != nil
         tags = entry.topics
     }
@@ -849,7 +850,7 @@ struct NotchNoteContent: View {
                         return (data, "image/png")
                     },
                     controller: session.controller,
-                    prepared: session.preparedWebView
+                    prepared: session.preparedEditor
                 ) {
                     session.isEditorShown = true
                     focusEditor()
@@ -861,7 +862,7 @@ struct NotchNoteContent: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
-            if session.preparedWebView != nil, !session.isNew {
+            if session.preparedEditor != nil, !session.isNew {
                 Task { @MainActor in
                     focusEditor()
                 }

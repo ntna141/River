@@ -1,5 +1,4 @@
-import RiverEditor
-import RiverUI
+@testable import RiverEditor
 import UIKit
 import WebKit
 import XCTest
@@ -273,7 +272,7 @@ final class EditorKeyboardFuzzTests: XCTestCase {
         let view1 = EditorPool.shared.take()
         attach(view1)
         await view1.waitUntilReady()
-        await view1.load(pictures: [:], title: "Note One", text: makeLongMarkdown(lines: 45))
+        await view1.load(images: [:], title: "Note One", text: makeLongMarkdown(lines: 45))
         await waitScrollLayout(view1)
 
         let overlap: CGFloat = 336
@@ -302,7 +301,7 @@ final class EditorKeyboardFuzzTests: XCTestCase {
         XCTAssertTrue(view2 === view1, "Expected EditorPool to reuse recycled EditorWebView")
         attach(view2)
         await view2.waitUntilReady()
-        await view2.load(pictures: [:], title: "Note Two", text: makeLongMarkdown(lines: 45))
+        await view2.load(images: [:], title: "Note Two", text: makeLongMarkdown(lines: 45))
         await waitScrollLayout(view2)
 
         let expected2 = expectedTargetY(webView: view2, top: caretTop, bottom: caretBottom, baseY: 0, overlap: overlap)
@@ -330,7 +329,7 @@ final class EditorKeyboardFuzzTests: XCTestCase {
         let webView = EditorPool.shared.take()
         attach(webView)
         await webView.waitUntilReady()
-        await webView.load(pictures: [:], title: "Scroll Fuzz \(seed)", text: makeLongMarkdown(lines: 60))
+        await webView.load(images: [:], title: "Scroll Fuzz \(seed)", text: makeLongMarkdown(lines: 60))
         await waitScrollLayout(webView)
 
         let contentHeight = webView.scrollView.contentSize.height
@@ -413,7 +412,7 @@ final class EditorKeyboardFuzzTests: XCTestCase {
         let webView = EditorPool.shared.take()
         attach(webView)
         await webView.waitUntilReady()
-        await webView.load(pictures: [:], title: "Interruption Fuzz", text: makeLongMarkdown(lines: 50))
+        await webView.load(images: [:], title: "Interruption Fuzz", text: makeLongMarkdown(lines: 50))
         await waitScrollLayout(webView)
 
         let overlap: CGFloat = 336
@@ -522,7 +521,7 @@ final class EditorKeyboardFuzzTests: XCTestCase {
 
         Plain line below horizontal rule.
         """
-        await webView.load(pictures: [:], title: "iOS Touch Fuzz", text: richDoc)
+        await webView.load(images: [:], title: "iOS Touch Fuzz", text: richDoc)
         try await Task.sleep(for: .milliseconds(100))
 
         let touchPoints = try await webView.evaluateJavaScript("navigator.maxTouchPoints") as? Int ?? 0
@@ -580,7 +579,7 @@ final class EditorKeyboardFuzzTests: XCTestCase {
         XCTAssertTrue(spy.caretMessages.contains(where: { ($0["focus"] as? Bool) == true }), "Quote tap missed caret focus message")
 
         let longDoc = makeLongMarkdown(lines: 35)
-        await webView.load(pictures: [:], title: "iOS Touch Random \(seed)", text: longDoc)
+        await webView.load(images: [:], title: "iOS Touch Random \(seed)", text: longDoc)
         await waitScrollLayout(webView)
 
         for step in 0..<steps {

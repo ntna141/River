@@ -1,9 +1,9 @@
 #if os(macOS)
 import AppKit
-public typealias PlatformView = NSView
+typealias PlatformView = NSView
 #else
 import UIKit
-public typealias PlatformView = UIView
+typealias PlatformView = UIView
 #endif
 import SwiftUI
 
@@ -14,7 +14,7 @@ public final class EditorStage {
 
     public init() {}
 
-    public func attach(_ view: PlatformView) {
+    func attach(_ view: PlatformView) {
         guard container !== view else { return }
         container = view
         if let staged, staged.superview !== view {
@@ -23,13 +23,13 @@ public final class EditorStage {
         EditorPool.shared.attach(self)
     }
 
-    public func detach(_ view: PlatformView) {
+    func detach(_ view: PlatformView) {
         guard container === view else { return }
         container = nil
         EditorPool.shared.detach(self)
     }
 
-    public func stage(_ webView: EditorWebView) {
+    func stage(_ webView: EditorWebView) {
         if let previous = staged, previous !== webView {
             EditorPool.shared.recycle(previous)
         }
@@ -42,7 +42,7 @@ public final class EditorStage {
         }
     }
 
-    public func holdSpare(_ webView: EditorWebView) {
+    func holdSpare(_ webView: EditorWebView) {
         guard staged == nil, let container else { return }
         if webView.superview !== container {
             mount(webView, in: container)
@@ -51,14 +51,14 @@ public final class EditorStage {
         }
     }
 
-    public func release(_ webView: EditorWebView) {
+    func release(_ webView: EditorWebView) {
         if staged === webView {
             staged = nil
         }
         webView.removeFromSuperview()
     }
 
-    public func discard(_ webView: EditorWebView) {
+    func discard(_ webView: EditorWebView) {
         if staged === webView {
             staged = nil
         }
@@ -76,14 +76,26 @@ public final class EditorStage {
     }
 }
 
+public struct StageHost: View {
+    let stage: EditorStage
+
+    public init(stage: EditorStage) {
+        self.stage = stage
+    }
+
+    public var body: some View {
+        StageSurface(stage: stage)
+    }
+}
+
 #if os(macOS)
-public struct StageHost: NSViewRepresentable {
-    public final class Container: NSView {
-        public override func hitTest(_ point: NSPoint) -> NSView? {
+private struct StageSurface: NSViewRepresentable {
+    final class Container: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? {
             nil
         }
 
-        public override func layout() {
+        override func layout() {
             super.layout()
             if bounds.width > 0, bounds.height > 0 {
                 EditorPool.shared.warmIfNeeded()
@@ -91,28 +103,24 @@ public struct StageHost: NSViewRepresentable {
         }
     }
 
-    public let stage: EditorStage
+    let stage: EditorStage
 
-    public init(stage: EditorStage) {
-        self.stage = stage
-    }
-
-    public func makeCoordinator() -> EditorStage {
+    func makeCoordinator() -> EditorStage {
         stage
     }
 
-    public func makeNSView(context: Context) -> Container {
+    func makeNSView(context: Context) -> Container {
         let view = Container()
         view.wantsLayer = true
         stage.attach(view)
         return view
     }
 
-    public func updateNSView(_ view: Container, context: Context) {
+    func updateNSView(_ view: Container, context: Context) {
         stage.attach(view)
     }
 
-    public static func dismantleNSView(_ view: Container, coordinator: EditorStage) {
+    static func dismantleNSView(_ view: Container, coordinator: EditorStage) {
         coordinator.detach(view)
         for subview in view.subviews {
             subview.removeFromSuperview()
@@ -120,13 +128,13 @@ public struct StageHost: NSViewRepresentable {
     }
 }
 #else
-public struct StageHost: UIViewRepresentable {
-    public final class Container: UIView {
-        public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+private struct StageSurface: UIViewRepresentable {
+    final class Container: UIView {
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
             nil
         }
 
-        public override func layoutSubviews() {
+        override func layoutSubviews() {
             super.layoutSubviews()
             if bounds.width > 0, bounds.height > 0 {
                 EditorPool.shared.warmIfNeeded()
@@ -134,28 +142,24 @@ public struct StageHost: UIViewRepresentable {
         }
     }
 
-    public let stage: EditorStage
+    let stage: EditorStage
 
-    public init(stage: EditorStage) {
-        self.stage = stage
-    }
-
-    public func makeCoordinator() -> EditorStage {
+    func makeCoordinator() -> EditorStage {
         stage
     }
 
-    public func makeUIView(context: Context) -> Container {
+    func makeUIView(context: Context) -> Container {
         let view = Container()
         view.isUserInteractionEnabled = false
         stage.attach(view)
         return view
     }
 
-    public func updateUIView(_ view: Container, context: Context) {
+    func updateUIView(_ view: Container, context: Context) {
         stage.attach(view)
     }
 
-    public static func dismantleUIView(_ view: Container, coordinator: EditorStage) {
+    static func dismantleUIView(_ view: Container, coordinator: EditorStage) {
         coordinator.detach(view)
         for subview in view.subviews {
             subview.removeFromSuperview()
