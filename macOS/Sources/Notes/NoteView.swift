@@ -1,5 +1,5 @@
-import RiverCore
-import RiverKit
+import RiverLibrary
+import RiverUI
 import SwiftUI
 
 struct NoteView: View {

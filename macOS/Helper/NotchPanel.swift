@@ -1,7 +1,7 @@
 import AppKit
 import OSLog
-import RiverCore
-import RiverKit
+import RiverLibrary
+import RiverUI
 import SwiftUI
 
 @MainActor

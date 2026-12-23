@@ -1,8 +1,9 @@
 import AppKit
 import Observation
-import RiverCore
-import RiverHelperKit
-import RiverKit
+import RiverDesign
+import RiverHelperLink
+import RiverLibrary
+import RiverUI
 import SwiftUI
 
 struct NotchGeometry: Equatable {

@@ -2,7 +2,7 @@ import CloudKit
 import CoreGraphics
 import Foundation
 import ImageIO
-import RiverKit
+import RiverLibrary
 import Testing
 import UniformTypeIdentifiers
 

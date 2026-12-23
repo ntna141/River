@@ -1,8 +1,8 @@
 #if DEBUG
 import AppKit
-import RiverCore
-import RiverHelperKit
-import RiverKit
+import RiverHelperLink
+import RiverLibrary
+import RiverUI
 
 @MainActor
 final class NotchPreview {

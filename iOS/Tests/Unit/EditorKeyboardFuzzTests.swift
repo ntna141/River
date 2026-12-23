@@ -1,4 +1,4 @@
-import RiverCore
+import RiverUI
 import UIKit
 import WebKit
 import XCTest

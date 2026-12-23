@@ -1,7 +1,8 @@
 import AppKit
 import Observation
-import RiverCore
-import RiverHelperKit
+import RiverDesign
+import RiverHelperLink
+import RiverUI
 import SwiftUI
 
 @MainActor

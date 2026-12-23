@@ -1,5 +1,5 @@
 import AppKit
-import RiverHelperKit
+import RiverHelperLink
 
 @MainActor
 final class StatusItem: NSObject, NSMenuDelegate {

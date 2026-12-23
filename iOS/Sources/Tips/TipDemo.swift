@@ -1,5 +1,6 @@
-import RiverCore
-import RiverKit
+import RiverDesign
+import RiverLibrary
+import RiverUI
 import SwiftUI
 
 protocol TipBeat: CaseIterable, Hashable, Comparable, RawRepresentable<Int>, Sendable where AllCases == [Self] {

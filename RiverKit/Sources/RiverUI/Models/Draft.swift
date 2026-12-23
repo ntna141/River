@@ -1,0 +1,236 @@
+import Foundation
+import Observation
+import RiverLibrary
+
+@MainActor @Observable
+public final class Draft {
+    public var text = "" {
+        didSet {
+            if !isUpdatingParts {
+                let parsed = Titled(text)
+                parsedTitle = parsed.title
+                parsedBody = parsed.body
+            }
+            let nonEmpty = !text.isEmpty
+            if hasText != nonEmpty {
+                hasText = nonEmpty
+            }
+            if text != oldValue, !isShowing {
+                isSettled = false
+                schedule()
+            }
+        }
+    }
+
+    public var title: String {
+        get {
+            _ = text
+            return parsedTitle
+        }
+        set {
+            let clean = newValue.split(whereSeparator: \.isNewline).joined(separator: " ")
+            let note = Titled(title: clean, body: parsedBody)
+            parsedTitle = clean
+            isUpdatingParts = true
+            text = note.text
+            isUpdatingParts = false
+        }
+    }
+
+    public var body: String {
+        get {
+            _ = text
+            return parsedBody
+        }
+        set {
+            let note = Titled(title: parsedTitle, body: newValue)
+            parsedBody = newValue
+            isUpdatingParts = true
+            text = note.text
+            isUpdatingParts = false
+        }
+    }
+
+    public private(set) var id: Item.ID?
+    public private(set) var createdEntry: LibraryEntry?
+    public var pendingTags: [String] = []
+    public private(set) var isLoaded = false
+    public private(set) var isGone = false
+    public private(set) var isSettled = true
+    public private(set) var hasText = false
+
+    private let library: Library
+    private let quiet: Duration
+    private let onCreated: ((LibraryEntry) -> Void)?
+    private var version: Data?
+    private var timer: Task<Void, Never>?
+    private var active: Task<Void, Never>?
+    private var isShowing = false
+    private var isEditing = false
+    @ObservationIgnored private var parsedTitle = ""
+    @ObservationIgnored private var parsedBody = ""
+    @ObservationIgnored private var isUpdatingParts = false
+
+    public init(
+        library: Library, id: Item.ID, initial: (text: String, version: Data)? = nil, isGone: Bool = false,
+        quiet: Duration = .milliseconds(600)
+    ) {
+        self.library = library
+        self.id = id
+        self.quiet = quiet
+        self.onCreated = nil
+        if let initial {
+            let parsed = Titled(initial.text)
+            parsedTitle = parsed.title
+            parsedBody = parsed.body
+            text = initial.text
+            hasText = !initial.text.isEmpty
+            version = initial.version
+            isLoaded = true
+        } else if isGone {
+            self.isGone = true
+            isLoaded = true
+        }
+    }
+
+    public init(
+        library: Library, initialTags: [String] = [], quiet: Duration = .milliseconds(600),
+        onCreated: ((LibraryEntry) -> Void)? = nil
+    ) {
+        self.library = library
+        self.id = nil
+        self.quiet = quiet
+        self.pendingTags = initialTags
+        self.onCreated = onCreated
+        self.isLoaded = true
+    }
+
+    public func follow() async {
+        guard !isGone else { return }
+        if let id {
+            await library.beginEditing(id)
+            isEditing = true
+        }
+        let updates = await library.updates()
+        if id != nil {
+            await serialize { await self.pull() }
+        }
+        isLoaded = true
+        if !isGone {
+            for await _ in updates {
+                if Task.isCancelled { break }
+                if id != nil {
+                    await serialize { await self.pull() }
+                }
+                if isGone { break }
+            }
+        }
+        timer?.cancel()
+        await Task {
+            await flush()
+            if isEditing, let id {
+                isEditing = false
+                await library.endEditing(id)
+            }
+        }.value
+    }
+
+    public func flush() async {
+        timer?.cancel()
+        await serialize { await self.save() }
+    }
+
+    private func schedule() {
+        timer?.cancel()
+        timer = Task { [weak self, quiet] in
+            try? await Task.sleep(for: quiet)
+            if !Task.isCancelled {
+                await self?.flush()
+            }
+        }
+    }
+
+    private func save() async {
+        if id == nil {
+            let typed = text
+            guard !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                isSettled = true
+                return
+            }
+            let tags = Set(pendingTags)
+            do {
+                let (item, savedVersion) = try await library.addDraft(typed, tags: tags)
+                id = item.id
+                version = savedVersion
+                pendingTags.removeAll()
+                isEditing = true
+                let entry = LibraryEntry(item: item, snippet: "", picture: nil)
+                createdEntry = entry
+                onCreated?(entry)
+                if text == typed {
+                    show(item.text)
+                    isSettled = true
+                    return
+                }
+            } catch {
+                return
+            }
+        }
+        while let id, let base = version, !isSettled {
+            let typed = text
+            do {
+                let saved = try await library.save(typed, of: id, basedOn: base)
+                version = saved.version
+                if text == typed {
+                    show(saved.text)
+                    isSettled = true
+                }
+            } catch LibraryError.unknownItem {
+                return markGone()
+            } catch {
+                return
+            }
+        }
+    }
+
+    private func pull() async {
+        guard let id else { return }
+        do {
+            if let version {
+                guard let current = try await library.version(of: id) else { return markGone() }
+                guard current != version else { return }
+                if !isSettled { return await save() }
+            }
+            guard let state = try await library.state(of: id) else { return markGone() }
+            if version == nil || isSettled {
+                version = state.version
+                if isSettled { show(state.text) }
+            } else {
+                await save()
+            }
+        } catch {}
+    }
+
+    private func serialize(_ work: @MainActor @escaping () async -> Void) async {
+        while let active {
+            await active.value
+        }
+        let task = Task {
+            defer { self.active = nil }
+            await work()
+        }
+        active = task
+        await task.value
+    }
+
+    private func markGone() {
+        version = nil
+        isGone = true
+    }
+
+    private func show(_ shown: String) {
+        isShowing = true
+        text = shown
+        isShowing = false
+    }
+}

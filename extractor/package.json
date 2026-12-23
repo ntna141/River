@@ -4,7 +4,7 @@
   "exports": "./src/index.js",
   "private": true,
   "scripts": {
-    "build": "esbuild src/index.js --bundle --format=iife --global-name=RiverExtractor --minify --target=chrome120,safari18 --outfile=../RiverKit/Sources/RiverWebKit/Resources/extractor.js"
+    "build": "esbuild src/index.js --bundle --format=iife --global-name=RiverExtractor --minify --target=chrome120,safari18 --outfile=../RiverKit/Sources/RiverWeb/Resources/extractor.js"
   },
   "dependencies": {
     "defuddle": "0.19.13"

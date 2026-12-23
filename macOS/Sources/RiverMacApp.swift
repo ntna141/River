@@ -1,6 +1,6 @@
 import AppKit
-import RiverCore
-import RiverMacKit
+import RiverMacCapture
+import RiverUI
 import SwiftUI
 
 @main

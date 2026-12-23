@@ -1,6 +1,7 @@
 import PhotosUI
-import RiverCore
-import RiverKit
+import RiverDesign
+import RiverLibrary
+import RiverUI
 import SwiftUI
 
 struct SettingsView: View {

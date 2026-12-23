@@ -11,12 +11,12 @@ let package = Package(
     name: "RiverKit",
     platforms: [.iOS(.v18), .macOS(.v15)],
     products: [
-        .library(name: "RiverKit", targets: ["RiverKit"]),
-        .library(name: "RiverWebKit", targets: ["RiverWebKit"]),
-        .library(name: "RiverCore", targets: ["RiverCore"]),
+        .library(name: "RiverLibrary", targets: ["RiverLibrary"]),
+        .library(name: "RiverWeb", targets: ["RiverWeb"]),
+        .library(name: "RiverDesign", targets: ["RiverDesign"]),
         .library(name: "RiverUI", targets: ["RiverUI"]),
-        .library(name: "RiverMacKit", targets: ["RiverMacKit"]),
-        .library(name: "RiverHelperKit", targets: ["RiverHelperKit"]),
+        .library(name: "RiverHelperLink", targets: ["RiverHelperLink"]),
+        .library(name: "RiverMacCapture", targets: ["RiverMacCapture"]),
     ],
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift", from: "7.6.0"),
@@ -25,7 +25,7 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "RiverKit",
+            name: "RiverLibrary",
             dependencies: [
                 .product(name: "GRDB", package: "GRDB.swift"),
                 .product(name: "Loro", package: "loro-swift"),
@@ -33,22 +33,23 @@ let package = Package(
             ],
             swiftSettings: [.enableUpcomingFeature("InternalImportsByDefault")]
         ),
-        .target(name: "RiverWebKit", dependencies: ["RiverKit"], resources: [.copy("Resources/extractor.js")]),
-        .target(name: "RiverUI"),
-        .target(name: "RiverCore", dependencies: ["RiverKit", "RiverUI"]),
-        .target(name: "RiverHelperKit"),
-        .target(name: "RiverMacKit", dependencies: ["RiverKit", "RiverCore", "RiverHelperKit"], resources: [.copy("clutter.bin")]),
+        .target(name: "RiverWeb", dependencies: ["RiverLibrary"], resources: [.copy("Resources/extractor.js")]),
+        .target(name: "RiverDesign"),
+        .target(name: "RiverUI", dependencies: ["RiverLibrary", "RiverDesign"]),
+        .target(name: "RiverHelperLink"),
+        .target(name: "RiverMacCapture", dependencies: ["RiverLibrary", "RiverHelperLink"], resources: [.copy("clutter.bin")]),
         .testTarget(
-            name: "RiverKitTests",
+            name: "RiverLibraryTests",
             dependencies: [
-                "RiverKit",
-                "RiverCore",
+                "RiverLibrary",
+                "RiverUI",
                 .product(name: "GRDB", package: "GRDB.swift"),
                 .product(name: "Loro", package: "loro-swift"),
             ]
         ),
-        .testTarget(name: "RiverWebKitTests", dependencies: ["RiverWebKit", "RiverKit", "RiverCore"]),
-        .testTarget(name: "RiverMacKitTests", dependencies: ["RiverMacKit", "RiverCore", "RiverKit", "RiverHelperKit"], resources: [.copy("Fixtures")]),
+        .testTarget(name: "RiverUIModelTests", dependencies: ["RiverUI", "RiverLibrary"]),
+        .testTarget(name: "RiverWebTests", dependencies: ["RiverWeb", "RiverLibrary", "RiverUI"]),
+        .testTarget(name: "RiverMacCaptureTests", dependencies: ["RiverMacCapture", "RiverLibrary", "RiverHelperLink"], resources: [.copy("Fixtures")]),
     ],
     swiftLanguageModes: [.v6]
 )

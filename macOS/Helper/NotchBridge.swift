@@ -2,9 +2,9 @@ import AppKit
 import Foundation
 import ImageIO
 import Observation
-import RiverCore
-import RiverHelperKit
-import RiverKit
+import RiverHelperLink
+import RiverLibrary
+import RiverUI
 
 @MainActor @Observable
 final class NotchBridge {

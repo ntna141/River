@@ -1,6 +1,6 @@
 import AppKit
-import RiverHelperKit
-import RiverMacKit
+import RiverHelperLink
+import RiverMacCapture
 
 @MainActor
 final class CatchShortcut {

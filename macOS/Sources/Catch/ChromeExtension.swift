@@ -1,7 +1,7 @@
 import AppKit
 import Observation
 import OSLog
-import RiverMacKit
+import RiverMacCapture
 
 @MainActor @Observable
 final class ChromeExtension {

@@ -1,5 +1,6 @@
 import AppKit
-import RiverCore
+import RiverDesign
+import RiverUI
 import SwiftUI
 
 struct HorizontalScrollRegion: Equatable {

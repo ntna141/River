@@ -1,8 +1,8 @@
 import AppKit
 import Observation
 import OSLog
-import RiverHelperKit
-import RiverKit
+import RiverHelperLink
+import RiverLibrary
 
 @MainActor @Observable
 final class OpenItemRequest {

@@ -10,7 +10,7 @@ npm run build --silent
 
 cd "$ROOT_DIR/chrome"
 mkdir -p dist
-cp ../RiverKit/Sources/RiverWebKit/Resources/extractor.js dist/
+cp ../RiverKit/Sources/RiverWeb/Resources/extractor.js dist/
 VERSION="$(node -p "require('./manifest.json').version")"
 ZIP="$ROOT_DIR/build/river-chrome-$VERSION.zip"
 

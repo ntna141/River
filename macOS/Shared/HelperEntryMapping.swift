@@ -1,8 +1,8 @@
 import CoreGraphics
 import Foundation
-import RiverCore
-import RiverHelperKit
-import RiverKit
+import RiverHelperLink
+import RiverLibrary
+import RiverUI
 
 extension LibraryEntry {
     var helperEntry: HelperEntry {

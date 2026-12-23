@@ -1,7 +1,8 @@
 import AppKit
-import RiverCore
-import RiverKit
-import RiverMacKit
+import RiverDesign
+import RiverLibrary
+import RiverMacCapture
+import RiverUI
 import SwiftUI
 
 struct LibraryView: View {

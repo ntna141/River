@@ -18,7 +18,7 @@ Downloads stay on the device until River saves the captured page in **Links**. S
 
 River tries to upload completed downloads to iCloud in the background. If the share extension saves a page itself, it requests a background refresh. iOS decides when River can run. If the upload does not finish, the next sync includes the saved page and its notes.
 
-GitHub Actions checks the unsigned iOS app on pull requests and pushes to `main`. The Release workflow checks the files in each commit on `main`. Changes to iOS or RiverWebKit go to TestFlight. Changes to macOS, RiverMacKit, or RiverHelperKit publish the Mac download and Sparkle update. Changes to shared sources, bundled editor files, or shared build settings release both apps. The workflow checks file paths, so platform-specific code inside a shared file still releases both apps. Changes to tests or documentation alone skip both releases.
+GitHub Actions checks the unsigned iOS app on pull requests and pushes to `main`. The Release workflow checks the files in each commit on `main`. Changes to iOS or RiverWeb go to TestFlight. Changes to macOS, RiverMacCapture, or RiverHelperLink publish the Mac download and Sparkle update. Changes to shared sources, bundled editor files, or shared build settings release both apps. The workflow checks file paths, so platform-specific code inside a shared file still releases both apps. Changes to tests or documentation alone skip both releases.
 
 For a push with several commits, each platform builds its commits in order. A merge counts as one commit. If GitHub has no previous commit to compare, or the push replaces the branch history, the workflow releases both apps at the new branch tip.
 
@@ -31,7 +31,7 @@ The iOS job uses the repository secret `APPLE_TEAM_ID`. Allow the `testflight` G
 - For upload, set `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_PRIVATE_KEY_BASE64` (base64 of the App Store Connect team key).
 - For signing, set `IOS_DISTRIBUTION_P12` (base64 of the Apple Distribution certificate and private key), `IOS_DISTRIBUTION_P12_PASSWORD`, `IOS_APP_STORE_PROFILE` and `IOS_SHARE_STORE_PROFILE` (base64 of the matching App Store profiles for the app and extension). Renew the certificate and profiles before they expire. Run `ios-check` after each change.
 
-The local CloudKit schema is in [iOS/River.ckdb](iOS/River.ckdb). River uses the private database in `iCloud.app.syncedvector.river`. Compare the schema with the live development schema and [Records.swift](RiverKit/Sources/RiverKit/Sync/Records.swift) before deployment. Check `File.crop` for image crops and `Item.file` for documents larger than 500,000 bytes.
+The local CloudKit schema is in [iOS/River.ckdb](iOS/River.ckdb). River uses the private database in `iCloud.app.syncedvector.river`. Compare the schema with the live development schema and [Records.swift](RiverKit/Sources/RiverLibrary/Sync/Records.swift) before deployment. Check `File.crop` for image crops and `Item.file` for documents larger than 500,000 bytes.
 
 For TestFlight, the app needs an App Store Connect record and the production CloudKit schema. Sign in to Xcode with the same team. Run `./script/testflight.sh --upload` to archive, sign, and upload the current checkout. Xcode manages the build number. To distribute the build to external testers, add it to the external group in App Store Connect and submit it for TestFlight review if required.
 

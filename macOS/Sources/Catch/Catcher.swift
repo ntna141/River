@@ -1,8 +1,8 @@
 import AppKit
 import OSLog
-import RiverHelperKit
-import RiverKit
-import RiverMacKit
+import RiverHelperLink
+import RiverLibrary
+import RiverMacCapture
 
 @MainActor
 final class Catcher {

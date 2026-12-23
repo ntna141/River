@@ -1,9 +1,9 @@
 import AppKit
 import Darwin
-import RiverCore
-import RiverHelperKit
-import RiverKit
-import RiverMacKit
+import RiverHelperLink
+import RiverLibrary
+import RiverMacCapture
+import RiverUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {

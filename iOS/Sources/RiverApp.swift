@@ -1,8 +1,9 @@
 import AppIntents
 import BackgroundTasks
-import RiverCore
-import RiverKit
-import RiverWebKit
+import RiverDesign
+import RiverLibrary
+import RiverUI
+import RiverWeb
 import SwiftUI
 import UIKit
 

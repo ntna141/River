@@ -1,4 +1,4 @@
-import RiverUI
+import RiverDesign
 import SwiftUI
 
 struct WideButtonStyle: ButtonStyle {
