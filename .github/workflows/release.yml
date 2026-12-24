@@ -47,7 +47,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.commits.outputs.ios) }}
     environment: testflight
-    runs-on: xcode-27
+    runs-on: namespace-profile-river
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -55,9 +55,13 @@ jobs:
           ref: ${{ matrix.revision }}
           persist-credentials: false
       - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_27.2.app
+        run: |
+          if [ -d /Applications/Xcode_27.2.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app
+          fi
+          xcodebuild -version
       - name: Install xcodegen
-        run: brew install xcodegen
+        run: command -v xcodegen >/dev/null || brew install xcodegen
       - name: Sign iOS app and optionally upload to TestFlight
         env:
           RELEASE_INDEX: ${{ matrix.index }}
@@ -119,14 +123,14 @@ jobs:
           fi
 
   mac:
-    needs: [commits, ios]
-    if: always() && needs.commits.result == 'success' && needs.commits.outputs.mac != '[]'
+    needs: commits
+    if: needs.commits.outputs.mac != '[]'
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
         include: ${{ fromJSON(needs.commits.outputs.mac) }}
-    runs-on: xcode-27
+    runs-on: namespace-profile-river
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -134,9 +138,13 @@ jobs:
           ref: ${{ matrix.revision }}
           persist-credentials: false
       - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_27.2.app
+        run: |
+          if [ -d /Applications/Xcode_27.2.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app
+          fi
+          xcodebuild -version
       - name: Install xcodegen
-        run: brew install xcodegen
+        run: command -v xcodegen >/dev/null || brew install xcodegen
       - name: Import certificate
         env:
           DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
