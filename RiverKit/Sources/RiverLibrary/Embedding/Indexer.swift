@@ -58,7 +58,7 @@ actor Indexer {
 
     func start(listeningTo updates: AsyncStream<Void>) {
         guard !stopped else { return }
-        self.updates = Task(priority: .background) { [weak self] in
+        self.updates = Task(priority: .utility) { [weak self] in
             for await _ in updates {
                 await self?.wakeUp()
             }
@@ -78,7 +78,7 @@ actor Indexer {
             await active.value
         }
         guard !stopped else { return }
-        let task = Task<Void, Never>(priority: .background) { [weak self] in
+        let task = Task<Void, Never>(priority: .utility) { [weak self] in
             await self?.drainNow()
         }
         active = task
@@ -89,7 +89,7 @@ actor Indexer {
         guard !stopped else { return }
         dirty = true
         if active == nil {
-            active = Task(priority: .background) { [weak self] in
+            active = Task(priority: .utility) { [weak self] in
                 await self?.loop()
             }
         }
@@ -116,7 +116,7 @@ actor Indexer {
     private func scheduleWakeUp(at deadline: Date?) {
         timer?.cancel()
         guard !stopped, let deadline else { return }
-        timer = Task(priority: .background) { [weak self] in
+        timer = Task(priority: .utility) { [weak self] in
             let delay = deadline.timeIntervalSinceNow
             if delay > 0 {
                 try? await Task.sleep(for: .seconds(delay))
@@ -252,6 +252,9 @@ actor Indexer {
                 plans.append((item.id, item.parts, pieces))
             }
 
+            let missing = plans.flatMap(\.pieces).filter { $0.vector == nil && !$0.isPicture }.map { (title: $0.title, text: $0.text) }
+            async let textVectors = missing.isEmpty ? [] : embedder.embedTitledDocuments(missing)
+
             for preview in previews.values {
                 wanted.append(Picture(file: preview.file, crop: preview.crop, vector: nil, preview: preview))
             }
@@ -290,8 +293,7 @@ actor Indexer {
                 }
             }
 
-            let missing = plans.flatMap(\.pieces).filter { $0.vector == nil && !$0.isPicture }.map { (title: $0.title, text: $0.text) }
-            var results = try await (missing.isEmpty ? [] : embedder.embedTitledDocuments(missing))[...]
+            var results = try await textVectors[...]
             guard results.count == missing.count else {
                 log.error("embedder returned \(results.count) results for \(missing.count) texts")
                 return 0

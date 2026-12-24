@@ -191,6 +191,26 @@ public final class River {
         }
     }
 
+    public func embedInBackground() async {
+        if model != .ready {
+            do {
+                guard let embedder = try await source.loadIfInstalled() else { return }
+                await library.startEmbedding(with: embedder)
+                model = .ready
+                if embedder.embedPictures != nil {
+                    pictureModel = .ready
+                }
+            } catch {
+                Self.log.error("could not load model in background: \(error.localizedDescription, privacy: .public)")
+                return
+            }
+        }
+        await library.flushEmbedding()
+        if let embedder = await library.embedder {
+            await embedder.unload()
+        }
+    }
+
     private static func hasCloudEntitlement(for container: String) -> Bool {
         #if os(macOS)
         guard let task = SecTaskCreateFromSelf(nil),

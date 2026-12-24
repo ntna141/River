@@ -66,7 +66,7 @@ public struct TextEmbedder: Sendable {
         var embedPictures: (@Sendable ([CGImage]) async throws -> [Result<[Float], any Error>])?
         if pictures {
             embedPictures = { images in
-                try await embedder.embeddings(images.map { Input.image($0, detail: .standard) }).collect()
+                try await embedder.embeddings(images.map { Input.image($0, detail: .auto) }).collect()
             }
         }
         return TextEmbedder(

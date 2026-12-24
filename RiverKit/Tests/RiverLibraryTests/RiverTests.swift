@@ -88,6 +88,23 @@ actor FakeModel {
         }
     }
 
+    @Test func backgroundEmbeddingLoadsInstalledModelWithoutDownloading() async throws {
+        try await withRiver(installed: true) { river, model in
+            let note = try await river.library.add("receipt from the airport")
+            await river.embedInBackground()
+            #expect(river.model == .ready)
+            #expect(await model.downloads == 0)
+            #expect(try await river.library.waiting() == 0)
+            #expect(try await river.library.vectors(for: note, model: "fake").count == 1)
+        }
+        try await withRiver(installed: false) { river, model in
+            _ = try await river.library.add("receipt from the airport")
+            await river.embedInBackground()
+            #expect(river.model == .idle)
+            #expect(await model.downloads == 0)
+        }
+    }
+
     @Test func anInstalledModelIsNotDownloadedAgain() async throws {
         try await withRiver(installed: true) { river, model in
             await river.prepareModel()
