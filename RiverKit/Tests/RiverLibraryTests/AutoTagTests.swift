@@ -35,6 +35,145 @@ import UniformTypeIdentifiers
         )
     }
 
+    @Test func openCapturesGetTagsBeforeTheBacklogWhileAnOpenNoteWaits() async throws {
+        try await withLibrary { library, directory in
+            let embedder = tagEmbedder(pictureMeaning: "travel")
+            await library.startEmbedding(with: embedder, quiet: .seconds(3600))
+            try await library.createTag("travel")
+            let page = try source(in: directory, "page")
+            let link = try await library.add(
+                .unembedded("airport flight plane"), kind: .link, title: "News",
+                attaching: Attachment(name: "page.md", type: "net.daringfireball.markdown", contents: page)
+            ).item
+            let url = try picture(width: 300, height: 200, in: directory)
+            let photo = try await library.add(
+                .unembedded(""), kind: .picture, attaching: Attachment(name: "trip.png", type: "public.png", contents: url)
+            ).item
+            let note = try await library.add("airport flight plane", kind: .note)
+            for id in [link, photo, note] { await library.beginEditing(id) }
+            for n in 0..<Indexer.batch {
+                try await library.add("pending note \(n)", kind: .note)
+            }
+            let worker = Indexer(library: library, embedder: embedder, quiet: .zero)
+            #expect(await worker.embedPending(quiet: 0) == 2)
+            #expect(try await library.item(link).tags == ["travel"])
+            #expect(try await library.item(photo).tags == ["travel"])
+            #expect(try await library.waiting(pictures: true) == Indexer.batch + 1)
+            #expect(await worker.embedPending(quiet: 0) == Indexer.batch)
+            #expect(try await library.pendingVectors(model: "fake", pictures: true).map(\.id) == [note])
+            await worker.stop()
+        }
+    }
+
+    @Test func newestCaptureHasTagsBeforeTheNextOneStartsEmbedding() async throws {
+        try await withLibrary { library, directory in
+            try await library.createTag("travel")
+            let page = try source(in: directory, "page")
+            let file = Attachment(name: "page.md", type: "net.daringfireball.markdown", contents: page)
+            let older = try await library.add(.unembedded("airport flight plane"), kind: .link, attaching: file).item
+            let url = try picture(width: 300, height: 200, in: directory)
+            let newest = try await library.add(
+                .unembedded(""), kind: .picture, attaching: Attachment(name: "trip.png", type: "public.png", contents: url)
+            ).item
+            let fake = tagEmbedder(pictureMeaning: "travel")
+            let embedder = TextEmbedder(
+                model: "fake", maxTokens: 500, minimumScore: 0.5,
+                countTokens: fake.countTokens, embedDocuments: { [weak library] texts in
+                    #expect(try await library?.item(newest).tags == ["travel"])
+                    return try await fake.embedDocuments(texts)
+                }, embedQuery: fake.embedQuery, embedPictures: fake.embedPictures
+            )
+            await library.startEmbedding(with: embedder, quiet: .seconds(3600))
+            await library.flushEmbedding()
+            #expect(try await library.item(older).tags == ["travel"])
+        }
+    }
+
+    @Test func failedCaptureDoesNotBlockPendingNotes() async throws {
+        try await withLibrary { library, directory in
+            let fake = fakeEmbedder()
+            let failing = TextEmbedder(
+                model: "fake", maxTokens: 500, minimumScore: 0.5, countTokens: fake.countTokens,
+                embedDocuments: fake.embedDocuments, embedQuery: fake.embedQuery, embedPictures: { _ in throw Oops() }
+            )
+            let url = try picture(width: 300, height: 200, in: directory)
+            let photo = try await library.add(
+                .unembedded(""), kind: .picture, attaching: Attachment(name: "trip.png", type: "public.png", contents: url)
+            ).item
+            try await library.add("airport ticket", kind: .note)
+            let worker = Indexer(library: library, embedder: failing, quiet: .zero)
+            #expect(await worker.embedPending(quiet: 0) == 1)
+            #expect(try await library.pendingVectors(model: "fake", pictures: true).map(\.id) == [photo])
+        }
+    }
+
+    @Test func savedProfilesRefreshAsTheLibraryGrowsAndWhenPicturesBecomeAvailable() async throws {
+        try await withLibrary { library, directory in
+            let cache = TagProfileCache(directory: directory)
+            let text = tagEmbedder()
+            let pictures = tagEmbedder(pictureMeaning: "travel")
+            try await library.createTag("travel")
+            await library.startEmbedding(with: text, quiet: .seconds(3600))
+            try await library.add("airport flight")
+            await library.flushEmbedding()
+            #expect(await cache.load(for: text).values.first?.embeddedCount == 1)
+            #expect(await cache.load(for: pictures).isEmpty)
+
+            let reopened = try Library(directory: directory)
+            await reopened.startEmbedding(with: text, quiet: .seconds(3600))
+            for n in 0..<5 { try await reopened.add("recipe for dinner number \(n)") }
+            await reopened.flushEmbedding()
+            #expect(await cache.load(for: text).values.first?.embeddedCount == 6)
+            await reopened.startEmbedding(with: pictures, quiet: .seconds(3600))
+            try await reopened.add("airport ticket")
+            await reopened.flushEmbedding()
+            #expect(await cache.load(for: pictures).values.first?.embeddedCount == 7)
+        }
+    }
+
+    @Test func reopeningReusesProfilesAndRebuildsStaleOrUnreadableOnes() async throws {
+        try await withLibrary { initial, directory in
+            try await initial.createTag("travel")
+            let queries = Embedded()
+            func reopen(_ model: String = "fake") async throws -> Library {
+                let library = try Library(directory: directory)
+                let fake = fakeEmbedder()
+                let embedder = TextEmbedder(
+                    model: model, maxTokens: 500, minimumScore: 0.5, countTokens: fake.countTokens,
+                    embedDocuments: fake.embedDocuments, embedQuery: { query in
+                        await queries.add([query])
+                        return meaning(query)
+                    }
+                )
+                await library.startEmbedding(with: embedder, quiet: .seconds(3600))
+                return library
+            }
+            func addLink(_ library: Library, text: String = "airport flight plane", tag: String = "travel") async throws {
+                let page = try source(in: directory, "page")
+                let id = try await library.add(
+                    .unembedded(text), kind: .link,
+                    attaching: Attachment(name: "page.md", type: "net.daringfireball.markdown", contents: page)
+                ).item
+                await library.flushEmbedding()
+                #expect(try await library.item(id).tags == [tag])
+            }
+
+            try await addLink(reopen())
+            #expect(await queries.all == ["travel"])
+            let second = try await reopen()
+            try await addLink(second)
+            #expect(await queries.all == ["travel"])
+            _ = try await second.renameTag("travel", to: "recipe")
+            try await addLink(reopen(), text: "dinner recipe pasta", tag: "recipe")
+            #expect(await queries.all == ["travel", "recipe"])
+            try await addLink(reopen("updated"), text: "dinner recipe pasta", tag: "recipe")
+            #expect(await queries.all == ["travel", "recipe", "recipe"])
+            try Data("invalid".utf8).write(to: directory.appendingPathComponent("tag-profiles.plist"))
+            try await addLink(reopen("updated"), text: "dinner recipe pasta", tag: "recipe")
+            #expect(await queries.all == ["travel", "recipe", "recipe", "recipe"])
+        }
+    }
+
     @Test func autoTagExistingMatchesRelevantItemsAndSupportsUndo() async throws {
         try await withLibrary { library, _ in
             await library.startEmbedding(with: tagEmbedder(), quiet: .seconds(3600))

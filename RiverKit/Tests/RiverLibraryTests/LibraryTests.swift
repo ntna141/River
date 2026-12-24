@@ -43,7 +43,7 @@ import Testing
             for (id, kind) in [(link, Item.Kind.link), (edited, nil), (plain, nil), (document, .doc), (screen, .picture)] {
                 let doc = try ItemDoc(id, author: 1)
                 try doc.fill(text: notes, source: .link(url), kind: kind, at: Date())
-                try Docs.save(db, doc, over: nil)
+                try insertBeforeTrash(db, doc)
             }
             let change = try Docs.load(db, edited, author: 2).doc
             try change.setKind(.link)

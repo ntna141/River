@@ -59,6 +59,7 @@ struct SettingsView: View {
                         SyncControl(river: river)
                     }
                     .help("Keeps your library in sync across devices")
+                    RecentlyDeletedRow(library: river.library)
                 }
                 SettingsRow("Updates", status: updateStatus, symbol: "arrow.down.circle") {
                     if updates.availableVersion != nil {

@@ -29,7 +29,7 @@ import Testing
         var database: OpaquePointer?
         defer { sqlite3_close(database) }
         try #require(sqlite3_open(directory.appendingPathComponent("store.sqlite").path, &database) == SQLITE_OK)
-        let trigger = "CREATE TRIGGER blocked BEFORE DELETE ON items BEGIN SELECT RAISE(ABORT, 'blocked'); END"
+        let trigger = "CREATE TRIGGER blocked BEFORE UPDATE OF trashed ON items BEGIN SELECT RAISE(ABORT, 'blocked'); END"
         try #require(sqlite3_exec(database, trigger, nil, nil, nil) == SQLITE_OK)
     }
 
@@ -96,6 +96,20 @@ import Testing
             #expect(try await shows("Deleted 2 items", "trash", after: 1))
             #expect(cleanUps == [0, 1])
             #expect(try await library.items(limit: 10).isEmpty)
+        }
+    }
+
+    @Test func aDeleteCanBeUndoneOnce() async throws {
+        try await withLibrary { library, _ in
+            let actions = ItemActions(model: LibraryModel(library: library), toast: toast)
+            let ids: Set = [try await library.add("a"), try await library.add("b")]
+            actions.delete(ids) {}
+            #expect(try await shows("Deleted 2 items", "trash"))
+            #expect(try await library.trashed().count == 2)
+            toast.performUndo()
+            #expect(try await shows("Restored 2 items", "arrow.uturn.backward", after: 1))
+            #expect(toast.undo == nil)
+            #expect(Set(try await library.items().map(\.id)) == ids)
         }
     }
 

@@ -106,6 +106,21 @@ struct ItemDoc {
         }
     }
 
+    func setTrashed(_ date: Date?) throws {
+        let fields = document.getMap(id: "item")
+        if let date {
+            guard trashed == nil else { return }
+            try fields.insert(key: "trashed", v: date.milliseconds)
+        } else if fields.get(key: "trashed") != nil {
+            try fields.delete(key: "trashed")
+        }
+    }
+
+    var trashed: Date? {
+        guard case let .i64(date)? = document.getMap(id: "item").get(key: "trashed")?.asValue() else { return nil }
+        return Date(milliseconds: date)
+    }
+
     func setText(_ text: String) throws {
         let text = Item.noteText(text)
         let note = document.getText(id: "note")
@@ -193,7 +208,7 @@ struct ItemDoc {
                 source: Item.Source(.init(link: string("link"), app: string("app"), bundleID: string("bundleID"), window: string("window"))),
                 origin: Tags.origin(link: string("link"), app: string("app")),
                 kind: string("kind").flatMap(Item.Kind.init(rawValue:)), pin: pin, asset: string("asset"),
-                cloudAsset: string("cloudAsset")
+                cloudAsset: string("cloudAsset"), trashed: trashed
             )
         }
     }

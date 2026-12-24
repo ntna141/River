@@ -312,7 +312,7 @@ public struct DeleteConfirmDialog: View {
     public var body: some View {
         ConfirmDialog(
             title: count == 1 ? "Delete item?" : "Delete \(count) items?",
-            detail: "This permanently removes them from your library.",
+            detail: "You can restore them for 30 days from Recently Deleted in Settings.",
             confirmTitle: "Delete",
             isDestructive: true,
             cancel: cancel,

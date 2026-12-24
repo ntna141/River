@@ -119,7 +119,7 @@ import Vision
             let doc = try ItemDoc(id, author: 1)
             try doc.fill(text: "Original notes", source: nil, kind: .link, at: Date())
             try doc.setFileText("Original article", of: file, page: 0)
-            try Docs.save(db, doc, over: nil)
+            try insertBeforeTrash(db, doc)
             try Files.insert(db, file, item: id, name: "preview.png", type: "public.png", size: Int64(data.count))
             try Docs.copyFileText(db, from: doc)
             try Items.setEmbedded(db, id, model: "fake")

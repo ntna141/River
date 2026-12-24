@@ -127,11 +127,6 @@ actor Indexer {
         }
     }
 
-    private func waiting(for open: Set<Item.ID>, quiet: TimeInterval) -> @Sendable (Item.ID) -> TimeInterval {
-        let whileOpen = max(quiet, self.whileOpen)
-        return { open.contains($0) ? whileOpen : quiet }
-    }
-
     private static func seconds(_ duration: Duration) -> TimeInterval {
         Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
     }
@@ -160,14 +155,45 @@ actor Indexer {
     func embedPending(quiet: TimeInterval, now: Date = Date(), flushing: Bool = false) async -> Int {
         guard let library else { return 0 }
         do {
-            let model = embedder.model
             let open = flushing ? [] : await library.openItems()
-            let wait = waiting(for: open, quiet: quiet)
-            let pictures = embedder.embedPictures != nil
-            let (items, next) = try await library.itemsNeedingVectors(
-                model: model, pictures: pictures, limit: Self.batch, at: now, wait: wait
-            )
+            let pending = try await library.pendingVectors(model: embedder.model, pictures: embedder.embedPictures != nil)
+            var next: Date?
+            var captures: [Item.ID] = []
+            var others: [Item.ID] = []
+            for item in pending {
+                let wait = !item.isCapture && open.contains(item.id) ? max(quiet, whileOpen) : quiet
+                let deadline = item.modified.addingTimeInterval(wait)
+                if deadline.milliseconds > now.milliseconds {
+                    next = min(next ?? deadline, deadline)
+                } else if item.isCapture && item.needsTags {
+                    if captures.count <= Self.pictureBatch { captures.append(item.id) }
+                } else if others.count < Self.batch {
+                    others.append(item.id)
+                }
+            }
             scheduleWakeUp(at: next)
+            guard let first = captures.first else { return await embed(others, in: library) }
+            var finished = await embed([first], in: library)
+            if captures.count > 1, !Task.isCancelled {
+                finished += await embed(Array(captures.dropFirst()), in: library)
+            }
+            if finished == 0, !others.isEmpty, !Task.isCancelled {
+                return await embed(others, in: library)
+            }
+            return finished
+        } catch {
+            log.error("could not read the embedding queue: \(error.localizedDescription, privacy: .public)")
+            return 0
+        }
+    }
+
+    private func embed(_ ids: [Item.ID], in library: Library) async -> Int {
+        do {
+            let model = embedder.model
+            let pictures = embedder.embedPictures != nil
+            let items = try await library.read { db in
+                try ids.map { (id: $0, parts: try Items.parts(db, $0, pictures: pictures) ?? []) }
+            }
             let counts = self.counts
             let budget = embedder.documentTokens
             var plans: [(id: Item.ID, parts: [Part], pieces: [Piece])] = []

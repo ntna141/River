@@ -27,7 +27,7 @@ public actor Library {
     private var indexer: Indexer?
     private var queryEmbeddings: [(model: String, query: String, vector: [Float])] = []
     private var tagProfiles: [String: AutoTagger.TagProfile] = [:]
-    private var tagProfileModel: String?
+    private let tagProfileCache: TagProfileCache?
     private var editors: [Item.ID: Int] = [:]
     private var sync: Sync?
     private var syncObserver: (@Sendable (CloudChanges) -> Void)?
@@ -37,6 +37,7 @@ public actor Library {
     }
 
     init(directory: URL, access: Access) throws {
+        tagProfileCache = access == .application ? TagProfileCache(directory: directory) : nil
         downloadsDirectory = directory.appendingPathComponent("downloads")
         filesDirectory = directory.appendingPathComponent("files")
         thumbnailsDirectory = directory.appendingPathComponent("thumbnails")
@@ -426,15 +427,6 @@ public actor Library {
         let found = try await database.read { db in
             try AutoTagger.matchesForTag(db, tagID: tagID, name: name, query: unitQuery, embedder: embedder)
         }
-        if tagProfileModel != embedder.model {
-            tagProfiles.removeAll()
-            tagProfileModel = embedder.model
-        }
-        tagProfiles[tagID] = AutoTagger.TagProfile(
-            id: tagID, name: name, query: unitQuery,
-            textStats: found.textStats, pictureStats: found.pictureStats, centre: found.centre, embeddedCount: found.embeddedCount
-        )
-
         let added: [Item.ID]
         if found.items.isEmpty {
             added = []
@@ -442,7 +434,7 @@ public actor Library {
             added = try write { db in
                 guard try Tags.tag(db, tagID)?.name == name else { return [] }
                 var inserted: [Item.ID] = []
-                for id in found.items where try Items.exists(db, id) {
+                for id in found.items where try Items.exists(db, id) && !Items.isTrashed(db, id) {
                     if try Tags.link(db, id, tagID, kind: .auto) {
                         try CloudStore.markDirty(db, .link(item: id, tag: tagID))
                         inserted.append(id)
@@ -450,6 +442,13 @@ public actor Library {
                 }
                 return inserted
             }
+        }
+        if canReuseTagProfiles(for: embedder) {
+            tagProfiles[tagID] = AutoTagger.TagProfile(
+                id: tagID, name: name, query: unitQuery,
+                textStats: found.textStats, pictureStats: found.pictureStats, centre: found.centre, embeddedCount: found.embeddedCount
+            )
+            await tagProfileCache?.save(tagProfiles, for: embedder)
         }
         return AutoTagChange(added: added, removed: removed)
     }
@@ -544,6 +543,37 @@ public actor Library {
 
     public func unpin(_ id: Item.ID) throws {
         try change(id) { try $0.setPin(nil) }
+    }
+
+    public func trash(_ ids: [Item.ID], at date: Date = Date()) throws {
+        let unreadable = try write { db in
+            try Set(ids).filter { id in
+                guard try Items.exists(db, id) else { return false }
+                do {
+                    try change(db, id) { try $0.setTrashed(date) }
+                    return false
+                } catch LibraryError.corrupt {
+                    return true
+                }
+            }
+        }
+        try delete(Array(unreadable))
+    }
+
+    public func restore(_ ids: [Item.ID]) throws {
+        try write { db in
+            for id in Set(ids) where try Items.exists(db, id) {
+                try change(db, id) { try $0.setTrashed(nil) }
+            }
+        }
+    }
+
+    public nonisolated func trashed() async throws -> [Item] {
+        try await database.read(Items.trashed)
+    }
+
+    func deleteExpired(at now: Date = Date()) throws {
+        try delete(try database.read { try Items.trashed($0, before: now.addingTimeInterval(-UnusedImages.keptFor)) })
     }
 
     public func delete(_ id: Item.ID) throws {
@@ -751,18 +781,25 @@ public actor Library {
         indexer?.embedder
     }
 
+    private func canReuseTagProfiles(for embedder: TextEmbedder) -> Bool {
+        embeddingModel == embedder.model && embedsPictures == (embedder.embedPictures != nil)
+    }
+
     public func startEmbedding(
         with embedder: TextEmbedder, quiet: Duration = .zero, whileOpen: Duration = .seconds(60)
     ) async {
         let old = indexer
         let next = Indexer(library: self, embedder: embedder, quiet: quiet, whileOpen: whileOpen)
+        let reload = !canReuseTagProfiles(for: embedder)
         indexer = next
-        if tagProfileModel != embedder.model {
-            tagProfiles.removeAll()
-            tagProfileModel = embedder.model
-        }
+        if reload { tagProfiles.removeAll() }
         queryEmbeddings.removeAll()
         await old?.stop()
+        if reload, let tagProfileCache {
+            let cached = await tagProfileCache.load(for: embedder)
+            guard indexer === next else { return }
+            tagProfiles.merge(cached) { current, _ in current }
+        }
         if embedder.embedPictures != nil {
             do {
                 try await database.write { db in
@@ -1121,12 +1158,7 @@ public actor Library {
                 let count = enabled.isEmpty ? 0 : try AutoTagger.embeddedItemCount(db, model: embedder.model)
                 return (false, enabled, count)
             }
-            guard !snapshot.alreadyTagged else { return }
-
-            if tagProfileModel != embedder.model {
-                tagProfiles.removeAll()
-                tagProfileModel = embedder.model
-            }
+            guard !snapshot.alreadyTagged, embeddingModel == embedder.model else { return }
 
             var profiles: [AutoTagger.TagProfile] = []
             var pendingTags: [(tag: StoredTag, query: [Float])] = []
@@ -1160,7 +1192,7 @@ public actor Library {
                         id: entry.tag.id, name: entry.tag.name, query: entry.query,
                         textStats: stats.textStats, pictureStats: stats.pictureStats, centre: batch.centre, embeddedCount: batch.embeddedCount
                     )
-                    tagProfiles[entry.tag.id] = profile
+                    if canReuseTagProfiles(for: embedder) { tagProfiles[entry.tag.id] = profile }
                     profiles.append(profile)
                 }
             }
@@ -1169,9 +1201,8 @@ public actor Library {
             let decision = try await database.read { db in
                 try AutoTagger.tagsForNewItem(db, item: item, profiles: activeProfiles, embedder: embedder)
             }
-            guard decision.eligible else { return }
-
-            let addedAny: Bool = try write(announcing: false) { db in
+            guard embeddingModel == embedder.model else { return }
+            let addedAny: Bool = try decision.eligible && write(announcing: false) { db in
                 guard try Items.exists(db, item), try !Items.isAutoTagged(db, item) else { return false }
                 try Items.setAutoTagged(db, item)
                 var linked = false
@@ -1185,6 +1216,11 @@ public actor Library {
             }
             if addedAny {
                 announce()
+            }
+            if !pendingTags.isEmpty, let tagProfileCache, canReuseTagProfiles(for: embedder) {
+                let enabled = Set(snapshot.enabled.map(\.id))
+                tagProfiles = tagProfiles.filter { enabled.contains($0.key) }
+                await tagProfileCache.save(tagProfiles, for: embedder)
             }
         } catch {
             log.error("auto-tagging \(item.rawValue, privacy: .public) failed: \(String(describing: error), privacy: .public)")
@@ -1203,22 +1239,7 @@ public actor Library {
         }
     }
 
-    nonisolated func itemsNeedingVectors(
-        model: String, pictures: Bool, limit: Int, at now: Date, wait: @escaping @Sendable (Item.ID) -> TimeInterval
-    ) async throws -> (items: [(id: Item.ID, parts: [Part])], next: Date?) {
-        try await database.read { db in
-            var next: Date?
-            let items = try Items.needingVectors(db, model: model, pictures: pictures, limit: limit) { id, modified in
-                let deadline = modified.addingTimeInterval(wait(id))
-                if deadline.milliseconds <= now.milliseconds { return true }
-                next = min(next ?? deadline, deadline)
-                return false
-            }
-            return (items, next)
-        }
-    }
-
-    nonisolated func pendingVectors(model: String, pictures: Bool) async throws -> [(id: Item.ID, modified: Date)] {
+    nonisolated func pendingVectors(model: String, pictures: Bool) async throws -> [Items.PendingVector] {
         try await database.read { try Items.pendingVectors($0, model: model, pictures: pictures) }
     }
 

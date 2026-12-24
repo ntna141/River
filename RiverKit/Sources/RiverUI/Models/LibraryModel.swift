@@ -568,12 +568,22 @@ public final class LibraryModel {
     public func delete(_ ids: Set<Item.ID>) async -> Bool {
         guard !ids.isEmpty else { return true }
         do {
-            try await library.delete(Array(ids))
+            try await library.trash(Array(ids))
             entries.removeAll { ids.contains($0.id) }
             similar.removeAll { ids.contains($0.id) }
             return true
         } catch {
             log.error("could not delete \(ids.count) items: \(String(describing: error), privacy: .public)")
+            return false
+        }
+    }
+
+    public func restore(_ ids: Set<Item.ID>) async -> Bool {
+        do {
+            try await library.restore(Array(ids))
+            return true
+        } catch {
+            log.error("could not restore \(ids.count) items: \(String(describing: error), privacy: .public)")
             return false
         }
     }

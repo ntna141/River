@@ -216,7 +216,10 @@ public final class Draft {
         guard let id else { return }
         do {
             if let version {
-                guard let current = try await library.version(of: id) else { return markGone() }
+                guard let current = try await library.version(of: id) else {
+                    await save()
+                    return markGone()
+                }
                 guard current != version else { return }
                 if !isSettled { return await save() }
             }

@@ -146,7 +146,7 @@ enum Vectors {
         limit: Int
     ) throws -> [VectorMatch] {
         guard limit > 0, let query = normalised(query) else { return [] }
-        var filter = "model = :model"
+        var filter = "model = :model AND item_id NOT IN (SELECT id FROM items WHERE trashed IS NOT NULL)"
         var arguments: [String: (any DatabaseValueConvertible)?] = ["model": model]
         if let tag {
             filter += " AND item_id IN (SELECT item_id FROM item_tags WHERE tag_id = (SELECT id FROM tags WHERE name = :tag) AND kind != 2)"

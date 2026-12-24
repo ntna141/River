@@ -47,7 +47,7 @@ enum TextIndex {
                 JOIN files ON files.id = file_text.file_id JOIN items ON items.id = files.item_id
                 """
             : "search JOIN items ON items.row = search.rowid"
-        var filter = "\(index) MATCH :pattern"
+        var filter = "\(index) MATCH :pattern AND items.trashed IS NULL"
         var arguments: [String: (any DatabaseValueConvertible)?] = ["pattern": pattern, "limit": limit]
         if let tag {
             filter += " AND items.id IN (SELECT item_id FROM item_tags WHERE tag_id = (SELECT id FROM tags WHERE name = :tag) AND kind != 2)"

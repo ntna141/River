@@ -36,6 +36,7 @@ public struct Item: Identifiable, Equatable, Sendable {
     public let pin: Double?
     public let asset: String?
     public let cloudAsset: String?
+    public let trashed: Date?
 
     public var isPinned: Bool { pin != nil }
 }

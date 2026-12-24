@@ -897,6 +897,12 @@ struct ToastPill: View {
             Text(toast.text)
                 .font(Toolbar.strong)
                 .lineLimit(1)
+            if toast.undo != nil {
+                Button("Undo", action: toast.performUndo)
+                    .font(Toolbar.strong)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(.rect)
+            }
         }
         .foregroundStyle(Palette.ink)
         .padding(.horizontal, 14)
@@ -906,8 +912,8 @@ struct ToastPill: View {
         .offset(y: toast.isShown ? 0 : 8)
         .opacity(toast.isShown ? 1 : 0)
         .animation(.spring(duration: 0.35, bounce: 0.3), value: toast.isShown)
-        .allowsHitTesting(false)
-        .accessibilityLabel(toast.text)
+        .allowsHitTesting(toast.isShown && toast.undo != nil)
+        .accessibilityElement(children: .contain)
         .accessibilityHidden(!toast.isShown)
     }
 }

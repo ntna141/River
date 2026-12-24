@@ -317,9 +317,9 @@ struct LibraryView: View {
                 .disabled(!panes.hasHome || !isMainKey || pages.page != nil || pages.sheet != nil || isConfirming)
                 .opacity(0)
                 .accessibilityHidden(true)
-            Button("Undo Auto-tag") { model.undoTagAction() }
+            Button("Undo", action: undo)
                 .keyboardShortcut("z", modifiers: .command)
-                .disabled(!canUseGridShortcuts || !model.canUndoTag)
+                .disabled(!canUseGridShortcuts || !(model.canUndoTag || toast.undo != nil))
                 .opacity(0)
                 .accessibilityHidden(true)
         }
@@ -1026,6 +1026,14 @@ struct LibraryView: View {
         change(&selection)
         if selection.isSelecting != wasSelecting {
             isSearchOpen = wasSelecting && (isSearching || !model.request.query.isEmpty)
+        }
+    }
+
+    private func undo() {
+        if model.canUndoTag, !toast.isShown || toast.undo == nil {
+            model.undoTagAction()
+        } else {
+            toast.performUndo()
         }
     }
 

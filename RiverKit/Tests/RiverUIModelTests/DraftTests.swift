@@ -108,6 +108,19 @@ import UniformTypeIdentifiers
         }
     }
 
+    @Test func typingIsKeptWhenTheNoteIsTrashedElsewhere() async throws {
+        try await withLibrary { library, _ in
+            let id = try await library.add("buy milk")
+            let (draft, following) = try await following(id, in: library, quiet: .seconds(60))
+            defer { following.cancel() }
+
+            await MainActor.run { draft.text = "buy milk!" }
+            try await library.trash([id])
+            #expect(try await eventually { await draft.isGone })
+            #expect(try await library.trashed().map(\.text) == ["buy milk!"])
+        }
+    }
+
     @Test func overlappingFlushesDoNotDuplicateOrLoseText() async throws {
         try await withLibrary { library, _ in
             let id = try await library.add("start")

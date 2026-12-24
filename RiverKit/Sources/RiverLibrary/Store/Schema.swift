@@ -165,6 +165,21 @@ enum Schema {
                 ) WITHOUT ROWID
                 """)
         }
+        migrator.registerMigration("20261224034500_trash") { db in
+            try db.execute(sql: """
+                ALTER TABLE items ADD COLUMN trashed INTEGER;
+                CREATE INDEX items_by_trashed ON items(trashed) WHERE trashed IS NOT NULL;
+                """)
+            let update = try db.makeStatement(sql: "UPDATE items SET trashed = ? WHERE id = ?")
+            for id in try String.fetchAll(db, sql: "SELECT id FROM items") {
+                do {
+                    guard let trashed = try Docs.load(db, Item.ID(rawValue: id), author: 0).doc.trashed else { continue }
+                    try update.execute(arguments: [trashed.milliseconds, id])
+                } catch LibraryError.corrupt {
+                    continue
+                }
+            }
+        }
         return migrator
     }
 

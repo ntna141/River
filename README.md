@@ -63,6 +63,6 @@ It stops if the tests or benchmarks have changed, so a change cannot pass by wea
 | `⌘A` | Select all |
 | `T` | Tag selected |
 | `⌫` / `⌘⌫` | Delete selected |
-| `⌘Z` | Undo auto-tag |
+| `⌘Z` | Undo delete or auto-tag |
 | `⌘,` | Settings |
 | `Esc` | Clear selection / close |
