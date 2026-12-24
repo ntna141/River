@@ -52,6 +52,31 @@ import Testing
         #expect(stage.state.names == ["a", "b", "home"])
     }
 
+    @Test func aGripInsideAnOpenPageMovesItsPane() async throws {
+        let stage = try await PaneStage(hasPage: true)
+        defer { stage.close() }
+        stage.panes.place(Page("a"))
+        try await stage.wait { stage.handles(PaneDragHandle.Grip.self).count == 3 }
+        try await stage.wait { stage.frames["home"]?.width == 750 && stage.frames["a"]?.minX == 750 }
+        let handle = try #require(stage.handles(PaneDragHandle.Grip.self).first { stage.isInPage($0) })
+        stage.drag(handle, by: 2, 309, 700)
+        #expect(stage.state.drag.liftedID == .home)
+        stage.drop()
+        try await stage.wait { stage.state.names == ["a", "home"] }
+    }
+
+    @Test func theLibrarySlidesInOnItsSide() async throws {
+        let stage = try await PaneStage()
+        defer { stage.close() }
+        stage.panes.place(Page("a"), homeEdge: .trailing)
+        try await stage.rest()
+        #expect(stage.frames.mapValues(\.minX) == ["a": 0, "home": 750])
+        let seen = try await stage.positions(of: "a") { stage.panes.moveHome(to: .leading) }
+        #expect(seen.count > 3)
+        try await stage.rest()
+        #expect(stage.frames.mapValues(\.minX) == ["a": 750, "home": 0])
+    }
+
     @Test func movingAPaneDoesNotRebuildThePages() async throws {
         let stage = try await PaneStage()
         defer { stage.close() }
@@ -145,7 +170,7 @@ import Testing
             stage.handles(PaneClicks.Watcher.self).forEach { $0.handle(event) }
         }
         #expect(!stage.panes.isHomeKey)
-        click(300, 395)
+        click(375, 395)
         #expect(!stage.panes.isHomeKey)
         click(300, 200)
         #expect(stage.panes.isHomeKey)

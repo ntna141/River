@@ -91,6 +91,8 @@ private struct FuzzEditorRoot: View {
             let primaryText: String
             if mode == "short" {
                 primaryText = "# Short Fuzz Note\n\nFirst line of text.\nSecond line of text.\nThird line of text."
+            } else if mode == "blocks" {
+                primaryText = "Block Note\n\nFirst line of text.\n## Second heading\n### Third heading\nLast line of text."
             } else {
                 var lines = ["# Editor Fuzz Audit", ""]
                 lines.append("Intro paragraph with **bold text**, *italic text*, `inline code`, and [a sample link](https://example.com) plus math $E = mc^2$.")

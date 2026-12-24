@@ -40,6 +40,7 @@ extension EditorSurface {
                 titleVersion = 0
                 isShown = true
                 isLoadingInitial = false
+                allowImages()
                 update()
             } else if view.isReady {
                 restart()
@@ -81,6 +82,16 @@ extension EditorSurface {
             case "images":
                 guard let id = body["id"] as? Int, let images = body["images"] as? [String] else { return }
                 add(images.compactMap { Data(base64Encoded: $0) }, pastedAs: id)
+            case "pickImages":
+                guard let id = body["id"] as? Int else { return }
+                EditorImagePicker.pick(from: view) { [weak self] images in
+                    self?.add(images, pastedAs: id)
+                }
+            case "context":
+                editor.controller.show(
+                    isInTable: body["isInTable"] as? Bool ?? false,
+                    isMenuOpen: body["isMenuOpen"] as? Bool ?? false
+                )
             case "openCover":
                 editor.openCover?()
             case "caret":
@@ -148,6 +159,7 @@ extension EditorSurface {
                     self.titleVersion = 0
                     self.isLoadingInitial = false
                     self.isShown = true
+                    self.allowImages()
                     self.editor.shown()
                     self.update()
                 }
@@ -171,6 +183,10 @@ extension EditorSurface {
                 shownText = editor.text
                 view.call("river.set(text, basedOn)", ["text": editor.text, "basedOn": textVersion])
             }
+        }
+
+        private func allowImages() {
+            view?.call("river.allowImages(allowed)", ["allowed": editor.controller.canPickImages])
         }
 
         private func add(_ images: [Data], pastedAs id: Int) {
@@ -231,6 +247,7 @@ extension EditorSurface {
             view?.loaded = nil
             view?.canUndo = false
             view?.canRedo = false
+            editor.controller.show(isInTable: false, isMenuOpen: false)
             update()
         }
 

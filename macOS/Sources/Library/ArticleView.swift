@@ -1,6 +1,8 @@
 import RiverDesign
 import RiverEditor
 import RiverLibrary
+import RiverMacCapture
+import RiverPanes
 import RiverUI
 import SwiftUI
 
@@ -38,6 +40,7 @@ struct ArticleView: View {
     private let preparedEditor: PreparedEditor?
     private let fallbackDay: String
     @Environment(Toast.self) private var toast
+    @AppStorage(PreferenceKey.librarySide) private var librarySide = PaneEdge.trailing
     @State private var draft: Draft
     @State private var width: CGFloat = 0
     @State private var controller = MarkdownEditor.Controller()
@@ -117,7 +120,7 @@ struct ArticleView: View {
     }
 
     private var escapeAction: (() -> Void)? {
-        guard isEscapeOn && isKey else { return nil }
+        guard isEscapeOn && isKey && !controller.isMenuOpen else { return nil }
         switch inputMode {
         case .finding:
             return closeFind
@@ -209,7 +212,7 @@ struct ArticleView: View {
                 trail
             } actions: {
                 if let moveToSide, let activeEntry, !draft.isGone {
-                    Button("Move to the side", systemImage: "rectangle.righthalf.inset.filled") {
+                    Button("Open library beside", systemImage: librarySide.panelSymbol) {
                         Task {
                             await draft.flush()
                             moveToSide(activeEntry, await controller.place())
@@ -217,9 +220,10 @@ struct ArticleView: View {
                     }
                     .buttonStyle(.icon)
                     .keyboardShortcut(isKey ? KeyboardShortcut("\\") : nil)
-                    .help("Move to the side (⌘\\)")
+                    .help("Open library on the \(librarySide.title.lowercased()) (⌘\\)")
                 }
                 if let closePane {
+                    PaneGrip()
                     Button("Close", systemImage: "xmark", action: closePane)
                         .buttonStyle(.icon)
                         .help("Close this pane")
@@ -241,15 +245,19 @@ struct ArticleView: View {
     @ViewBuilder private func besideBar(close: @escaping () -> Void, showLibrary: (() -> Void)?) -> some View {
         if let showLibrary {
             HStack(spacing: 8) {
-                Button("Library", systemImage: "sidebar.left", action: showLibrary)
-                    .buttonStyle(.soft)
-                    .help("Show library")
+                if librarySide == .leading {
+                    libraryButton(showLibrary)
+                }
                 trail
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.gray)
                     .lineLimit(1)
-                    .padding(.leading, 5)
+                    .padding(.leading, librarySide == .leading ? 5 : 0)
                 Spacer(minLength: 12)
+                if librarySide == .trailing {
+                    libraryButton(showLibrary)
+                }
+                PaneGrip()
                 Button("Close", systemImage: "xmark", action: close)
                     .buttonStyle(.icon)
                     .help("Close this note")
@@ -261,16 +269,25 @@ struct ArticleView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(Palette.gray)
                 .lineLimit(1)
-                .padding(.trailing, max(0, Control.height + 12 - spare))
+                .padding(.trailing, max(0, Control.height * 2 + 20 - spare))
                 .frame(maxWidth: Self.column, minHeight: Control.height, alignment: .leading)
                 .frame(maxWidth: .infinity)
                 .overlay(alignment: .trailing) {
-                    Button("Close", systemImage: "xmark", action: close)
-                        .buttonStyle(.icon)
-                        .help("Close this note")
+                    HStack(spacing: 8) {
+                        PaneGrip()
+                        Button("Close", systemImage: "xmark", action: close)
+                            .buttonStyle(.icon)
+                            .help("Close this note")
+                    }
                 }
                 .padding(EdgeInsets(top: 16, leading: gutter, bottom: 12, trailing: gutter))
         }
+    }
+
+    private func libraryButton(_ showLibrary: @escaping () -> Void) -> some View {
+        Button("Library", systemImage: librarySide.sidebarSymbol, action: showLibrary)
+            .buttonStyle(.soft)
+            .help("Show library")
     }
 
     private var noteHeader: some View {

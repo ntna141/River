@@ -433,25 +433,196 @@ private struct EditorColorButton: View {
     }
 }
 
+private struct MenuEntry: Identifiable {
+    let icon: String
+    let title: String
+    var label: String?
+    var hint = ""
+    let apply: (MarkdownEditor.Controller) -> Void
+
+    var id: String { label ?? title }
+}
+
+private struct InsertButton: View {
+    private static let lines = [
+        MenuEntry(icon: "textformat.size.larger", title: "Title", hint: "#") { $0.insert(.title) },
+        MenuEntry(icon: "textformat.size.smaller", title: "Subhead", hint: "###") { $0.insert(.subhead) },
+        MenuEntry(icon: "list.number", title: "Numbered", hint: "1.") { $0.insert(.numbered) },
+        MenuEntry(icon: "text.quote", title: "Quote", hint: ">") { $0.insert(.quote) },
+    ]
+    private static let blocks = [
+        MenuEntry(icon: "tablecells", title: "Table", hint: "| |") { $0.insert(.table) },
+        MenuEntry(icon: "curlybraces", title: "Code block", hint: "```") { $0.insert(.code) },
+        MenuEntry(icon: "minus", title: "Divider", hint: "---") { $0.insert(.divider) },
+        MenuEntry(icon: "sum", title: "Formula", hint: "$$") { $0.insert(.formula) },
+    ]
+    private static let image = MenuEntry(icon: "photo", title: "Image", hint: "![]") { $0.insert(.image) }
+    private static let words = [
+        MenuEntry(icon: "strikethrough", title: "Strike", hint: "~~") { $0.wrap("~~") },
+        MenuEntry(icon: "chevron.left.forwardslash.chevron.right", title: "Code", hint: "`") { $0.wrap("`") },
+    ]
+
+    let controller: MarkdownEditor.Controller
+
+    var body: some View {
+        MenuButton(symbol: "plus", help: "Add", controller: controller, sections: [
+            ("Turn line into", Self.lines),
+            ("Insert", Self.blocks + (controller.canPickImages ? [Self.image] : [])),
+            ("Text", Self.words),
+        ])
+    }
+}
+
+private struct TableButton: View {
+    private static let alignments = [
+        MenuEntry(icon: "text.alignleft", title: "Left", label: "Align left") { $0.changeTable(.alignLeft) },
+        MenuEntry(icon: "text.aligncenter", title: "Center", label: "Align center") { $0.changeTable(.alignCenter) },
+        MenuEntry(icon: "text.alignright", title: "Right", label: "Align right") { $0.changeTable(.alignRight) },
+    ]
+    private static let deletions = [
+        MenuEntry(icon: "rectangle.split.1x2", title: "Row", label: "Delete row") { $0.changeTable(.deleteRow) },
+        MenuEntry(icon: "rectangle.split.2x1", title: "Column", label: "Delete column") { $0.changeTable(.deleteColumn) },
+        MenuEntry(icon: "trash", title: "Whole table", label: "Delete table") { $0.changeTable(.delete) },
+    ]
+
+    let controller: MarkdownEditor.Controller
+
+    var body: some View {
+        MenuButton(symbol: "ellipsis", help: "More table options", controller: controller, sections: [
+            ("Align column", Self.alignments), ("Delete", Self.deletions),
+        ])
+    }
+}
+
+private struct MenuButton: View {
+    let symbol: String
+    let help: String
+    let controller: MarkdownEditor.Controller
+    let sections: [(title: String, entries: [MenuEntry])]
+    @State private var isOpen = false
+
+    var body: some View {
+        ToolButton(symbol: symbol, help: help, isActive: isOpen) {
+            isOpen.toggle()
+        }
+        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(sections, id: \.title) { section($0.title, $0.entries) }
+            }
+            .padding(8)
+            .frame(width: 336)
+            .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    private func section(_ title: String, _ entries: [MenuEntry]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Palette.gray)
+                .padding(EdgeInsets(top: 4, leading: 8, bottom: 2, trailing: 8))
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 2), GridItem(.flexible())], spacing: 0) {
+                ForEach(entries) { entry in
+                    Button {
+                        isOpen = false
+                        entry.apply(controller)
+                    } label: {
+                        row(entry)
+                    }
+                    .buttonStyle(InsertRowStyle())
+                    .accessibilityLabel(entry.label ?? entry.title)
+                }
+            }
+        }
+    }
+
+    private func row(_ entry: MenuEntry) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: entry.icon)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Palette.gray)
+                .frame(width: 20)
+            Text(entry.title)
+                .font(.system(size: 14))
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Text(entry.hint)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(Palette.gray)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 8)
+    }
+}
+
+private struct InsertRowStyle: ButtonStyle {
+    #if os(macOS)
+    private static let height: CGFloat = 32
+    #else
+    private static let height: CGFloat = 40
+    #endif
+
+    func makeBody(configuration: Configuration) -> some View {
+        Hovering { isHovered, _ in
+            configuration.label
+                .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height)
+                .background(isHovered || configuration.isPressed ? Palette.chip : .clear, in: Control.shape)
+                .contentShape(.rect)
+        }
+    }
+}
+
 public struct FormattingToolbar: View {
     public let controller: MarkdownEditor.Controller
+    @Environment(\.isToolbarBare) private var isBare
 
     public init(controller: MarkdownEditor.Controller) {
         self.controller = controller
     }
 
     public var body: some View {
+        if isBare {
+            tools
+                .animation(.bar, value: controller.isInTable)
+        } else {
+            MorphingBar(controller.isInTable) {
+                tools
+            }
+        }
+    }
+
+    private var tools: some View {
         HStack(spacing: Toolbar.itemSpacing) {
-            ToolButton(symbol: "bold", help: "Bold", weight: .regular) { controller.wrap("**") }
-            ToolButton(symbol: "italic", help: "Italic") { controller.wrap("*") }
-            EditorColorButton(controller: controller)
-            ToolButton(symbol: "chevron.left.forwardslash.chevron.right", help: "Code") { controller.wrap("`") }
-            ToolButton(symbol: "link", help: "Link") { controller.link() }
-            BarDivider()
-            ToolButton(letter: "H", help: "Heading", weight: .regular) { controller.prefix("## ") }
-            ToolButton(symbol: "quote.bubble", help: "Quote") { controller.prefix("> ") }
-            ToolButton(symbol: "list.bullet", help: "List") { controller.prefix("- ") }
+            if controller.isInTable {
+                tableTools
+            } else {
+                textTools
+            }
         }
         .toolbarGroup()
+    }
+
+    @ViewBuilder private var textTools: some View {
+        InsertButton(controller: controller)
+        ToolButton(symbol: "bold", help: "Bold", weight: .regular) { controller.wrap("**") }
+        ToolButton(symbol: "italic", help: "Italic") { controller.wrap("*") }
+        EditorColorButton(controller: controller)
+        ToolButton(symbol: "link", help: "Link") { controller.link() }
+        BarDivider()
+        ToolButton(letter: "H", help: "Heading", weight: .regular) { controller.prefix("## ") }
+        ToolButton(symbol: "list.bullet", help: "List") { controller.prefix("- ") }
+        ToolButton(symbol: "checklist", help: "Checklist") { controller.prefix("- [ ] ") }
+    }
+
+    @ViewBuilder private var tableTools: some View {
+        ToolButton(title: "+ Row", help: "Add row") { controller.changeTable(.addRow) }
+        ToolButton(title: "+ Column", help: "Add column") { controller.changeTable(.addColumn) }
+        BarDivider()
+        ToolButton(symbol: "bold", help: "Bold", weight: .regular) { controller.wrap("**") }
+        ToolButton(symbol: "link", help: "Link") { controller.link() }
+        BarDivider()
+        TableButton(controller: controller)
     }
 }

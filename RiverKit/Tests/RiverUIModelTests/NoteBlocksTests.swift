@@ -34,6 +34,17 @@ struct NoteBlocksTests {
         #expect(blocks.map(\.id) == Array(0..<11))
     }
 
+    @Test func checklistsShowTheirBoxes() {
+        let blocks = NoteBlock.blocks(of: "- [ ] milk\n- [x] eggs\n- [link](https://example.com)")
+        #expect(blocks.map(\.kind) == [.item(marker: "☐", depth: 0), .item(marker: "☑", depth: 0), .item(marker: "•", depth: 0)])
+        #expect(blocks.map(\.text) == ["milk", "eggs", "[link](https://example.com)"])
+        #expect(Plain.text("- [ ] milk\n- [x] eggs\n- bread") == "☐ milk ☑ eggs bread")
+    }
+
+    @Test func tablesReadAsWordsInAPreview() {
+        #expect(Plain.text("| Place | Price |\n| :--- | ---: |\n| **Cabin** | $140 |\n|  |  |") == "Place  Price Cabin  $140")
+    }
+
     @Test func codeIsKeptAsWrittenEvenWhenItLooksLikeMarkdown() {
         let blocks = NoteBlock.blocks(of: "Run this:\n```swift\n# not a heading\n\n  let x = 1\n```\nDone")
         #expect(blocks.map(\.kind) == [.paragraph, .code, .paragraph])

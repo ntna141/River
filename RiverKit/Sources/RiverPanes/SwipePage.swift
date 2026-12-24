@@ -78,6 +78,7 @@ public final class SwipeProgress {
 public struct PageHost<Content: View>: View {
     let content: Content
     let swipe: SwipeProgress
+    @Environment(\.paneDragging) private var dragging
 
     public init(content: Content, swipe: SwipeProgress) {
         self.content = content
@@ -85,7 +86,7 @@ public struct PageHost<Content: View>: View {
     }
 
     public var body: some View {
-        PageFrame(content: content, swipe: swipe)
+        PageFrame(content: content.environment(\.paneDragging, dragging), swipe: swipe)
     }
 }
 

@@ -86,6 +86,43 @@ import Testing
         #expect(await Set(requests.all) == ["image-1.png 1600"])
     }
 
+    @Test func theControllerKnowsWhenTheCaretIsInATable() async throws {
+        let view = try await openPage()
+        defer { close(view) }
+        let note = Note()
+        note.text = "Prices"
+        var shown = false
+        let controller = MarkdownEditor.Controller(canPickImages: false)
+        controller.view = view
+        let editor = MarkdownEditor(
+            text: Binding(get: { note.text }, set: { note.text = $0 }),
+            title: Binding(get: { note.title }, set: { note.title = $0 }),
+            isLoaded: true, areImagesLoaded: true, images: [:], addImage: { _ in nil }, controller: controller
+        ) { shown = true }
+        let coordinator = editor.surface.makeCoordinator()
+        coordinator.attach(view)
+        #expect(try await eventually { shown })
+
+        controller.insert(.table)
+        #expect(try await eventually { controller.isInTable })
+        #expect(note.text == "Prices\n\n| Column 1 | Column 2 |\n| --- | --- |\n|  |  |\n\n")
+        controller.changeTable(.addRow)
+        #expect(try await eventually { note.text.contains("|  |  |\n|  |  |") })
+        controller.changeTable(.addColumn)
+        controller.changeTable(.alignRight)
+        #expect(try await eventually { note.text.contains("| --- | ---: | --- |") })
+        controller.changeTable(.deleteColumn)
+        controller.changeTable(.deleteRow)
+        #expect(try await eventually { note.text.contains("| --- | --- |\n|  |  |\n\n") })
+        controller.changeTable(.delete)
+        #expect(try await eventually { !controller.isInTable && !note.text.contains("|") })
+
+        view.call("river.view.dispatch({ changes: { from: river.view.state.doc.length, insert: '/' }, selection: { anchor: river.view.state.doc.length + 1 }, userEvent: 'input.type' })")
+        #expect(try await eventually { controller.isMenuOpen })
+        let labels = "return [...document.querySelectorAll('.cm-slash .cm-completionLabel')].map((label) => label.textContent).join()"
+        #expect(try await value(labels, in: view) == "Title,Heading,Subhead,List,Numbered,Checklist,Quote,Table,Code block,Divider,Formula")
+    }
+
     @Test func typingAndOutsideChangesReachEachOther() async throws {
         let view = try await openPage()
         defer { close(view) }

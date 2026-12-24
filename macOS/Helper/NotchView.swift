@@ -47,7 +47,7 @@ final class NotchNoteSession {
     let isNew: Bool
     let openedDirectly: Bool
     let draft: NotchDraft
-    let controller = MarkdownEditor.Controller()
+    let controller = MarkdownEditor.Controller(canPickImages: false)
     let preparedEditor: PreparedEditor?
     var isEditorShown: Bool
     var tags: [String]
@@ -248,7 +248,7 @@ struct NotchRootView: View {
             .padding(.top, state.isExpanded ? state.geometry.sheetTop : 0)
         }
         .frame(width: state.geometry.panelWidth, height: state.geometry.panelHeight, alignment: .top)
-        .background(EscapeKey(isEnabled: state.isExpanded && !isDragging && !isAddingTag, action: handleEscape))
+        .background(EscapeKey(isEnabled: state.isExpanded && !isDragging && !isAddingTag && !isBlockMenuOpen, action: handleEscape))
         .background(SwipeBack(isEnabled: state.isExpanded && !isDragging && canNavigateBack, action: navigateBack))
         .background {
             Button("Back", action: navigateBack)
@@ -693,6 +693,11 @@ struct NotchRootView: View {
         case .capture:
             onBackToSearch()
         }
+    }
+
+    private var isBlockMenuOpen: Bool {
+        guard case .note(let session) = state.mode else { return false }
+        return session.controller.isMenuOpen
     }
 
     private func handleEscape() {

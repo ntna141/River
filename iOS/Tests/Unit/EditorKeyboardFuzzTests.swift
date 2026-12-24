@@ -638,7 +638,7 @@ final class EditorKeyboardFuzzTests: XCTestCase {
                 (() => {
                   const el = document.elementFromPoint(\(x), \(y));
                   return {
-                    excluded: Boolean(el?.closest?.("#title, #cover, .cm-table-actions, a[data-href], input.cm-task")),
+                    excluded: Boolean(el?.closest?.("#title, #cover, a[data-href], input.cm-task")),
                     editable: Boolean(el?.isContentEditable),
                   };
                 })();

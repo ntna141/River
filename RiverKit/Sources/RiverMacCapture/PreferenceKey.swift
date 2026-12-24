@@ -8,6 +8,7 @@ public enum PreferenceKey {
     public static let commandLine = "commandLine"
     public static let besideNotes = "besideNotes"
     public static let besideWidths = "besideWidths"
+    public static let librarySide = "librarySide"
     public static let openShortcut = HotKey.preferenceKey
     public static let newNoteShortcut = HotKey.newNotePreferenceKey
 

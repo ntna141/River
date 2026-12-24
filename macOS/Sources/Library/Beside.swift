@@ -15,6 +15,29 @@ struct BesideNote: Identifiable {
     }
 }
 
+extension PaneEdge {
+    var title: String {
+        switch self {
+        case .leading: "Left"
+        case .trailing: "Right"
+        }
+    }
+
+    var panelSymbol: String {
+        switch self {
+        case .leading: "rectangle.lefthalf.inset.filled"
+        case .trailing: "rectangle.righthalf.inset.filled"
+        }
+    }
+
+    var sidebarSymbol: String {
+        switch self {
+        case .leading: "sidebar.left"
+        case .trailing: "sidebar.right"
+        }
+    }
+}
+
 extension PaneLayout {
     static func saved() -> PaneLayout {
         PaneLayout(

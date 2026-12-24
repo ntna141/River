@@ -26,7 +26,7 @@ public struct PaneStack<Side: Identifiable, Content: View>: View {
                 PaneMover(offset: state.drag.offset(at: index)) { travel in
                     slot(for: pane, at: index, in: state, travel: travel, page: page)
                 }
-                .transition(.move(edge: pane.isHome ? .leading : .trailing))
+                .transition(.move(edge: state.entryEdge(at: index) == .leading ? .leading : .trailing))
                 .layoutValue(key: SplitWidth.self, value: pane.width)
                 .zIndex(state.drag.raisedID == pane.id ? 1 : 0)
                 .transaction { transaction in
