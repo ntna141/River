@@ -142,25 +142,16 @@ enum Vectors {
     }
 
     static func nearest(
-        _ db: Database, to query: [Float], model: String, tagged tag: String?, kind: Item.Kind? = nil, origin: String? = nil,
-        limit: Int
+        _ db: Database, to query: [Float], model: String, filter: ItemFilter, limit: Int
     ) throws -> [VectorMatch] {
         guard limit > 0, let query = normalised(query) else { return [] }
-        var filter = "model = :model"
+        var conditions = "model = :model AND item_id NOT IN (SELECT id FROM items WHERE trashed IS NOT NULL)"
         var arguments: [String: (any DatabaseValueConvertible)?] = ["model": model]
-        if let tag {
-            filter += " AND item_id IN (SELECT item_id FROM item_tags WHERE tag_id = (SELECT id FROM tags WHERE name = :tag) AND kind != 2)"
-            arguments["tag"] = tag
+        let wanted = filter.conditions(&arguments)
+        if !wanted.isEmpty {
+            conditions += " AND item_id IN (SELECT id FROM items WHERE \(wanted.joined(separator: " AND ")))"
         }
-        if let origin {
-            filter += " AND item_id IN (SELECT id FROM items WHERE origin = :origin)"
-            arguments["origin"] = origin
-        }
-        if let kind {
-            filter += " AND item_id IN (SELECT id FROM items WHERE kind = :kind)"
-            arguments["kind"] = kind.rawValue
-        }
-        let scan = try db.cachedStatement(sql: "SELECT id, vector, item_id FROM vectors WHERE \(filter)")
+        let scan = try db.cachedStatement(sql: "SELECT id, vector, item_id FROM vectors WHERE \(conditions)")
 
         let size = query.count * 2
         let trimAt = max(limit * 2, 256)

@@ -154,19 +154,22 @@ public final class River {
         do {
             while true {
                 try await Task.sleep(for: .seconds(60))
-                await removeUnusedImages()
+                await cleanUp()
                 try await Task.sleep(for: .seconds(24 * 60 * 60))
             }
         } catch {}
     }
 
-    private func removeUnusedImages() async {
+    private func cleanUp() async {
         await syncNow(quietly: true)
         let isCurrent = sync == .off || lastSync.map { $0.timeIntervalSinceNow > -60 * 60 } == true
         do {
+            if isCurrent {
+                try await library.deleteExpired()
+            }
             try await library.sweepUnusedImages(deleting: isCurrent)
         } catch {
-            Self.log.error("could not remove unused images: \(String(describing: error), privacy: .public)")
+            Self.log.error("could not clean up: \(String(describing: error), privacy: .public)")
         }
     }
 

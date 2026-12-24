@@ -222,6 +222,8 @@ targets:
       - package: RiverKit
         product: RiverMacCapture
       - package: RiverKit
+        product: RiverCLI
+      - package: RiverKit
         product: RiverHelperLink
       - package: Sparkle
         product: Sparkle

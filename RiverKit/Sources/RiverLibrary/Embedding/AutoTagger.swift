@@ -3,7 +3,7 @@ import Foundation
 import GRDB
 
 struct AutoTagger {
-    struct Distribution: Equatable, Sendable {
+    struct Distribution: Codable, Equatable, Sendable {
         static let minimumBackground = 8
 
         let median: Float
@@ -46,7 +46,7 @@ struct AutoTagger {
         }
     }
 
-    struct TagProfile: Sendable {
+    struct TagProfile: Codable, Sendable {
         let id: String
         let name: String
         let query: [Float]
@@ -56,7 +56,7 @@ struct AutoTagger {
         let embeddedCount: Int
     }
 
-    struct Centre: Sendable {
+    struct Centre: Codable, Sendable {
         static let none = Centre(text: nil, picture: nil)
 
         let text: [Float]?

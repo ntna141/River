@@ -3,6 +3,13 @@ import Foundation
 public struct SearchHit: Identifiable, Equatable, Sendable {
     public let item: Item
     public let snippet: String
+    package let place: MatchPlace?
+
+    package init(item: Item, snippet: String = "", place: MatchPlace? = nil) {
+        self.item = item
+        self.snippet = snippet
+        self.place = place
+    }
 
     public var id: Item.ID { item.id }
 }

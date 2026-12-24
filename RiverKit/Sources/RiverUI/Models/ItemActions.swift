@@ -55,9 +55,22 @@ public struct ItemActions {
         Task {
             if await model.delete(ids) {
                 cleanUp()
-                toast.show(ids.count == 1 ? "Deleted" : "Deleted \(ids.count) items", symbol: "trash")
+                toast.show(ids.count == 1 ? "Deleted" : "Deleted \(ids.count) items", symbol: "trash") { [model, weak toast] in
+                    guard let toast else { return }
+                    ItemActions(model: model, toast: toast).restore(ids)
+                }
             } else {
                 toast.show("Could not delete", symbol: Self.failed)
+            }
+        }
+    }
+
+    private func restore(_ ids: Set<Item.ID>) {
+        Task {
+            if await model.restore(ids) {
+                toast.show(ids.count == 1 ? "Restored" : "Restored \(ids.count) items", symbol: "arrow.uturn.backward")
+            } else {
+                toast.show("Could not restore", symbol: Self.failed)
             }
         }
     }

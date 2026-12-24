@@ -214,7 +214,7 @@ final class NotchService {
         let library = river.library
         let id = Item.ID(rawValue: itemID)
         Task {
-            try? await library.delete(id)
+            try? await library.trash([id])
         }
     }
 

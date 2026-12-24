@@ -165,6 +165,34 @@ enum Schema {
                 ) WITHOUT ROWID
                 """)
         }
+        migrator.registerMigration("20261224034500_trash") { db in
+            try db.execute(sql: """
+                ALTER TABLE items ADD COLUMN trashed INTEGER;
+                CREATE INDEX items_by_trashed ON items(trashed) WHERE trashed IS NOT NULL;
+                """)
+            let update = try db.makeStatement(sql: "UPDATE items SET trashed = ? WHERE id = ?")
+            for id in try String.fetchAll(db, sql: "SELECT id FROM items") {
+                do {
+                    guard let trashed = try Docs.load(db, Item.ID(rawValue: id), author: 0).doc.trashed else { continue }
+                    try update.execute(arguments: [trashed.milliseconds, id])
+                } catch LibraryError.corrupt {
+                    continue
+                }
+            }
+        }
+        migrator.registerMigration("20261224093000_undoable_edits") { db in
+            try db.execute(sql: """
+                CREATE TABLE undoable_edits (
+                    row            INTEGER PRIMARY KEY,
+                    item_id        TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+                    before         TEXT NOT NULL,
+                    version_before BLOB NOT NULL,
+                    version_after  BLOB NOT NULL,
+                    edited         INTEGER NOT NULL
+                );
+                CREATE INDEX undoable_edits_by_item ON undoable_edits(item_id, row);
+                """)
+        }
         return migrator
     }
 

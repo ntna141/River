@@ -5,9 +5,7 @@ public struct ModelSource: Sendable {
     public typealias Progress = @Sendable (ModelStore.SetupStep) -> Void
     public typealias Setup = @Sendable (@escaping Progress) async throws -> Void
 
-    public static let hosted = URL(
-        string: "https://huggingface.co/nl1cs/gemmbeddings-text/resolve/2611b78487b89a32da08a1b515c4ebd3c0b58ee7"
-    )!
+    public static let hosted = ModelStore.defaultSource
 
     public var isSetUp: @Sendable () -> Bool
     public var setUp: Setup

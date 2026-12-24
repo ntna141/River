@@ -47,6 +47,7 @@ struct SettingsView: View {
                                 .buttonStyle(.raised)
                             }
                         }
+                        RecentlyDeletedRow(library: river.library)
                     }
                     SettingsGroup("Search Models", note: modelError) {
                         SettingsRow("Text", symbol: "text.alignleft") {

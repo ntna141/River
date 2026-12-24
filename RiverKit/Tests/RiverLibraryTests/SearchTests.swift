@@ -689,4 +689,44 @@ import Testing
             #expect(await queries.all == ["plane invoice", "flower", "plane invoice"])
         }
     }
+
+    @Test func meaningSearchHonoursEveryFilter() async throws {
+        try await withLibrary { library, _ in
+            let embedder = TextEmbedder(
+                model: "fake", maxTokens: 500, minimumScore: 0.25,
+                countTokens: { $0.split(whereSeparator: \.isWhitespace).count },
+                embedDocuments: { texts in texts.map { .success(meaning($0)) } },
+                embedQuery: { meaning($0) }
+            )
+            await library.startEmbedding(with: embedder, quiet: .seconds(3600))
+            let day = Date(timeIntervalSince1970: 1_700_000_000)
+            let old = try await library.add("receipt from the airport", tags: ["travel", "work"], kind: .note, at: day)
+            let new = try await library.add(
+                "receipt from the airport", source: .link(URL(string: "https://mail.example.com/1")!), kind: .doc, at: day + 100
+            )
+            await library.flushEmbedding()
+
+            func found(_ filter: ItemFilter) async throws -> Set<Item.ID> {
+                Set(try await library.search("plane invoice", limit: 10, filter: filter).map(\.id))
+            }
+            func changed(_ change: (inout ItemFilter) -> Void) -> ItemFilter {
+                var filter = ItemFilter()
+                change(&filter)
+                return filter
+            }
+            #expect(try await library.searchText("plane invoice").isEmpty)
+            #expect(try await found(ItemFilter()) == [old, new])
+            #expect(try await library.search("plane invoice").allSatisfy { $0.place == .note(0) })
+            #expect(try await found(ItemFilter(tags: ["Travel", "work"])) == [old])
+            #expect(try await found(ItemFilter(excludedTags: ["work"])) == [new])
+            for tag in try await library.item(new).tags {
+                try await library.untag(new, tag)
+            }
+            #expect(try await found(changed { $0.isUntagged = true }) == [new])
+            #expect(try await found(changed { $0.kinds = [.note, .link] }) == [old])
+            #expect(try await found(changed { $0.site = "example.com" }) == [new])
+            #expect(try await found(changed { $0.since = day + 100 }) == [new])
+            #expect(try await found(changed { $0.until = day + 100 }) == [old])
+        }
+    }
 }

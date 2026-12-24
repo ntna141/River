@@ -28,6 +28,7 @@ struct SettingsView: View {
     var close: (() -> Void)?
     @Environment(ShortcutStore.self) private var shortcuts
     @Environment(ChromeExtension.self) private var chrome
+    @Environment(CommandLineTool.self) private var commandLine
     @Environment(Updater.self) private var updates
     @AppStorage(PreferenceKey.appearance) private var appearance = Appearance.system
     @State private var permissions = Permissions()
@@ -59,6 +60,13 @@ struct SettingsView: View {
                         SyncControl(river: river)
                     }
                     .help("Keeps your library in sync across devices")
+                    RecentlyDeletedRow(library: river.library)
+                    SettingsRow("Command Line", status: commandLine.failure, symbol: "terminal") {
+                        Toggle("Command Line", isOn: Binding(get: { commandLine.isOn }, set: { commandLine.turn(on: $0) }))
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                    }
+                    .help("Lets AI agents search, read and edit your library with the river command")
                 }
                 SettingsRow("Updates", status: updateStatus, symbol: "arrow.down.circle") {
                     if updates.availableVersion != nil {

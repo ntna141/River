@@ -174,7 +174,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         guard let imports, try await imports.enqueueImage(image) else { return }
         await ShareSync.scheduleImports()
         await ShareSync.schedule()
-        _ = try? await imports.processImages(limit: 1)
     }
 
     private func refresh(_ task: BGTask) {

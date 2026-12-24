@@ -34,9 +34,8 @@ enum TextIndex {
     }
 
     static func matches(
-        _ db: Database, _ terms: [String], everyWord: Bool, inFiles: Bool, tagged tag: String?, kind: Item.Kind? = nil,
-        origin: String? = nil, limit: Int
-    ) throws -> [(item: Item.ID, snippet: String)] {
+        _ db: Database, _ terms: [String], everyWord: Bool, inFiles: Bool, filter: ItemFilter, limit: Int
+    ) throws -> [(item: Item.ID, snippet: String, page: FilePage?)] {
         guard limit > 0, !terms.isEmpty else { return [] }
         let pattern = everyWord ? terms.joined(separator: " AND ") : atLeastHalf(of: Array(terms.prefix(8)))
         let index = inFiles ? "file_search" : "search"
@@ -47,30 +46,21 @@ enum TextIndex {
                 JOIN files ON files.id = file_text.file_id JOIN items ON items.id = files.item_id
                 """
             : "search JOIN items ON items.row = search.rowid"
-        var filter = "\(index) MATCH :pattern"
         var arguments: [String: (any DatabaseValueConvertible)?] = ["pattern": pattern, "limit": limit]
-        if let tag {
-            filter += " AND items.id IN (SELECT item_id FROM item_tags WHERE tag_id = (SELECT id FROM tags WHERE name = :tag) AND kind != 2)"
-            arguments["tag"] = tag
-        }
-        if let origin {
-            filter += " AND items.origin = :origin"
-            arguments["origin"] = origin
-        }
-        if let kind {
-            filter += " AND items.kind = :kind"
-            arguments["kind"] = kind.rawValue
-        }
+        let conditions = ["\(index) MATCH :pattern", "items.trashed IS NULL"] + filter.conditions(&arguments)
         let statement = try db.cachedStatement(
             sql: """
-                SELECT items.id AS id, snippet(\(index), \(snippetColumn), '', '', '…', 16) AS snippet
+                SELECT items.id AS id, snippet(\(index), \(snippetColumn), '', '', '…', 16) AS snippet\(inFiles ? ", file_text.file_id AS file, file_text.page AS page" : "")
                 FROM \(rows)
-                WHERE \(filter) ORDER BY \(index).rank, items.created DESC LIMIT :limit
+                WHERE \(conditions.joined(separator: " AND ")) ORDER BY \(index).rank, items.created DESC LIMIT :limit
                 """
         )
         var seen: Set<Item.ID> = []
         return try Row.fetchAll(statement, arguments: StatementArguments(arguments))
-            .map { (Item.ID(rawValue: $0["id"]), $0["snippet"]) }
+            .map { row in
+                let page = inFiles ? FilePage(file: FileID(rawValue: row["file"]), page: row["page"]) : nil
+                return (Item.ID(rawValue: row["id"]), row["snippet"], page)
+            }
             .filter { seen.insert($0.0).inserted }
     }
 }

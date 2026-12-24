@@ -63,6 +63,21 @@ struct ItemDoc {
         return ItemDoc(id, document: fork)
     }
 
+    func undo(_ edit: UndoableEdits.Edit, from version: Data) throws -> Bool {
+        if version == edit.versionAfter {
+            try setText(edit.before)
+            return true
+        }
+        guard let fork = fork(at: edit.versionAfter) else { return false }
+        try fork.setText(edit.before)
+        return try merge(fork)
+    }
+
+    func history(at version: Data) -> ItemDoc? {
+        guard let seen = try? Frontiers.decode(bytes: version), let past = try? document.forkAt(frontiers: seen) else { return nil }
+        return ItemDoc(id, document: past)
+    }
+
     func fill(
         text: String, source: Item.Source?, sources: [SourceLink] = [], kind: Item.Kind? = nil, asset: String? = nil,
         cloudAsset: String? = nil, at date: Date
@@ -104,6 +119,21 @@ struct ItemDoc {
         } else if stored != nil {
             try fields.delete(key: "pin")
         }
+    }
+
+    func setTrashed(_ date: Date?) throws {
+        let fields = document.getMap(id: "item")
+        if let date {
+            guard trashed == nil else { return }
+            try fields.insert(key: "trashed", v: date.milliseconds)
+        } else if fields.get(key: "trashed") != nil {
+            try fields.delete(key: "trashed")
+        }
+    }
+
+    var trashed: Date? {
+        guard case let .i64(date)? = document.getMap(id: "item").get(key: "trashed")?.asValue() else { return nil }
+        return Date(milliseconds: date)
     }
 
     func setText(_ text: String) throws {
@@ -193,7 +223,7 @@ struct ItemDoc {
                 source: Item.Source(.init(link: string("link"), app: string("app"), bundleID: string("bundleID"), window: string("window"))),
                 origin: Tags.origin(link: string("link"), app: string("app")),
                 kind: string("kind").flatMap(Item.Kind.init(rawValue:)), pin: pin, asset: string("asset"),
-                cloudAsset: string("cloudAsset")
+                cloudAsset: string("cloudAsset"), trashed: trashed
             )
         }
     }

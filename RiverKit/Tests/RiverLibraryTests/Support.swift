@@ -25,7 +25,19 @@ func saved(_ library: Library, _ id: Item.ID) async throws -> Item {
     return Item(
         id: item.id, createdAt: item.createdAt, text: item.text, tags: try await library.item(id).tags, source: item.source,
         origin: item.origin, kind: item.kind, pin: item.pin, asset: item.asset,
-        cloudAsset: item.cloudAsset
+        cloudAsset: item.cloudAsset, trashed: item.trashed
+    )
+}
+
+func insertBeforeTrash(_ db: Database, _ doc: ItemDoc) throws {
+    let item = try doc.item
+    try Items.insert(db, doc.id, snapshot: doc.snapshot(), version: doc.version)
+    try db.execute(
+        sql: "UPDATE items SET created = :now, modified = :now, link = :link, kind = :kind, text = :text, preview = :text WHERE id = :id",
+        arguments: [
+            "now": item.createdAt.milliseconds, "link": item.source?.fields.link, "kind": item.kind?.rawValue, "text": item.text,
+            "id": item.id.rawValue,
+        ]
     )
 }
 
