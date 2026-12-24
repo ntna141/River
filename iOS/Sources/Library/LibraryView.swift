@@ -29,7 +29,7 @@ struct LibraryView: View {
     private enum ActiveSheet: Identifiable {
         case capture(PreparedCapture)
         case settings
-        case sharingTips
+        case actionButton
         case tagOrder
         case tags(Set<Item.ID>, startsTyping: Bool)
 
@@ -37,7 +37,7 @@ struct LibraryView: View {
             switch self {
             case .capture(let prepared): "capture-\(prepared.entry.id.rawValue)"
             case .settings: "settings"
-            case .sharingTips: "sharing-tips"
+            case .actionButton: "action-button"
             case .tagOrder: "tag-order"
             case .tags: "tags"
             }
@@ -64,7 +64,7 @@ struct LibraryView: View {
     @State private var isHeaderHidden = false
     @State private var pull = PullRefresh()
     @AppStorage(LibraryLayout.storageKey) private var layout = LibraryLayout.grid
-    @AppStorage(SharingTips.seenKey) private var hasSeenSharingTips = false
+    @AppStorage("sharingTipsSeen") private var hasSeenSharingTips = false
     @FocusState private var isSearching: Bool
 
     init(river: River) {
@@ -181,8 +181,8 @@ struct LibraryView: View {
             sheetContent(active)
         }
         .onAppear {
-            guard !hasSeenSharingTips, sheet == nil else { return }
-            sheet = .sharingTips
+            guard ActionButton.isAvailable, !hasSeenSharingTips, sheet == nil else { return }
+            sheet = .actionButton
         }
     }
 
@@ -721,8 +721,9 @@ struct LibraryView: View {
         case .settings:
             SettingsView(river: river, importer: importer)
                 .presentationDetents([.medium])
-        case .sharingTips:
-            SharingTips()
+        case .actionButton:
+            ActionButtonSetup()
+                .onDisappear { hasSeenSharingTips = true }
         case .tagOrder:
             TagOrderSheet(model: model)
                 .presentationDetents([.medium, .large])

@@ -1,55 +1,121 @@
 import RiverDesign
-import RiverLibrary
-import RiverUI
 import SwiftUI
+import UIKit
+
+struct ActionButtonSetup: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isAssigning = false
+    @State private var showLinkError = false
+
+    private static let shortcut = URL(string: "https://www.icloud.com/shortcuts/288b611502e64bc49e5c77b0cbca72f4")!
+
+    private var isPaused: Bool { scenePhase != .active || reduceMotion }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SheetHeader(title: isAssigning ? "Set up the Action button" : "Save screenshots to River", close: { dismiss() })
+            if isAssigning {
+                TipDemo(
+                    steps: [
+                        Text("Go to **Settings** → **Action Button**."),
+                        Text("Swipe to **Shortcut** and tap **Choose a Shortcut**."),
+                        Text("Select **Save to River**."),
+                        Text("Press and hold the Action button to try it."),
+                    ],
+                    isPaused: isPaused, startAt: reduceMotion ? .chosen : .settings
+                ) { (beat: ActionBeat) in
+                    ActionScene(beat: beat)
+                }
+            } else {
+                Text("Set up the **Action button** to save a screenshot with one long press.")
+                    .font(.body)
+                    .foregroundStyle(Palette.body)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 24)
+                TipDemo(steps: [], isPaused: isPaused, startAt: .page) { (beat: ActionBeat) in
+                    ActionScene(beat: beat)
+                }
+                Text("In Shortcuts, tap **Add Shortcut**, then return to River.")
+                    .font(.subheadline)
+                    .foregroundStyle(Palette.body)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+            }
+            VStack(spacing: 4) {
+                if isAssigning {
+                    Button("Done") { dismiss() }
+                        .buttonStyle(WideButtonStyle(tone: .filled))
+                    Button("Open Shortcut Again", action: getShortcut)
+                        .buttonStyle(WideButtonStyle(tone: .plain))
+                } else {
+                    Button("Get Shortcut", systemImage: "arrow.up.forward.app", action: getShortcut)
+                        .buttonStyle(WideButtonStyle(tone: .filled))
+                    Button("I already added it") { isAssigning = true }
+                        .buttonStyle(WideButtonStyle(tone: .plain))
+                }
+            }
+            .padding(EdgeInsets(top: 12, leading: 24, bottom: 4, trailing: 24))
+        }
+        .background(Palette.raised.ignoresSafeArea())
+        .alert("Couldn’t open the shortcut", isPresented: $showLinkError) {
+            Button("Try Again", action: getShortcut)
+            Button("Copy Link") { UIPasteboard.general.url = Self.shortcut }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private func getShortcut() {
+        openURL(Self.shortcut) { opened in
+            if opened {
+                isAssigning = true
+            } else {
+                showLinkError = true
+            }
+        }
+    }
+}
 
 enum ActionBeat: Int, TipBeat {
-    case editor, findTake, tapTake, addedTake, findSave, tapSave, addedSave
     case settings, swiped, reachChoose, tapChoose, chosen, page, press, saved
 
     var step: Int {
         switch self {
-        case .editor: 0
-        case .findTake, .tapTake, .addedTake: 1
-        case .findSave, .tapSave, .addedSave: 2
-        case .settings, .swiped: 3
-        case .reachChoose, .tapChoose, .chosen, .page, .press, .saved: 4
+        case .settings: 0
+        case .swiped, .reachChoose, .tapChoose: 1
+        case .chosen: 2
+        case .page, .press, .saved: 3
         }
     }
 
     var seconds: Double {
         switch self {
-        case .editor, .findTake, .findSave, .addedSave, .settings, .swiped, .chosen: 1.1
-        case .tapTake, .tapSave, .tapChoose, .press: 0.35
-        case .addedTake, .reachChoose, .page: 0.8
         case .saved: 2
+        case .tapChoose: 0.35
+        case .settings, .swiped, .chosen, .press: 1.1
+        case .reachChoose, .page: 0.8
         }
     }
 
     var finger: CGPoint? {
         switch self {
-        case .editor, .addedTake: ActionScene.search
-        case .findTake, .tapTake, .findSave, .tapSave: ActionScene.result
+        case .reachChoose, .tapChoose: ActionScene.choice
         case .settings: CGPoint(x: 210, y: 120)
         case .swiped: CGPoint(x: 80, y: 120)
-        case .reachChoose, .tapChoose: ActionScene.choose
         case .page, .press: ActionScene.button
-        case .addedSave, .chosen, .saved: nil
+        case .chosen, .saved: nil
         }
     }
 
     var isPressing: Bool {
-        switch self {
-        case .tapTake, .tapSave, .swiped, .tapChoose, .press: true
-        case .editor, .findTake, .addedTake, .findSave, .addedSave, .settings, .reachChoose, .chosen, .page, .saved: false
-        }
+        self == .swiped || self == .tapChoose || self == .press
     }
 }
 
 struct ActionScene: View {
-    nonisolated static let search = CGPoint(x: 140, y: 258)
-    nonisolated static let result = CGPoint(x: 140, y: 212)
-    nonisolated static let choose = CGPoint(x: 140, y: 242)
+    nonisolated static let choice = CGPoint(x: 140, y: 242)
     nonisolated static let button = CGPoint(x: 10, y: 92)
 
     let beat: ActionBeat
@@ -59,84 +125,13 @@ struct ActionScene: View {
 
     var body: some View {
         ZStack {
-            if beat <= .addedSave {
-                editor.transition(.opacity)
-            } else if beat <= .chosen {
+            if beat <= .chosen {
                 settings.transition(.opacity)
             } else {
                 capture.transition(.opacity)
             }
         }
         .frame(width: TipStage.size.width, height: TipStage.size.height)
-    }
-
-    private var editor: some View {
-        ZStack {
-            title("New Shortcut")
-            if beat >= .addedTake {
-                action("Take Screenshot", isRiver: false)
-                    .position(x: center, y: 78)
-                    .transition(.scale(scale: 0.9).combined(with: .opacity))
-            }
-            if beat == .addedSave {
-                Rectangle()
-                    .fill(Palette.faint)
-                    .frame(width: 2, height: 12)
-                    .position(x: center, y: 104)
-                    .transition(.opacity)
-                action("Save Screenshot", isRiver: true)
-                    .position(x: center, y: 130)
-                    .transition(.scale(scale: 0.9).combined(with: .opacity))
-            }
-            if let found {
-                action(found, isRiver: beat >= .findSave)
-                    .position(Self.result)
-                    .transition(.opacity)
-            }
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(Palette.gray)
-                Text(found ?? "Search Actions")
-                    .foregroundStyle(found == nil ? Palette.gray : Palette.ink)
-                    .contentTransition(.opacity)
-                Spacer(minLength: 0)
-            }
-            .font(.system(size: 13))
-            .padding(.horizontal, 12)
-            .frame(width: TipStage.size.width - 32, height: 36)
-            .background(Palette.raised, in: Capsule())
-            .overlay { Capsule().strokeBorder(Palette.edge) }
-            .position(Self.search)
-        }
-    }
-
-    private var found: String? {
-        switch beat {
-        case .findTake, .tapTake: "Take Screenshot"
-        case .findSave, .tapSave: "Save Screenshot"
-        default: nil
-        }
-    }
-
-    private func action(_ name: String, isRiver: Bool) -> some View {
-        HStack(spacing: 10) {
-            if isRiver {
-                RiverMark(size: 24)
-            } else {
-                Image(systemName: "camera.viewfinder")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Palette.ink)
-                    .frame(width: 24, height: 24)
-                    .background(Palette.chip, in: Control.chip)
-            }
-            Text(name)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Palette.ink)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 10)
-        .frame(width: TipStage.size.width - 32, height: 40)
-        .background(Palette.raised, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
     }
 
     private var settings: some View {
@@ -155,14 +150,14 @@ struct ActionScene: View {
             }
             .position(x: center, y: 200)
             if isShortcut {
-                Text(beat == .chosen ? "New Shortcut" : "Choose a Shortcut")
+                Text(beat == .chosen ? "Save to River" : "Choose a Shortcut")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Palette.ink)
                     .contentTransition(.opacity)
                     .frame(width: 170, height: 36)
                     .background(Palette.raised, in: Capsule())
                     .overlay { Capsule().strokeBorder(Palette.edge) }
-                    .position(Self.choose)
+                    .position(Self.choice)
                     .transition(.opacity)
             }
         }

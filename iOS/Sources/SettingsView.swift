@@ -111,7 +111,7 @@ struct SettingsView: View {
         }
         .onDisappear(perform: importer.reset)
         .sheet(isPresented: $isShowingTips) { SharingTips() }
-        .sheet(isPresented: $isShowingActionButton) { SharingTips(page: .action) }
+        .sheet(isPresented: $isShowingActionButton) { ActionButtonSetup() }
         .onChange(of: picked) {
             guard !picked.isEmpty else { return }
             importer.start(picked.map { photo in

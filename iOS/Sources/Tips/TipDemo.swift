@@ -12,10 +12,6 @@ protocol TipBeat: CaseIterable, Hashable, Comparable, RawRepresentable<Int>, Sen
 
 extension TipBeat {
     static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
-
-    static var secondsToFinish: Double {
-        allCases.dropLast().reduce(0) { $0 + $1.seconds }
-    }
 }
 
 enum TipStage {
@@ -26,10 +22,12 @@ enum TipStage {
 struct TipDemo<Beat: TipBeat, Scene: View>: View {
     let steps: [Text]
     let isPaused: Bool
-    var finish: () -> Void = {}
+    var startAt: Beat = Beat.allCases[0]
     @ViewBuilder let scene: (Beat) -> Scene
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var beat = Beat.allCases[0]
+    @State private var current: Beat?
+
+    private var beat: Beat { current ?? startAt }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -64,11 +62,10 @@ struct TipDemo<Beat: TipBeat, Scene: View>: View {
         .padding(EdgeInsets(top: 4, leading: 24, bottom: 0, trailing: 24))
         .task(id: isPaused) {
             guard !isPaused else { return }
-            beat = Beat.allCases[0]
+            current = startAt
             while !Task.isCancelled {
-                for next in Beat.allCases {
-                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.45)) { beat = next }
-                    if next == Beat.allCases.last { finish() }
+                for next in Beat.allCases where next >= startAt {
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.45)) { current = next }
                     try? await Task.sleep(for: .seconds(next.seconds))
                     if Task.isCancelled { return }
                 }
