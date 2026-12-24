@@ -39,13 +39,14 @@ enum PaneBench {
         try await scene.rest()
 
         let before = scene.edges
-        scene.mouse(.leftMouseDown, 250)
-        scene.mouse(.leftMouseDragged, 256)
+        let grip = scene.edges[1] / 2
+        scene.mouse(.leftMouseDown, grip)
+        scene.mouse(.leftMouseDragged, grip + 6)
         scene.draw()
         let built = scene.pagesBuilt
         let drags = try await steps(240) { round in
             let place = CGFloat(round < 120 ? round : 240 - round)
-            scene.mouse(.leftMouseDragged, 260 + place * 8)
+            scene.mouse(.leftMouseDragged, grip + 10 + place * 8)
             scene.draw()
         }
         scores["drag step us"] = median(drags)

@@ -53,8 +53,13 @@ public struct PaneModel<Side: Identifiable>: DynamicProperty {
         control.change { $0.focus(side: side) }
     }
 
-    public func place(_ side: Side) {
-        withAnimation(.opening) { state.place(side) }
+    public func place(_ side: Side, homeEdge: PaneEdge = .leading) {
+        withAnimation(.opening) { state.place(side, homeEdge: homeEdge) }
+    }
+
+    public func moveHome(to edge: PaneEdge) {
+        control.stopDragging()
+        withAnimation(.opening) { _ = control.change { $0.moveHome(to: edge) } }
     }
 
     public func close(_ id: PaneID) {
@@ -68,12 +73,12 @@ public struct PaneModel<Side: Identifiable>: DynamicProperty {
         withAnimation(.opening) { state.closeSides() }
     }
 
-    public func showHome(replacingOnlySide: Bool = false, isAnimated: Bool = true) {
+    public func showHome(replacingOnlySide: Bool = false, homeEdge: PaneEdge = .leading, isAnimated: Bool = true) {
         if !hasHome {
             control.stopDragging()
         }
         withAnimation(isAnimated ? .opening : nil) {
-            state.showHome(replacingOnlySide: replacingOnlySide)
+            state.showHome(replacingOnlySide: replacingOnlySide, homeEdge: homeEdge)
         }
     }
 
@@ -93,8 +98,8 @@ extension PaneModel where Side.ID: RawRepresentable<String> {
         state.sides(in: layout)
     }
 
-    public func restore(_ layout: PaneLayout, side: (Side.ID) -> Side?) {
-        control.change { $0.restore(layout, side: side) }
+    public func restore(_ layout: PaneLayout, homeEdge: PaneEdge = .leading, side: (Side.ID) -> Side?) {
+        control.change { $0.restore(layout, homeEdge: homeEdge, side: side) }
     }
 }
 

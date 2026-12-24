@@ -6,6 +6,10 @@ public enum PaneID: Hashable, Sendable {
     case side(UUID)
 }
 
+public enum PaneEdge: String, CaseIterable, Sendable {
+    case leading, trailing
+}
+
 public struct Pane<Side: Identifiable>: Identifiable {
     public let id: PaneID
     public let side: Side?
@@ -70,6 +74,17 @@ struct PaneState<Side: Identifiable> {
         return panes[place].shownWidth + panes[place - 1].shownWidth - PaneWidths.least
     }
 
+    func entryEdge(at index: Int) -> PaneEdge {
+        let shown = shownPanes
+        guard shown.count > 1, let home = shown.firstIndex(where: \.isHome) else {
+            return shown[index].isHome ? .leading : .trailing
+        }
+        if index == home {
+            return home == shown.count - 1 ? .trailing : .leading
+        }
+        return index < home ? .leading : .trailing
+    }
+
     mutating func focus(_ id: PaneID) -> Bool {
         guard keyPane != id, panes.contains(where: { $0.id == id }) else { return false }
         keyPane = id
@@ -83,7 +98,7 @@ struct PaneState<Side: Identifiable> {
         return true
     }
 
-    mutating func place(_ side: Side) {
+    mutating func place(_ side: Side, homeEdge: PaneEdge = .leading) {
         if focus(side: side.id) {
             return
         }
@@ -92,7 +107,8 @@ struct PaneState<Side: Identifiable> {
             panes.remove(at: sides.last { panes[$0].id != keyPane } ?? last)
         }
         let pane = Pane.side(side)
-        panes.append(pane)
+        let isBeforeHome = panes.last?.isHome == true && (panes.count > 1 || homeEdge == .trailing)
+        panes.insert(pane, at: isBeforeHome ? panes.count - 1 : panes.count)
         keyPane = pane.id
     }
 
@@ -110,7 +126,16 @@ struct PaneState<Side: Identifiable> {
         keyPane = .home
     }
 
-    mutating func showHome(replacingOnlySide: Bool) {
+    mutating func moveHome(to edge: PaneEdge) -> Bool {
+        guard isSplit, let origin = panes.firstIndex(where: \.isHome) else { return false }
+        let place = edge == .leading ? 0 : panes.count - 1
+        guard place != origin else { return false }
+        stopDragging()
+        move(from: origin, to: place, widths: panes.map(\.shownWidth))
+        return true
+    }
+
+    mutating func showHome(replacingOnlySide: Bool, homeEdge: PaneEdge = .leading) {
         if hasHome {
             keyPane = .home
             return
@@ -124,7 +149,7 @@ struct PaneState<Side: Identifiable> {
         for index in panes.indices {
             panes[index].width = nil
         }
-        panes.insert(.home, at: 0)
+        panes.insert(.home, at: homeEdge == .leading ? 0 : panes.count)
         keyPane = .home
     }
 
@@ -230,10 +255,14 @@ struct PaneState<Side: Identifiable> {
 
     private mutating func commit(_ settled: PaneDrag) {
         guard panes.indices.contains(settled.origin), panes.indices.contains(settled.place) else { return }
+        move(from: settled.origin, to: settled.place, widths: settled.widths)
+    }
+
+    private mutating func move(from origin: Int, to place: Int, widths: [CGFloat]) {
         let hasCustomWidth = panes.contains { $0.width != nil }
-        var widths = settled.widths
-        panes.insert(panes.remove(at: settled.origin), at: settled.place)
-        widths.insert(widths.remove(at: settled.origin), at: settled.place)
+        var widths = widths
+        panes.insert(panes.remove(at: origin), at: place)
+        widths.insert(widths.remove(at: origin), at: place)
         for index in panes.indices {
             panes[index].width = hasCustomWidth && index > 0 ? widths[index] : nil
         }

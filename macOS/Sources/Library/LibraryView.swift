@@ -38,6 +38,7 @@ struct LibraryView: View {
     @State private var barWidth: CGFloat?
     @State private var searchClicks = ClickAway()
     private var panes = PaneModel<BesideNote>()
+    @AppStorage(PreferenceKey.librarySide) private var librarySide = PaneEdge.trailing
     @FocusState private var isSearching: Bool
 
     init(river: River, progress: CatchProgress, settings: SettingsRequest, request: LibraryRequest) {
@@ -111,6 +112,9 @@ struct LibraryView: View {
         .onChange(of: request.count) {
             answerRequest()
         }
+        .onChange(of: librarySide) { _, side in
+            panes.moveHome(to: side)
+        }
         .onChange(of: panes.layout) { _, layout in
             layout.save()
         }
@@ -174,7 +178,7 @@ struct LibraryView: View {
                 library: model.library, note: note, tag: model.picked,
                 chrome: .beside(
                     close: { closePane(pane.id) },
-                    showLibrary: !panes.hasHome && index == 0 ? { showLibraryPane() } : nil
+                    showLibrary: opensLibrary(at: index) ? { showLibraryPane() } : nil
                 ),
                 isKey: panes.isKey(pane.id), focusCount: pane.focusCount,
                 isEscapeOn: pages.sheet == nil && !isConfirming,
@@ -182,6 +186,10 @@ struct LibraryView: View {
                 openCapture: captureOpener(for: note.entry, from: .beside)
             )
         }
+    }
+
+    private func opensLibrary(at index: Int) -> Bool {
+        !panes.hasHome && index == (librarySide == .leading ? 0 : panes.ids.count - 1)
     }
 
     private func captureOpener(for entry: LibraryEntry, from origin: LibraryPages.CaptureOrigin) -> (() -> Void)? {
@@ -404,7 +412,7 @@ struct LibraryView: View {
                     ForEach(LibraryTab.allCases) { tab($0.rawValue, kind: $0, tag: nil) }
                     Spacer(minLength: 8)
                     if panes.isSplit {
-                        closeLibraryButton
+                        libraryPaneButtons
                     }
                 }
                 .padding(.horizontal, margin)
@@ -414,7 +422,7 @@ struct LibraryView: View {
                 HStack(alignment: .top, spacing: 0) {
                     tagRow
                     if panes.isSplit {
-                        closeLibraryButton
+                        libraryPaneButtons
                             .padding(.top, 16)
                             .padding(.trailing, margin)
                     }
@@ -423,10 +431,13 @@ struct LibraryView: View {
         }
     }
 
-    private var closeLibraryButton: some View {
-        Button("Close", systemImage: "xmark") { closePane(.home) }
-            .buttonStyle(.icon)
-            .help("Close library")
+    private var libraryPaneButtons: some View {
+        HStack(spacing: 8) {
+            PaneGrip()
+            Button("Close", systemImage: "xmark") { closePane(.home) }
+                .buttonStyle(.icon)
+                .help("Close library")
+        }
     }
 
     private var tagRow: some View {
@@ -822,13 +833,13 @@ struct LibraryView: View {
     private func openBeside(_ entry: LibraryEntry) {
         pages.stopLoading()
         pages.clearForward(to: [entry.id])
-        panes.place(BesideNote(entry: entry))
+        panes.place(BesideNote(entry: entry), homeEdge: librarySide)
     }
 
     private func keepBeside(_ entry: LibraryEntry, caret: MarkdownEditor.Controller.Place?) {
         guard pages.page?.entry?.id == entry.id, pages.sheet == nil, !isConfirming else { return }
         closePage()
-        panes.place(BesideNote(entry: entry, caret: caret))
+        panes.place(BesideNote(entry: entry, caret: caret), homeEdge: librarySide)
     }
 
     private func closePane(_ id: PaneID) {
@@ -850,7 +861,7 @@ struct LibraryView: View {
         if panes.hasHome {
             panes.focus(.home)
         } else {
-            panes.showHome(replacingOnlySide: true, isAnimated: isAnimated)
+            panes.showHome(replacingOnlySide: true, homeEdge: librarySide, isAnimated: isAnimated)
         }
     }
 
@@ -859,7 +870,7 @@ struct LibraryView: View {
             focus(.home)
             return
         }
-        panes.showHome()
+        panes.showHome(homeEdge: librarySide)
     }
 
     private func restorePanes() async {
@@ -873,11 +884,11 @@ struct LibraryView: View {
             guard let item = try? await library.item(id) else { continue }
             notes[id] = BesideNote(entry: LibraryEntry(item: item, snippet: "", picture: pictures[id]))
         }
-        panes.restore(layout) { id in
+        panes.restore(layout, homeEdge: librarySide) { id in
             id == pages.page?.entry?.id ? nil : notes[id]
         }
         if pages.page != nil, !panes.hasHome {
-            panes.showHome(isAnimated: false)
+            panes.showHome(homeEdge: librarySide, isAnimated: false)
         }
     }
 

@@ -76,6 +76,7 @@ private struct SampleDesk: View {
     private func content(of pane: Pane<SamplePage>) -> some View {
         scene.pagesBuilt += 1
         return SamplePane(hue: pane.side == nil ? 0.1 : pane.side?.id.rawValue == "a" ? 0.55 : 0.8)
+            .overlay(alignment: .top) { PaneGrip() }
     }
 }
 

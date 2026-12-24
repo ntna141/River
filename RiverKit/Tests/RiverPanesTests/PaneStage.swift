@@ -58,6 +58,12 @@ private struct Desk: View {
     private func marker(for pane: Pane<Page>) -> some View {
         stage.pagesBuilt += 1
         return Marker(name: pane.side?.id.rawValue ?? "home")
+            .overlay(alignment: .top) { PaneGrip() }
+            .overlay {
+                if stage.hasPage, pane.isHome {
+                    PageHost(content: Color.clear.overlay(alignment: .top) { PaneGrip() }, swipe: stage.swipe)
+                }
+            }
     }
 }
 
@@ -65,10 +71,13 @@ private struct Desk: View {
     let window: NSWindow
     var panes: PaneModel<Page>!
     let canReorder: Bool
+    let hasPage: Bool
+    let swipe = SwipeProgress()
     var pagesBuilt = 0
 
-    init(width: CGFloat = 1500, canReorder: Bool = true) async throws {
+    init(width: CGFloat = 1500, canReorder: Bool = true, hasPage: Bool = false) async throws {
         self.canReorder = canReorder
+        self.hasPage = hasPage
         _ = NSApplication.shared
         window = NSWindow(
             contentRect: NSRect(x: 80, y: 80, width: width, height: 400), styleMask: [.borderless], backing: .buffered, defer: false
@@ -141,6 +150,10 @@ private struct Desk: View {
 
     func handles<Handle: NSView>(_: Handle.Type) -> [Handle] {
         all().compactMap { $0 as? Handle }.sorted { middle($0) < middle($1) }
+    }
+
+    func isInPage(_ view: NSView) -> Bool {
+        sequence(first: view, next: \.superview).contains { $0 is PageContainer }
     }
 
     func middle(_ view: NSView) -> CGFloat {

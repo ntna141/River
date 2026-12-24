@@ -22,7 +22,6 @@ struct PaneSlot<Content: View>: View {
     let onDragChanged: (CGFloat) -> Void
     let onDragEnded: () -> Void
     @ViewBuilder let content: Content
-    @State private var isHandleHot = false
 
     private var minWidth: CGFloat {
         switch state {
@@ -35,8 +34,14 @@ struct PaneSlot<Content: View>: View {
         if case .split(_, .lifted) = state { true } else { false }
     }
 
+    private var dragging: PaneDragging? {
+        guard case .split = state else { return nil }
+        return PaneDragging(isLifted: isLifted, onBegan: onDragBegan, onChanged: onDragChanged, onEnded: onDragEnded)
+    }
+
     var body: some View {
         content
+            .environment(\.paneDragging, dragging)
             .frame(minWidth: minWidth, maxWidth: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measure($0) }
             .background(PaneClicks(action: focus))
@@ -52,18 +57,6 @@ struct PaneSlot<Content: View>: View {
                             .ignoresSafeArea()
                             .allowsHitTesting(false)
                     }
-                }
-            }
-            .overlay(alignment: .top) {
-                if case .split(let hasDivider, let drag) = state {
-                    PaneDragBar(
-                        drag: drag,
-                        isHot: $isHandleHot,
-                        onBegan: onDragBegan,
-                        onChanged: onDragChanged,
-                        onEnded: onDragEnded
-                    )
-                    .padding(.leading, hasDivider ? SplitDivider.grip : 0)
                 }
             }
             .overlay {
@@ -95,42 +88,6 @@ struct PaneSlot<Content: View>: View {
                         .allowsHitTesting(false)
                 }
             }
-    }
-}
-
-private struct PaneDragBar: View {
-    let drag: PaneSlotState.Drag
-    @Binding var isHot: Bool
-    let onBegan: (CGFloat) -> Void
-    let onChanged: (CGFloat) -> Void
-    let onEnded: () -> Void
-
-    private var isVisible: Bool {
-        switch drag {
-        case .lifted: true
-        case .idle: isHot
-        case .sibling: false
-        }
-    }
-
-    var body: some View {
-        PaneDragHandle(
-            slack: 4,
-            onBegan: onBegan,
-            onChanged: onChanged,
-            onEnded: onEnded,
-            onHover: { isHot = $0 }
-        )
-        .frame(maxWidth: .infinity)
-        .frame(height: 16)
-        .overlay {
-            Capsule()
-                .fill(drag == .lifted ? Palette.ink.opacity(0.45) : Palette.gray.opacity(0.45))
-                .frame(width: 34, height: 4)
-                .opacity(isVisible ? 1 : 0)
-                .animation(.easeOut(duration: 0.14), value: isVisible)
-                .allowsHitTesting(false)
-        }
     }
 }
 

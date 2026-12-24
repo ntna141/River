@@ -44,7 +44,7 @@ extension PaneState where Side.ID: RawRepresentable<String> {
         return layout.slots.prefix(sideLimit + 1).compactMap { $0.side.flatMap(Side.ID.init(rawValue:)) }
     }
 
-    mutating func restore(_ layout: PaneLayout, side: (Side.ID) -> Side?) -> Bool {
+    mutating func restore(_ layout: PaneLayout, homeEdge: PaneEdge = .leading, side: (Side.ID) -> Side?) -> Bool {
         var restored: [Pane<Side>] = []
         for slot in layout.slots.prefix(sideLimit + 1) {
             if let token = slot.side {
@@ -58,7 +58,7 @@ extension PaneState where Side.ID: RawRepresentable<String> {
             }
         }
         if restored.count == 1, !restored[0].isHome {
-            restored.insert(.home, at: 0)
+            restored.insert(.home, at: homeEdge == .leading ? 0 : 1)
         }
         return restore(restored)
     }

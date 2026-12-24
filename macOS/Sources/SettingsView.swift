@@ -3,6 +3,7 @@ import RiverDesign
 import RiverHelperLink
 import RiverLibrary
 import RiverMacCapture
+import RiverPanes
 import RiverUI
 import SwiftUI
 
@@ -31,6 +32,7 @@ struct SettingsView: View {
     @Environment(CommandLineTool.self) private var commandLine
     @Environment(Updater.self) private var updates
     @AppStorage(PreferenceKey.appearance) private var appearance = Appearance.system
+    @AppStorage(PreferenceKey.librarySide) private var librarySide = PaneEdge.trailing
     @State private var permissions = Permissions()
 
     var body: some View {
@@ -55,6 +57,11 @@ struct SettingsView: View {
                     Segments(options: Appearance.allCases.map { ($0, $0.title) }, selection: $appearance)
                         .frame(width: 204)
                 }
+                SettingsRow("Library Beside Notes", symbol: librarySide.sidebarSymbol) {
+                    Segments(options: PaneEdge.allCases.map { ($0, $0.title) }, selection: $librarySide)
+                        .frame(width: 136)
+                }
+                .help("The side the library opens on next to a note")
                 if let river {
                     SettingsRow("iCloud Sync", symbol: "icloud") {
                         SyncControl(river: river)

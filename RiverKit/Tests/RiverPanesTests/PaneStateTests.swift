@@ -61,18 +61,18 @@ extension PaneState<Page> {
             for _ in 0..<60 {
                 let pane = state.panes.randomElement(using: &dice)!.id
                 let distance = CGFloat.random(in: -1800...1800, using: &dice).rounded()
-                switch Int.random(in: 0..<14, using: &dice) {
+                switch Int.random(in: 0..<15, using: &dice) {
                 case 0, 1, 2:
                     let name = ["a", "b", "c", "d"].randomElement(using: &dice)!
                     history.append("place \(name)")
-                    state.place(Page(name))
+                    state.place(Page(name), homeEdge: PaneEdge.allCases.randomElement(using: &dice)!)
                     #expect(state.contains(Page.ID(rawValue: name)))
                 case 3:
                     history.append("close")
                     _ = state.close(pane)
                 case 4:
                     history.append("show home")
-                    state.showHome(replacingOnlySide: Bool.random(using: &dice))
+                    state.showHome(replacingOnlySide: Bool.random(using: &dice), homeEdge: PaneEdge.allCases.randomElement(using: &dice)!)
                     #expect(state.hasHome && state.isHomeKey)
                 case 5:
                     history.append("remove")
@@ -99,6 +99,13 @@ extension PaneState<Page> {
                 case 12:
                     history.append("settled")
                     if let count = settling { _ = state.finishSettling(count) }
+                case 13:
+                    history.append("move home")
+                    let edge = PaneEdge.allCases.randomElement(using: &dice)!
+                    let ids = Set(state.panes.map(\.id))
+                    _ = state.moveHome(to: edge)
+                    #expect(Set(state.panes.map(\.id)) == ids)
+                    #expect(!state.hasHome || (edge == .leading ? state.panes.first : state.panes.last)!.isHome)
                 default:
                     history.append("measure")
                     state.measure(in: CGFloat.random(in: 1000...2400, using: &dice).rounded())
@@ -219,6 +226,29 @@ extension PaneState<Page> {
         replaced.showHome(replacingOnlySide: true)
         #expect(state.names == ["home", "a"] && replaced.names == ["home"] && state.isHomeKey && replaced.isHomeKey)
         #expect(replaced.homeWidth == 500)
+    }
+
+    @Test func theLibraryOpensOnTheChosenSide() {
+        var state = PaneState<Page>(sideLimit: 2)
+        state.place(Page("a"), homeEdge: .trailing)
+        #expect(state.names == ["a", "home"])
+        state.place(Page("b"), homeEdge: .trailing)
+        #expect(state.names == ["a", "b", "home"])
+        _ = state.close(.home)
+        state.showHome(replacingOnlySide: false, homeEdge: .trailing)
+        #expect(state.names == ["a", "b", "home"])
+        _ = state.close(state.id("b"))
+        state.place(Page("b"), homeEdge: .leading)
+        #expect(state.names == ["a", "b", "home"])
+    }
+
+    @Test func movingTheLibraryKeepsTheWidths() {
+        var state = PaneState<Page>.showing("a")
+        state.resize(state.id("a"), to: 900)
+        state.measure(in: 1500)
+        #expect(state.moveHome(to: .trailing) && !state.moveHome(to: .trailing))
+        state.measure(in: 1500)
+        #expect(state.names == ["a", "home"] && state.panes.map(\.shownWidth) == [900, 600])
     }
 
     @Test func aDividerTakesOnlyFromTheNeighbour() {

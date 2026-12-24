@@ -179,6 +179,7 @@ class Bullet extends WidgetType {
     dot.textContent = "•"
     return dot
   }
+  ignoreEvent() { return false }
 }
 
 class Task extends WidgetType {
@@ -210,6 +211,7 @@ class Rule extends WidgetType {
     rule.className = "cm-hr"
     return rule
   }
+  ignoreEvent() { return false }
 }
 
 const images = new Map()
