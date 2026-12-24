@@ -126,13 +126,15 @@ jobs:
       max-parallel: 1
       matrix:
         include: ${{ fromJSON(needs.commits.outputs.mac) }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ matrix.revision }}
           persist-credentials: false
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app
       - name: Install xcodegen
         run: brew install xcodegen
       - name: Import certificate
