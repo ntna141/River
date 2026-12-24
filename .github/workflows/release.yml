@@ -119,8 +119,8 @@ jobs:
           fi
 
   mac:
-    needs: commits
-    if: needs.commits.outputs.mac != '[]'
+    needs: [commits, ios]
+    if: always() && needs.commits.result == 'success' && needs.commits.outputs.mac != '[]'
     strategy:
       fail-fast: false
       max-parallel: 1
