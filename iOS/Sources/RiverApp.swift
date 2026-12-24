@@ -189,6 +189,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             do {
                 _ = try await imports?.processImages(limit: processing ? .max : 1)
                 try Task.checkCancellation()
+                await river.embedInBackground()
+                try Task.checkCancellation()
                 let pushed = await Self.push(river)
                 if processing && !pushed { await ShareSync.schedule() }
                 success = processing || pushed

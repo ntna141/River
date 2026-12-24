@@ -1,5 +1,8 @@
 import RiverLibrary
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 public struct RiverRoot<Content: View>: View {
     private let river: Result<River, any Error>
@@ -33,7 +36,7 @@ public struct RiverRoot<Content: View>: View {
                 #endif
                 .onChange(of: scenePhase) {
                     if scenePhase == .background {
-                        Task { await river.enteredBackground() }
+                        Self.runBackgroundFlush(river)
                     } else if scenePhase == .active {
                         Task { await river.syncNow() }
                     }
@@ -44,5 +47,28 @@ public struct RiverRoot<Content: View>: View {
                 description: Text(error.localizedDescription)
             )
         }
+    }
+
+    @MainActor private static func runBackgroundFlush(_ river: River) {
+        #if os(iOS)
+        var identifier = UIBackgroundTaskIdentifier.invalid
+        var work: Task<Void, Never>?
+        identifier = UIApplication.shared.beginBackgroundTask(withName: "River.enteredBackground") {
+            work?.cancel()
+            if identifier != .invalid {
+                UIApplication.shared.endBackgroundTask(identifier)
+                identifier = .invalid
+            }
+        }
+        work = Task {
+            await river.enteredBackground()
+            if identifier != .invalid {
+                UIApplication.shared.endBackgroundTask(identifier)
+                identifier = .invalid
+            }
+        }
+        #else
+        Task { await river.enteredBackground() }
+        #endif
     }
 }
