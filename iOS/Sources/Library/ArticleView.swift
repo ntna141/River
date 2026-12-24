@@ -154,6 +154,7 @@ struct ArticleView: View {
                 pictures: pictures,
                 coverPicture: coverPicture,
                 library: library,
+                addPicture: addPicture,
                 controller: controller
             ) {
                 if focusTitle && !isEditorShown && !isAddingTag && !isLeaving {
@@ -170,6 +171,14 @@ struct ArticleView: View {
     private func leaveEditor() {
         isLeaving = true
         controller.endEditing()
+    }
+
+    private func addPicture(_ data: Data) async -> String? {
+        let name = await draft.addPicture(data)
+        if name == nil {
+            toast.show("Could not add image", symbol: "exclamationmark.triangle")
+        }
+        return name
     }
 
     private func loadPictures() async {
@@ -191,6 +200,7 @@ private struct ArticleEditor: View {
     let pictures: [String: EditorPicture]
     let coverPicture: String?
     let library: Library
+    let addPicture: EditorImageAdder
     let controller: MarkdownEditor.Controller
     let shown: () -> Void
 
@@ -203,6 +213,7 @@ private struct ArticleEditor: View {
             pictures: pictures,
             coverPicture: coverPicture,
             library: library,
+            addPicture: addPicture,
             controller: controller,
             shown: shown
         )

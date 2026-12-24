@@ -42,7 +42,7 @@ import UniformTypeIdentifiers
     @Test(arguments: [Item.Kind.link, .picture, .note, .doc, nil])
     func primaryImageMatchesTheLibraryPreview(_ kind: Item.Kind?) async throws {
         try await withLibrary { library, directory in
-            let item = try await library.add("Story", kind: kind)
+            let item = try await library.add("Story\n\n![](image-1.png)", kind: kind)
             for (name, type, expected) in [
                 ("preview.pdf", "com.adobe.pdf", nil),
                 ("image-1.png", "public.png", "image-1.png"),

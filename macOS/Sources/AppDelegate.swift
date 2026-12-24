@@ -74,6 +74,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             await pages.forgetDeleted()
         }
+        Task(priority: .background) {
+            await river.cleanUpDaily()
+        }
         catcher.needsSetup = { [weak self] in
             UserDefaults.standard.set(CatchStage.capture.rawValue, forKey: PreferenceKey.catchOnboarding)
             self?.setOnboarding(.capture)
@@ -260,6 +263,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             notchService?.loadItem(requestID: requestID, itemID: itemID)
         case .notchSaveNote(let requestID, let itemID, let text, let version):
             notchService?.saveNote(requestID: requestID, itemID: itemID, text: text, version: version)
+        case .notchAddPicture(let requestID, let itemID, let path, let type):
+            notchService?.addPicture(requestID: requestID, itemID: itemID, path: path, type: type)
         case .notchTogglePin(let itemID):
             notchService?.togglePin(itemID: itemID)
         case .notchMovePin(let itemID, let afterID, let beforeID):

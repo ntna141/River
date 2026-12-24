@@ -4,6 +4,7 @@ import OSLog
 import RiverHelperLink
 import RiverLibrary
 import RiverUI
+import UniformTypeIdentifiers
 
 @MainActor
 final class NotchService {
@@ -28,10 +29,9 @@ final class NotchService {
     }
 
     private func entries(for found: [(Item, String)]) async -> [HelperEntry] {
-        let missing = found.map(\.0.id).filter { pictures[$0]?.aspect == nil }
-        let fresh = await LibraryModel.pictures(of: missing, in: river.library)
+        let fresh = await pictures.refreshed(for: found.map(\.0), in: river.library)
         guard !Task.isCancelled else { return [] }
-        pictures.merge(fresh) { _, new in new }
+        pictures.apply(fresh)
         let previews = await LibraryModel.capturedPreviews(for: found, pictures: pictures, in: river.library)
         return found.map { item, snippet in
             LibraryEntry(item: item, snippet: snippet, picture: pictures[item.id], captured: previews[item.id]).helperEntry
@@ -114,8 +114,8 @@ final class NotchService {
             do {
                 let item = try await library.item(id)
                 let fresh = await LibraryModel.pictures(of: [id], in: library)
-                self.pictures.merge(fresh) { _, new in new }
-                let picture = self.pictures[id]
+                let picture = fresh[id] ?? nil
+                self.pictures[id] = picture
                 let entry = LibraryEntry(item: item, snippet: "", picture: picture)
                 async let stateTask = try? await library.state(of: id)
                 async let picturesTask = EditorPicture.pictures(of: id, in: library)
@@ -152,6 +152,23 @@ final class NotchService {
             } catch {
                 self.logger.error("Notch save note failed: \(String(describing: error), privacy: .public)")
                 self.helper.sendNotchNoteSaved(requestID: requestID, itemID: itemID, text: nil, version: nil)
+            }
+        }
+    }
+
+    func addPicture(requestID: UUID, itemID: String, path: String, type: String) {
+        let library = river.library
+        let id = Item.ID(rawValue: itemID)
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let encoded = EncodedCatch(file: URL(fileURLWithPath: path), type: UTType(type) ?? .heic)
+                let name = try await library.addPicture(encoded, to: id)
+                let picture = await EditorPicture.pictures(of: id, in: library)[name]
+                self.helper.sendNotchPictureAdded(requestID: requestID, picture: picture?.helperPicture)
+            } catch {
+                self.logger.error("Notch add picture failed: \(String(describing: error), privacy: .public)")
+                self.helper.sendNotchPictureAdded(requestID: requestID, picture: nil)
             }
         }
     }

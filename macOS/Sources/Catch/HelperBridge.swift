@@ -204,6 +204,10 @@ final class HelperBridge {
         send(.notchNoteSaved(requestID: requestID, itemID: itemID, text: text, version: version))
     }
 
+    func sendNotchPictureAdded(requestID: UUID, picture: HelperPicture?) {
+        send(.notchPictureAdded(requestID: requestID, picture: picture))
+    }
+
     func notifyLibraryUpdated() {
         send(.libraryUpdated)
     }

@@ -54,7 +54,9 @@ enum Files {
         ])
     }
 
-    private static func primaryImageRow(_ db: Database, of item: Item.ID, localOnly: Bool) throws -> Row? {
+    private static func primaryImageRow(
+        _ db: Database, of item: Item.ID, localOnly: Bool, skippingUnused: Bool = false
+    ) throws -> Row? {
         let statement = try db.cachedStatement(
             sql: """
                 SELECT f.id, f.name, f.type, f.size, f.crop_x, f.crop_y, f.crop_width, f.crop_height, i.kind,
@@ -64,11 +66,23 @@ enum Files {
                 ORDER BY f.rowid
                 """
         )
-        let rows = try Row.fetchAll(statement, arguments: ["item": item.rawValue, "localOnly": localOnly])
+        var rows = try Row.fetchAll(statement, arguments: ["item": item.rawValue, "localOnly": localOnly])
         guard let first = rows.first else { return nil }
         let kind = (first["kind"] as String?).flatMap(Item.Kind.init(rawValue:))
-        guard let index = rows.primaryImageIndex(for: kind, { ($0["name"], $0["type"]) }) else { return nil }
+        guard var index = rows.primaryImageIndex(for: kind, { ($0["name"], $0["type"]) }) else { return nil }
+        if skippingUnused, kind == .note || kind == .doc, UnusedImages.isInText(rows[index]["name"]) {
+            let unused = try UnusedImages.of(db, item: item)
+            rows.removeAll { unused.contains(FileID(rawValue: $0["id"])) }
+            guard let used = rows.primaryImageIndex(for: kind, { ($0["name"], $0["type"]) }) else { return nil }
+            index = used
+        }
         return rows[index]
+    }
+
+    static func primaryImages(_ db: Database, of item: Item.ID) throws -> [FileID] {
+        try [true, false].compactMap { localOnly in
+            try primaryImageRow(db, of: item, localOnly: localOnly).map { FileID(rawValue: $0["id"]) }
+        }
     }
 
     static func picture(_ db: Database, of item: Item.ID) throws -> (file: FileID, crop: Crop?)? {
@@ -77,7 +91,7 @@ enum Files {
     }
 
     static func primaryImage(_ db: Database, of item: Item.ID, location: (FileID) -> URL) throws -> FileInfo? {
-        guard let row = try primaryImageRow(db, of: item, localOnly: false) else { return nil }
+        guard let row = try primaryImageRow(db, of: item, localOnly: false, skippingUnused: true) else { return nil }
         return info(row, item: item, location: location)
     }
 

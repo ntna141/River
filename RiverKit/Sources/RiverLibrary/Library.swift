@@ -848,6 +848,18 @@ public actor Library {
         return id
     }
 
+    public func addPicture(_ picture: EncodedCatch, to item: Item.ID) async throws -> String {
+        let taken = try await Set(files(of: item).map(\.name))
+        let ending = picture.type.preferredFilenameExtension ?? "heic"
+        var number = Date().milliseconds
+        while taken.contains("image-\(number).\(ending)") {
+            number += 1
+        }
+        let name = "image-\(number).\(ending)"
+        try addFile(to: item, name: name, type: picture.type.identifier, contents: picture.file)
+        return name
+    }
+
     public nonisolated func files(of item: Item.ID) async throws -> [FileInfo] {
         try await database.read { try Files.of($0, item: item, location: self.location) }
     }
@@ -918,6 +930,38 @@ public actor Library {
         if removed {
             removeFiles([file])
         }
+    }
+
+    @discardableResult
+    func sweepUnusedImages(at now: Date = Date(), deleting: Bool) async throws -> [FileID] {
+        let unused = try await database.read(UnusedImages.all)
+        let expired = try write(announcing: false, syncing: false) { db in
+            try UnusedImages.mark(db, unused, at: now)
+            return deleting ? try UnusedImages.expired(db, at: now) : []
+        }
+        var removed: [FileID] = []
+        for file in expired where try removeIfUnused(file) {
+            removed.append(file.id)
+        }
+        if !removed.isEmpty {
+            log.notice("removed \(removed.count) images no longer used in their notes")
+        }
+        return removed
+    }
+
+    private func removeIfUnused(_ file: StoredFile) throws -> Bool {
+        guard editors[file.item] == nil else { return false }
+        let isUnused = try database.read { db in
+            guard try UnusedImages.of(db, item: file.item).contains(file.id),
+                  let doc = try? Docs.load(db, file.item, author: author).doc
+            else { return false }
+            let pages = doc.fileText.values.flatMap(\.values)
+            return !pages.contains { $0.contains(file.name) }
+        }
+        if isUnused {
+            try removeFile(file.id)
+        }
+        return isUnused
     }
 
     public func setCrop(_ crop: Crop?, of file: FileID) throws {

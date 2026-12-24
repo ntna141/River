@@ -712,11 +712,10 @@ public final class LibraryModel {
                 : try await library.items(
                     limit: limit, tagged: request.tag, kind: request.kind, origin: request.origin, previewOnly: true
                 ).map { ($0, "") }
-            let missing = found.map(\.0.id).filter { pictures[$0]?.aspect == nil }
-            let fresh = missing.isEmpty ? [:] : await Self.pictures(of: missing, in: library)
+            let fresh = await pictures.refreshed(for: found.map(\.0), in: library)
             let infos = try await library.tagInfos()
             guard !Task.isCancelled else { return nil }
-            pictures.merge(fresh) { _, new in new }
+            pictures.apply(fresh)
             let nextEntries = await buildEntries(found)
             guard !Task.isCancelled else { return nil }
             let made = infos.map(\.name)
@@ -758,10 +757,9 @@ public final class LibraryModel {
                 hasMorePages = false
                 return
             }
-            let missing = more.map(\.0.id).filter { pictures[$0]?.aspect == nil }
-            let fresh = missing.isEmpty ? [:] : await Self.pictures(of: missing, in: library)
+            let fresh = await pictures.refreshed(for: more.map(\.0), in: library)
             guard !Task.isCancelled, snapshot == request else { return }
-            pictures.merge(fresh) { _, new in new }
+            pictures.apply(fresh)
             let built = await buildEntries(more)
             guard !Task.isCancelled, snapshot == request else { return }
             loadedLimit = max(loadedLimit, request.limit) + Request.page
@@ -793,10 +791,9 @@ public final class LibraryModel {
                 similar = []
                 return
             }
-            let missing = extra.map(\.0.id).filter { pictures[$0]?.aspect == nil }
-            let fresh = missing.isEmpty ? [:] : await Self.pictures(of: missing, in: library)
+            let fresh = await pictures.refreshed(for: extra.map(\.0), in: library)
             guard !Task.isCancelled else { return }
-            pictures.merge(fresh) { _, new in new }
+            pictures.apply(fresh)
             similar = await buildEntries(extra)
         } catch {
             log.error("could not search by meaning: \(String(describing: error), privacy: .public)")
@@ -857,6 +854,23 @@ public final class LibraryModel {
         return images.mapValues { file in
             let size = file.imageShape()?.size
             return LibraryEntry.Picture(file: file.id, aspect: size.map { $0.width / $0.height })
+        }
+    }
+}
+
+extension [Item.ID: LibraryEntry.Picture] {
+    public func refreshed(for items: [Item], in library: Library) async -> [Item.ID: LibraryEntry.Picture?] {
+        let stale = items.filter { item in
+            self[item.id]?.aspect == nil || item.kind == .note || item.kind == .doc
+        }.map(\.id)
+        guard !stale.isEmpty else { return [:] }
+        let found = await LibraryModel.pictures(of: stale, in: library)
+        return Dictionary<Item.ID, LibraryEntry.Picture?>(uniqueKeysWithValues: Set(stale).map { ($0, found[$0]) })
+    }
+
+    public mutating func apply(_ fresh: [Item.ID: LibraryEntry.Picture?]) {
+        for (id, picture) in fresh {
+            self[id] = picture
         }
     }
 }

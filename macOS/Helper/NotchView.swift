@@ -400,7 +400,7 @@ struct NotchRootView: View {
         case .search:
             searchContent
         case .note(let session):
-            NotchNoteContent(bridge: bridge, session: session)
+            NotchNoteContent(bridge: bridge, session: session, toast: state.toast)
                 .id(session.id)
         case .capture(let session):
             NotchCaptureContent(bridge: bridge, session: session)
@@ -845,6 +845,7 @@ struct NotchNoteContent: View {
 
     let bridge: NotchBridge
     let session: NotchNoteSession
+    let toast: Toast
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -863,6 +864,13 @@ struct NotchNoteContent: View {
                     loadThumbnail: { [weak bridge] file, maxSide in
                         guard let data = await bridge?.fetchThumbnailData(file: file, maxSide: maxSide) else { return nil }
                         return (data, "image/png")
+                    },
+                    addPicture: { data in
+                        let name = await session.draft.addPicture(data)
+                        if name == nil {
+                            toast.show("Could not add image", symbol: "exclamationmark.triangle")
+                        }
+                        return name
                     },
                     controller: session.controller,
                     prepared: session.preparedEditor
@@ -1161,7 +1169,7 @@ private struct OpenInRiverButton: View {
                     .resizable()
                     .frame(width: 22, height: 22)
             } else {
-                ToolbarIcon("arrow.up.right")
+                Image(systemName: "arrow.up.right")
             }
         }
         .buttonStyle(.icon(isFilled: false, size: Toolbar.buttonSize, font: Toolbar.symbol, corner: Toolbar.buttonCorner))

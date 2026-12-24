@@ -157,6 +157,14 @@ enum Schema {
         migrator.registerMigration("20261221075323_queued_import_tags") { db in
             try db.execute(sql: "ALTER TABLE link_downloads ADD COLUMN tags TEXT")
         }
+        migrator.registerMigration("20261224010003_unused_images") { db in
+            try db.execute(sql: """
+                CREATE TABLE unused_images (
+                    file_id TEXT NOT NULL PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+                    since   INTEGER NOT NULL
+                ) WITHOUT ROWID
+                """)
+        }
         return migrator
     }
 

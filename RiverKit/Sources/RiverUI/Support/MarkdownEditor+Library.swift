@@ -14,6 +14,7 @@ extension MarkdownEditor {
         bottomInset: CGFloat = 120,
         library: Library? = nil,
         loadThumbnail: EditorThumbnailLoader? = nil,
+        addPicture: @escaping EditorImageAdder,
         controller: Controller,
         prepared: PreparedEditor? = nil,
         shown: @escaping () -> Void
@@ -28,6 +29,7 @@ extension MarkdownEditor {
             openCover: openCover,
             bottomInset: bottomInset,
             loadImage: EditorPicture.loader(for: pictures, library: library, loadThumbnail: loadThumbnail),
+            addImage: addPicture,
             controller: controller,
             prepared: prepared,
             shown: shown

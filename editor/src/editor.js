@@ -6,7 +6,7 @@ import { languages } from "./languages.js"
 import { HighlightStyle, forceParsing, indentUnit, syntaxHighlighting, syntaxTree } from "@codemirror/language"
 import { tags as t } from "@lezer/highlight"
 import katex from "katex"
-import { addTableColumn, addTableRow, closeTag, drawingSize, hiddenToEnd, inlineTags, palette, parseTable, readTag } from "./markup.js"
+import { addTableColumn, addTableRow, closeTag, drawingSize, hiddenToEnd, inlineTags, mapPaste, palette, parseTable, pastedLines, picturesToPaste, readTag } from "./markup.js"
 import { colorTransaction, highlightSyntax } from "./colors.js"
 import { endFind, find, findState } from "./find.js"
 
@@ -24,6 +24,8 @@ let version = 0
 let titleVersion = 0
 let generation = 0
 let known = new Map()
+let pasteCount = 0
+const pastes = new Map()
 
 const setPictures = StateEffect.define()
 const hold = StateEffect.define()
@@ -1235,12 +1237,59 @@ function fitTitle() {
 }
 
 const bridge = EditorView.updateListener.of((update) => {
+  if (update.docChanged) {
+    for (const [id, place] of pastes) pastes.set(id, mapPaste(place, update.changes))
+  }
   if (update.docChanged && update.transactions.some((tr) => !tr.annotation(Transaction.remote))) {
     version += 1
     post({ kind: "text", text: update.state.doc.toString(), version })
   }
   if (update.docChanged || update.focusChanged) reportHistory()
 })
+
+const readFile = (file) => new Promise((resolve, reject) => {
+  const reader = new FileReader()
+  reader.onload = () => resolve(reader.result.slice(reader.result.indexOf(",") + 1))
+  reader.onerror = () => reject(reader.error)
+  reader.readAsDataURL(file)
+})
+
+function pastePictures(event, place) {
+  const data = event.clipboardData
+  if (!data) return false
+  const files = picturesToPaste([...data.files], data.getData("text/plain"))
+  if (!files.length) return false
+  event.preventDefault()
+  const id = ++pasteCount
+  pastes.set(id, place)
+  Promise.all(files.map(readFile)).then(
+    (images) => post({ kind: "images", id, images }),
+    (error) => {
+      pastes.delete(id)
+      report(error)
+    },
+  )
+  return true
+}
+
+function insertPictures(id, lines) {
+  const place = pastes.get(id)
+  if (!place) return false
+  pastes.delete(id)
+  if (!lines.length) return true
+  const { from, to, inTitle } = place
+  const { doc, selection } = view.state
+  const insert = pastedLines(lines, doc.sliceString(doc.lineAt(from).from, from))
+  const { main } = selection
+  const follows = selection.ranges.length === 1 && main.from === from && main.to === to
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: follows ? EditorSelection.cursor(from + insert.length) : undefined,
+    scrollIntoView: follows && !inTitle,
+    userEvent: "input.paste",
+  })
+  return true
+}
 
 function snapToEnd(state, decorations, pos) {
   if (!decorations) return pos
@@ -1430,6 +1479,10 @@ const editorExtensions = [
   }),
   touchSelection(),
   EditorView.domEventHandlers({
+    paste(event, view) {
+      const { from, to } = view.state.selection.main
+      return pastePictures(event, { from, to, inTitle: false })
+    },
     mousedown(event, view) {
       if (!event.metaKey) return false
       const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
@@ -1484,6 +1537,7 @@ title.addEventListener("keydown", (event) => {
     focus(true)
   }
 })
+title.addEventListener("paste", (event) => pastePictures(event, { from: 0, to: 0, inTitle: true }))
 title.addEventListener("focus", reportHistory)
 title.addEventListener("touchend", () => {
   if (navigator.maxTouchPoints > 0) postCaretRect(title.getBoundingClientRect())
@@ -1555,6 +1609,7 @@ const nextFrame = () => new Promise((resolve) => {
 })
 
 function clearResources() {
+  pastes.clear()
   document.getElementById("titleMatches").replaceChildren()
   known.clear()
   images.clear()
@@ -1620,7 +1675,7 @@ function run(command) {
 }
 
 window.river = {
-  load, reset, set, setTitle, wrap, color, link, prefix, focus, show, painted, view,
+  load, reset, set, setTitle, wrap, color, link, prefix, focus, show, insertPictures, painted, view,
   focusContent: () => {
     if (document.activeElement === view.contentDOM) view.contentDOM.blur()
     view.contentDOM.focus({ preventScroll: true })

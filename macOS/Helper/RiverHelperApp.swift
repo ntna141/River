@@ -186,7 +186,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
         case .press(let action):
             pressed(action)
         case .setModelStatus, .setUserTags, .notchSearchResults, .notchSimilarResults, .notchThumbnailResult,
-             .notchItemDetail, .notchNoteSaved, .libraryUpdated:
+             .notchItemDetail, .notchNoteSaved, .notchPictureAdded, .libraryUpdated:
             bridge?.handle(command)
         }
     }

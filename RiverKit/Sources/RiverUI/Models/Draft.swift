@@ -67,6 +67,7 @@ public final class Draft {
     private var active: Task<Void, Never>?
     private var isShowing = false
     private var isEditing = false
+    private var isFollowing = false
     @ObservationIgnored private var parsedTitle = ""
     @ObservationIgnored private var parsedBody = ""
     @ObservationIgnored private var isUpdatingParts = false
@@ -107,6 +108,7 @@ public final class Draft {
 
     public func follow() async {
         guard !isGone else { return }
+        isFollowing = true
         if let id {
             await library.beginEditing(id)
             isEditing = true
@@ -128,11 +130,28 @@ public final class Draft {
         timer?.cancel()
         await Task {
             await flush()
-            if isEditing, let id {
-                isEditing = false
-                await library.endEditing(id)
-            }
+            isFollowing = false
+            await stopEditing()
         }.value
+    }
+
+    private func stopEditing() async {
+        guard isEditing, let id else { return }
+        isEditing = false
+        await library.endEditing(id)
+    }
+
+    public func addPicture(_ data: Data) async -> String? {
+        guard let picture = try? await CatchEncoder.encode(picture: data) else { return nil }
+        defer { try? FileManager.default.removeItem(at: picture.file) }
+        timer?.cancel()
+        await serialize { await self.save(evenIfEmpty: true) }
+        guard let id, !isGone else { return nil }
+        let name = try? await library.addPicture(picture, to: id)
+        if !isFollowing {
+            await stopEditing()
+        }
+        return name
     }
 
     public func flush() async {
@@ -142,18 +161,18 @@ public final class Draft {
 
     private func schedule() {
         timer?.cancel()
-        timer = Task { [weak self, quiet] in
+        timer = Task { [quiet] in
             try? await Task.sleep(for: quiet)
             if !Task.isCancelled {
-                await self?.flush()
+                await flush()
             }
         }
     }
 
-    private func save() async {
+    private func save(evenIfEmpty: Bool = false) async {
         if id == nil {
             let typed = text
-            guard !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            guard evenIfEmpty || !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 isSettled = true
                 return
             }

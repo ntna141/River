@@ -21,6 +21,7 @@ extension EditorSurface {
         private var shownCover: String?
         private var textVersion = 0
         private var titleVersion = 0
+        private var pasted: [(id: Int, names: [String])] = []
 
         init(editor: EditorSurface) {
             self.editor = editor
@@ -77,6 +78,9 @@ extension EditorSurface {
                     UIApplication.shared.open(link)
                     #endif
                 }
+            case "images":
+                guard let id = body["id"] as? Int, let images = body["images"] as? [String] else { return }
+                add(images.compactMap { Data(base64Encoded: $0) }, pastedAs: id)
             case "openCover":
                 editor.openCover?()
             case "caret":
@@ -157,6 +161,7 @@ extension EditorSurface {
                     ["pictures": EditorWebView.imagePayload(editor.images), "cover": editor.cover ?? ""]
                 )
             }
+            placePasted()
             guard editor.isLoaded else { return }
             if editor.title != shownTitle {
                 shownTitle = editor.title
@@ -166,6 +171,52 @@ extension EditorSurface {
                 shownText = editor.text
                 view.call("river.set(text, basedOn)", ["text": editor.text, "basedOn": textVersion])
             }
+        }
+
+        private func add(_ images: [Data], pastedAs id: Int) {
+            Task {
+                var names: [String] = []
+                for image in images {
+                    if let name = await editor.addImage(image) {
+                        names.append(name)
+                    }
+                }
+                pasted.append((id, names))
+                placePasted()
+            }
+        }
+
+        func placePasted() {
+            guard let view else {
+                for paste in pasted {
+                    append(Self.lines(paste.names))
+                }
+                pasted.removeAll()
+                return
+            }
+            guard isShown else { return }
+            let ready = pasted.filter { $0.names.allSatisfy { editor.images[$0] != nil } }
+            pasted.removeAll { paste in ready.contains { $0.id == paste.id } }
+            for paste in ready {
+                let lines = Self.lines(paste.names)
+                view.callAsyncJavaScript(
+                    "return river.insertPictures(id, lines)", arguments: ["id": paste.id, "lines": lines], in: nil, in: .page
+                ) { result in
+                    if (try? result.get()) as? Bool != true {
+                        self.append(lines)
+                    }
+                }
+            }
+        }
+
+        private func append(_ lines: [String]) {
+            guard !lines.isEmpty else { return }
+            let start = editor.text.isEmpty || editor.text.hasSuffix("\n") ? "" : "\n"
+            editor.text += start + lines.joined(separator: "\n") + "\n"
+        }
+
+        private static func lines(_ names: [String]) -> [String] {
+            names.map { "![](\($0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? $0))" }
         }
 
         private func restart() {

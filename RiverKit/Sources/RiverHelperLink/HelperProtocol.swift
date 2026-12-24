@@ -163,6 +163,7 @@ public enum HelperCommand: Codable, Equatable, Sendable {
     case notchThumbnailResult(requestID: UUID, fileID: String, maxSide: Int, data: Data?)
     case notchItemDetail(requestID: UUID, detail: HelperItemDetail?)
     case notchNoteSaved(requestID: UUID, itemID: String, text: String?, version: Data?)
+    case notchPictureAdded(requestID: UUID, picture: HelperPicture?)
     case libraryUpdated
 }
 
@@ -182,6 +183,7 @@ public enum HelperEvent: Codable, Equatable, Sendable {
     case notchCreateNote(requestID: UUID, text: String)
     case notchLoadItem(requestID: UUID, itemID: String)
     case notchSaveNote(requestID: UUID, itemID: String, text: String, version: Data)
+    case notchAddPicture(requestID: UUID, itemID: String, path: String, type: String)
     case notchTogglePin(String)
     case notchMovePin(itemID: String, afterID: String?, beforeID: String?)
     case notchToggleTag(itemID: String, tag: String, add: Bool)

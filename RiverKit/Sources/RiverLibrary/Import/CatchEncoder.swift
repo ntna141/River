@@ -60,6 +60,21 @@ public enum CatchEncoder {
     }
 
     @concurrent
+    public static func encode(picture raw: Data) async throws -> EncodedCatch {
+        guard let source = CGImageSourceCreateWithData(raw as CFData, nil),
+              let type = CGImageSourceGetType(source).flatMap({ UTType($0 as String) }), type.conforms(to: .image),
+              let shape = Thumbnails.shape(of: source)
+        else { throw Failure.encoding }
+        if [.png, .tiff, .bmp].contains(type), shape.frames == 1, shape.isUpright {
+            return try await encode(data: raw)
+        }
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).appendingPathExtension(for: type)
+        try raw.write(to: file)
+        return EncodedCatch(file: file, type: type)
+    }
+
+    @concurrent
     public static func recognizeLines(in image: CGImage) async -> [RecognizedLine] {
         (try? await readLines(in: image)) ?? []
     }

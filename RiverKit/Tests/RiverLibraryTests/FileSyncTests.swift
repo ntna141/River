@@ -235,6 +235,30 @@ import UniformTypeIdentifiers
         #expect(try await b.library.item(item).text == "page text")
     }
 
+    @Test func anUnusedImageIsRemovedEverywhereButNotIfAnotherDeviceUsesItAgain() async throws {
+        let (cloud, a, b) = try await pair()
+        let text = "Trip\n\n![](image-1.png)\n![](image-2.png)"
+        let item = try await a.library.add(text, kind: .note)
+        for name in ["image-1.png", "image-2.png"] {
+            try await a.library.addFile(to: item, name: name, type: "public.png", contents: try source(in: a.directory, name))
+        }
+        try await settle([a, b])
+        try await a.library.setText("Trip", of: item)
+        try await settle([a, b])
+        let start = Date()
+        try await a.library.sweepUnusedImages(at: start, deleting: true)
+        try await b.library.setText("Trip\n\n![](image-2.png)", of: item)
+        try await settle([a, b])
+
+        let later = start.addingTimeInterval(UnusedImages.keptFor)
+        #expect(try await a.library.sweepUnusedImages(at: later, deleting: true).count == 1)
+        try await settle([a, b])
+        #expect(cloud.records.filter { $0.recordType == RecordKind.file.rawValue }.count == 1)
+        for device in [a, b] {
+            #expect(try await device.library.files(of: item).map(\.name) == ["image-2.png"])
+        }
+    }
+
     @Test func filesOfUnsyncedItemsWaitForTheirItem() async throws {
         let (cloud, a, _) = try await pair()
         _ = try await catchOn(a)

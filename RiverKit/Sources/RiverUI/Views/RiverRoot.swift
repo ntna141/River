@@ -20,6 +20,9 @@ public struct RiverRoot<Content: View>: View {
                     async let model: Void = river.prepareModel()
                     _ = await (sync, model)
                 }
+                .task(priority: .background) {
+                    await river.cleanUpDaily()
+                }
                 #if targetEnvironment(simulator)
                 .task(id: scenePhase) {
                     while scenePhase == .active, !Task.isCancelled {

@@ -39,6 +39,7 @@ public final class River {
     private let cloudKitContainer: String?
     private var isSyncStarted = false
     private var isSyncing = false
+    private var lastSync: Date?
     private var startingSync: Task<Void, Never>?
     private var pushing: Task<Bool, Error>?
     private var preparing: Task<Void, Never>?
@@ -137,6 +138,7 @@ public final class River {
         }
         do {
             try await library.syncNow()
+            lastSync = Date()
             if sync != .active {
                 sync = .active
             }
@@ -145,6 +147,26 @@ public final class River {
                 sync = .failed(error.localizedDescription)
             }
             Self.log.error("iCloud sync failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    public func cleanUpDaily() async {
+        do {
+            while true {
+                try await Task.sleep(for: .seconds(60))
+                await removeUnusedImages()
+                try await Task.sleep(for: .seconds(24 * 60 * 60))
+            }
+        } catch {}
+    }
+
+    private func removeUnusedImages() async {
+        await syncNow(quietly: true)
+        let isCurrent = sync == .off || lastSync.map { $0.timeIntervalSinceNow > -60 * 60 } == true
+        do {
+            try await library.sweepUnusedImages(deleting: isCurrent)
+        } catch {
+            Self.log.error("could not remove unused images: \(String(describing: error), privacy: .public)")
         }
     }
 

@@ -11,6 +11,7 @@ struct EditorSurface {
     let openCover: (() -> Void)?
     let bottomInset: CGFloat
     let loadImage: EditorImageLoader?
+    let addImage: EditorImageAdder
     let controller: MarkdownEditor.Controller
     let prepared: PreparedEditor?
     let shown: () -> Void
@@ -39,6 +40,7 @@ struct EditorSurface {
         if coordinator.view === view {
             coordinator.view = nil
         }
+        coordinator.placePasted()
         EditorPool.shared.recycle(view)
     }
 }

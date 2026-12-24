@@ -106,25 +106,6 @@ public struct Chip: View {
     }
 }
 
-public struct ToolbarIcon: View {
-    private let name: String
-
-    public init(_ name: String) {
-        self.name = name
-    }
-
-    public var body: some View {
-        #if os(macOS)
-        Image(systemName: name)
-            .resizable()
-            .scaledToFit()
-            .frame(width: 20 * Toolbar.scale, height: 15 * Toolbar.scale)
-        #else
-        Image(systemName: name)
-        #endif
-    }
-}
-
 public struct ToolButton: View {
     private enum Glyph {
         case symbol(String), letter(String), title(String)
@@ -168,13 +149,8 @@ public struct ToolButton: View {
         Button(action: action) {
             Group {
                 switch glyph {
-                case .symbol(let name): ToolbarIcon(name)
-                case .letter(let letter):
-                    Text(letter)
-                        #if os(macOS)
-                        .font(.system(size: 18 * Toolbar.scale))
-                        #endif
-                case .title(let title): Text(title)
+                case .symbol(let name): Image(systemName: name)
+                case .letter(let text), .title(let text): Text(text)
                 }
             }
             .fontWeight(weight)
@@ -198,7 +174,7 @@ public struct SearchGroup<Field: View, Status: View>: View {
 
     public var body: some View {
         HStack(spacing: Toolbar.itemSpacing) {
-            ToolbarIcon("magnifyingglass")
+            Image(systemName: "magnifyingglass")
                 .font(Toolbar.symbol)
                 .foregroundStyle(Palette.gray)
                 .frame(width: Toolbar.buttonSize, height: Toolbar.buttonSize)

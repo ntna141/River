@@ -96,7 +96,7 @@ import Testing
         let editor = MarkdownEditor(
             text: Binding(get: { note.text }, set: { note.text = $0 }),
             title: Binding(get: { note.title }, set: { note.title = $0 }),
-            isLoaded: true, areImagesLoaded: true, images: [:], controller: .init()
+            isLoaded: true, areImagesLoaded: true, images: [:], addImage: { _ in nil }, controller: .init()
         ) { shown = true }
         let coordinator = editor.surface.makeCoordinator()
         coordinator.attach(view)

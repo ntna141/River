@@ -1,6 +1,9 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import RiverUI
 import Testing
+import UniformTypeIdentifiers
 @testable import RiverLibrary
 
 @Suite(.timeLimit(.minutes(1))) struct DraftTests {
@@ -203,6 +206,79 @@ import Testing
             await MainActor.run { draft.body = "first line updated" }
             await draft.flush()
             #expect(try await library.item(id).text == "# Plan\n\nfirst line updated")
+        }
+    }
+
+    private func image(_ type: UTType) throws -> Data {
+        let context = try #require(CGContext(
+            data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        let data = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+        #expect(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    @Test func aPictureAddedToANoteIsKeptWithIt() async throws {
+        let jpeg = try image(.jpeg)
+        let png = try image(.png)
+        try await withLibrary { library, _ in
+            let id = try await library.add("buy milk", kind: .note)
+            let (draft, following) = try await following(id, in: library, quiet: .milliseconds(100))
+            defer { following.cancel() }
+            let first = try #require(await draft.addPicture(jpeg))
+            let second = try #require(await draft.addPicture(png))
+            #expect(first != second)
+
+            let pictures = await EditorPicture.pictures(of: id, in: library)
+            #expect(Set(pictures.keys) == [first, second])
+            #expect(pictures[first]?.file.type == UTType.jpeg.identifier)
+            #expect(pictures[second]?.file.type == UTType.heic.identifier)
+            #expect(pictures[second]?.size == CGSize(width: 40, height: 20))
+            guard case .local(let url, _)? = pictures[first]?.file.contents else {
+                Issue.record("the picture has no file")
+                return
+            }
+            #expect(try Data(contentsOf: url) == jpeg)
+            #expect(try await library.item(id).kind == .note)
+            #expect(try await library.item(id).text == "buy milk")
+        }
+    }
+
+    @Test func aPictureStartsAnEmptyNoteButBrokenDataDoesNot() async throws {
+        let png = try image(.png)
+        try await withLibrary { library, _ in
+            let draft = await Draft(library: library, quiet: .milliseconds(50))
+            let following = Task { await draft.follow() }
+            defer { following.cancel() }
+            #expect(await draft.addPicture(Data("not an image".utf8)) == nil)
+            #expect(await draft.id == nil)
+            #expect(try await library.items(limit: 10).isEmpty)
+
+            let name = try #require(await draft.addPicture(png))
+            let id = try #require(await draft.id)
+            #expect(await EditorPicture.pictures(of: id, in: library)[name] != nil)
+            await MainActor.run { draft.body = "![](\(name))\n" }
+            #expect(try await eventually { try await library.item(id).text.contains(name) })
+        }
+    }
+
+    @Test func textChangedAfterTheNoteClosedIsStillSaved() async throws {
+        try await withLibrary { library, _ in
+            let id = try await library.add("buy milk")
+            var following: Task<Void, Never>?
+            do {
+                let draft = await Draft(library: library, id: id, quiet: .milliseconds(50))
+                following = Task { await draft.follow() }
+                #expect(try await eventually { await draft.isLoaded })
+                following?.cancel()
+                await following?.value
+                await MainActor.run { draft.text = "buy bread" }
+            }
+            following = nil
+            #expect(try await eventually { try await library.item(id).text == "buy bread" })
         }
     }
 }

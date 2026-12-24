@@ -317,7 +317,7 @@ struct ArticleView: View {
                         }
                     }
                 },
-                library: library, controller: controller, prepared: preparedEditor
+                library: library, addPicture: addPicture, controller: controller, prepared: preparedEditor
             ) {
                 isEditorShown = true
                 if keepsEditor {
@@ -341,6 +341,14 @@ struct ArticleView: View {
         }
         .confirming(toast)
         .padding(.bottom, 20)
+    }
+
+    private func addPicture(_ data: Data) async -> String? {
+        let name = await draft.addPicture(data)
+        if name == nil {
+            toast.show("Could not add image", symbol: "exclamationmark.triangle")
+        }
+        return name
     }
 
     private func loadPictures() async {
