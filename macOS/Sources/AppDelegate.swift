@@ -1,16 +1,18 @@
 import AppKit
 import Darwin
-import RiverCore
-import RiverHelperKit
-import RiverKit
-import RiverMacKit
+import RiverEditor
+import RiverHelperLink
+import RiverImages
+import RiverLibrary
+import RiverMacCapture
+import RiverUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let river = Result { try River() }
     let progress = CatchProgress()
     let settings = SettingsRequest()
-    let openItem = OpenItemRequest()
+    let request = LibraryRequest()
     let shortcuts = ShortcutStore()
     let helper = HelperBridge()
     let chrome = ChromeExtension()
@@ -71,6 +73,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Task {
             await pages.forgetDeleted()
+        }
+        Task(priority: .background) {
+            await river.cleanUpDaily()
         }
         catcher.needsSetup = { [weak self] in
             UserDefaults.standard.set(CatchStage.capture.rawValue, forKey: PreferenceKey.catchOnboarding)
@@ -147,7 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showWindow()
             return
         }
-        openItem.open(id)
+        request.ask(.open(id))
         showWindow()
     }
 
@@ -161,7 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         idleCleanup = Task {
             try? await Task.sleep(for: .seconds(60))
             guard !Task.isCancelled, !NSApp.isActive else { return }
-            EditorPool.shared.clear()
+            MarkdownEditor.releaseMemory()
             if case .success(let river) = river {
                 river.library.releaseMemory()
             }
@@ -174,7 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         idleCleanup = nil
         helper.dismissNotch()
         if NSApp.windows.contains(where: \.isVisible) {
-            EditorPool.shared.prepareDeferred()
+            MarkdownEditor.warmUp()
         }
     }
 
@@ -182,7 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         idleCleanup?.cancel()
         idleCleanup = nil
         ImageCache.clear()
-        EditorPool.shared.clear()
+        MarkdownEditor.releaseMemory()
         if case .success(let river) = river {
             river.library.releaseMemory()
         }
@@ -191,7 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidUnhide(_ notification: Notification) {
         if NSApp.windows.contains(where: \.isVisible) {
-            EditorPool.shared.prepareDeferred()
+            MarkdownEditor.warmUp()
         }
     }
 
@@ -200,12 +205,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if inRiver, isOnboardingOpen || action == .capture { return }
         switch action {
         case .capture: catcher?.catchNow()
-        case .notch, .search, .note: helper.press(action)
+        case .notch: pressed(action, inLibrary: .reopenLast)
+        case .search: pressed(action, inLibrary: .startSearch)
+        case .note: pressed(action, inLibrary: .newNote)
         }
+    }
+
+    private func pressed(_ action: ShortcutAction, inLibrary libraryAction: LibraryRequest.Action) {
+        if isLibraryInFront {
+            request.ask(libraryAction)
+            showWindow()
+        } else {
+            helper.press(action)
+        }
+    }
+
+    private var isLibraryInFront: Bool {
+        guard NSApp.isActive, !isOnboardingOpen, case .success = river, let mainWindow else { return false }
+        return mainWindow.isVisible && !mainWindow.isMiniaturized && mainWindow.isOnActiveSpace
     }
 
     private func handle(_ event: HelperEvent) {
         switch event {
+        case .press(let action):
+            chords?.interrupt()
+            pressed(action, inRiver: false)
         case .toggleRiver:
             toggleWindow()
         case .interruptCatch:
@@ -216,7 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openInApp(Item.ID(rawValue: id))
         case .openSearch(let query):
             if !isOnboardingOpen {
-                openItem.search(query)
+                request.ask(.search(query))
             }
             showWindow()
         case .catchWindow:
@@ -239,6 +263,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             notchService?.loadItem(requestID: requestID, itemID: itemID)
         case .notchSaveNote(let requestID, let itemID, let text, let version):
             notchService?.saveNote(requestID: requestID, itemID: itemID, text: text, version: version)
+        case .notchAddPicture(let requestID, let itemID, let path, let type):
+            notchService?.addPicture(requestID: requestID, itemID: itemID, path: path, type: type)
         case .notchTogglePin(let itemID):
             notchService?.togglePin(itemID: itemID)
         case .notchMovePin(let itemID, let afterID, let beforeID):

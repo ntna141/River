@@ -1,5 +1,6 @@
-import RiverCore
-import RiverKit
+import RiverDesign
+import RiverLibrary
+import RiverUI
 import SwiftUI
 
 struct CaptureSheet: View {

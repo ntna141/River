@@ -1,6 +1,7 @@
-import RiverCore
-import RiverHelperKit
-import RiverMacKit
+import RiverDesign
+import RiverHelperLink
+import RiverMacCapture
+import RiverUI
 import SwiftUI
 
 enum CatchStage: String {

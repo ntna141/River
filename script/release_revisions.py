@@ -10,9 +10,9 @@ def git(*args):
 def platforms(path):
     if path.endswith(".md") or "/Tests/" in path or "/test/" in path:
         return ()
-    if path.startswith(("iOS/", "RiverKit/Sources/RiverWebKit/")) or path == "script/testflight.sh":
+    if path.startswith(("iOS/", "RiverKit/Sources/RiverWeb/")) or path == "script/testflight.sh":
         return ("ios",)
-    if path.startswith(("macOS/", "RiverKit/Sources/RiverMacKit/", "RiverKit/Sources/RiverHelperKit/")) or path == "script/release.sh":
+    if path.startswith(("macOS/", "RiverKit/Sources/RiverMacCapture/", "RiverKit/Sources/RiverHelperLink/")) or path == "script/release.sh":
         return ("mac",)
     if path.startswith(("Shared/", "RiverKit/Sources/")) or path in (
         "RiverKit/Package.swift", "RiverKit/Package.resolved", "Config.xcconfig", "project.yml", "script/release-version.sh"

@@ -1,168 +1,64 @@
 import AppKit
-import RiverCore
-import RiverKit
-import RiverMacKit
+import RiverDesign
+import RiverEditor
+import RiverGrid
+import RiverImages
+import RiverLibrary
+import RiverMacCapture
+import RiverPanes
+import RiverUI
 import SwiftUI
 
 struct LibraryView: View {
-    private enum Shown: String, CaseIterable, Identifiable {
-        case all = "Library"
-        case notes = "Notes"
-        case docs = "Docs"
-        case screens = "Screens"
-        case links = "Links"
-
-        var id: Self { self }
-
-        var kind: Item.Kind? {
-            switch self {
-            case .all: nil
-            case .notes: .note
-            case .docs: .doc
-            case .screens: .picture
-            case .links: .link
-            }
-        }
-    }
-
-    private enum Sheet: Identifiable {
-        case capture(PreparedCapture)
-        case settings
-
-        var id: String {
-            switch self {
-            case .capture(let prepared): "capture-\(prepared.entry.id.rawValue)"
-            case .settings: "settings"
-            }
-        }
-    }
-
-    @MainActor
-    private enum OpenPage {
-        case prepared(PreparedArticle)
-        case lazy(UUID, LibraryEntry)
-        case new(UUID, initialTag: String?, webView: EditorWebView?, created: LibraryEntry?)
-
-        var id: UUID {
-            switch self {
-            case .prepared(let article): article.id
-            case .lazy(let id, _): id
-            case .new(let id, _, _, _): id
-            }
-        }
-
-        var entry: LibraryEntry? {
-            switch self {
-            case .prepared(let article): article.entry
-            case .lazy(_, let entry): entry
-            case .new(_, _, _, let created): created
-            }
-        }
-
-        var prepared: PreparedArticle? {
-            if case .prepared(let article) = self { article } else { nil }
-        }
-
-        var preparedWebView: EditorWebView? {
-            switch self {
-            case .prepared(let article): article.webView
-            case .lazy: nil
-            case .new(_, _, let webView, _): webView
-            }
-        }
-
-        var initialTag: String? {
-            if case .new(_, let tag, _, _) = self { tag } else { nil }
-        }
-    }
-
-    private struct ForwardPage {
-        let id: UUID
-        let entry: LibraryEntry
-    }
-
-    private enum GridMode: Equatable {
-        case browse(searchOpen: Bool)
-        case select(items: Set<Item.ID>, tagPickerOpen: Bool)
-    }
-
     private enum TagEdit: Equatable {
         case adding
         case renaming(String)
     }
 
-    private enum Dialog: Equatable {
-        case delete(Set<Item.ID>)
-        case discardSelection
-    }
-
-    private enum CaptureOrigin {
-        case grid, page, beside
-    }
-
     private static let margin: CGFloat = 32
     private static let detailBarHeight: CGFloat = 56
-    private static let discardWarning = 5
     nonisolated private static let swipeSpace = "library-swipe"
 
     let river: River
     let progress: CatchProgress
     let settings: SettingsRequest
-    let openItem: OpenItemRequest
+    let request: LibraryRequest
     @Environment(Updater.self) private var updates
     @Environment(\.displayScale) private var displayScale
     @State private var model: LibraryModel
     @State private var toast = Toast()
-    @State private var opened: OpenPage?
-    @State private var forward: ForwardPage?
+    @State private var pages = LibraryPages()
     @State private var swipe = SwipeProgress()
     @State private var tagBarRegion = HorizontalScrollRegion()
-    @State private var sheet: Sheet?
     @State private var isMatchesExpanded = false
     @State private var tagEdit: TagEdit?
     @State private var stage = EditorStage()
-    @State private var opening: Task<Void, Never>?
-    @State private var gridMode: GridMode = .browse(searchOpen: false)
+    @State private var selection = ItemSelection(allowsEmpty: true)
+    @State private var isSearchOpen = false
     @State private var barWidth: CGFloat?
-    @State private var dialog: Dialog?
     @State private var searchClicks = ClickAway()
-    @State private var workspace = Workspace()
-    @State private var mainWidth: CGFloat = 0
-    @State private var paneSettleToken = 0
-    @State private var paneEscapeMonitor: Any?
+    private var panes = PaneModel<BesideNote>()
     @FocusState private var isSearching: Bool
 
-    init(river: River, progress: CatchProgress, settings: SettingsRequest, openItem: OpenItemRequest) {
+    init(river: River, progress: CatchProgress, settings: SettingsRequest, request: LibraryRequest) {
         self.river = river
         self.progress = progress
         self.settings = settings
-        self.openItem = openItem
+        self.request = request
         _model = State(initialValue: LibraryModel(library: river.library))
     }
 
     var body: some View {
         ZStack {
-            SplitLayout {
-                ForEach(Array(workspace.displayedPanes.enumerated()), id: \.element.id) { index, pane in
-                    let isLifted = workspace.reorder.liftedID == pane.id
-                    let isRaised = workspace.reorder.raisedID == pane.id
-                    paneView(for: pane, at: index)
-                        .layoutValue(key: SplitWidth.self, value: pane.width)
-                        .offset(x: PaneReorder.xOffset(index: index, phase: workspace.reorder))
-                        .zIndex(isRaised ? 1 : 0)
-                        .transaction { transaction in
-                            if isLifted {
-                                transaction.animation = nil
-                            }
-                        }
-                }
+            PaneStack(panes, canReorder: !isConfirming && pages.sheet == nil, focus: focus) { pane, index in
+                paneContent(for: pane, at: index)
             }
             .background(Palette.page.ignoresSafeArea())
             .allowsHitTesting(!isConfirming)
             .accessibilityHidden(isConfirming)
-            if let dialog {
-                dialogView(dialog)
-                    .background(EscapeKey(isEnabled: true) { self.dialog = nil })
+            if let question = selection.question {
+                dialogView(question)
+                    .background(EscapeKey(isEnabled: true) { selection.dismissQuestion() })
                     .transition(.opacity)
                     .zIndex(2)
             }
@@ -186,6 +82,7 @@ struct LibraryView: View {
         }
         .onChange(of: entries) { pruneSelection() }
         .onChange(of: similar) { pruneSelection() }
+        .onChange(of: model.isSearchingMeaning) { pruneSelection() }
         .onChange(of: isSearching) {
             if isSearching {
                 searchClicks.start {
@@ -194,104 +91,72 @@ struct LibraryView: View {
                 }
             } else {
                 searchClicks.stop()
-                if model.request.query.isEmpty, case .browse(true) = gridMode {
-                    gridMode = .browse(searchOpen: false)
+                if model.request.query.isEmpty {
+                    isSearchOpen = false
                 }
             }
         }
-        .sheet(item: $sheet) { shown in
+        .sheet(item: $pages.sheet) { shown in
             content(of: shown)
-                .background(OutsideClick(action: closeSheet))
+                .background(OutsideClick { pages.closeSheet() })
                 .presentationSizing(.fitted)
         }
         .focusedSceneValue(settings)
-        .onChange(of: forward?.id) { _, next in
+        .onChange(of: pages.forward?.id) { _, next in
             swipe.canForwardPage = next != nil
         }
         .onChange(of: settings.opens) {
             openSettingsIfPending()
         }
-        .onChange(of: openItem.opens) {
-            openItemIfPending()
+        .onChange(of: request.count) {
+            answerRequest()
         }
-        .onChange(of: workspace.panes.map(\.kept)) {
-            Pane.save(workspace.panes)
-        }
-        .onChange(of: workspace.panes.map(\.id)) { _, next in
-            guard let baseOrder = workspace.reorder.baseOrder, Set(next) != Set(baseOrder) else { return }
-            switch workspace.reorder {
-            case .dragging:
-                cancelPaneDrag(animated: false)
-            case .settling:
-                clearPaneSettling()
-            case .idle:
-                break
-            }
+        .onChange(of: panes.layout) { _, layout in
+            layout.save()
         }
         .onAppear {
-            EditorPool.shared.prepareDeferred()
+            MarkdownEditor.warmUp()
             openSettingsIfPending()
-            openItemIfPending()
+            answerRequest()
         }
         .task {
             await restorePanes()
         }
         .onDisappear {
-            cancelPaneDrag(animated: false)
-            opening?.cancel()
+            pages.stopLoading()
             searchClicks.stop()
             model.releaseUpdates()
             ImageCache.clear()
-            EditorPool.shared.clear()
+            MarkdownEditor.releaseMemory()
             river.library.releaseMemory()
         }
     }
 
-    @ViewBuilder private func dialogView(_ dialog: Dialog) -> some View {
-        switch dialog {
+    @ViewBuilder private func dialogView(_ question: ItemSelection.Question) -> some View {
+        switch question {
         case .delete(let ids):
             DeleteConfirmDialog(
                 count: ids.count,
-                cancel: { self.dialog = nil },
-                confirm: {
-                    self.dialog = nil
-                    deleteItems(ids)
-                }
+                cancel: { selection.dismissQuestion() },
+                confirm: { deleteItems(selection.confirmDelete()) }
             )
-        case .discardSelection:
+        case .discard:
             ConfirmDialog(
                 title: "Discard selection?",
-                detail: "\(selected.count) items are selected.",
+                detail: "\(selection.items.count) items are selected.",
                 cancelTitle: "Keep Selecting",
                 confirmTitle: "Discard",
-                cancel: { self.dialog = nil },
+                cancel: { selection.dismissQuestion() },
                 confirm: clearSelection
             )
         }
     }
 
-    private func paneView(for pane: Pane, at index: Int) -> some View {
-        PaneSlot(
-            width: pane.shownWidth,
-            limit: workspace.maxWidth(of: pane.id),
-            state: workspace.slotState(for: pane, at: index),
-            focus: { focus(pane.id) },
-            resize: { width in workspace.resize(pane.id, to: width) },
-            measure: { width in measurePane(pane.id, width) },
-            onDragBegan: { beginPaneDrag(of: pane.id, translation: $0) },
-            onDragChanged: { movePaneDrag(of: pane.id, translation: $0) },
-            onDragEnded: { endPaneDrag(of: pane.id) }
-        ) {
-            paneContent(for: pane, at: index)
-        }
-        .transition(.move(edge: pane.isLibrary ? .leading : .trailing))
-    }
-
-    @ViewBuilder private func paneContent(for pane: Pane, at index: Int) -> some View {
-        switch workspace.role(for: pane, at: index) {
-        case .soloLibrary, .splitLibrary:
+    @ViewBuilder private func paneContent(for pane: Pane<BesideNote>, at index: Int) -> some View {
+        switch pane.side {
+        case nil:
             main
-        case .soloNote(let note):
+        case let note? where !panes.isSplit:
             BesidePane(
                 library: model.library, note: note, tag: model.picked,
                 chrome: .detail(
@@ -299,27 +164,27 @@ struct LibraryView: View {
                     moveToSide: { _, _ in showLibraryPane() },
                     closePane: nil
                 ),
-                isKey: workspace.isKey(pane.id),
-                isEscapeOn: sheet == nil && !isConfirming,
+                isKey: panes.isKey(pane.id), focusCount: pane.focusCount,
+                isEscapeOn: pages.sheet == nil && !isConfirming,
                 pick: closeAndShow(tagged:),
                 openCapture: captureOpener(for: note.entry, from: .beside)
             )
-        case .splitNote(let note, let showsLibraryButton):
+        case let note?:
             BesidePane(
                 library: model.library, note: note, tag: model.picked,
                 chrome: .beside(
                     close: { closePane(pane.id) },
-                    showLibrary: showsLibraryButton ? { showLibraryPane() } : nil
+                    showLibrary: !panes.hasHome && index == 0 ? { showLibraryPane() } : nil
                 ),
-                isKey: workspace.isKey(pane.id),
-                isEscapeOn: sheet == nil && !isConfirming,
+                isKey: panes.isKey(pane.id), focusCount: pane.focusCount,
+                isEscapeOn: pages.sheet == nil && !isConfirming,
                 pick: closeAndShow(tagged:),
                 openCapture: captureOpener(for: note.entry, from: .beside)
             )
         }
     }
 
-    private func captureOpener(for entry: LibraryEntry, from origin: CaptureOrigin) -> (() -> Void)? {
+    private func captureOpener(for entry: LibraryEntry, from origin: LibraryPages.CaptureOrigin) -> (() -> Void)? {
         guard entry.kind.isCapture else { return nil }
         return { openCapture(entry, from: origin) }
     }
@@ -358,10 +223,10 @@ struct LibraryView: View {
                 .animation(.easeOut(duration: 0.12), value: tip?.label)
             }
             .overlay {
-                if isTagPickerOpen {
+                if selection.isTagPickerOpen {
                     Color.clear
                         .contentShape(.rect)
-                        .onTapGesture { setTagPickerOpen(false) }
+                        .onTapGesture { selection.closeTagPicker() }
                 }
             }
             .overlay(alignment: .bottom) {
@@ -371,9 +236,9 @@ struct LibraryView: View {
                 filterSwipeIndicator
             }
             .background(Palette.window.ignoresSafeArea())
-            .allowsHitTesting(opened == nil)
-            .accessibilityHidden(opened != nil)
-            if let page = opened ?? preview {
+            .allowsHitTesting(pages.page == nil)
+            .accessibilityHidden(pages.page != nil)
+            if let page = pages.page ?? (swipe.isForwarding ? pages.forwardPage : nil) {
                 PageHost(content: detail(page).background(Palette.page.ignoresSafeArea()).environment(toast), swipe: swipe)
                     .ignoresSafeArea()
                     .transition(.move(edge: .trailing))
@@ -386,10 +251,14 @@ struct LibraryView: View {
                 canGoBack: canSwipeBack,
                 canGoForward: canSwipeForward,
                 isPageSwipe: { direction in
-                    direction == .back ? opened != nil : opened == nil && forward != nil
+                    direction == .back ? pages.page != nil : pages.forward != nil
                 },
-                tagBarRegion: opened == nil ? tagBarRegion : HorizontalScrollRegion(),
-                progress: swipe, finish: finishSwipe, go: { $0 == .back ? goBack() : goForward() }
+                strip: pages.page == nil ? tagBarRegion : HorizontalScrollRegion(),
+                progress: swipe,
+                scrollsSideways: { view, point, direction in
+                    (view as? GridCardView)?.canScrollTags(at: point, forward: direction == .forward) ?? false
+                },
+                finish: finishSwipe, go: { $0 == .back ? goBack() : goForward() }
             )
             Button("Back", action: goBack)
                 .keyboardShortcut("[", modifiers: .command)
@@ -403,7 +272,7 @@ struct LibraryView: View {
                 .accessibilityHidden(true)
             Button("Search", action: startSearch)
                 .keyboardShortcut("f", modifiers: .command)
-                .disabled(opened != nil || !isMainKey)
+                .disabled(pages.page != nil || !isMainKey)
                 .opacity(0)
                 .accessibilityHidden(true)
             Button("Select All", action: selectAll)
@@ -411,41 +280,41 @@ struct LibraryView: View {
                 .disabled(!canUseGridShortcuts || (entries.isEmpty && similar.isEmpty))
                 .opacity(0)
                 .accessibilityHidden(true)
-            EscapeKey(isEnabled: isTagPickerOpen && !isConfirming) {
-                setTagPickerOpen(false)
+            EscapeKey(isEnabled: selection.isTagPickerOpen && !isConfirming) {
+                selection.closeTagPicker()
             }
-            EscapeKey(isEnabled: canUseGridShortcuts && isPicking, action: clearSelection)
-            EscapeKey(isEnabled: canUseGridShortcuts && !isPicking && model.canUndoTag) {
+            EscapeKey(isEnabled: canUseGridShortcuts && selection.isSelecting, action: clearSelection)
+            EscapeKey(isEnabled: canUseGridShortcuts && !selection.isSelecting && model.canUndoTag) {
                 model.clearTagUndo()
             }
             Button("Clear Selection", action: clearSelection)
                 .keyboardShortcut(.escape, modifiers: [])
-                .disabled(!canUseGridShortcuts || selected.isEmpty)
+                .disabled(!canUseGridShortcuts || selection.items.isEmpty)
                 .opacity(0)
                 .accessibilityHidden(true)
-            Button("Close Tag Picker") { setTagPickerOpen(false) }
+            Button("Close Tag Picker") { selection.closeTagPicker() }
                 .keyboardShortcut(.escape, modifiers: [])
-                .disabled(!isTagPickerOpen || isConfirming)
+                .disabled(!selection.isTagPickerOpen || isConfirming)
                 .opacity(0)
                 .accessibilityHidden(true)
-            Button("Tag Selected") { setTagPickerOpen(true) }
+            Button("Tag Selected") { selection.openTagPicker() }
                 .keyboardShortcut("t", modifiers: [])
-                .disabled(!canUseGridShortcuts || selected.isEmpty)
+                .disabled(!canUseGridShortcuts || selection.items.isEmpty)
                 .opacity(0)
                 .accessibilityHidden(true)
-            Button("Delete Selected") { requestDelete(selected) }
+            Button("Delete Selected") { requestDelete(selection.items) }
                 .keyboardShortcut(.delete, modifiers: [])
-                .disabled(!canUseGridShortcuts || selected.isEmpty)
+                .disabled(!canUseGridShortcuts || selection.items.isEmpty)
                 .opacity(0)
                 .accessibilityHidden(true)
-            Button("Delete Selected with Command") { requestDelete(selected) }
+            Button("Delete Selected with Command") { requestDelete(selection.items) }
                 .keyboardShortcut(.delete, modifiers: .command)
-                .disabled(!canUseGridShortcuts || selected.isEmpty)
+                .disabled(!canUseGridShortcuts || selection.items.isEmpty)
                 .opacity(0)
                 .accessibilityHidden(true)
             Button("New Note", action: newNote)
                 .keyboardShortcut("n", modifiers: .command)
-                .disabled(!workspace.hasLibrary || !isMainKey || opened != nil || sheet != nil || isConfirming)
+                .disabled(!panes.hasHome || !isMainKey || pages.page != nil || pages.sheet != nil || isConfirming)
                 .opacity(0)
                 .accessibilityHidden(true)
             Button("Undo Auto-tag") { model.undoTagAction() }
@@ -456,19 +325,19 @@ struct LibraryView: View {
         }
         .background(Palette.window.ignoresSafeArea())
         .frame(minHeight: 420)
-        .transaction(value: workspace.panes.map(\.id)) { $0.animation = nil }
+        .transaction(value: panes.ids) { $0.animation = nil }
     }
 
     private var isMainKey: Bool {
-        workspace.isMainKey
+        panes.isHomeKey
     }
 
-    private var preview: OpenPage? {
-        swipe.isForwarding ? forward.map { .lazy($0.id, $0.entry) } : nil
+    private var shown: LibraryTab {
+        LibraryTab(kind: model.request.kind)
     }
 
-    private var shown: Shown {
-        Shown.allCases.first { $0.kind == model.request.kind } ?? .all
+    private var actions: ItemActions {
+        ItemActions(model: model, toast: toast)
     }
 
     private var entries: [LibraryEntry] {
@@ -480,15 +349,15 @@ struct LibraryView: View {
     }
 
     private var canSwipeBack: Bool {
-        sheet == nil && !isConfirming && (opened != nil || model.canGoBackFilter)
+        pages.sheet == nil && !isConfirming && (pages.page != nil || model.canGoBackFilter)
     }
 
     private var canSwipeForward: Bool {
-        sheet == nil && !isConfirming && opened == nil && (forward != nil || model.canGoForwardFilter)
+        pages.sheet == nil && !isConfirming && pages.page == nil && (pages.forward != nil || model.canGoForwardFilter)
     }
 
     @ViewBuilder private var filterSwipeIndicator: some View {
-        let amount = swipe.filterAmount
+        let amount = swipe.hintAmount
         if amount > 0.02, let label = model.backFilterLabel {
             let p = min(amount, 1)
             HStack(spacing: 5) {
@@ -532,9 +401,9 @@ struct LibraryView: View {
         VStack(alignment: .leading, spacing: 0) {
             if isCompact {
                 HStack(spacing: 6) {
-                    ForEach(Shown.allCases) { tab($0.rawValue, kind: $0, tag: nil) }
+                    ForEach(LibraryTab.allCases) { tab($0.rawValue, kind: $0, tag: nil) }
                     Spacer(minLength: 8)
-                    if workspace.isSplit {
+                    if panes.isSplit {
                         closeLibraryButton
                     }
                 }
@@ -544,7 +413,7 @@ struct LibraryView: View {
             } else {
                 HStack(alignment: .top, spacing: 0) {
                     tagRow
-                    if workspace.isSplit {
+                    if panes.isSplit {
                         closeLibraryButton
                             .padding(.top, 16)
                             .padding(.trailing, margin)
@@ -555,7 +424,7 @@ struct LibraryView: View {
     }
 
     private var closeLibraryButton: some View {
-        Button("Close", systemImage: "xmark") { closePane(.library) }
+        Button("Close", systemImage: "xmark") { closePane(.home) }
             .buttonStyle(.icon)
             .help("Close library")
     }
@@ -565,7 +434,7 @@ struct LibraryView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     if !isCompact {
-                        ForEach(Shown.allCases) { tab($0.rawValue, kind: $0, tag: nil) }
+                        ForEach(LibraryTab.allCases) { tab($0.rawValue, kind: $0, tag: nil) }
                         Rectangle()
                             .fill(Palette.faint)
                             .frame(width: 1, height: 14)
@@ -578,7 +447,7 @@ struct LibraryView: View {
                             accessibilityLabel: "New tag",
                             continuesOnSubmit: true,
                             commit: { name in
-                                forward = nil
+                                pages.clearForward()
                                 model.add(name)
                             },
                             cancel: { tagEdit = nil }
@@ -608,18 +477,18 @@ struct LibraryView: View {
                         },
                         cancelRename: { tagEdit = nil },
                         autoTag: {
-                            forward = nil
+                            pages.clearForward()
                             model.autoTag($0)
                         },
                         refreshAutoTag: {
-                            forward = nil
+                            pages.clearForward()
                             model.refreshAutoTag($0)
                         },
                         removeAutoTags: { model.removeAutoTags(from: $0) },
                         undoTagAction: { model.undoTagAction() },
                         hoverUndo: { model.setUndoHovered($0) },
                         deleteTag: { model.remove($0) },
-                        move: moveTag,
+                        move: actions.moveTag,
                         dragging: { $0 ? model.holdUpdates() : model.releaseUpdates() }
                     )
                     if let source = model.tabs.first(where: { model.isSource($0) }) {
@@ -672,12 +541,12 @@ struct LibraryView: View {
     }
 
     private func navigate(kind: Item.Kind?, tag: String?) {
-        forward = nil
+        pages.clearForward()
         model.navigate(kind: kind, tag: tag)
     }
 
     private func togglePick(_ tag: String) {
-        forward = nil
+        pages.clearForward()
         model.togglePick(tag)
     }
 
@@ -691,7 +560,7 @@ struct LibraryView: View {
     }
 
     private var isCompact: Bool {
-        mainWidth > 0 && mainWidth < LibraryGrid.Presentation.Grid.compactWidth
+        panes.homeWidth > 0 && panes.homeWidth < LibraryGrid.Presentation.Grid.compactWidth
     }
 
     private var margin: CGFloat {
@@ -699,60 +568,39 @@ struct LibraryView: View {
     }
 
     private var canUseGridShortcuts: Bool {
-        isMainKey && opened == nil && sheet == nil && !isSearching && tagEdit == nil && !isTagPickerOpen && !isConfirming
-    }
-
-    private var selected: Set<Item.ID> {
-        if case .select(let items, _) = gridMode { items } else { [] }
-    }
-
-    private var isPicking: Bool {
-        if case .select = gridMode { true } else { false }
-    }
-
-    private var isTagPickerOpen: Bool {
-        if case .select(_, true) = gridMode { true } else { false }
-    }
-
-    private var isSearchOpen: Bool {
-        if case .browse(true) = gridMode { true } else { false }
+        isMainKey && pages.page == nil && pages.sheet == nil && !isSearching && tagEdit == nil && !selection.isTagPickerOpen && !isConfirming
     }
 
     private var selectedEntries: [LibraryEntry] {
-        guard !selected.isEmpty else { return [] }
-        return (entries + similar).filter { selected.contains($0.id) }
+        guard !selection.items.isEmpty else { return [] }
+        return (entries + similar).filter { selection.items.contains($0.id) }
     }
 
     private var isConfirming: Bool {
-        dialog != nil
-    }
-
-    private func setTagPickerOpen(_ open: Bool) {
-        guard case .select(let items, _) = gridMode else { return }
-        gridMode = .select(items: items, tagPickerOpen: open && !items.isEmpty)
+        selection.question != nil
     }
 
     private var bottomBar: some View {
         VStack(spacing: Toolbar.gap) {
-            if isTagPickerOpen {
+            if selection.isTagPickerOpen {
                 SelectionTagPicker(
                     tags: model.userTags,
                     selected: selectedEntries,
-                    toggle: { tag, add in toggleTag(selected, tag: tag, add: add) },
-                    create: { tag in createAndApplyTag(tag, to: selected) },
-                    close: { setTagPickerOpen(false) }
+                    toggle: { tag, add in actions.toggleTag(selection.items, tag: tag, add: add) },
+                    create: { tag in createAndApplyTag(tag, to: selection.items) },
+                    close: { selection.closeTagPicker() }
                 )
                 .floating()
                 .transition(.bar())
             }
             HStack(spacing: Toolbar.gap) {
-                MorphingBar(isPicking) {
-                    if isPicking {
+                MorphingBar(selection.isSelecting) {
+                    if selection.isSelecting {
                         SelectionToolbar(
-                            count: selected.count,
-                            isTagPickerOpen: isTagPickerOpen,
-                            toggleTagPicker: { setTagPickerOpen(!isTagPickerOpen) },
-                            deleteSelected: { requestDelete(selected) },
+                            count: selection.items.count,
+                            isTagPickerOpen: selection.isTagPickerOpen,
+                            toggleTagPicker: { selection.toggleTagPicker() },
+                            deleteSelected: { requestDelete(selection.items) },
                             clearSelection: nil
                         )
                         .frame(width: barWidth)
@@ -769,19 +617,19 @@ struct LibraryView: View {
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
                     }
                 }
-                MorphingBar(isPicking) {
-                    if isPicking {
+                MorphingBar(selection.isSelecting) {
+                    if selection.isSelecting {
                         ToolButton(symbol: "xmark", help: "Stop selecting (esc)", action: clearSelection)
                             .toolbarGroup()
                     } else {
                         ToolButton(symbol: "checkmark.circle", help: "Select items") {
-                            gridMode = .select(items: [], tagPickerOpen: false)
+                            changeSelection { $0.select([]) }
                         }
                         .toolbarGroup()
                     }
                 }
-                if !isPicking {
-                    ToolButton(symbol: "gearshape", help: "Settings (⌘,)") { sheet = .settings }
+                if !selection.isSelecting {
+                    ToolButton(symbol: "gearshape", help: "Settings (⌘,)") { pages.sheet = .settings }
                         .toolbarGroup()
                 }
                 if let version = updates.availableVersion {
@@ -794,8 +642,8 @@ struct LibraryView: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 20)
-        .animation(.bar, value: isPicking)
-        .animation(.bar, value: isTagPickerOpen)
+        .animation(.bar, value: selection.isSelecting)
+        .animation(.bar, value: selection.isTagPickerOpen)
         .animation(.bar, value: updates.availableVersion)
     }
 
@@ -841,14 +689,15 @@ struct LibraryView: View {
 
     private func startSearch() {
         let wasOpen = isSearchOpen
-        dialog = nil
-        gridMode = .browse(searchOpen: true)
+        selection.dismissQuestion()
+        selection.clear()
+        isSearchOpen = true
         if wasOpen {
-            isSearching = true
+            Task { isSearching = true }
         }
     }
 
-    private func tab(_ title: String, kind: Shown, tag: String?) -> some View {
+    private func tab(_ title: String, kind: LibraryTab, tag: String?) -> some View {
         Button(title) {
             if let tag, !model.isSource(tag), NSApp.currentEvent?.clickCount == 2 {
                 startRenaming(tag)
@@ -864,21 +713,21 @@ struct LibraryView: View {
             entries: entries, similar: similar, isSimilarLoading: model.isSearchingMeaning,
             isMatchesExpanded: isMatchesExpanded, library: model.library, query: model.request.query,
             tag: model.picked, loading: progress.loading,
-            selected: selected, isSelecting: isPicking, userTags: model.userTags,
+            selected: selection.items, isSelecting: selection.isSelecting, userTags: model.userTags,
             open: open,
             openBeside: openBeside,
             toggleSelect: toggleSelect,
             clearSelection: leaveSelection,
             pick: togglePick,
-            pin: togglePin,
-            move: movePin,
+            pin: actions.togglePin,
+            move: actions.movePin,
             dragging: { $0 ? model.holdUpdates() : model.releaseUpdates() },
-            delete: delete,
+            delete: { deleteItems([$0.id]) },
             deleteSelected: requestDelete,
-            toggleTag: toggleTag,
-            copyText: copyText,
-            copyImage: copyImage,
-            copyLink: copyLink,
+            toggleTag: actions.toggleTag,
+            copyText: actions.copyText,
+            copyImage: actions.copyImage,
+            copyLink: actions.copyLink,
             loadMore: model.loadMore,
             toggleMatches: { isMatchesExpanded.toggle() },
             create: showsNewNote && !isCompact ? { newNote() } as () -> Void : nil
@@ -917,22 +766,20 @@ struct LibraryView: View {
         }
     }
 
-    private func detail(_ page: OpenPage) -> some View {
+    private func detail(_ page: LibraryPage) -> some View {
         ArticleView(
             library: model.library, entry: page.entry, prepared: page.prepared,
-            preparedWebView: page.preparedWebView, initialTag: page.initialTag, tag: model.picked,
+            preparedEditor: page.editor, initialTag: page.initialTag, tag: model.picked,
             chrome: .detail(
                 back: goBack,
                 moveToSide: { entry, caret in keepBeside(entry, caret: caret) },
-                closePane: workspace.isSplit ? { closePane(.library) } : nil
+                closePane: panes.isSplit ? { closePane(.home) } : nil
             ),
-            isEscapeOn: opened != nil && sheet == nil && !isConfirming,
+            isEscapeOn: pages.page != nil && pages.sheet == nil && !isConfirming,
             isKey: isMainKey,
             pick: closeAndShow(tagged:),
             onCreated: { created in
-                if case .new(let id, let tag, let webView, _) = opened, id == page.id {
-                    opened = .new(id, initialTag: tag, webView: webView, created: created)
-                }
+                pages.created(created, on: page.id)
             },
             openCapture: page.entry.flatMap { captureOpener(for: $0, from: .page) }
         )
@@ -940,23 +787,10 @@ struct LibraryView: View {
     }
 
     private func closeAndShow(tagged tag: String) {
-        if !workspace.hasLibrary {
-            cancelPaneDrag(animated: false)
-            clearPaneSettling()
-            withAnimation(.smooth(duration: 0.26)) {
-                workspace.showLibrary(replaceSolo: true)
-            }
-        } else if opened != nil {
-            opening?.cancel()
-            model.releaseUpdates()
-            swipe.release()
-            withAnimation(.smooth(duration: 0.26)) {
-                opened = nil
-            }
-            _ = workspace.focus(.library)
-        } else {
-            _ = workspace.focus(.library)
+        if panes.hasHome {
+            closePage()
         }
+        focusLibrary()
         navigate(kind: nil, tag: tag)
     }
 
@@ -968,625 +802,312 @@ struct LibraryView: View {
         }
     }
 
-    private func openCapture(_ entry: LibraryEntry, from origin: CaptureOrigin = .grid) {
-        opening?.cancel()
+    private func openCapture(_ entry: LibraryEntry, from origin: LibraryPages.CaptureOrigin = .grid) {
         let scale = displayScale
-        opening = Task {
+        pages.load {
             let prepared = await PreparedCapture.prepare(entry: entry, scale: scale, library: model.library)
-            let isStillThere = switch origin {
-            case .grid: opened == nil
-            case .page: opened?.entry?.id == entry.id
-            case .beside: isBeside(entry.id)
-            }
-            guard !Task.isCancelled, sheet == nil, isStillThere else { return }
-            sheet = .capture(prepared)
+            pages.showLoaded(prepared, from: origin, isBeside: isBeside(entry.id))
         }
     }
 
     private func isBeside(_ id: Item.ID) -> Bool {
-        workspace.containsNote(id)
+        panes.contains(id)
     }
 
     private func focus(_ pane: PaneID) {
-        guard !isConfirming, workspace.focus(pane) else { return }
+        guard !isConfirming, panes.focus(pane) else { return }
         NSApp.keyWindow?.makeFirstResponder(nil)
     }
 
     private func openBeside(_ entry: LibraryEntry) {
-        opening?.cancel()
-        if forward?.entry.id == entry.id {
-            forward = nil
-        }
-        withAnimation(.smooth(duration: 0.26)) {
-            workspace.place(entry)
-        }
+        pages.stopLoading()
+        pages.clearForward(to: [entry.id])
+        panes.place(BesideNote(entry: entry))
     }
 
     private func keepBeside(_ entry: LibraryEntry, caret: MarkdownEditor.Controller.Place?) {
-        guard opened?.entry?.id == entry.id, sheet == nil, !isConfirming else { return }
-        opening?.cancel()
-        model.releaseUpdates()
-        swipe.release()
-        forward = nil
-        withAnimation(.smooth(duration: 0.26)) {
-            opened = nil
-            workspace.place(entry, caret: caret)
-        }
+        guard pages.page?.entry?.id == entry.id, pages.sheet == nil, !isConfirming else { return }
+        closePage()
+        panes.place(BesideNote(entry: entry, caret: caret))
     }
 
     private func closePane(_ id: PaneID) {
-        guard workspace.isSplit else { return }
-        cancelPaneDrag(animated: false)
-        clearPaneSettling()
-        if id == .library {
-            opening?.cancel()
-            model.releaseUpdates()
-            swipe.release()
-            forward = nil
-            opened = nil
+        guard panes.isSplit else { return }
+        if id == .home {
+            pages.stopLoading()
+            closePage(duration: nil)
+            pages.clearForward()
         }
-        withAnimation(.smooth(duration: 0.26)) {
-            _ = workspace.close(id)
-        }
+        panes.close(id)
     }
 
     private func returnToLibrary(from note: BesideNote) {
-        cancelPaneDrag(animated: false)
-        clearPaneSettling()
-        forward = ForwardPage(id: UUID(), entry: note.entry)
-        withAnimation(.smooth(duration: 0.26)) {
-            workspace.returnToLibrary()
+        pages.setForward(note.entry)
+        panes.closeSides()
+    }
+
+    private func focusLibrary(isAnimated: Bool = true) {
+        if panes.hasHome {
+            panes.focus(.home)
+        } else {
+            panes.showHome(replacingOnlySide: true, isAnimated: isAnimated)
         }
     }
 
     private func showLibraryPane() {
-        if workspace.hasLibrary {
-            focus(.library)
+        if panes.hasHome {
+            focus(.home)
             return
         }
-        cancelPaneDrag(animated: false)
-        clearPaneSettling()
-        withAnimation(.smooth(duration: 0.26)) {
-            workspace.showLibrary()
-        }
-    }
-
-    private func closeBeside(holding ids: Set<Item.ID>) {
-        guard workspace.panes.contains(where: { pane in
-            pane.note.map { ids.contains($0.entry.id) } ?? false
-        }) else { return }
-        cancelPaneDrag(animated: false)
-        clearPaneSettling()
-        _ = workspace.removeNotes(holding: ids)
-    }
-
-    private func measurePane(_ id: PaneID, _ width: CGFloat) {
-        if id == .library, mainWidth != width {
-            mainWidth = width
-        }
-        workspace.measure(id, width)
-    }
-
-    private func beginPaneDrag(of id: PaneID, translation: CGFloat) {
-        guard !workspace.reorder.isActive, !isConfirming, sheet == nil else { return }
-        guard let drag = PaneReorder.begin(id: id, panes: workspace.panes, translation: translation) else { return }
-        workspace.reorder = .dragging(drag)
-        installPaneEscapeMonitor()
-    }
-
-    private func movePaneDrag(of id: PaneID, translation: CGFloat) {
-        guard case .dragging(var current) = workspace.reorder, current.id == id else { return }
-        let changed = PaneReorder.update(&current, translation: translation)
-        if changed {
-            withAnimation(PaneReorder.animation) {
-                workspace.reorder = .dragging(current)
-            }
-        } else {
-            workspace.reorder = .dragging(current)
-        }
-    }
-
-    private func endPaneDrag(of id: PaneID) {
-        guard case .dragging(let current) = workspace.reorder, current.id == id else { return }
-        removePaneEscapeMonitor()
-        paneSettleToken += 1
-        let token = paneSettleToken
-        let targetOffset = current.slots[current.place] - current.homeX[current.origin]
-        let nextSettling = PaneReorder.Settle(
-            id: current.id,
-            origin: current.origin,
-            baseOrder: current.baseOrder,
-            widths: current.widths,
-            place: current.place,
-            targetOffset: targetOffset
-        )
-        withAnimation(PaneReorder.animation, completionCriteria: .removed) {
-            workspace.reorder = .settling(nextSettling)
-        } completion: {
-            guard paneSettleToken == token else { return }
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                if current.place != current.origin {
-                    workspace.commitOrder(from: current.origin, to: current.place, widths: current.widths)
-                }
-                workspace.reorder = .idle
-            }
-        }
-    }
-
-    private func cancelPaneDrag(animated: Bool) {
-        guard case .dragging(let current) = workspace.reorder else { return }
-        removePaneEscapeMonitor()
-        if animated {
-            paneSettleToken += 1
-            let token = paneSettleToken
-            let nextSettling = PaneReorder.Settle(
-                id: current.id,
-                origin: current.origin,
-                baseOrder: current.baseOrder,
-                widths: current.widths,
-                place: current.origin,
-                targetOffset: 0
-            )
-            withAnimation(PaneReorder.animation, completionCriteria: .removed) {
-                workspace.reorder = .settling(nextSettling)
-            } completion: {
-                guard paneSettleToken == token else { return }
-                clearPaneSettling()
-            }
-        } else {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                workspace.reorder = .idle
-            }
-        }
-    }
-
-    private func clearPaneSettling() {
-        paneSettleToken += 1
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            if case .settling = workspace.reorder {
-                workspace.reorder = .idle
-            }
-        }
-    }
-
-    private func installPaneEscapeMonitor() {
-        removePaneEscapeMonitor()
-        paneEscapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard event.keyCode == 53 else { return event }
-            cancelPaneDrag(animated: true)
-            return nil
-        }
-    }
-
-    private func removePaneEscapeMonitor() {
-        if let paneEscapeMonitor {
-            NSEvent.removeMonitor(paneEscapeMonitor)
-        }
-        paneEscapeMonitor = nil
+        panes.showHome()
     }
 
     private func restorePanes() async {
-        let saved = Pane.saved().prefix(BesideNote.limit + 1)
-        guard !workspace.isSplit, workspace.hasLibrary, !saved.isEmpty else { return }
-        let itemIDs = saved.compactMap { kept -> Item.ID? in
-            if case .note(let id) = kept.kind { id } else { nil }
-        }
+        let layout = PaneLayout.saved()
+        let ids = panes.sides(in: layout)
+        guard !ids.isEmpty else { return }
         let library = model.library
-        let pictures = await LibraryModel.pictures(of: itemIDs, in: library)
-        var restored: [Pane] = []
-        var hasSavedLibrary = false
-        var noteCount = 0
-        for kept in saved {
-            switch kept.kind {
-            case .library:
-                guard !hasSavedLibrary else { continue }
-                hasSavedLibrary = true
-                var pane = Pane.library
-                pane.width = kept.width
-                restored.append(pane)
-            case .note(let id):
-                guard noteCount < BesideNote.limit, id != opened?.entry?.id,
-                      let item = try? await library.item(id)
-                else { continue }
-                noteCount += 1
-                let entry = LibraryEntry(item: item, snippet: "", picture: pictures[id])
-                restored.append(Pane.note(BesideNote(entry: entry), width: kept.width))
-            }
+        let pictures = await LibraryModel.pictures(of: ids, in: library)
+        var notes: [Item.ID: BesideNote] = [:]
+        for id in ids {
+            guard let item = try? await library.item(id) else { continue }
+            notes[id] = BesideNote(entry: LibraryEntry(item: item, snippet: "", picture: pictures[id]))
         }
-        if !hasSavedLibrary && restored.count == 1 {
-            restored.insert(.library, at: 0)
+        panes.restore(layout) { id in
+            id == pages.page?.entry?.id ? nil : notes[id]
         }
-        workspace.restore(restored)
+        if pages.page != nil, !panes.hasHome {
+            panes.showHome(isAnimated: false)
+        }
     }
 
     private func edit(_ entry: LibraryEntry) {
-        if workspace.focusNote(entry.id) {
+        if panes.focus(side: entry.id) {
             return
         }
-        opening?.cancel()
-        opening = Task {
+        pages.load {
             guard let prepared = await prepareArticle(for: entry) else { return }
-            guard !Task.isCancelled, sheet == nil, opened == nil, !isBeside(entry.id) else {
-                if let webView = prepared.webView {
-                    EditorPool.shared.recycle(webView)
-                }
+            guard pages.canShowLoadedPage, !isBeside(entry.id) else {
+                prepared.editor?.discard()
                 return
             }
-            present(prepared)
+            show(.prepared(prepared))
         }
     }
 
-    private func present(_ prepared: PreparedArticle, duration: TimeInterval = 0.26) {
+    private func show(_ page: LibraryPage, duration: TimeInterval = 0.26) {
         swipe.settle(open: true)
-        forward = nil
         isSearching = false
-        _ = workspace.focus(.library)
-        withAnimation(.smooth(duration: duration)) {
-            opened = .prepared(prepared)
-        }
+        focusLibrary()
+        change(duration: duration) { pages.show(page) }
+    }
+
+    private func closePage(keepsForward: Bool = false, duration: TimeInterval? = 0.26) {
+        guard pages.page != nil else { return }
+        model.releaseUpdates()
+        swipe.release()
+        change(duration: duration) { pages.close(keepsForward: keepsForward) }
+    }
+
+    private func change(duration: TimeInterval?, _ change: () -> Void) {
+        var transaction = Transaction(animation: duration.map { .smooth(duration: $0) })
+        transaction.disablesAnimations = duration == nil
+        withTransaction(transaction, change)
     }
 
     private func prepareArticle(for entry: LibraryEntry) async -> PreparedArticle? {
         let library = model.library
-        let webView = EditorPool.shared.take()
-        stage.stage(webView)
-        async let stateTask = try? await library.state(of: entry.id)
-        async let picturesTask = EditorPicture.pictures(of: entry.id, in: library)
-        async let readyTask: Void = webView.waitUntilReady()
-        let (state, pictures, _) = await (stateTask, picturesTask, readyTask)
-        guard !Task.isCancelled else {
-            stage.discard(webView)
-            return nil
+        var initial: (text: String, version: Data)?
+        var pictures: [String: EditorPicture] = [:]
+        let editor = await stage.prepare {
+            async let state = try? await library.state(of: entry.id)
+            async let found = EditorPicture.pictures(of: entry.id, in: library)
+            (initial, pictures) = await (state, found)
+            guard let initial else { return nil }
+            let titled = Titled(initial.text)
+            let cover: String? = if entry.kind.isCapture, let fileID = entry.picture?.file {
+                pictures.first { $0.value.file.id == fileID }?.key
+            } else {
+                nil
+            }
+            return EditorNote(pictures: pictures, cover: cover, title: titled.title, text: titled.body, library: library)
         }
-        guard let state else {
-            stage.discard(webView)
-            return PreparedArticle(id: UUID(), entry: entry, initial: nil, isGone: true, pictures: pictures, webView: nil)
-        }
-        let titled = Titled(state.text)
-        let cover: String? = if entry.kind.isCapture, let fileID = entry.picture?.file {
-            pictures.first { $0.value.file.id == fileID }?.key
-        } else {
-            nil
-        }
-        await webView.load(
-            pictures: pictures, cover: cover, title: titled.title, text: titled.body, library: library
+        guard editor != nil || (initial == nil && !Task.isCancelled) else { return nil }
+        return PreparedArticle(
+            id: UUID(), entry: entry, initial: initial, isGone: initial == nil, pictures: pictures, editor: editor
         )
-        guard !Task.isCancelled else {
-            stage.discard(webView)
-            return nil
-        }
-        stage.release(webView)
-        return PreparedArticle(id: UUID(), entry: entry, initial: state, isGone: false, pictures: pictures, webView: webView)
     }
 
     private func goBack() {
-        guard sheet == nil, !isConfirming else { return }
-        if let page = opened {
-            opening?.cancel()
-            model.releaseUpdates()
-            forward = page.entry.map { ForwardPage(id: UUID(), entry: $0) }
-            swipe.release()
-            withAnimation(.smooth(duration: 0.26)) {
-                opened = nil
-            }
-            return
-        }
-        if model.goBackFilter() {
-            forward = nil
+        guard pages.sheet == nil, !isConfirming else { return }
+        if pages.page != nil {
+            closePage(keepsForward: true)
+        } else if model.goBackFilter() {
+            pages.clearForward()
         }
     }
 
     private func goForward() {
-        guard sheet == nil, !isConfirming, opened == nil else { return }
-        if let page = forward {
-            edit(page.entry)
-            return
+        guard pages.sheet == nil, !isConfirming, pages.page == nil else { return }
+        if let forward = pages.forward {
+            edit(forward.entry)
+        } else {
+            model.goForwardFilter()
         }
-        model.goForwardFilter()
     }
 
-    private func finishSwipe(_ direction: SwipeNavigation.Direction?) {
-        if opened != nil {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                if direction == .back, let page = opened {
-                    forward = page.entry.map { ForwardPage(id: UUID(), entry: $0) }
-                    opened = nil
-                }
-                swipe.settle(open: opened != nil)
-            }
-            return
-        }
-        if direction == .forward, let page = forward {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                opened = .lazy(page.id, page.entry)
-                isSearching = false
-                _ = workspace.focus(.library)
-                swipe.settle(open: opened != nil)
-            }
-            return
-        }
+    private func finishSwipe(_ direction: SwipeDirection?) {
         switch direction {
+        case .back where pages.page != nil:
+            closePage(keepsForward: true, duration: nil)
+            return
         case .back:
             if model.goBackFilter() {
-                forward = nil
+                pages.clearForward()
             }
-        case .forward:
+        case .forward where pages.page == nil:
+            if let page = pages.forwardPage {
+                change(duration: nil) {
+                    pages.show(page)
+                    isSearching = false
+                    panes.focus(.home)
+                    swipe.settle(open: true)
+                }
+                return
+            }
             model.goForwardFilter()
-        case nil:
+        case .forward, nil:
             break
         }
-        swipe.settle(open: false)
+        change(duration: nil) { swipe.settle(open: pages.page != nil) }
     }
 
     private func newNote() {
-        opening?.cancel()
         clearSelection()
         let tag = model.request.tag
-        opening = Task {
-            let webView = EditorPool.shared.take()
-            stage.stage(webView)
-            await webView.waitUntilReady()
-            guard !Task.isCancelled else {
-                stage.discard(webView)
+        pages.load {
+            let editor = await stage.prepare(focusesTitle: true) {
+                EditorNote(pictures: [:], title: "", text: "", library: model.library)
+            }
+            guard let editor else { return }
+            guard pages.canReplacePage else {
+                editor.discard()
                 return
             }
-            await webView.load(
-                pictures: [:], title: "", text: "", library: model.library
-            )
-            guard !Task.isCancelled, sheet == nil, opened == nil else {
-                stage.discard(webView)
-                return
-            }
-            stage.release(webView)
-            webView.focusesTitle = true
-            swipe.settle(open: true)
-            forward = nil
-            isSearching = false
-            withAnimation(.smooth(duration: 0.18)) {
-                opened = .new(UUID(), initialTag: tag, webView: webView, created: nil)
-            }
-        }
-    }
-
-    private func togglePin(_ entry: LibraryEntry) {
-        Task {
-            if await model.setPinned(!entry.isPinned, entry) {
-                toast.show(entry.isPinned ? "Unpinned" : "Pinned", symbol: entry.isPinned ? "pin.slash" : "pin")
-            } else {
-                toast.show(entry.isPinned ? "Could not unpin" : "Could not pin", symbol: "exclamationmark.triangle")
-            }
-        }
-    }
-
-    private func movePin(_ entry: LibraryEntry, after previous: LibraryEntry?, before next: LibraryEntry?) {
-        Task {
-            if await !model.movePin(entry, after: previous, before: next) {
-                toast.show("Could not move", symbol: "exclamationmark.triangle")
-            }
-        }
-    }
-
-    private func moveTag(_ tag: String, after previous: String?, before next: String?) {
-        Task {
-            if await !model.moveTag(tag, after: previous, before: next) {
-                toast.show("Could not move", symbol: "exclamationmark.triangle")
-            }
-        }
-    }
-
-    private func delete(_ entry: LibraryEntry) {
-        Task {
-            if await model.delete(entry) {
-                closeBeside(holding: [entry.id])
-                if case .select(var items, let open) = gridMode {
-                    items.remove(entry.id)
-                    gridMode = .select(items: items, tagPickerOpen: open && !items.isEmpty)
-                }
-                if forward?.entry.id == entry.id {
-                    forward = nil
-                }
-                toast.show("Deleted", symbol: "trash")
-            } else {
-                toast.show("Could not delete", symbol: "exclamationmark.triangle")
-            }
+            show(.new(UUID(), initialTag: tag, editor: editor, created: nil), duration: 0.18)
         }
     }
 
     private func toggleSelect(_ id: Item.ID) {
-        var items = selected
-        var open = isTagPickerOpen
-        if items.contains(id) {
-            items.remove(id)
-            if items.isEmpty {
-                open = false
-            }
-        } else {
-            items.insert(id)
-        }
-        gridMode = .select(items: items, tagPickerOpen: open)
+        changeSelection { $0.toggle(id) }
     }
 
     private func selectAll() {
-        let ids = Set((entries + similar).map(\.id).filter { !progress.loading.contains($0) })
-        gridMode = .select(items: ids, tagPickerOpen: isTagPickerOpen)
+        let ids = Set((entries + similar).map(\.id)).subtracting(progress.loading)
+        changeSelection { $0.select(ids) }
     }
 
     private func clearSelection() {
-        if dialog == .discardSelection {
-            dialog = nil
-        }
-        if case .select = gridMode {
-            gridMode = .browse(searchOpen: isSearching || !model.request.query.isEmpty)
-        }
+        changeSelection { $0.clear() }
     }
 
     private func leaveSelection() {
-        if selected.count >= Self.discardWarning {
-            dialog = .discardSelection
-        } else {
-            clearSelection()
-        }
+        changeSelection { $0.leave() }
     }
 
     private func pruneSelection() {
-        guard case .select(let items, let open) = gridMode, !items.isEmpty else { return }
+        guard !selection.items.isEmpty, !model.isSearchingMeaning else { return }
         let visible = Set(entries.map(\.id)).union(similar.map(\.id))
-        let kept = items.intersection(visible)
-        if kept != items {
-            if kept.isEmpty, dialog == .discardSelection {
-                dialog = nil
-            }
-            gridMode = .select(items: kept, tagPickerOpen: open && !kept.isEmpty)
+        changeSelection { $0.keep(visible) }
+    }
+
+    private func changeSelection(_ change: (inout ItemSelection) -> Void) {
+        let wasSelecting = selection.isSelecting
+        change(&selection)
+        if selection.isSelecting != wasSelecting {
+            isSearchOpen = wasSelecting && (isSearching || !model.request.query.isEmpty)
         }
     }
 
     private func requestDelete(_ ids: Set<Item.ID>) {
-        guard !ids.isEmpty else { return }
-        setTagPickerOpen(false)
-        if ids.count == 1 {
-            deleteItems(ids)
-        } else {
-            dialog = .delete(ids)
-        }
+        deleteItems(selection.requestDelete(ids))
     }
 
     private func deleteItems(_ ids: Set<Item.ID>) {
-        let count = ids.count
-        Task {
-            if await model.delete(ids) {
-                closeBeside(holding: ids)
-                if case .select(var items, let open) = gridMode {
-                    items.subtract(ids)
-                    if items.isEmpty {
-                        gridMode = .browse(searchOpen: !model.request.query.isEmpty)
-                    } else {
-                        gridMode = .select(items: items, tagPickerOpen: open)
-                    }
-                }
-                if let forward, ids.contains(forward.entry.id) {
-                    self.forward = nil
-                }
-                toast.show(count == 1 ? "Deleted" : "Deleted \(count) items", symbol: "trash")
-            } else {
-                toast.show("Could not delete", symbol: "exclamationmark.triangle")
-            }
+        actions.delete(ids) {
+            panes.remove(ids)
+            changeSelection { $0.remove(ids) }
+            pages.clearForward(to: ids)
         }
-    }
-
-    private func toggleTag(_ ids: Set<Item.ID>, tag: String, add: Bool) {
-        Task {
-            let ok = add ? await model.tag(ids, with: tag) : await model.untag(ids, from: tag)
-            if ok {
-                toast.show(add ? "Tagged #\(tag)" : "Removed #\(tag)", symbol: "number")
-            } else {
-                toast.show("Could not update tag", symbol: "exclamationmark.triangle")
-            }
-        }
-    }
-
-    private func copyText(_ entry: LibraryEntry) {
-        let library = model.library
-        Task {
-            let text: String
-            if entry.kind.isCapture {
-                let captured = await PreparedCapture.capturedText(for: entry, library: library)
-                if !captured.isEmpty {
-                    text = captured
-                } else {
-                    text = (try? await library.item(entry.id).text) ?? ""
-                }
-            } else {
-                text = (try? await library.item(entry.id).text) ?? ""
-            }
-            if text.isEmpty {
-                toast.show("No text to copy", symbol: "exclamationmark.triangle")
-            } else {
-                Clipboard.copy(text)
-                toast.show("Text copied")
-            }
-        }
-    }
-
-    private func copyImage(_ entry: LibraryEntry) {
-        guard let picture = entry.picture else { return }
-        let library = model.library
-        Task {
-            if let image = try? await library.thumbnail(of: picture.file, maxSide: 8192) {
-                Clipboard.copy(image)
-                toast.show("Image copied")
-            } else {
-                toast.show("Could not copy image", symbol: "exclamationmark.triangle")
-            }
-        }
-    }
-
-    private func copyLink(_ entry: LibraryEntry) {
-        guard let link = entry.link else { return }
-        Clipboard.copy(link.absoluteString)
-        toast.show("Link copied")
     }
 
     private func createAndApplyTag(_ raw: String, to ids: Set<Item.ID>) {
         let name = TagNames.draft(raw)
         guard !name.isEmpty else { return }
-        toggleTag(ids, tag: name, add: true)
+        actions.toggleTag(ids, tag: name, add: true)
     }
 
     private func openSettingsIfPending() {
         guard settings.consume() else { return }
-        opening?.cancel()
         clearSelection()
-        sheet = .settings
+        pages.showSettings()
     }
 
-    private func openItemIfPending() {
-        if let query = openItem.consumeQuery() {
-            opening?.cancel()
-            clearSelection()
-            sheet = nil
-            if !workspace.hasLibrary {
-                showLibraryPane()
-            }
-            if opened != nil {
-                swipe.release()
-                opened = nil
-            }
-            _ = workspace.focus(.library)
+    private func answerRequest() {
+        switch request.consume() {
+        case .open(let id):
+            openItem(id)
+        case .search(let query):
+            returnToGrid()
             model.search(query)
-            gridMode = .browse(searchOpen: true)
+            isSearchOpen = true
+        case .startSearch:
+            returnToGrid(keepsForward: true, duration: 0.26)
+            startSearch()
+        case .newNote:
+            startNewNote()
+        case .reopenLast:
+            if pages.forward != nil {
+                goForward()
+            }
+        case nil:
+            break
         }
-        guard let id = openItem.consume() else { return }
-        opening?.cancel()
+    }
+
+    private func returnToGrid(keepsForward: Bool = false, duration: TimeInterval? = nil) {
         clearSelection()
-        sheet = nil
-        if workspace.focusNote(id) {
+        pages.closeSheet()
+        if !panes.hasHome {
+            showLibraryPane()
+        }
+        closePage(keepsForward: keepsForward, duration: duration)
+        panes.focus(.home)
+    }
+
+    private func startNewNote() {
+        selection.dismissQuestion()
+        pages.closeSheet()
+        if case .new(_, _, _, nil) = pages.page {
+            panes.focus(.home)
+        } else {
+            newNote()
+        }
+    }
+
+    private func openItem(_ id: Item.ID) {
+        clearSelection()
+        pages.closeSheet()
+        if panes.focus(side: id) {
             return
         }
-        if !workspace.hasLibrary {
-            cancelPaneDrag(animated: false)
-            clearPaneSettling()
-            workspace.showLibrary(replaceSolo: true)
-        }
-        if opened?.entry?.id == id {
-            _ = workspace.focus(.library)
+        focusLibrary(isAnimated: false)
+        if pages.page?.entry?.id == id {
             return
         }
-        if opened != nil {
-            swipe.release()
-            opened = nil
-        }
+        closePage(duration: nil)
         let library = model.library
-        opening = Task {
+        pages.load {
             guard let item = try? await library.item(id) else { return }
             let pictures = await LibraryModel.pictures(of: [id], in: library)
             guard !Task.isCancelled else { return }
@@ -1595,46 +1116,31 @@ struct LibraryView: View {
         }
     }
 
-    private func closeSheet() {
-        opening?.cancel()
-        sheet = nil
-    }
-
-    private func isShowing(_ entry: LibraryEntry) -> Bool {
-        if case .capture(let prepared) = sheet {
-            prepared.entry.id == entry.id
-        } else {
-            false
-        }
-    }
-
-    @ViewBuilder private func content(of sheet: Sheet) -> some View {
+    @ViewBuilder private func content(of sheet: LibraryPages.Sheet) -> some View {
         switch sheet {
         case .capture(let prepared):
             let entry = prepared.entry
             CaptureSheet(
-                library: model.library, prepared: prepared, tag: model.picked, close: closeSheet,
+                library: model.library, prepared: prepared, tag: model.picked, close: { pages.closeSheet() },
                 pick: { tag in
-                    closeSheet()
+                    pages.closeSheet()
                     closeAndShow(tagged: tag)
                 },
                 createNote: { file in
                     model.holdUpdates()
                     do {
                         let note = try await model.note(from: file, of: entry)
-                        guard isShowing(entry), let article = await prepareArticle(for: note) else {
+                        guard pages.isShowing(capture: entry.id), let article = await prepareArticle(for: note) else {
                             model.releaseUpdates()
                             return
                         }
-                        guard isShowing(entry) else {
-                            if let webView = article.webView {
-                                EditorPool.shared.recycle(webView)
-                            }
+                        guard pages.isShowing(capture: entry.id) else {
+                            article.editor?.discard()
                             model.releaseUpdates()
                             return
                         }
-                        closeSheet()
-                        present(article, duration: 0.18)
+                        pages.closeSheet()
+                        show(.prepared(article), duration: 0.18)
                         model.releaseUpdates(after: .milliseconds(220))
                         toast.show("Note created", symbol: "doc.text")
                     } catch {
@@ -1643,23 +1149,21 @@ struct LibraryView: View {
                     }
                 },
                 openEditor: {
-                    if opened?.entry?.id == entry.id || isBeside(entry.id) {
-                        closeSheet()
+                    if pages.page?.entry?.id == entry.id || isBeside(entry.id) {
+                        pages.closeSheet()
                         return
                     }
-                    guard isShowing(entry), let article = await prepareArticle(for: entry) else { return }
-                    guard isShowing(entry) else {
-                        if let webView = article.webView {
-                            EditorPool.shared.recycle(webView)
-                        }
+                    guard pages.isShowing(capture: entry.id), let article = await prepareArticle(for: entry) else { return }
+                    guard pages.isShowing(capture: entry.id) else {
+                        article.editor?.discard()
                         return
                     }
-                    closeSheet()
-                    present(article)
+                    pages.closeSheet()
+                    show(.prepared(article))
                 }
             )
         case .settings:
-            SettingsView(river: river, close: closeSheet)
+            SettingsView(river: river, close: { pages.closeSheet() })
         }
     }
 }

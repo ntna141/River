@@ -2,9 +2,9 @@ import AppKit
 import Foundation
 import ImageIO
 import Observation
-import RiverCore
-import RiverHelperKit
-import RiverKit
+import RiverHelperLink
+import RiverLibrary
+import RiverUI
 
 @MainActor @Observable
 final class NotchBridge {
@@ -170,6 +170,14 @@ final class NotchBridge {
         }
     }
 
+    func addPicture(_ picture: EncodedCatch, to itemID: Item.ID) async -> HelperPicture? {
+        await request(isCancellable: false) {
+            .notchAddPicture(
+                requestID: $0, itemID: itemID.rawValue, path: picture.file.path, type: picture.type.identifier
+            )
+        }
+    }
+
     private func request<Reply: Sendable>(isCancellable: Bool = true, _ event: (UUID) -> HelperEvent) async -> Reply? {
         let id = UUID()
         return await withTaskCancellationHandler {
@@ -224,6 +232,8 @@ final class NotchBridge {
                 nil
             }
             answer(requestID, with: result)
+        case .notchPictureAdded(let requestID, let picture):
+            answer(requestID, with: picture)
         case .libraryUpdated:
             if isHoldingUpdates {
                 hasPendingRefresh = true
@@ -326,7 +336,17 @@ final class NotchDraft {
         await serialize { await self.save() }
     }
 
-    func ensureCreatedAndFlush() async -> Item.ID? {
+    func addPicture(_ data: Data) async -> String? {
+        guard let encoded = try? await CatchEncoder.encode(picture: data) else { return nil }
+        defer { try? FileManager.default.removeItem(at: encoded.file) }
+        guard let itemID = await ensureCreatedAndFlush(),
+              let added = await bridge.addPicture(encoded, to: itemID)
+        else { return nil }
+        pictures[added.name] = EditorPicture(helper: added, itemID: itemID)
+        return added.name
+    }
+
+    private func ensureCreatedAndFlush() async -> Item.ID? {
         timer?.cancel()
         await serialize {
             if self.itemID == nil {
@@ -340,10 +360,10 @@ final class NotchDraft {
 
     private func schedule() {
         timer?.cancel()
-        timer = Task { [weak self, quiet] in
+        timer = Task { [quiet] in
             try? await Task.sleep(for: quiet)
             if !Task.isCancelled {
-                await self?.flush()
+                await flush()
             }
         }
     }

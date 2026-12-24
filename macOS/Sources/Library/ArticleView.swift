@@ -1,5 +1,7 @@
-import RiverCore
-import RiverKit
+import RiverDesign
+import RiverEditor
+import RiverLibrary
+import RiverUI
 import SwiftUI
 
 struct ArticleView: View {
@@ -33,7 +35,7 @@ struct ArticleView: View {
     let caret: MarkdownEditor.Controller.Place?
     let focusCount: Int
     let openCapture: (() -> Void)?
-    private let preparedWebView: EditorWebView?
+    private let preparedEditor: PreparedEditor?
     private let fallbackDay: String
     @Environment(Toast.self) private var toast
     @State private var draft: Draft
@@ -50,7 +52,7 @@ struct ArticleView: View {
 
     init(
         library: Library, entry: LibraryEntry?, prepared: PreparedArticle? = nil,
-        preparedWebView: EditorWebView? = nil, initialTag: String? = nil, tag: String?,
+        preparedEditor: PreparedEditor? = nil, initialTag: String? = nil, tag: String?,
         chrome: Chrome, keepsEditor: Bool = false, isEscapeOn: Bool = true, isKey: Bool = true,
         caret: MarkdownEditor.Controller.Place? = nil, focusCount: Int = 0,
         pick: @escaping (String) -> Void,
@@ -72,25 +74,25 @@ struct ArticleView: View {
         self.openCapture = openCapture
         self.fallbackDay = Date().formatted(.dateTime.hour().minute())
         if let prepared {
-            self.preparedWebView = prepared.webView
+            self.preparedEditor = prepared.editor
             _draft = State(initialValue: Draft(
                 library: library, id: prepared.entry.id, initial: prepared.initial, isGone: prepared.isGone
             ))
             _pictures = State(initialValue: prepared.pictures)
             _arePicturesLoaded = State(initialValue: true)
-            _isEditorShown = State(initialValue: prepared.webView != nil)
+            _isEditorShown = State(initialValue: prepared.editor != nil)
         } else if let entry {
-            self.preparedWebView = preparedWebView
+            self.preparedEditor = preparedEditor
             _draft = State(initialValue: Draft(library: library, id: entry.id))
             _pictures = State(initialValue: [:])
             _arePicturesLoaded = State(initialValue: false)
             _isEditorShown = State(initialValue: false)
         } else {
-            self.preparedWebView = preparedWebView
+            self.preparedEditor = preparedEditor
             _draft = State(initialValue: Draft(library: library, initialTags: initialTags, onCreated: onCreated))
             _pictures = State(initialValue: [:])
             _arePicturesLoaded = State(initialValue: true)
-            _isEditorShown = State(initialValue: preparedWebView != nil)
+            _isEditorShown = State(initialValue: preparedEditor != nil)
         }
     }
 
@@ -315,11 +317,11 @@ struct ArticleView: View {
                         }
                     }
                 },
-                library: library, controller: controller, prepared: preparedWebView
+                library: library, addPicture: addPicture, controller: controller, prepared: preparedEditor
             ) {
                 isEditorShown = true
                 if keepsEditor {
-                    EditorPool.shared.keep(controller)
+                    controller.keepOpen()
                     if let caret {
                         controller.focus(at: caret)
                     }
@@ -339,6 +341,14 @@ struct ArticleView: View {
         }
         .confirming(toast)
         .padding(.bottom, 20)
+    }
+
+    private func addPicture(_ data: Data) async -> String? {
+        let name = await draft.addPicture(data)
+        if name == nil {
+            toast.show("Could not add image", symbol: "exclamationmark.triangle")
+        }
+        return name
     }
 
     private func loadPictures() async {

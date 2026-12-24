@@ -92,8 +92,8 @@ jobs:
       - name: Verify Chrome uses the shared extractor
         run: |
           archive=$(./script/package_extension.sh)
-          git diff --exit-code RiverKit/Sources/RiverWebKit/Resources/extractor.js
-          unzip -p "$archive" dist/extractor.js | cmp - RiverKit/Sources/RiverWebKit/Resources/extractor.js
+          git diff --exit-code RiverKit/Sources/RiverWeb/Resources/extractor.js
+          unzip -p "$archive" dist/extractor.js | cmp - RiverKit/Sources/RiverWeb/Resources/extractor.js
 
   editor:
     runs-on: ubuntu-latest

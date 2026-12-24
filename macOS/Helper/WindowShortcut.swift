@@ -1,6 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
-import RiverHelperKit
+import RiverHelperLink
 
 @MainActor
 final class WindowShortcut {

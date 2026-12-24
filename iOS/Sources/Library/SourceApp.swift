@@ -1,4 +1,4 @@
-import RiverCore
+import RiverUI
 import SwiftUI
 
 struct SourceApp: View {

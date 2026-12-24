@@ -1,8 +1,8 @@
 #if DEBUG
 import AppKit
-import RiverCore
-import RiverHelperKit
-import RiverKit
+import RiverHelperLink
+import RiverLibrary
+import RiverUI
 
 @MainActor
 final class NotchPreview {
@@ -85,6 +85,14 @@ final class NotchPreview {
         case .notchSaveNote(let requestID, let itemID, let text, let version):
             notes[itemID] = text
             return [.notchNoteSaved(requestID: requestID, itemID: itemID, text: text, version: version)]
+        case .notchAddPicture(let requestID, _, let path, let type):
+            let kept = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try? FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: kept)
+            let picture = HelperPicture(
+                name: "image-\(Int(Date().timeIntervalSince1970 * 1000)).heic", fileID: UUID().uuidString, type: type,
+                localPath: kept.path, width: nil, height: nil, cropX: nil, cropY: nil, cropWidth: nil, cropHeight: nil
+            )
+            return [.notchPictureAdded(requestID: requestID, picture: picture)]
         default:
             return []
         }

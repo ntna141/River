@@ -19,13 +19,13 @@ for ARGUMENT in "$@"; do
 done
 
 PUBLISHER="${CHROME_PUBLISHER_ID:-}"
-ITEM="$(sed -nE 's/.*static let extensionID = "([a-p]{32})".*/\1/p' "$ROOT_DIR/RiverKit/Sources/RiverMacKit/ChromeLink.swift")"
+ITEM="$(sed -nE 's/.*static let extensionID = "([a-p]{32})".*/\1/p' "$ROOT_DIR/RiverKit/Sources/RiverMacCapture/ChromeLink.swift")"
 if [[ -z "$PUBLISHER" ]]; then
   echo "Set CHROME_PUBLISHER_ID to the publisher ID shown in the Web Store Developer Dashboard." >&2
   exit 1
 fi
 if [[ -z "$ITEM" ]]; then
-  echo "ChromeLink.extensionID was not found in RiverKit/Sources/RiverMacKit/ChromeLink.swift." >&2
+  echo "ChromeLink.extensionID was not found in RiverKit/Sources/RiverMacCapture/ChromeLink.swift." >&2
   exit 1
 fi
 NAME="publishers/$PUBLISHER/items/$ITEM"

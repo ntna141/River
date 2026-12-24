@@ -37,9 +37,17 @@ targets:
         - RiverUITests
     dependencies:
       - package: RiverKit
-        product: RiverCore
+        product: RiverUI
       - package: RiverKit
-        product: RiverWebKit
+        product: RiverImages
+      - package: RiverKit
+        product: RiverGrid
+      - package: RiverKit
+        product: RiverEditor
+      - package: RiverKit
+        product: RiverDesign
+      - package: RiverKit
+        product: RiverWeb
       - target: RiverShare
         embed: true
     info:
@@ -78,7 +86,13 @@ targets:
     dependencies:
       - target: River
       - package: RiverKit
-        product: RiverCore
+        product: RiverUI
+      - package: RiverKit
+        product: RiverEditor
+      - package: RiverKit
+        product: RiverGrid
+      - package: RiverKit
+        product: RiverImages
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(RIVER_BUNDLE_PREFIX).river.tests
@@ -103,13 +117,13 @@ targets:
       - iOS/Shared
     dependencies:
       - package: RiverKit
-        product: RiverKit
+        product: RiverLibrary
       - package: RiverKit
-        product: RiverWebKit
+        product: RiverWeb
+      - package: RiverKit
+        product: RiverDesign
       - package: RiverKit
         product: RiverUI
-      - package: RiverKit
-        product: RiverCore
     info:
       path: iOS/Share/Info.plist
       properties:
@@ -143,7 +157,7 @@ targets:
     preBuildScripts:
       - name: Bundle Safari page extractor
         inputFiles:
-          - $(SRCROOT)/RiverKit/Sources/RiverWebKit/Resources/extractor.js
+          - $(SRCROOT)/RiverKit/Sources/RiverWeb/Resources/extractor.js
           - $(SRCROOT)/iOS/Share/Preprocess.js
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/RiverPage.js
@@ -162,11 +176,19 @@ targets:
         buildPhase: resources
     dependencies:
       - package: RiverKit
-        product: RiverKit
+        product: RiverLibrary
       - package: RiverKit
-        product: RiverCore
+        product: RiverUI
       - package: RiverKit
-        product: RiverHelperKit
+        product: RiverImages
+      - package: RiverKit
+        product: RiverGrid
+      - package: RiverKit
+        product: RiverEditor
+      - package: RiverKit
+        product: RiverDesign
+      - package: RiverKit
+        product: RiverHelperLink
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(RIVER_BUNDLE_PREFIX).river.mac.helper
@@ -186,11 +208,21 @@ targets:
         buildPhase: resources
     dependencies:
       - package: RiverKit
-        product: RiverCore
+        product: RiverUI
       - package: RiverKit
-        product: RiverMacKit
+        product: RiverImages
       - package: RiverKit
-        product: RiverHelperKit
+        product: RiverGrid
+      - package: RiverKit
+        product: RiverPanes
+      - package: RiverKit
+        product: RiverEditor
+      - package: RiverKit
+        product: RiverDesign
+      - package: RiverKit
+        product: RiverMacCapture
+      - package: RiverKit
+        product: RiverHelperLink
       - package: Sparkle
         product: Sparkle
       - target: RiverHelper

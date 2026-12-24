@@ -1,6 +1,7 @@
-import RiverCore
-import RiverKit
-import RiverWebKit
+import RiverDesign
+import RiverLibrary
+import RiverUI
+import RiverWeb
 import SwiftUI
 import UIKit
 
@@ -235,34 +236,6 @@ private struct ShareForm: View {
                 saving = false
                 self.error = error.localizedDescription
             }
-        }
-    }
-}
-
-private struct WideButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        Hovering { _, isEnabled in
-            configuration.label
-                .labelStyle(ActionLabelStyle())
-                .font(Toolbar.strong)
-                .lineLimit(1)
-                .foregroundStyle(isEnabled ? Palette.ink : Palette.gray)
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
-                .background {
-                    if isEnabled {
-                        Toolbar.shape
-                            .fill(Palette.raised)
-                            .shadow(color: Palette.lift, radius: 3, y: 1)
-                        Toolbar.shape
-                            .strokeBorder(Palette.edge)
-                    } else {
-                        Toolbar.shape
-                            .fill(Palette.chip)
-                    }
-                }
-                .opacity(configuration.isPressed ? 0.7 : 1)
-                .contentShape(Toolbar.shape)
         }
     }
 }

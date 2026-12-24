@@ -1,31 +1,12 @@
-import RiverCore
-import RiverKit
+import RiverDesign
+import RiverLibrary
+import RiverUI
 import SwiftUI
 import UIKit
 
 struct LibraryView: View {
-    private enum Shown: String, CaseIterable, Identifiable, Hashable {
-        case all = "Library"
-        case notes = "Notes"
-        case docs = "Docs"
-        case screens = "Screens"
-        case links = "Links"
-
-        var id: Self { self }
-
-        var kind: Item.Kind? {
-            switch self {
-            case .all: nil
-            case .notes: .note
-            case .docs: .doc
-            case .screens: .picture
-            case .links: .link
-            }
-        }
-    }
-
     private enum TabItem: Hashable {
-        case primary(Shown)
+        case primary(LibraryTab)
         case tag(String)
         case source(String)
     }
@@ -48,6 +29,7 @@ struct LibraryView: View {
     private enum ActiveSheet: Identifiable {
         case capture(PreparedCapture)
         case settings
+        case sharingTips
         case tagOrder
         case tags(Set<Item.ID>, startsTyping: Bool)
 
@@ -55,6 +37,7 @@ struct LibraryView: View {
             switch self {
             case .capture(let prepared): "capture-\(prepared.entry.id.rawValue)"
             case .settings: "settings"
+            case .sharingTips: "sharing-tips"
             case .tagOrder: "tag-order"
             case .tags: "tags"
             }
@@ -73,8 +56,7 @@ struct LibraryView: View {
     @State private var path: [OpenArticle] = []
     @State private var sheet: ActiveSheet?
     @State private var isMatchesExpanded = false
-    @State private var selected: Set<Item.ID> = []
-    @State private var pendingDelete: Set<Item.ID>?
+    @State private var selection = ItemSelection(allowsEmpty: false)
     @State private var opening: Task<Void, Never>?
     @State private var isAddingTag = false
     @State private var renaming: String?
@@ -82,6 +64,7 @@ struct LibraryView: View {
     @State private var isHeaderHidden = false
     @State private var pull = PullRefresh()
     @AppStorage(LibraryLayout.storageKey) private var layout = LibraryLayout.grid
+    @AppStorage(SharingTips.seenKey) private var hasSeenSharingTips = false
     @FocusState private var isSearching: Bool
 
     init(river: River) {
@@ -123,23 +106,20 @@ struct LibraryView: View {
                     .opacity(isHeaderHidden ? 0 : 1)
                     .animation(.easeOut(duration: 0.22), value: isHeaderHidden)
 
-                if let ids = pendingDelete {
+                if case .delete(let ids) = selection.question {
                     DeleteConfirmDialog(
                         count: ids.count,
-                        cancel: { pendingDelete = nil },
-                        confirm: {
-                            pendingDelete = nil
-                            deleteItems(ids)
-                        }
+                        cancel: { selection.dismissQuestion() },
+                        confirm: { deleteItems(selection.confirmDelete()) }
                     )
                     .transition(.opacity)
                     .zIndex(2)
                 }
             }
-            .animation(.easeOut(duration: 0.14), value: pendingDelete != nil)
+            .animation(.easeOut(duration: 0.14), value: selection.question != nil)
             .background(Palette.window.ignoresSafeArea())
             .overlay(alignment: .bottom) {
-                if pendingDelete == nil {
+                if selection.question == nil {
                     bottomBar
                 }
             }
@@ -183,8 +163,14 @@ struct LibraryView: View {
             clearSelection()
             isHeaderHidden = false
         }
+        .onChange(of: selection.isSelecting) { _, isSelecting in
+            if !isSelecting {
+                closeTagPicker()
+            }
+        }
         .onChange(of: model.entries) { pruneSelection() }
         .onChange(of: model.similar) { pruneSelection() }
+        .onChange(of: model.isSearchingMeaning) { pruneSelection() }
         .onChange(of: isSearching) { _, searching in
             if searching {
                 dismissPopovers()
@@ -194,10 +180,18 @@ struct LibraryView: View {
         .sheet(item: $sheet) { active in
             sheetContent(active)
         }
+        .onAppear {
+            guard !hasSeenSharingTips, sheet == nil else { return }
+            sheet = .sharingTips
+        }
     }
 
-    private var shown: Shown {
-        Shown.allCases.first { $0.kind == model.request.kind } ?? .all
+    private var shown: LibraryTab {
+        LibraryTab(kind: model.request.kind)
+    }
+
+    private var actions: ItemActions {
+        ItemActions(model: model, toast: toast)
     }
 
     private var activeSource: String? {
@@ -205,7 +199,7 @@ struct LibraryView: View {
     }
 
     private var orderedTabs: [TabItem] {
-        var list = Shown.allCases.map(TabItem.primary) + model.userTags.map(TabItem.tag)
+        var list = LibraryTab.allCases.map(TabItem.primary) + model.userTags.map(TabItem.tag)
         if let source = activeSource {
             list.append(.source(source))
         }
@@ -235,31 +229,29 @@ struct LibraryView: View {
             query: model.request.query,
             activeTag: model.picked,
             contextKey: contextKey,
-            selected: selected,
+            selected: selection.items,
             userTags: model.userTags,
             topInset: headerHeight + 10,
             bottomInset: 68,
             canHideHeader: canHideHeader,
             isHeaderHidden: isHeaderHidden,
             open: open,
-            toggleSelect: toggleSelect,
+            toggleSelect: { selection.toggle($0) },
             pick: { tag in
                 prepareForNavigation()
                 model.togglePick(tag)
             },
-            pin: togglePin,
-            delete: delete,
+            pin: actions.togglePin,
+            delete: { requestDelete(selection.targets(of: $0.id)) },
             toggleTag: { id, tag, add in
-                let ids: Set<Item.ID> = selected.contains(id) && selected.count > 1 ? selected : [id]
-                toggleTag(ids, tag: tag, add: add)
+                actions.toggleTag(selection.targets(of: id), tag: tag, add: add)
             },
             newTag: { entry in
-                let ids: Set<Item.ID> = selected.contains(entry.id) && selected.count > 1 ? selected : [entry.id]
-                sheet = .tags(ids, startsTyping: true)
+                sheet = .tags(selection.targets(of: entry.id), startsTyping: true)
             },
-            copyText: copyText,
-            copyImage: copyImage,
-            copyLink: copyLink,
+            copyText: actions.copyText,
+            copyImage: actions.copyImage,
+            copyLink: actions.copyLink,
             loadMore: model.loadMore,
             toggleMatches: { isMatchesExpanded.toggle() },
             onHeaderHiddenChange: { hidden in
@@ -327,7 +319,7 @@ struct LibraryView: View {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
-                            ForEach(Shown.allCases) { item in
+                            ForEach(LibraryTab.allCases) { item in
                                 Button(item.rawValue) { selectTab(.primary(item)) }
                                     .buttonStyle(.tab(isOn: shown == item && (item != .all || model.picked == nil)))
                                     .id(item)
@@ -578,10 +570,10 @@ struct LibraryView: View {
 
     @ViewBuilder private var bottomBar: some View {
         Group {
-            if selected.isEmpty {
-                searchBar
-            } else {
+            if selection.isSelecting {
                 selectionBar
+            } else {
+                searchBar
             }
         }
         .overlay(alignment: .top) {
@@ -590,18 +582,18 @@ struct LibraryView: View {
         }
         .padding(.horizontal, Self.margin)
         .docked(
-            draggable: selected.isEmpty,
-            collapsedWidth: selected.isEmpty ? Self.barWidth + Toolbar.gap + Self.barHeight + 2 * Self.margin : nil
+            draggable: !selection.isSelecting,
+            collapsedWidth: selection.isSelecting ? nil : Self.barWidth + Toolbar.gap + Self.barHeight + 2 * Self.margin
         )
-        .animation(.easeOut(duration: 0.16), value: selected.isEmpty)
+        .animation(.easeOut(duration: 0.16), value: selection.isSelecting)
     }
 
     private var selectionBar: some View {
         SelectionToolbar(
-            count: selected.count,
+            count: selection.items.count,
             isTagPickerOpen: isTagPickerOpen,
-            toggleTagPicker: { sheet = isTagPickerOpen ? nil : .tags(selected, startsTyping: false) },
-            deleteSelected: { requestDelete(selected) },
+            toggleTagPicker: { sheet = isTagPickerOpen ? nil : .tags(selection.items, startsTyping: false) },
+            deleteSelected: { requestDelete(selection.items) },
             clearSelection: clearSelection
         )
     }
@@ -724,11 +716,13 @@ struct LibraryView: View {
             .environment(toast)
         case .tags(let ids, let startsTyping):
             ItemTagSheet(model: model, ids: ids, startsTyping: startsTyping) { tag, add in
-                toggleTag(ids, tag: tag, add: add)
+                actions.toggleTag(ids, tag: tag, add: add)
             }
         case .settings:
             SettingsView(river: river, importer: importer)
                 .presentationDetents([.medium])
+        case .sharingTips:
+            SharingTips()
         case .tagOrder:
             TagOrderSheet(model: model)
                 .presentationDetents([.medium, .large])
@@ -767,7 +761,7 @@ struct LibraryView: View {
     }
 
     private func handleHorizontalSwipe(_ translation: CGSize) {
-        guard selected.isEmpty, sheet == nil, pendingDelete == nil, !isAddingTag, renaming == nil else {
+        guard !selection.isSelecting, sheet == nil, selection.question == nil, !isAddingTag, renaming == nil else {
             return
         }
         let dx = translation.width
@@ -806,131 +800,23 @@ struct LibraryView: View {
         path.append(OpenArticle(id: UUID(), entry: nil, initialTag: tag, focusTitle: true))
     }
 
-    private func togglePin(_ entry: LibraryEntry) {
-        Task {
-            if await model.setPinned(!entry.isPinned, entry) {
-                toast.show(entry.isPinned ? "Unpinned" : "Pinned", symbol: entry.isPinned ? "pin.slash" : "pin")
-            } else {
-                toast.show(entry.isPinned ? "Could not unpin" : "Could not pin", symbol: "exclamationmark.triangle")
-            }
-        }
-    }
-
-    private func delete(_ entry: LibraryEntry) {
-        if selected.contains(entry.id), selected.count > 1 {
-            requestDelete(selected)
-            return
-        }
-        Task {
-            if await model.delete(entry) {
-                selected.remove(entry.id)
-                toast.show("Deleted", symbol: "trash")
-            } else {
-                toast.show("Could not delete", symbol: "exclamationmark.triangle")
-            }
-        }
-    }
-
-    private func toggleSelect(_ id: Item.ID) {
-        if selected.contains(id) {
-            selected.remove(id)
-            if selected.isEmpty {
-                closeTagPicker()
-            }
-        } else {
-            selected.insert(id)
-        }
-    }
-
     private func clearSelection() {
         closeTagPicker()
-        selected.removeAll()
+        selection.clear()
     }
 
     private func pruneSelection() {
-        guard !selected.isEmpty else { return }
-        let visible = Set(model.entries.map(\.id)).union(model.similar.map(\.id))
-        let kept = selected.intersection(visible)
-        if kept != selected {
-            selected = kept
-            if kept.isEmpty {
-                closeTagPicker()
-            }
-        }
+        guard !selection.items.isEmpty, !model.isSearchingMeaning else { return }
+        selection.keep(Set(model.entries.map(\.id)).union(model.similar.map(\.id)))
     }
 
     private func requestDelete(_ ids: Set<Item.ID>) {
-        guard !ids.isEmpty else { return }
         closeTagPicker()
-        if ids.count == 1 {
-            deleteItems(ids)
-        } else {
-            pendingDelete = ids
-        }
+        deleteItems(selection.requestDelete(ids))
     }
 
     private func deleteItems(_ ids: Set<Item.ID>) {
-        let count = ids.count
-        Task {
-            if await model.delete(ids) {
-                selected.subtract(ids)
-                if selected.isEmpty {
-                    closeTagPicker()
-                }
-                toast.show(count == 1 ? "Deleted" : "Deleted \(count) items", symbol: "trash")
-            } else {
-                toast.show("Could not delete", symbol: "exclamationmark.triangle")
-            }
-        }
-    }
-
-    private func toggleTag(_ ids: Set<Item.ID>, tag: String, add: Bool) {
-        Task {
-            let ok = add ? await model.tag(ids, with: tag) : await model.untag(ids, from: tag)
-            if ok {
-                toast.show(add ? "Tagged #\(tag)" : "Removed #\(tag)", symbol: "number")
-            } else {
-                toast.show("Could not update tag", symbol: "exclamationmark.triangle")
-            }
-        }
-    }
-
-    private func copyText(_ entry: LibraryEntry) {
-        let library = model.library
-        Task {
-            let text: String
-            if entry.kind.isCapture {
-                let captured = await PreparedCapture.capturedText(for: entry, library: library)
-                text = captured.isEmpty ? ((try? await library.item(entry.id).text) ?? "") : captured
-            } else {
-                text = (try? await library.item(entry.id).text) ?? ""
-            }
-            if text.isEmpty {
-                toast.show("No text to copy", symbol: "exclamationmark.triangle")
-            } else {
-                Clipboard.copy(text)
-                toast.show("Text copied")
-            }
-        }
-    }
-
-    private func copyImage(_ entry: LibraryEntry) {
-        guard let picture = entry.picture else { return }
-        let library = model.library
-        Task {
-            if let image = try? await library.thumbnail(of: picture.file, maxSide: 8192) {
-                Clipboard.copy(image)
-                toast.show("Image copied")
-            } else {
-                toast.show("Could not copy image", symbol: "exclamationmark.triangle")
-            }
-        }
-    }
-
-    private func copyLink(_ entry: LibraryEntry) {
-        guard let link = entry.link else { return }
-        Clipboard.copy(link.absoluteString)
-        toast.show("Link copied")
+        actions.delete(ids) { selection.remove(ids) }
     }
 }
 

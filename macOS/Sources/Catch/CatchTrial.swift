@@ -1,7 +1,7 @@
 import AppKit
 import Observation
-import RiverHelperKit
-import RiverMacKit
+import RiverHelperLink
+import RiverMacCapture
 
 @MainActor @Observable
 final class CatchTrial {

@@ -1,6 +1,7 @@
 import PhotosUI
-import RiverCore
-import RiverKit
+import RiverDesign
+import RiverLibrary
+import RiverUI
 import SwiftUI
 
 struct SettingsView: View {
@@ -11,6 +12,8 @@ struct SettingsView: View {
     @State private var jobs: [ImportQueue.Job] = []
     @State private var importError: String?
     @State private var picked: [PhotosPickerItem] = []
+    @State private var isShowingTips = false
+    @State private var isShowingActionButton = false
     @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
     @AppStorage(LibraryLayout.storageKey) private var layout = LibraryLayout.grid
 
@@ -72,6 +75,18 @@ struct SettingsView: View {
                             }
                         }
                     }
+                    SettingsGroup {
+                        SettingsRow("Tips", symbol: "lightbulb") {
+                            Button("Open") { isShowingTips = true }
+                                .buttonStyle(.raised)
+                        }
+                        if ActionButton.isAvailable {
+                            SettingsRow("Action Button", symbol: "button.vertical.left.press") {
+                                Button("Set up") { isShowingActionButton = true }
+                                    .buttonStyle(.raised)
+                            }
+                        }
+                    }
                     if let importError {
                         Text(importError).font(.footnote).foregroundStyle(.red)
                     }
@@ -95,6 +110,8 @@ struct SettingsView: View {
             importer.reset()
         }
         .onDisappear(perform: importer.reset)
+        .sheet(isPresented: $isShowingTips) { SharingTips() }
+        .sheet(isPresented: $isShowingActionButton) { SharingTips(page: .action) }
         .onChange(of: picked) {
             guard !picked.isEmpty else { return }
             importer.start(picked.map { photo in

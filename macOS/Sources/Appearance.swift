@@ -1,5 +1,5 @@
 import AppKit
-import RiverMacKit
+import RiverMacCapture
 
 enum Appearance: String, CaseIterable, Identifiable {
     case system, light, dark

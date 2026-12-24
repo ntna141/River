@@ -1,0 +1,338 @@
+import RiverImages
+import UIKit
+@testable import RiverGrid
+
+struct Dice: RandomNumberGenerator {
+    var state: UInt64
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var mixed = state
+        mixed = (mixed ^ (mixed >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        mixed = (mixed ^ (mixed >> 27)) &* 0x94D0_49BB_1331_11EB
+        return mixed ^ (mixed >> 31)
+    }
+}
+
+enum Sample {
+    private static let words = [
+        "river", "note", "design", "speech", "model", "budget", "garden", "مرحبا", "日本語", "quarterly", "review", "👩🏽‍💻", "a",
+        "averylongwordthatdoesnotfitonasinglelineofacard",
+    ]
+    static let tags = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"]
+
+    static func card(_ id: String, seed: Int, isPinned: Bool = false) -> GridCard {
+        var dice = Dice(state: UInt64(seed) &* 7919 &+ 17)
+        func text(_ count: Int) -> String {
+            (0..<count).map { _ in words.randomElement(using: &dice)! }.joined(separator: " ")
+        }
+        let shape = Int.random(in: 0..<10, using: &dice)
+        let topics = Array(tags.prefix(Int.random(in: 0...tags.count, using: &dice)))
+        let origin = Bool.random(using: &dice) ? "Safari" : nil
+        return GridCard(
+            id: id, title: text(Int.random(in: 1...9, using: &dice)), excerpt: text(Int.random(in: 0...60, using: &dice)),
+            image: shape < 4 ? "picture-\(seed)" : nil, isTall: shape == 0, tags: (origin.map { [$0] } ?? []) + topics, topics: topics,
+            appID: nil, hasLink: shape > 7, isSnippet: Bool.random(using: &dice), isPinned: isPinned
+        )
+    }
+
+    static func cards(_ range: Range<Int>, prefix: String = "card", pins: Int = 0) -> [GridCard] {
+        range.map { card("\(prefix)-\($0)", seed: $0, isPinned: $0 < pins) }
+    }
+
+    static func note(_ id: String, tags: [String] = [], topics: [String]? = nil, image: String? = nil, hasLink: Bool = false, isPinned: Bool = false) -> GridCard {
+        GridCard(
+            id: id, title: "Title", excerpt: "Words", image: image, isTall: false, tags: tags, topics: topics ?? tags,
+            appID: nil, hasLink: hasLink, isSnippet: false, isPinned: isPinned
+        )
+    }
+
+    static func image(_ name: String, tall: Bool) -> CGImage {
+        let shade = CGFloat(name.utf8.reduce(7) { ($0 &* 31 &+ Int($1)) % 251 } * 97 % 251) / 251
+        let size = tall ? CGSize(width: 150, height: 300) : CGSize(width: 300, height: 200)
+        let context = CGContext(
+            data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        context.setFillColor(CGColor(srgbRed: shade, green: 0.4, blue: 1 - shade, alpha: 1))
+        context.fill(CGRect(origin: .zero, size: size))
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 10, y: size.height - 30, width: 50, height: 20))
+        return context.makeImage()!
+    }
+}
+
+final class StagedPan: UIPanGestureRecognizer {
+    struct Finger {
+        var state = UIGestureRecognizer.State.possible
+        var place = CGPoint.zero
+        var travel = CGPoint.zero
+        var speed = CGPoint.zero
+    }
+
+    static var finger = Finger()
+
+    override var state: UIGestureRecognizer.State {
+        get { Self.finger.state }
+        set {}
+    }
+
+    override func translation(in view: UIView?) -> CGPoint { Self.finger.travel }
+    override func velocity(in view: UIView?) -> CGPoint { Self.finger.speed }
+    override func location(in view: UIView?) -> CGPoint { view?.convert(Self.finger.place, from: nil) ?? Self.finger.place }
+}
+
+@MainActor final class PhoneGridStage {
+    enum Expected: Equatable {
+        case noMatches, header
+        case card(GridCard)
+    }
+
+    struct Unsettled: Error {
+        let problem: String
+        let history: [String]
+    }
+
+    struct NoScene: Error {}
+
+    let window: UIWindow
+    let controller: PhoneGridController
+    let pictures: PhoneGridPictures
+    var content = PhoneGridContent()
+    var calls: [String] = []
+    private let backdrop = UIView(frame: CGRect(x: 0, y: -4000, width: 800, height: 2000))
+
+    init(delay: @escaping @Sendable (String) -> Duration = { _ in .zero }) throws {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { throw NoScene() }
+        ImageCache.clear()
+        PhoneGridController.releaseMemory()
+        pictures = PhoneGridPictures { name, maxSide in
+            let delay = delay(name)
+            if delay > .zero { await Task.detached { try? await Task.sleep(for: delay) }.value }
+            return Sample.image(name, tall: maxSide == 900)
+        }
+        controller = PhoneGridController(pictures: pictures)
+        window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        window.windowLevel = .normal + 1
+        window.overrideUserInterfaceStyle = .light
+        window.rootViewController = controller
+        window.layer.speed = 20
+        window.makeKeyAndVisible()
+        controller.view.addSubview(backdrop)
+        record()
+        content.userTags = Sample.tags
+    }
+
+    func close() {
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+
+    var list: UICollectionView { controller.collectionView }
+    var top: CGFloat { -list.adjustedContentInset.top }
+
+    private func record() {
+        var actions = PhoneGridActions()
+        actions.open = { [weak self] in self?.calls.append("open \($0)") }
+        actions.toggleSelect = { [weak self] in self?.calls.append("select \($0)") }
+        actions.pick = { [weak self] in self?.calls.append("pick \($0)") }
+        actions.pin = { [weak self] in self?.calls.append("pin \($0)") }
+        actions.delete = { [weak self] in self?.calls.append("delete \($0)") }
+        actions.toggleTag = { [weak self] in self?.calls.append("tag \($0) \($1) \($2)") }
+        actions.newTag = { [weak self] in self?.calls.append("new tag \($0)") }
+        actions.copyText = { [weak self] in self?.calls.append("text \($0)") }
+        actions.copyImage = { [weak self] in self?.calls.append("image \($0)") }
+        actions.copyLink = { [weak self] in self?.calls.append("link \($0)") }
+        actions.loadMore = { [weak self] in self?.calls.append("load more") }
+        actions.toggleMatches = { [weak self] in self?.calls.append("matches") }
+        actions.headerHidden = { [weak self] in self?.calls.append("header hidden \($0)") }
+        actions.pulled = { [weak self] in self?.calls.append("pulled \($0)") }
+        actions.dragging = { [weak self] in self?.calls.append("dragging \($0)") }
+        actions.scrolling = { [weak self] in self?.calls.append("scrolling \($0)") }
+        actions.swiped = { [weak self] in self?.calls.append("swiped \($0.width) \($0.height)") }
+        controller.actions = actions
+    }
+
+    func show() {
+        controller.update(content)
+        controller.view.layoutIfNeeded()
+    }
+
+    func scroll(to offset: CGFloat) {
+        let room = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
+        list.contentOffset.y = min(max(offset + top, top), max(top, room))
+        list.layoutIfNeeded()
+    }
+
+    var expected: [Expected] {
+        guard !content.query.allSatisfy(\.isWhitespace) else { return content.entries.map(Expected.card) }
+        var matches = content.entries
+        if !content.isMatchesExpanded {
+            let spans = matches.map { $0.isTall ? 2 : 1 }
+            let fits = content.columns == 1 ? 3 : (0...spans.count).last {
+                GridPacking.bands(spans: Array(spans.prefix($0)), columns: content.columns).reduce(0) { $0 + $1.rows } <= 2
+            }
+            matches = Array(matches.prefix(fits ?? 0))
+        }
+        let known = Set(content.entries.map(\.id))
+        return (content.entries.isEmpty ? [.noMatches] : matches.map(Expected.card)) + [.header]
+            + content.similar.filter { !known.contains($0.id) }.map(Expected.card)
+    }
+
+    var expectedFrames: [CGRect] {
+        let width = list.bounds.width
+        let slots = expected.map { cell -> PhoneGridPlacement.Slot in
+            switch cell {
+            case .noMatches: .full(height: PhoneGridPlacement.noMatchesHeight)
+            case .header: .full(height: PhoneGridPlacement.similarHeaderHeight)
+            case .card(let card) where content.columns > 1: .card(rows: card.isTall ? 2 : 1)
+            case .card(let card):
+                .full(height: PhoneCardView.measureListHeight(
+                    for: card, query: content.query, cardWidth: PhoneGridPlacement.inner(width), isDark: window.overrideUserInterfaceStyle == .dark
+                ))
+            }
+        }
+        return PhoneGridPlacement.place(slots, columns: content.columns, width: width, scale: list.traitCollection.displayScale).frames
+    }
+
+    func problem() -> String? {
+        controller.view.layoutIfNeeded()
+        let expected = expected
+        guard list.numberOfItems(inSection: 0) == expected.count else {
+            return "\(list.numberOfItems(inSection: 0)) cells instead of \(expected.count)"
+        }
+        for (index, frame) in expectedFrames.enumerated() where frame.insetBy(dx: 1, dy: 1).intersects(list.bounds) {
+            guard let cell = list.cellForItem(at: IndexPath(item: index, section: 0)) else { return "cell \(index) is missing" }
+            guard abs(cell.frame.minX - frame.minX) < 0.5, abs(cell.frame.minY - frame.minY) < 0.5,
+                  abs(cell.frame.width - frame.width) < 0.5, abs(cell.frame.height - frame.height) < 0.5
+            else { return "cell \(index) is at \(cell.frame) instead of \(frame)" }
+            switch expected[index] {
+            case .noMatches:
+                guard cell is NoMatchesCell else { return "cell \(index) does not say that nothing matched" }
+            case .header:
+                guard let header = cell as? SimilarHeaderCell else { return "cell \(index) is not the header" }
+                let extra = content.entries.count - expected.prefix(while: { $0 != .header }).filter { $0 != .noMatches }.count
+                let title = content.isMatchesExpanded ? "Show less" : "Show \(extra) more"
+                if !content.isMatchesExpanded, header.toggleButton.isHidden != (extra <= 0) { return "the header button is wrong" }
+                if !header.toggleButton.isHidden, header.toggleButton.title(for: .normal) != title { return "the header does not say \(title)" }
+            case .card(let card):
+                guard let cell = cell as? PhoneCardCell else { return "cell \(index) is not a card" }
+                if let image = card.image, ImageCache.image(for: image, maxSide: side(card)) == nil {
+                    return "the picture of \(card.id) has not loaded"
+                }
+                guard looksAlike(cell.cardView, fresh(card, size: frame.size)) else { return "cell \(index) does not look like \(card.id)" }
+            }
+        }
+        return nil
+    }
+
+    func side(_ card: GridCard) -> Int {
+        content.columns == 1 || card.isTall ? 900 : 600
+    }
+
+    func settle(after history: [String] = []) async throws {
+        var last: String?
+        for _ in 0..<60 {
+            last = problem()
+            guard last != nil else { return }
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        if let last { throw Unsettled(problem: last, history: history) }
+    }
+
+    private func fresh(_ card: GridCard, size: CGSize) -> PhoneCardView {
+        backdrop.subviews.forEach { $0.removeFromSuperview() }
+        let view = PhoneCardView()
+        view.frame = CGRect(origin: .zero, size: size)
+        backdrop.addSubview(view)
+        view.configure(
+            entry: card, isCompact: content.columns > 1, pictures: pictures, query: content.query, activeTag: content.tag,
+            isSelected: content.selected.contains(card.id), hasSelection: !content.selected.isEmpty, pick: { _ in }
+        )
+        return view
+    }
+
+    private func looksAlike(_ one: UIView, _ other: UIView) -> Bool {
+        let first = pixels(one)
+        let second = pixels(other)
+        return first.count == second.count && zip(first, second).allSatisfy { abs(Int($0) - Int($1)) <= 8 }
+    }
+
+    private func pixels(_ view: UIView) -> [UInt8] {
+        view.layoutIfNeeded()
+        let edge = 8
+        let width = Int(view.bounds.width) + edge * 2
+        let height = Int(view.bounds.height) + edge * 2
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        bytes.withUnsafeMutableBytes { buffer in
+            let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            context.translateBy(x: CGFloat(edge), y: CGFloat(edge))
+            view.layer.render(in: context)
+        }
+        return bytes
+    }
+
+    func cell(_ index: Int) -> PhoneCardCell? {
+        list.cellForItem(at: IndexPath(item: index, section: 0)) as? PhoneCardCell
+    }
+
+    func tap(_ index: Int, at point: CGPoint) {
+        guard let cell = cell(index) else { return }
+        let path = IndexPath(item: index, section: 0)
+        cell.lastTouchPoint = point
+        controller.collectionView(list, didHighlightItemAt: path)
+        controller.collectionView(list, didUnhighlightItemAt: path)
+        controller.collectionView(list, didSelectItemAt: path)
+    }
+
+    func menu(for index: Int) -> UIMenu? {
+        let path = IndexPath(item: index, section: 0)
+        typealias Provider = @convention(block) ([UIMenuElement]) -> UIMenu?
+        guard let configuration = controller.collectionView(list, contextMenuConfigurationForItemsAt: [path], point: .zero),
+              let provider = configuration.value(forKey: "actionProvider")
+        else { return nil }
+        return unsafeBitCast(provider as AnyObject, to: Provider.self)([])
+    }
+
+    func choose(_ title: String, for index: Int) -> Bool {
+        func find(_ menu: UIMenu) -> UIAction? {
+            for child in menu.children {
+                if let action = child as? UIAction, action.title == title { return action }
+                if let found = (child as? UIMenu).flatMap(find) { return found }
+            }
+            return nil
+        }
+        guard let action = menu(for: index).flatMap(find) else { return false }
+        action.performWithSender(nil, target: nil)
+        return true
+    }
+
+    func drag(
+        _ recognizer: UIPanGestureRecognizer, from place: CGPoint, by travel: CGPoint, speed: CGPoint? = nil,
+        end: UIGestureRecognizer.State = .ended, handle: (UIPanGestureRecognizer) -> Void
+    ) -> Bool {
+        if !(recognizer is StagedPan) {
+            object_setClass(recognizer, StagedPan.self)
+        }
+        defer { StagedPan.finger = StagedPan.Finger() }
+        StagedPan.finger = StagedPan.Finger(place: place, speed: speed ?? travel)
+        guard recognizer.delegate?.gestureRecognizerShouldBegin?(recognizer) != false else { return false }
+        for (state, travel) in [(UIGestureRecognizer.State.began, .zero), (.changed, travel), (end, travel)] {
+            StagedPan.finger.state = state
+            StagedPan.finger.travel = travel
+            handle(recognizer)
+        }
+        return true
+    }
+
+    @discardableResult
+    func swipe(_ index: Int, by distance: CGFloat, at y: CGFloat = 20, speed: CGFloat = -100, end: UIGestureRecognizer.State = .ended) -> Bool {
+        guard let cell = cell(index) else { return false }
+        let place = cell.cardView.convert(CGPoint(x: 60, y: y), to: nil)
+        return drag(cell.swipePan, from: place, by: CGPoint(x: distance, y: 0), speed: CGPoint(x: speed, y: 0), end: end) { cell.handleSwipePan($0) }
+    }
+}

@@ -1,7 +1,9 @@
 import AppKit
-import RiverCore
-import RiverHelperKit
-import RiverMacKit
+import RiverDesign
+import RiverHelperLink
+import RiverLibrary
+import RiverMacCapture
+import RiverUI
 import SwiftUI
 
 @MainActor @Observable
@@ -76,15 +78,15 @@ struct SettingsView: View {
                 SettingsRow("Continue in Notch", symbol: "arrow.uturn.backward") {
                     ShortcutRecorder(shortcuts: shortcuts, target: .notch)
                 }
-                .help("Global shortcut to open the notch where you left it")
+                .help("Global shortcut to open the notch where you left it, or your last page when River is in front")
                 SettingsRow("Search in Notch", symbol: "magnifyingglass") {
                     ShortcutRecorder(shortcuts: shortcuts, target: .search)
                 }
-                .help("Global shortcut to open search in the notch")
+                .help("Global shortcut to search in the notch, or in River when it is in front")
                 SettingsRow("New Note in Notch", symbol: "square.and.pencil") {
                     ShortcutRecorder(shortcuts: shortcuts, target: .note)
                 }
-                .help("Global shortcut to start a note in the notch")
+                .help("Global shortcut to start a note in the notch, or in River when it is in front")
             }
             SettingsGroup(
                 "Permissions", note: needsReopening ? "Already allowed? macOS applies it after River reopens." : nil

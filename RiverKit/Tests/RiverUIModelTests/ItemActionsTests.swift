@@ -1,0 +1,136 @@
+import Foundation
+import RiverDesign
+import RiverLibrary
+import RiverUI
+import SQLite3
+import Testing
+
+@MainActor @Suite struct ItemActionsTests {
+    private let toast = Toast()
+
+    private func shows(_ text: String, _ symbol: String, after count: Int = 0) async throws -> Bool {
+        try await eventually { toast.shows > count } && toast.text == text && toast.symbol == symbol
+    }
+
+    private func entry(_ id: Item.ID, in library: Library, picture: FileID? = nil) async throws -> LibraryEntry {
+        LibraryEntry(
+            item: try await library.item(id), snippet: "", picture: picture.map { LibraryEntry.Picture(file: $0, aspect: 1) }
+        )
+    }
+
+    private func gone() -> LibraryEntry {
+        LibraryEntry(
+            id: Item.ID(rawValue: "gone"), link: nil, from: "", day: "", app: nil, appID: nil, picture: nil, kind: .text,
+            title: "", excerpt: "", tags: [], isSnippet: false, topics: [], isPinned: false
+        )
+    }
+
+    private func blockDeletes(in directory: URL) throws {
+        var database: OpaquePointer?
+        defer { sqlite3_close(database) }
+        try #require(sqlite3_open(directory.appendingPathComponent("store.sqlite").path, &database) == SQLITE_OK)
+        let trigger = "CREATE TRIGGER blocked BEFORE DELETE ON items BEGIN SELECT RAISE(ABORT, 'blocked'); END"
+        try #require(sqlite3_exec(database, trigger, nil, nil, nil) == SQLITE_OK)
+    }
+
+    @Test func pinningSaysWhatItDid() async throws {
+        try await withLibrary { library, _ in
+            let actions = ItemActions(model: LibraryModel(library: library), toast: toast)
+            let id = try await library.add("a")
+            actions.togglePin(try await entry(id, in: library))
+            #expect(try await shows("Pinned", "pin"))
+            #expect(try await library.item(id).isPinned)
+            actions.togglePin(try await entry(id, in: library))
+            #expect(try await shows("Unpinned", "pin.slash", after: 1))
+            #expect(try await !library.item(id).isPinned)
+            actions.togglePin(gone())
+            #expect(try await shows("Could not pin", "exclamationmark.triangle", after: 2))
+        }
+    }
+
+    @Test func onlyAFailedMoveSaysSomething() async throws {
+        try await withLibrary { library, _ in
+            let actions = ItemActions(model: LibraryModel(library: library), toast: toast)
+            let first = try await library.add("a")
+            let second = try await library.add("b")
+            try await library.pin(first)
+            try await library.pin(second)
+            let moved = try await entry(first, in: library)
+            let before = try await library.item(first).pin
+            actions.movePin(moved, after: try await entry(second, in: library), before: nil)
+            #expect(try await eventually { try await library.item(first).pin != before })
+            #expect(toast.shows == 0)
+            actions.movePin(gone(), after: nil, before: nil)
+            #expect(try await shows("Could not move", "exclamationmark.triangle"))
+        }
+    }
+
+    @Test func taggingSaysWhatItDid() async throws {
+        try await withLibrary { library, _ in
+            let actions = ItemActions(model: LibraryModel(library: library), toast: toast)
+            let ids: Set = [try await library.add("a"), try await library.add("b")]
+            actions.toggleTag(ids, tag: "work", add: true)
+            #expect(try await shows("Tagged #work", "number"))
+            for id in ids {
+                #expect(try await library.item(id).tags == ["work"])
+            }
+            actions.toggleTag(ids, tag: "work", add: false)
+            #expect(try await shows("Removed #work", "number", after: 1))
+            for id in ids {
+                #expect(try await library.item(id).tags.isEmpty)
+            }
+            actions.toggleTag([], tag: "work", add: true)
+            #expect(try await shows("Could not update tag", "exclamationmark.triangle", after: 2))
+        }
+    }
+
+    @Test func deletingCleansUpBeforeItSaysSo() async throws {
+        try await withLibrary { library, _ in
+            let actions = ItemActions(model: LibraryModel(library: library), toast: toast)
+            let ids = [try await library.add("a"), try await library.add("b"), try await library.add("c")]
+            var cleanUps: [Int] = []
+            actions.delete([]) { cleanUps.append(-1) }
+            actions.delete([ids[0]]) { cleanUps.append(toast.shows) }
+            #expect(try await shows("Deleted", "trash"))
+            actions.delete([ids[1], ids[2]]) { cleanUps.append(toast.shows) }
+            #expect(try await shows("Deleted 2 items", "trash", after: 1))
+            #expect(cleanUps == [0, 1])
+            #expect(try await library.items(limit: 10).isEmpty)
+        }
+    }
+
+    @Test func aFailedDeleteCleansUpNothing() async throws {
+        try await withLibrary { library, directory in
+            let actions = ItemActions(model: LibraryModel(library: library), toast: toast)
+            let id = try await library.add("a")
+            try blockDeletes(in: directory)
+            var didCleanUp = false
+            actions.delete([id]) { didCleanUp = true }
+            #expect(try await shows("Could not delete", "exclamationmark.triangle"))
+            #expect(!didCleanUp)
+            #expect(try await library.item(id).text == "a")
+        }
+    }
+
+    @Test func copyingNothingLeavesTheClipboardAlone() async throws {
+        try await withLibrary { library, _ in
+            let actions = ItemActions(model: LibraryModel(library: library), toast: toast)
+            let id = try await library.add("")
+            actions.copyLink(try await entry(id, in: library))
+            actions.copyImage(try await entry(id, in: library))
+            actions.copyText(try await entry(id, in: library))
+            #expect(try await shows("No text to copy", "exclamationmark.triangle"))
+            actions.copyImage(try await entry(id, in: library, picture: FileID(rawValue: "gone")))
+            #expect(try await shows("Could not copy image", "exclamationmark.triangle", after: 1))
+            #expect(toast.shows == 2)
+        }
+    }
+
+    @Test func everyKindHasItsTab() {
+        #expect(LibraryTab.allCases.map(\.rawValue) == ["Library", "Notes", "Docs", "Screens", "Links"])
+        #expect(LibraryTab.allCases.map(\.kind) == [nil, .note, .doc, .picture, .link])
+        for tab in LibraryTab.allCases {
+            #expect(LibraryTab(kind: tab.kind) == tab)
+        }
+    }
+}

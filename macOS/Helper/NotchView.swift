@@ -1,8 +1,11 @@
 import AppKit
 import Observation
-import RiverCore
-import RiverHelperKit
-import RiverKit
+import RiverDesign
+import RiverEditor
+import RiverGrid
+import RiverHelperLink
+import RiverLibrary
+import RiverUI
 import SwiftUI
 
 struct NotchGeometry: Equatable {
@@ -45,7 +48,7 @@ final class NotchNoteSession {
     let openedDirectly: Bool
     let draft: NotchDraft
     let controller = MarkdownEditor.Controller()
-    let preparedWebView: EditorWebView?
+    let preparedEditor: PreparedEditor?
     var isEditorShown: Bool
     var tags: [String]
     var isAddingTag = false
@@ -57,23 +60,23 @@ final class NotchNoteSession {
         controller.endFind()
     }
 
-    init(bridge: NotchBridge, openedDirectly: Bool, prepared: EditorWebView? = nil) {
+    init(bridge: NotchBridge, openedDirectly: Bool, prepared: PreparedEditor? = nil) {
         isNew = true
         self.openedDirectly = openedDirectly
         draft = NotchDraft(bridge: bridge)
-        preparedWebView = prepared
+        preparedEditor = prepared
         isEditorShown = prepared != nil
         tags = []
     }
 
     init(
         bridge: NotchBridge, entry: LibraryEntry, draft: NotchDraft? = nil,
-        openedDirectly: Bool = false, prepared: EditorWebView? = nil
+        openedDirectly: Bool = false, prepared: PreparedEditor? = nil
     ) {
         isNew = false
         self.openedDirectly = openedDirectly
         self.draft = draft ?? NotchDraft(bridge: bridge, entry: entry)
-        preparedWebView = prepared
+        preparedEditor = prepared
         isEditorShown = prepared != nil
         tags = entry.topics
     }
@@ -105,7 +108,7 @@ final class NotchCaptureSession {
     }
 }
 
-enum NotchMode {
+enum NotchMode: NotchContent {
     case search
     case note(NotchNoteSession)
     case capture(NotchCaptureSession)
@@ -126,6 +129,14 @@ enum NotchMode {
         if case .capture = self { true } else { false }
     }
 
+    var draft: NotchDraft? {
+        switch self {
+        case .search: nil
+        case .note(let session): session.draft
+        case .capture(let session): session.draft
+        }
+    }
+
     var kind: Int {
         switch self {
         case .search: 0
@@ -138,8 +149,7 @@ enum NotchMode {
 @MainActor @Observable
 final class NotchState {
     var geometry: NotchGeometry
-    var isExpanded = false
-    var mode: NotchMode = .search
+    var window = NotchWindowState<NotchMode>()
     var returnEntry: LibraryEntry?
     var searchFocusToken = 0
     let toast = Toast()
@@ -147,6 +157,14 @@ final class NotchState {
 
     init(geometry: NotchGeometry) {
         self.geometry = geometry
+    }
+
+    var isExpanded: Bool {
+        window.isExpanded
+    }
+
+    var mode: NotchMode {
+        window.content
     }
 }
 
@@ -382,7 +400,7 @@ struct NotchRootView: View {
         case .search:
             searchContent
         case .note(let session):
-            NotchNoteContent(bridge: bridge, session: session)
+            NotchNoteContent(bridge: bridge, session: session, toast: state.toast)
                 .id(session.id)
         case .capture(let session):
             NotchCaptureContent(bridge: bridge, session: session)
@@ -827,6 +845,7 @@ struct NotchNoteContent: View {
 
     let bridge: NotchBridge
     let session: NotchNoteSession
+    let toast: Toast
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -846,8 +865,15 @@ struct NotchNoteContent: View {
                         guard let data = await bridge?.fetchThumbnailData(file: file, maxSide: maxSide) else { return nil }
                         return (data, "image/png")
                     },
+                    addPicture: { data in
+                        let name = await session.draft.addPicture(data)
+                        if name == nil {
+                            toast.show("Could not add image", symbol: "exclamationmark.triangle")
+                        }
+                        return name
+                    },
                     controller: session.controller,
-                    prepared: session.preparedWebView
+                    prepared: session.preparedEditor
                 ) {
                     session.isEditorShown = true
                     focusEditor()
@@ -859,7 +885,7 @@ struct NotchNoteContent: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
-            if session.preparedWebView != nil, !session.isNew {
+            if session.preparedEditor != nil, !session.isNew {
                 Task { @MainActor in
                     focusEditor()
                 }
@@ -1143,7 +1169,7 @@ private struct OpenInRiverButton: View {
                     .resizable()
                     .frame(width: 22, height: 22)
             } else {
-                ToolbarIcon("arrow.up.right")
+                Image(systemName: "arrow.up.right")
             }
         }
         .buttonStyle(.icon(isFilled: false, size: Toolbar.buttonSize, font: Toolbar.symbol, corner: Toolbar.buttonCorner))

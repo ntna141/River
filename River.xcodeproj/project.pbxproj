@@ -12,54 +12,73 @@
 		028756EC7825F92C5EE510A8 /* HelperEntryMapping.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD2FE79D13EC95C559A5D482 /* HelperEntryMapping.swift */; };
 		0427BDCC0DD1D3A2DC96A9EC /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BBD0C053D3196225132D2ADC /* Assets.xcassets */; };
 		0573C0FE23522D651A155E55 /* TagOrderSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48A8C8B7FAC59338FA045C71 /* TagOrderSheet.swift */; };
+		064A260D794394E77D1D9F20 /* SaveScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FEC863A0A8237E049BADF84 /* SaveScene.swift */; };
+		0860676BD5E356C5F8C0E697 /* TipDemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1014A4D30E42988186344B47 /* TipDemo.swift */; };
+		0BF564A1328594D7A3F0F288 /* RiverEditor in Frameworks */ = {isa = PBXBuildFile; productRef = 26FEB91FF6CE1B8209D3F7D7 /* RiverEditor */; };
+		0E462AAB3244A48B74FE096D /* RiverDesign in Frameworks */ = {isa = PBXBuildFile; productRef = 9A39B14A8D26D8CFE431789C /* RiverDesign */; };
 		11BABBBFA976A202F446E9F7 /* CaptureSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9868DDB32FD62D3E22C4D4EB /* CaptureSheet.swift */; };
 		14BD9361D489C43A007177CD /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4BB53FA6A7EA51C3B6CD01F /* SettingsView.swift */; };
-		1C13C7888CB0497CE58F62D9 /* SwipeBack.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8434B966E96DB577351179ED /* SwipeBack.swift */; };
+		1BA4AB45E342CFEB75C0D1BD /* RiverHelperLink in Frameworks */ = {isa = PBXBuildFile; productRef = 608616C822EC7FC78A5A916C /* RiverHelperLink */; };
 		1C15C77902F09F3095D100F5 /* RiverApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E286016950AFA3808ABAAC /* RiverApp.swift */; };
-		24E1E162E044E1592E60FBEE /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = AC7D8B74BD672B0D5549ABF1 /* Sparkle */; };
-		25C5876683B817FA42001AFE /* RiverKit in Frameworks */ = {isa = PBXBuildFile; productRef = D629A7258B40150E439274E2 /* RiverKit */; };
+		2098D42658B70D0310B4CEB6 /* PhoneGridStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB428186E5A6D354A81D1174 /* PhoneGridStage.swift */; };
+		24E1E162E044E1592E60FBEE /* RiverPanes in Frameworks */ = {isa = PBXBuildFile; productRef = 1B93986681589F245ED7C233 /* RiverPanes */; };
+		25C5876683B817FA42001AFE /* RiverLibrary in Frameworks */ = {isa = PBXBuildFile; productRef = 7E5B6E8D35A1EA334ECF745B /* RiverLibrary */; };
 		28141B53F28E4CBBD72C88A3 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AC578C70B8007F9010637F8 /* SettingsView.swift */; };
-		28770CD208D093493D30B565 /* RiverCore in Frameworks */ = {isa = PBXBuildFile; productRef = 36A43E2C7D2ABCE32B878C25 /* RiverCore */; };
-		2DD14F02B49E6123CE5F3B45 /* RiverHelperKit in Frameworks */ = {isa = PBXBuildFile; productRef = 10AB8D3B2C70150C030476CB /* RiverHelperKit */; };
+		28770CD208D093493D30B565 /* RiverUI in Frameworks */ = {isa = PBXBuildFile; productRef = 02389011C69D987D628637E1 /* RiverUI */; };
+		288D5321DD04180EC421C435 /* RiverEditor in Frameworks */ = {isa = PBXBuildFile; productRef = B34903D40CF825D6DD41CDB6 /* RiverEditor */; };
+		2C2FE16F4A24876F662DF94A /* WideButtonStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = D03A6C7BEC2F2EA20BE02B74 /* WideButtonStyle.swift */; };
+		2DD14F02B49E6123CE5F3B45 /* RiverGrid in Frameworks */ = {isa = PBXBuildFile; productRef = BF2E45D91CDEEC079C951F26 /* RiverGrid */; };
 		31FB91E4DF4810A3C4066627 /* CatchFrame.swift in Sources */ = {isa = PBXBuildFile; fileRef = 232BA5DA314CF14664736AE9 /* CatchFrame.swift */; };
+		32789DB0B02DC5B85D9A01D7 /* ActionScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = C77182927AD3FADAA411DB97 /* ActionScene.swift */; };
 		32B426558FF7095EAA10F4D5 /* RiverShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 8A27C42C4248D337E655A859 /* RiverShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		3324AB41673F0842B6F1D6A4 /* RiverUI in Frameworks */ = {isa = PBXBuildFile; productRef = 71E8C527502480D133AD6F2C /* RiverUI */; };
+		3324AB41673F0842B6F1D6A4 /* RiverDesign in Frameworks */ = {isa = PBXBuildFile; productRef = 52C0F72C3176B9577A286909 /* RiverDesign */; };
 		33D1FF76FC9BDDD8E65D048C /* Updater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B66FD37E33325DE6D7A45DF /* Updater.swift */; };
+		3453AFC262603BB3F5FEB39D /* RiverHelperLink in Frameworks */ = {isa = PBXBuildFile; productRef = 8015A57362933B76AB0034C9 /* RiverHelperLink */; };
 		36DE64306DF83A6E4230EF3D /* Beside.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5DA2AE536276BCC569D95EF /* Beside.swift */; };
 		3737C0266A89E923EA983BA3 /* Modal.swift in Sources */ = {isa = PBXBuildFile; fileRef = F36B8CC9C8B18C0AB7E8AE89 /* Modal.swift */; };
-		37D4946D790EE848CD8C7F08 /* RiverMacKit in Frameworks */ = {isa = PBXBuildFile; productRef = 8E5230C482D1190E6A05949C /* RiverMacKit */; };
+		37D4946D790EE848CD8C7F08 /* RiverImages in Frameworks */ = {isa = PBXBuildFile; productRef = 6560DBAC0877017F888C7004 /* RiverImages */; };
+		391713330C81C4DDF0A26C29 /* PhoneGridTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C4E1BAAF9D901D9E6CC4F1E /* PhoneGridTests.swift */; };
+		3FF1172B6F7E3ADC1F4F86D5 /* ActionButtonTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C656312DCD97E05C62CADB8A /* ActionButtonTests.swift */; };
 		41EAE4F9A25604286E10FF4B /* LibraryGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 116D7ACC2D9715D2374B1DD9 /* LibraryGrid.swift */; };
 		41EB98E7C77F20A9BD0B4721 /* NotchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E046A412A185A20B64B96EAD /* NotchView.swift */; };
 		469D05AF065377A9B3703DCE /* CatchShortcut.swift in Sources */ = {isa = PBXBuildFile; fileRef = F89376DF6AEE0E9EDE155C4F /* CatchShortcut.swift */; };
-		49C8E5239C8D06266D2DD91B /* RiverWebKit in Frameworks */ = {isa = PBXBuildFile; productRef = F0691525249DD638F9E32947 /* RiverWebKit */; };
-		4CC1B7B355D32D477CE0EBC4 /* RiverWebKit in Frameworks */ = {isa = PBXBuildFile; productRef = 74EAB4C8B9DF1B655202969E /* RiverWebKit */; };
+		474EE18C0DAC6441A458F771 /* RiverMacCapture in Frameworks */ = {isa = PBXBuildFile; productRef = 2D57BAAC5426EC38D1E38F6A /* RiverMacCapture */; };
+		487A8B64FD002F548DFEE215 /* RiverEditor in Frameworks */ = {isa = PBXBuildFile; productRef = 5A7E7D41FF8DA93DB44C3E60 /* RiverEditor */; };
+		49C8E5239C8D06266D2DD91B /* RiverImages in Frameworks */ = {isa = PBXBuildFile; productRef = 15FBA0A9E14EC114CB4AE762 /* RiverImages */; };
+		4A00118F0C8FFBDD2C555A56 /* RiverDesign in Frameworks */ = {isa = PBXBuildFile; productRef = 337767B4C0F68E5BF35DB406 /* RiverDesign */; };
+		4CC1B7B355D32D477CE0EBC4 /* RiverWeb in Frameworks */ = {isa = PBXBuildFile; productRef = FE982B39DB4044668F9C45BD /* RiverWeb */; };
 		53058CEE4E927F5AF8B853EE /* Editor in Resources */ = {isa = PBXBuildFile; fileRef = 232504B10B482763B4B7F3E7 /* Editor */; };
-		54CFA6C79B45630468F928F1 /* RiverCore in Frameworks */ = {isa = PBXBuildFile; productRef = 22218D1C18558AD88E594FC0 /* RiverCore */; };
+		54CFA6C79B45630468F928F1 /* RiverUI in Frameworks */ = {isa = PBXBuildFile; productRef = 71E8C527502480D133AD6F2C /* RiverUI */; };
 		54E61430ED15C9795BBC5390 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5762AAE24BD4E5A4D49F111 /* ShareViewController.swift */; };
+		5539C6FF272C1EFB78C97FDD /* SaveScreenshotIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6507A5893C4927E64F974F78 /* SaveScreenshotIntent.swift */; };
 		5B76F0730130D28BE67F158E /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6CC4A46AE7E627C0A0E09BF /* LibraryView.swift */; };
 		5BAB68DE167842F49DD13EEB /* NotchPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE009503FD4000FF331A0343 /* NotchPanel.swift */; };
+		5BEC04A89B09F91D70665924 /* ActionButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72E13F7BD0519649FD3C9914 /* ActionButton.swift */; };
 		5CA5EAC1D63D6571F2DD91D5 /* TagBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CAC548F67769B1E95C56BAF /* TagBar.swift */; };
+		5DFD1517F5B73FDB8B5064CB /* RiverGrid in Frameworks */ = {isa = PBXBuildFile; productRef = 775BB3E6088227AC46E1DC2F /* RiverGrid */; };
 		6144739411F18CDC86B6F7CD /* HelperBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 677523F64911B9B24B043E06 /* HelperBridge.swift */; };
+		6C2E29D78E3D5866E1B628D3 /* RiverGrid in Frameworks */ = {isa = PBXBuildFile; productRef = 02B6191392736B8DF17E0BAA /* RiverGrid */; };
 		6E0C381F949A22ABD203BB50 /* LibraryGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AB199464E98DCBF8CD29C9B /* LibraryGrid.swift */; };
-		6EBEEF51B02A62E8F36E2CF4 /* RiverHelperKit in Frameworks */ = {isa = PBXBuildFile; productRef = 7A8A45A46C5FD61F1710597E /* RiverHelperKit */; };
+		6EBEEF51B02A62E8F36E2CF4 /* RiverImages in Frameworks */ = {isa = PBXBuildFile; productRef = 0674FC00349CA427D566912F /* RiverImages */; };
 		739BE4E3F478FF9A245576FC /* Modal.swift in Sources */ = {isa = PBXBuildFile; fileRef = F36B8CC9C8B18C0AB7E8AE89 /* Modal.swift */; };
-		80B5DD898FD8DAD27CAFDA00 /* LibraryCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC8B42DE712E3490CEB25531 /* LibraryCard.swift */; };
+		7D36D1A9C601A4BE257615B3 /* SharingTips.swift in Sources */ = {isa = PBXBuildFile; fileRef = D875B3D5123613D3F37FBD4C /* SharingTips.swift */; };
+		7EF6ECA9940AF4A1E5071F59 /* RiverGrid in Frameworks */ = {isa = PBXBuildFile; productRef = F1E9BE77F6D2CBAEA2A393E2 /* RiverGrid */; };
+		83F8DACBA0293F4E7F533B4C /* RiverEditor in Frameworks */ = {isa = PBXBuildFile; productRef = B7A17BD5434F4C8641B37BC1 /* RiverEditor */; };
 		83FCA542B42D9288A65BA5C5 /* Editor in Resources */ = {isa = PBXBuildFile; fileRef = 232504B10B482763B4B7F3E7 /* Editor */; };
 		8637329F14CDAA6121C18985 /* ArticleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9123122D275891586C29F0AA /* ArticleView.swift */; };
 		893086577833C6547B5999FF /* CaptureSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49FC455FBBB9F6390AEC4FF4 /* CaptureSheet.swift */; };
 		8BF7908788A675124014EFB8 /* LibraryGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AB199464E98DCBF8CD29C9B /* LibraryGrid.swift */; };
 		8CC26E514F63AA477EB2313B /* WindowShortcut.swift in Sources */ = {isa = PBXBuildFile; fileRef = 289831931FB408854DA4DFAD /* WindowShortcut.swift */; };
-		8D99C3055EA76CD4EC81A86E /* LibraryCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC8B42DE712E3490CEB25531 /* LibraryCard.swift */; };
-		92DE1746915EF9B6F723AB81 /* NoteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3812C4F9FB109D23A3C18D2 /* NoteView.swift */; };
-		9308615DD1B8CE01A94203AD /* RiverKit in Frameworks */ = {isa = PBXBuildFile; productRef = 29FD1F771AF52B240DA8FA83 /* RiverKit */; };
+		8FAE1979058E5F9C596B2353 /* PinScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB672CD87B57120C4D5DBD03 /* PinScene.swift */; };
+		9308615DD1B8CE01A94203AD /* RiverLibrary in Frameworks */ = {isa = PBXBuildFile; productRef = 2FCADF475648F93EA293CADB /* RiverLibrary */; };
 		96A7E5C1048FC79ABCEF415E /* CatchTrial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 022775C62DF52A82CB9FFBAA /* CatchTrial.swift */; };
 		99793EF29914B305887AD093 /* SourceApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FD446A6DBDDA16186DFA9D4 /* SourceApp.swift */; };
 		9CE3BD46ED0A2BC872B45A96 /* EditorFuzzUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9336BA37D2A901B3E8670F49 /* EditorFuzzUITests.swift */; };
 		9D75649D7EF2E6203AD3C317 /* Editor in Resources */ = {isa = PBXBuildFile; fileRef = 232504B10B482763B4B7F3E7 /* Editor */; };
 		9D894F8F9A72AD6115F0890F /* ShareSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1514D61D7C8237999ABDF6D7 /* ShareSync.swift */; };
-		A29FED8B8B6E3274A4EA05B6 /* LibraryCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7D2D57D660BDC78A03C7D6E /* LibraryCard.swift */; };
+		AC886049059E80A35478400C /* RiverImages in Frameworks */ = {isa = PBXBuildFile; productRef = 2F2ADC23EDF07B55FD27E8BE /* RiverImages */; };
 		AD5DD00299A6F69B661C53E4 /* ItemDetails.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A883329499F7EC59C9EF2FC /* ItemDetails.swift */; };
-		B1EAFB41848837A522310C61 /* RiverCore in Frameworks */ = {isa = PBXBuildFile; productRef = 0C85F6CE35F880FEFE0ACB50 /* RiverCore */; };
+		B1EAFB41848837A522310C61 /* RiverUI in Frameworks */ = {isa = PBXBuildFile; productRef = 7FD53EF0090DA7A291AC593B /* RiverUI */; };
 		B57C4A352214B337BCF6D723 /* RiverHelper.app in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 999C1A4B9B90F00E6B55FEE2 /* RiverHelper.app */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		B59161AFB839819C0A76C354 /* NotchBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4416B51D7F5C2D2C29DB99DE /* NotchBridge.swift */; };
 		B62F91C05A42EC1E3D6C6EF7 /* ArticleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C5BCF7CC33D952CAC27B54B /* ArticleView.swift */; };
@@ -69,9 +88,11 @@
 		BC2CC0C96DE4C165C40B15EB /* Appearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 587B6DF774278F071C9EC7DE /* Appearance.swift */; };
 		BF0FE89D79226E407F6C3EB6 /* CatchOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9647DACFD0E41791D6F7C213 /* CatchOverlay.swift */; };
 		C111830FE8FD20D40C2A63FB /* Appearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8686929D91536DACADB3B21B /* Appearance.swift */; };
-		C3C35F44CBB81814977B374E /* RiverCore in Frameworks */ = {isa = PBXBuildFile; productRef = 0E2259E015FDC61A27219850 /* RiverCore */; };
+		C3C35F44CBB81814977B374E /* RiverUI in Frameworks */ = {isa = PBXBuildFile; productRef = 87A0D67BF5054AC1B183F4BE /* RiverUI */; };
 		C54C0F07AA555395838754C3 /* NotchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D3298F50333D9E463DB5054 /* NotchService.swift */; };
 		C7EB54D738A0401A75D19989 /* RiverMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BBF4D960FB0515ABCE2FEB9 /* RiverMacApp.swift */; };
+		CB3531349C28739AAFE13A42 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = AC7D8B74BD672B0D5549ABF1 /* Sparkle */; };
+		CEEBB91825F3F954DFA6B14B /* RiverDesign in Frameworks */ = {isa = PBXBuildFile; productRef = 32E61C0F6CE707F742275D7E /* RiverDesign */; };
 		CF859B373A48CC3ED0C77132 /* Relaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FC728ECF975F56EC210AA01 /* Relaunch.swift */; };
 		CF94B3B61BD0BEE694B822DE /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BBD0C053D3196225132D2ADC /* Assets.xcassets */; };
 		D36EE934456A9EAB37F09544 /* CatchPopup.swift in Sources */ = {isa = PBXBuildFile; fileRef = E32D217C11FC4B7BE82CBC30 /* CatchPopup.swift */; };
@@ -79,9 +100,11 @@
 		D4819E250C5AAE10DCA8ED2A /* RiverHelperApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C0EA7BC5901556A0042E9A6 /* RiverHelperApp.swift */; };
 		D4E419470AFE9B5B794AA031 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 63CB422B5984C744FC31FA82 /* PrivacyInfo.xcprivacy */; };
 		DA31EAE297E515182A597C18 /* ShareSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1514D61D7C8237999ABDF6D7 /* ShareSync.swift */; };
-		DAEB3D5CEAC12D277D6550E9 /* RiverCore in Frameworks */ = {isa = PBXBuildFile; productRef = B877951B148D8FB81DBF9149 /* RiverCore */; };
+		DAEB3D5CEAC12D277D6550E9 /* RiverUI in Frameworks */ = {isa = PBXBuildFile; productRef = 5A7E2373BB1A6D7DC45BB057 /* RiverUI */; };
 		DCDA970FABE673F7A19896E0 /* EditorKeyboardFuzzTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0815AC9D04656620AEB5C80 /* EditorKeyboardFuzzTests.swift */; };
+		E0A96507401D32DAC338DDF3 /* WideButtonStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = D03A6C7BEC2F2EA20BE02B74 /* WideButtonStyle.swift */; };
 		E6DB3544E6D0EF6774C997DD /* RiverIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = DBF83728953F67E8D1DC2DFF /* RiverIcon.icon */; };
+		E7196556B712D49242E077CC /* RiverWeb in Frameworks */ = {isa = PBXBuildFile; productRef = 5BAABE0C258BFB513BF89E4F /* RiverWeb */; };
 		E979B245A202A6FEADDD9E48 /* ItemDetails.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A883329499F7EC59C9EF2FC /* ItemDetails.swift */; };
 		F0E6A19DCD74191AC2E0E779 /* Catcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF983B5A329A24059A61ADCB /* Catcher.swift */; };
 		F27CA4530C8B831A09C81772 /* HelperEntryMapping.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD2FE79D13EC95C559A5D482 /* HelperEntryMapping.swift */; };
@@ -149,9 +172,11 @@
 		022775C62DF52A82CB9FFBAA /* CatchTrial.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatchTrial.swift; sourceTree = "<group>"; };
 		0BBF4D960FB0515ABCE2FEB9 /* RiverMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RiverMacApp.swift; sourceTree = "<group>"; };
 		0C0B69F421AC7EB9DE85BCC7 /* RiverKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RiverKit; path = RiverKit; sourceTree = SOURCE_ROOT; };
+		1014A4D30E42988186344B47 /* TipDemo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TipDemo.swift; sourceTree = "<group>"; };
 		116D7ACC2D9715D2374B1DD9 /* LibraryGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryGrid.swift; sourceTree = "<group>"; };
 		1514D61D7C8237999ABDF6D7 /* ShareSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareSync.swift; sourceTree = "<group>"; };
 		1C5BCF7CC33D952CAC27B54B /* ArticleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArticleView.swift; sourceTree = "<group>"; };
+		1FEC863A0A8237E049BADF84 /* SaveScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaveScene.swift; sourceTree = "<group>"; };
 		232504B10B482763B4B7F3E7 /* Editor */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Editor; path = Shared/Editor; sourceTree = SOURCE_ROOT; };
 		232BA5DA314CF14664736AE9 /* CatchFrame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatchFrame.swift; sourceTree = "<group>"; };
 		289831931FB408854DA4DFAD /* WindowShortcut.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowShortcut.swift; sourceTree = "<group>"; };
@@ -164,17 +189,19 @@
 		48A8C8B7FAC59338FA045C71 /* TagOrderSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagOrderSheet.swift; sourceTree = "<group>"; };
 		49FC455FBBB9F6390AEC4FF4 /* CaptureSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureSheet.swift; sourceTree = "<group>"; };
 		4B66FD37E33325DE6D7A45DF /* Updater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Updater.swift; sourceTree = "<group>"; };
+		4C4E1BAAF9D901D9E6CC4F1E /* PhoneGridTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneGridTests.swift; sourceTree = "<group>"; };
 		4D3298F50333D9E463DB5054 /* NotchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchService.swift; sourceTree = "<group>"; };
 		51C9C0D0D6AA8719F1A7C2DD /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		587B6DF774278F071C9EC7DE /* Appearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Appearance.swift; sourceTree = "<group>"; };
 		63CB422B5984C744FC31FA82 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		6507A5893C4927E64F974F78 /* SaveScreenshotIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaveScreenshotIntent.swift; sourceTree = "<group>"; };
 		66740829813F1A24104DDE23 /* RiverUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = RiverUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		677523F64911B9B24B043E06 /* HelperBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelperBridge.swift; sourceTree = "<group>"; };
 		6D2F9C3223F746CB3F49CCF4 /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 		6FC728ECF975F56EC210AA01 /* Relaunch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Relaunch.swift; sourceTree = "<group>"; };
 		7175D321699E19F8F6838817 /* ChromeExtension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChromeExtension.swift; sourceTree = "<group>"; };
+		72E13F7BD0519649FD3C9914 /* ActionButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionButton.swift; sourceTree = "<group>"; };
 		7A883329499F7EC59C9EF2FC /* ItemDetails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemDetails.swift; sourceTree = "<group>"; };
-		8434B966E96DB577351179ED /* SwipeBack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwipeBack.swift; sourceTree = "<group>"; };
 		8686929D91536DACADB3B21B /* Appearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Appearance.swift; sourceTree = "<group>"; };
 		877E1D4A9E2B33F8D26CDB86 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 		8A27C42C4248D337E655A859 /* RiverShare.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = RiverShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -193,17 +220,20 @@
 		B7E286016950AFA3808ABAAC /* RiverApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RiverApp.swift; sourceTree = "<group>"; };
 		BBD0C053D3196225132D2ADC /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BF983B5A329A24059A61ADCB /* Catcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Catcher.swift; sourceTree = "<group>"; };
-		C3812C4F9FB109D23A3C18D2 /* NoteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteView.swift; sourceTree = "<group>"; };
 		C5DA2AE536276BCC569D95EF /* Beside.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Beside.swift; sourceTree = "<group>"; };
+		C656312DCD97E05C62CADB8A /* ActionButtonTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionButtonTests.swift; sourceTree = "<group>"; };
+		C77182927AD3FADAA411DB97 /* ActionScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionScene.swift; sourceTree = "<group>"; };
+		CB672CD87B57120C4D5DBD03 /* PinScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinScene.swift; sourceTree = "<group>"; };
 		CE009503FD4000FF331A0343 /* NotchPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchPanel.swift; sourceTree = "<group>"; };
+		D03A6C7BEC2F2EA20BE02B74 /* WideButtonStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WideButtonStyle.swift; sourceTree = "<group>"; };
 		D799C65EDA978A65219BF11C /* NotchPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchPreview.swift; sourceTree = "<group>"; };
-		D7D2D57D660BDC78A03C7D6E /* LibraryCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryCard.swift; sourceTree = "<group>"; };
+		D875B3D5123613D3F37FBD4C /* SharingTips.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharingTips.swift; sourceTree = "<group>"; };
+		DB428186E5A6D354A81D1174 /* PhoneGridStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneGridStage.swift; sourceTree = "<group>"; };
 		DBF83728953F67E8D1DC2DFF /* RiverIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = RiverIcon.icon; sourceTree = "<group>"; };
 		DD2FE79D13EC95C559A5D482 /* HelperEntryMapping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelperEntryMapping.swift; sourceTree = "<group>"; };
 		E046A412A185A20B64B96EAD /* NotchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchView.swift; sourceTree = "<group>"; };
 		E0AE0BEDC29A86F6FA6418E4 /* StatusItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusItem.swift; sourceTree = "<group>"; };
 		E32D217C11FC4B7BE82CBC30 /* CatchPopup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatchPopup.swift; sourceTree = "<group>"; };
-		EC8B42DE712E3490CEB25531 /* LibraryCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryCard.swift; sourceTree = "<group>"; };
 		F06BBE1F0180BBE8FC7316B3 /* RiverTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = RiverTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F0815AC9D04656620AEB5C80 /* EditorKeyboardFuzzTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorKeyboardFuzzTests.swift; sourceTree = "<group>"; };
 		F36B8CC9C8B18C0AB7E8AE89 /* Modal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Modal.swift; sourceTree = "<group>"; };
@@ -216,7 +246,10 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				DAEB3D5CEAC12D277D6550E9 /* RiverCore in Frameworks */,
+				DAEB3D5CEAC12D277D6550E9 /* RiverUI in Frameworks */,
+				0BF564A1328594D7A3F0F288 /* RiverEditor in Frameworks */,
+				5DFD1517F5B73FDB8B5064CB /* RiverGrid in Frameworks */,
+				AC886049059E80A35478400C /* RiverImages in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -224,10 +257,10 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				25C5876683B817FA42001AFE /* RiverKit in Frameworks */,
-				4CC1B7B355D32D477CE0EBC4 /* RiverWebKit in Frameworks */,
-				3324AB41673F0842B6F1D6A4 /* RiverUI in Frameworks */,
-				54CFA6C79B45630468F928F1 /* RiverCore in Frameworks */,
+				25C5876683B817FA42001AFE /* RiverLibrary in Frameworks */,
+				4CC1B7B355D32D477CE0EBC4 /* RiverWeb in Frameworks */,
+				3324AB41673F0842B6F1D6A4 /* RiverDesign in Frameworks */,
+				54CFA6C79B45630468F928F1 /* RiverUI in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -235,9 +268,13 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				9308615DD1B8CE01A94203AD /* RiverKit in Frameworks */,
-				B1EAFB41848837A522310C61 /* RiverCore in Frameworks */,
-				6EBEEF51B02A62E8F36E2CF4 /* RiverHelperKit in Frameworks */,
+				9308615DD1B8CE01A94203AD /* RiverLibrary in Frameworks */,
+				B1EAFB41848837A522310C61 /* RiverUI in Frameworks */,
+				6EBEEF51B02A62E8F36E2CF4 /* RiverImages in Frameworks */,
+				6C2E29D78E3D5866E1B628D3 /* RiverGrid in Frameworks */,
+				288D5321DD04180EC421C435 /* RiverEditor in Frameworks */,
+				4A00118F0C8FFBDD2C555A56 /* RiverDesign in Frameworks */,
+				1BA4AB45E342CFEB75C0D1BD /* RiverHelperLink in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -245,10 +282,15 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				28770CD208D093493D30B565 /* RiverCore in Frameworks */,
-				37D4946D790EE848CD8C7F08 /* RiverMacKit in Frameworks */,
-				2DD14F02B49E6123CE5F3B45 /* RiverHelperKit in Frameworks */,
-				24E1E162E044E1592E60FBEE /* Sparkle in Frameworks */,
+				28770CD208D093493D30B565 /* RiverUI in Frameworks */,
+				37D4946D790EE848CD8C7F08 /* RiverImages in Frameworks */,
+				2DD14F02B49E6123CE5F3B45 /* RiverGrid in Frameworks */,
+				24E1E162E044E1592E60FBEE /* RiverPanes in Frameworks */,
+				487A8B64FD002F548DFEE215 /* RiverEditor in Frameworks */,
+				CEEBB91825F3F954DFA6B14B /* RiverDesign in Frameworks */,
+				474EE18C0DAC6441A458F771 /* RiverMacCapture in Frameworks */,
+				3453AFC262603BB3F5FEB39D /* RiverHelperLink in Frameworks */,
+				CB3531349C28739AAFE13A42 /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -256,8 +298,12 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				C3C35F44CBB81814977B374E /* RiverCore in Frameworks */,
-				49C8E5239C8D06266D2DD91B /* RiverWebKit in Frameworks */,
+				C3C35F44CBB81814977B374E /* RiverUI in Frameworks */,
+				49C8E5239C8D06266D2DD91B /* RiverImages in Frameworks */,
+				7EF6ECA9940AF4A1E5071F59 /* RiverGrid in Frameworks */,
+				83F8DACBA0293F4E7F533B4C /* RiverEditor in Frameworks */,
+				0E462AAB3244A48B74FE096D /* RiverDesign in Frameworks */,
+				E7196556B712D49242E077CC /* RiverWeb in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -268,17 +314,10 @@
 			isa = PBXGroup;
 			children = (
 				1514D61D7C8237999ABDF6D7 /* ShareSync.swift */,
+				D03A6C7BEC2F2EA20BE02B74 /* WideButtonStyle.swift */,
 			);
 			name = Shared;
 			path = iOS/Shared;
-			sourceTree = "<group>";
-		};
-		0BCC732B9E914940A81B6032 /* Notes */ = {
-			isa = PBXGroup;
-			children = (
-				C3812C4F9FB109D23A3C18D2 /* NoteView.swift */,
-			);
-			path = Notes;
 			sourceTree = "<group>";
 		};
 		12FE704C57F230F115B91FBF /* River */ = {
@@ -302,7 +341,10 @@
 		56E603F599F17CDD4F4E54E4 /* Unit */ = {
 			isa = PBXGroup;
 			children = (
+				C656312DCD97E05C62CADB8A /* ActionButtonTests.swift */,
 				F0815AC9D04656620AEB5C80 /* EditorKeyboardFuzzTests.swift */,
+				DB428186E5A6D354A81D1174 /* PhoneGridStage.swift */,
+				4C4E1BAAF9D901D9E6CC4F1E /* PhoneGridTests.swift */,
 			);
 			name = Unit;
 			path = iOS/Tests/Unit;
@@ -334,7 +376,6 @@
 				C5DA2AE536276BCC569D95EF /* Beside.swift */,
 				9868DDB32FD62D3E22C4D4EB /* CaptureSheet.swift */,
 				F6CC4A46AE7E627C0A0E09BF /* LibraryView.swift */,
-				8434B966E96DB577351179ED /* SwipeBack.swift */,
 				9CAC548F67769B1E95C56BAF /* TagBar.swift */,
 			);
 			path = Library;
@@ -363,8 +404,10 @@
 			children = (
 				8686929D91536DACADB3B21B /* Appearance.swift */,
 				B7E286016950AFA3808ABAAC /* RiverApp.swift */,
+				6507A5893C4927E64F974F78 /* SaveScreenshotIntent.swift */,
 				A4BB53FA6A7EA51C3B6CD01F /* SettingsView.swift */,
 				D161FB3A6BFC85545966DACB /* Library */,
+				FBD6CE44D190679B420CD8FC /* Tips */,
 			);
 			name = Sources;
 			path = iOS/Sources;
@@ -375,7 +418,6 @@
 			children = (
 				DD2FE79D13EC95C559A5D482 /* HelperEntryMapping.swift */,
 				7A883329499F7EC59C9EF2FC /* ItemDetails.swift */,
-				EC8B42DE712E3490CEB25531 /* LibraryCard.swift */,
 				3AB199464E98DCBF8CD29C9B /* LibraryGrid.swift */,
 				F36B8CC9C8B18C0AB7E8AE89 /* Modal.swift */,
 			);
@@ -423,7 +465,6 @@
 			children = (
 				9123122D275891586C29F0AA /* ArticleView.swift */,
 				49FC455FBBB9F6390AEC4FF4 /* CaptureSheet.swift */,
-				D7D2D57D660BDC78A03C7D6E /* LibraryCard.swift */,
 				116D7ACC2D9715D2374B1DD9 /* LibraryGrid.swift */,
 				877E1D4A9E2B33F8D26CDB86 /* LibraryView.swift */,
 				2FD446A6DBDDA16186DFA9D4 /* SourceApp.swift */,
@@ -464,7 +505,6 @@
 				4B66FD37E33325DE6D7A45DF /* Updater.swift */,
 				CFAE95B80B9FDF0DE6E7FEF4 /* Catch */,
 				8382FB8E7439D75D8880BD86 /* Library */,
-				0BCC732B9E914940A81B6032 /* Notes */,
 			);
 			name = Sources;
 			path = macOS/Sources;
@@ -478,6 +518,19 @@
 			);
 			name = "iOS Resources";
 			path = iOS/Resources;
+			sourceTree = "<group>";
+		};
+		FBD6CE44D190679B420CD8FC /* Tips */ = {
+			isa = PBXGroup;
+			children = (
+				72E13F7BD0519649FD3C9914 /* ActionButton.swift */,
+				C77182927AD3FADAA411DB97 /* ActionScene.swift */,
+				CB672CD87B57120C4D5DBD03 /* PinScene.swift */,
+				1FEC863A0A8237E049BADF84 /* SaveScene.swift */,
+				D875B3D5123613D3F37FBD4C /* SharingTips.swift */,
+				1014A4D30E42988186344B47 /* TipDemo.swift */,
+			);
+			path = Tips;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -515,9 +568,13 @@
 			);
 			name = RiverHelper;
 			packageProductDependencies = (
-				29FD1F771AF52B240DA8FA83 /* RiverKit */,
-				0C85F6CE35F880FEFE0ACB50 /* RiverCore */,
-				7A8A45A46C5FD61F1710597E /* RiverHelperKit */,
+				2FCADF475648F93EA293CADB /* RiverLibrary */,
+				7FD53EF0090DA7A291AC593B /* RiverUI */,
+				0674FC00349CA427D566912F /* RiverImages */,
+				02B6191392736B8DF17E0BAA /* RiverGrid */,
+				B34903D40CF825D6DD41CDB6 /* RiverEditor */,
+				337767B4C0F68E5BF35DB406 /* RiverDesign */,
+				608616C822EC7FC78A5A916C /* RiverHelperLink */,
 			);
 			productName = RiverHelper;
 			productReference = 999C1A4B9B90F00E6B55FEE2 /* RiverHelper.app */;
@@ -539,8 +596,12 @@
 			);
 			name = River;
 			packageProductDependencies = (
-				0E2259E015FDC61A27219850 /* RiverCore */,
-				F0691525249DD638F9E32947 /* RiverWebKit */,
+				87A0D67BF5054AC1B183F4BE /* RiverUI */,
+				15FBA0A9E14EC114CB4AE762 /* RiverImages */,
+				F1E9BE77F6D2CBAEA2A393E2 /* RiverGrid */,
+				B7A17BD5434F4C8641B37BC1 /* RiverEditor */,
+				9A39B14A8D26D8CFE431789C /* RiverDesign */,
+				5BAABE0C258BFB513BF89E4F /* RiverWeb */,
 			);
 			productName = River;
 			productReference = 30861353134FF039E6227447 /* River.app */;
@@ -560,10 +621,10 @@
 			);
 			name = RiverShare;
 			packageProductDependencies = (
-				D629A7258B40150E439274E2 /* RiverKit */,
-				74EAB4C8B9DF1B655202969E /* RiverWebKit */,
+				7E5B6E8D35A1EA334ECF745B /* RiverLibrary */,
+				FE982B39DB4044668F9C45BD /* RiverWeb */,
+				52C0F72C3176B9577A286909 /* RiverDesign */,
 				71E8C527502480D133AD6F2C /* RiverUI */,
-				22218D1C18558AD88E594FC0 /* RiverCore */,
 			);
 			productName = RiverShare;
 			productReference = 8A27C42C4248D337E655A859 /* RiverShare.appex */;
@@ -583,7 +644,10 @@
 			);
 			name = RiverTests;
 			packageProductDependencies = (
-				B877951B148D8FB81DBF9149 /* RiverCore */,
+				5A7E2373BB1A6D7DC45BB057 /* RiverUI */,
+				26FEB91FF6CE1B8209D3F7D7 /* RiverEditor */,
+				775BB3E6088227AC46E1DC2F /* RiverGrid */,
+				2F2ADC23EDF07B55FD27E8BE /* RiverImages */,
 			);
 			productName = RiverTests;
 			productReference = F06BBE1F0180BBE8FC7316B3 /* RiverTests.xctest */;
@@ -605,9 +669,14 @@
 			);
 			name = RiverMac;
 			packageProductDependencies = (
-				36A43E2C7D2ABCE32B878C25 /* RiverCore */,
-				8E5230C482D1190E6A05949C /* RiverMacKit */,
-				10AB8D3B2C70150C030476CB /* RiverHelperKit */,
+				02389011C69D987D628637E1 /* RiverUI */,
+				6560DBAC0877017F888C7004 /* RiverImages */,
+				BF2E45D91CDEEC079C951F26 /* RiverGrid */,
+				1B93986681589F245ED7C233 /* RiverPanes */,
+				5A7E7D41FF8DA93DB44C3E60 /* RiverEditor */,
+				32E61C0F6CE707F742275D7E /* RiverDesign */,
+				2D57BAAC5426EC38D1E38F6A /* RiverMacCapture */,
+				8015A57362933B76AB0034C9 /* RiverHelperLink */,
 				AC7D8B74BD672B0D5549ABF1 /* Sparkle */,
 			);
 			productName = RiverMac;
@@ -713,7 +782,7 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
-				"$(SRCROOT)/RiverKit/Sources/RiverWebKit/Resources/extractor.js",
+				"$(SRCROOT)/RiverKit/Sources/RiverWeb/Resources/extractor.js",
 				"$(SRCROOT)/iOS/Share/Preprocess.js",
 			);
 			name = "Bundle Safari page extractor";
@@ -733,7 +802,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				3FF1172B6F7E3ADC1F4F86D5 /* ActionButtonTests.swift in Sources */,
 				DCDA970FABE673F7A19896E0 /* EditorKeyboardFuzzTests.swift in Sources */,
+				2098D42658B70D0310B4CEB6 /* PhoneGridStage.swift in Sources */,
+				391713330C81C4DDF0A26C29 /* PhoneGridTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -746,7 +818,6 @@
 				D36EE934456A9EAB37F09544 /* CatchPopup.swift in Sources */,
 				028756EC7825F92C5EE510A8 /* HelperEntryMapping.swift in Sources */,
 				E979B245A202A6FEADDD9E48 /* ItemDetails.swift in Sources */,
-				8D99C3055EA76CD4EC81A86E /* LibraryCard.swift in Sources */,
 				6E0C381F949A22ABD203BB50 /* LibraryGrid.swift in Sources */,
 				739BE4E3F478FF9A245576FC /* Modal.swift in Sources */,
 				B59161AFB839819C0A76C354 /* NotchBridge.swift in Sources */,
@@ -763,17 +834,24 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5BEC04A89B09F91D70665924 /* ActionButton.swift in Sources */,
+				32789DB0B02DC5B85D9A01D7 /* ActionScene.swift in Sources */,
 				C111830FE8FD20D40C2A63FB /* Appearance.swift in Sources */,
 				8637329F14CDAA6121C18985 /* ArticleView.swift in Sources */,
 				893086577833C6547B5999FF /* CaptureSheet.swift in Sources */,
-				A29FED8B8B6E3274A4EA05B6 /* LibraryCard.swift in Sources */,
 				41EAE4F9A25604286E10FF4B /* LibraryGrid.swift in Sources */,
 				FC201BD81707ADF150545156 /* LibraryView.swift in Sources */,
+				8FAE1979058E5F9C596B2353 /* PinScene.swift in Sources */,
 				1C15C77902F09F3095D100F5 /* RiverApp.swift in Sources */,
+				064A260D794394E77D1D9F20 /* SaveScene.swift in Sources */,
+				5539C6FF272C1EFB78C97FDD /* SaveScreenshotIntent.swift in Sources */,
 				14BD9361D489C43A007177CD /* SettingsView.swift in Sources */,
 				9D894F8F9A72AD6115F0890F /* ShareSync.swift in Sources */,
+				7D36D1A9C601A4BE257615B3 /* SharingTips.swift in Sources */,
 				99793EF29914B305887AD093 /* SourceApp.swift in Sources */,
 				0573C0FE23522D651A155E55 /* TagOrderSheet.swift in Sources */,
+				0860676BD5E356C5F8C0E697 /* TipDemo.swift in Sources */,
+				E0A96507401D32DAC338DDF3 /* WideButtonStyle.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -783,6 +861,7 @@
 			files = (
 				DA31EAE297E515182A597C18 /* ShareSync.swift in Sources */,
 				54E61430ED15C9795BBC5390 /* ShareViewController.swift in Sources */,
+				2C2FE16F4A24876F662DF94A /* WideButtonStyle.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -812,16 +891,13 @@
 				6144739411F18CDC86B6F7CD /* HelperBridge.swift in Sources */,
 				F27CA4530C8B831A09C81772 /* HelperEntryMapping.swift in Sources */,
 				AD5DD00299A6F69B661C53E4 /* ItemDetails.swift in Sources */,
-				80B5DD898FD8DAD27CAFDA00 /* LibraryCard.swift in Sources */,
 				8BF7908788A675124014EFB8 /* LibraryGrid.swift in Sources */,
 				5B76F0730130D28BE67F158E /* LibraryView.swift in Sources */,
 				3737C0266A89E923EA983BA3 /* Modal.swift in Sources */,
 				C54C0F07AA555395838754C3 /* NotchService.swift in Sources */,
-				92DE1746915EF9B6F723AB81 /* NoteView.swift in Sources */,
 				CF859B373A48CC3ED0C77132 /* Relaunch.swift in Sources */,
 				C7EB54D738A0401A75D19989 /* RiverMacApp.swift in Sources */,
 				28141B53F28E4CBBD72C88A3 /* SettingsView.swift in Sources */,
-				1C13C7888CB0497CE58F62D9 /* SwipeBack.swift in Sources */,
 				5CA5EAC1D63D6571F2DD91D5 /* TagBar.swift in Sources */,
 				33D1FF76FC9BDDD8E65D048C /* Updater.swift in Sources */,
 			);
@@ -1279,62 +1355,126 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		0C85F6CE35F880FEFE0ACB50 /* RiverCore */ = {
+		02389011C69D987D628637E1 /* RiverUI */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = RiverCore;
+			productName = RiverUI;
 		};
-		0E2259E015FDC61A27219850 /* RiverCore */ = {
+		02B6191392736B8DF17E0BAA /* RiverGrid */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = RiverCore;
+			productName = RiverGrid;
 		};
-		10AB8D3B2C70150C030476CB /* RiverHelperKit */ = {
+		0674FC00349CA427D566912F /* RiverImages */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = RiverHelperKit;
+			productName = RiverImages;
 		};
-		22218D1C18558AD88E594FC0 /* RiverCore */ = {
+		15FBA0A9E14EC114CB4AE762 /* RiverImages */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = RiverCore;
+			productName = RiverImages;
 		};
-		29FD1F771AF52B240DA8FA83 /* RiverKit */ = {
+		1B93986681589F245ED7C233 /* RiverPanes */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = RiverKit;
+			productName = RiverPanes;
 		};
-		36A43E2C7D2ABCE32B878C25 /* RiverCore */ = {
+		26FEB91FF6CE1B8209D3F7D7 /* RiverEditor */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = RiverCore;
+			productName = RiverEditor;
+		};
+		2D57BAAC5426EC38D1E38F6A /* RiverMacCapture */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RiverMacCapture;
+		};
+		2F2ADC23EDF07B55FD27E8BE /* RiverImages */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RiverImages;
+		};
+		2FCADF475648F93EA293CADB /* RiverLibrary */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RiverLibrary;
+		};
+		32E61C0F6CE707F742275D7E /* RiverDesign */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RiverDesign;
+		};
+		337767B4C0F68E5BF35DB406 /* RiverDesign */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RiverDesign;
+		};
+		52C0F72C3176B9577A286909 /* RiverDesign */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RiverDesign;
+		};
+		5A7E2373BB1A6D7DC45BB057 /* RiverUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RiverUI;
+		};
+		5A7E7D41FF8DA93DB44C3E60 /* RiverEditor */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RiverEditor;
+		};
+		5BAABE0C258BFB513BF89E4F /* RiverWeb */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RiverWeb;
+		};
+		608616C822EC7FC78A5A916C /* RiverHelperLink */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RiverHelperLink;
+		};
+		6560DBAC0877017F888C7004 /* RiverImages */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RiverImages;
 		};
 		71E8C527502480D133AD6F2C /* RiverUI */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = RiverUI;
 		};
-		74EAB4C8B9DF1B655202969E /* RiverWebKit */ = {
+		775BB3E6088227AC46E1DC2F /* RiverGrid */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = RiverWebKit;
+			productName = RiverGrid;
 		};
-		7A8A45A46C5FD61F1710597E /* RiverHelperKit */ = {
+		7E5B6E8D35A1EA334ECF745B /* RiverLibrary */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = RiverHelperKit;
+			productName = RiverLibrary;
 		};
-		8E5230C482D1190E6A05949C /* RiverMacKit */ = {
+		7FD53EF0090DA7A291AC593B /* RiverUI */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = RiverMacKit;
+			productName = RiverUI;
+		};
+		8015A57362933B76AB0034C9 /* RiverHelperLink */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RiverHelperLink;
+		};
+		87A0D67BF5054AC1B183F4BE /* RiverUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RiverUI;
+		};
+		9A39B14A8D26D8CFE431789C /* RiverDesign */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RiverDesign;
 		};
 		AC7D8B74BD672B0D5549ABF1 /* Sparkle */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = BB56DEEA482A37383F99FC47 /* XCRemoteSwiftPackageReference "Sparkle" */;
 			productName = Sparkle;
 		};
-		B877951B148D8FB81DBF9149 /* RiverCore */ = {
+		B34903D40CF825D6DD41CDB6 /* RiverEditor */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = RiverCore;
+			productName = RiverEditor;
 		};
-		D629A7258B40150E439274E2 /* RiverKit */ = {
+		B7A17BD5434F4C8641B37BC1 /* RiverEditor */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = RiverKit;
+			productName = RiverEditor;
 		};
-		F0691525249DD638F9E32947 /* RiverWebKit */ = {
+		BF2E45D91CDEEC079C951F26 /* RiverGrid */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = RiverWebKit;
+			productName = RiverGrid;
+		};
+		F1E9BE77F6D2CBAEA2A393E2 /* RiverGrid */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RiverGrid;
+		};
+		FE982B39DB4044668F9C45BD /* RiverWeb */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RiverWeb;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

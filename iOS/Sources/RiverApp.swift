@@ -1,7 +1,12 @@
+import AppIntents
 import BackgroundTasks
-import RiverCore
-import RiverKit
-import RiverWebKit
+import RiverDesign
+import RiverEditor
+import RiverGrid
+import RiverImages
+import RiverLibrary
+import RiverUI
+import RiverWeb
 import SwiftUI
 import UIKit
 
@@ -39,8 +44,8 @@ struct RiverApp: App {
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                     ImageCache.clear()
-                    LibraryCardView.clearCaches()
-                    EditorPool.shared.clear()
+                    PhoneGridController.releaseMemory()
+                    MarkdownEditor.releaseMemory()
                     river.library.releaseMemory()
                 }
         }
@@ -159,8 +164,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                 self.refresh(task)
             }
         }
+        AppDependencyManager.shared.add(dependency: self)
         application.registerForRemoteNotifications()
         return true
+    }
+
+    func importImage(_ image: Data) async throws {
+        _ = try river.get()
+        guard let imports, try await imports.enqueueImage(image) else { return }
+        await ShareSync.scheduleImports()
+        await ShareSync.schedule()
+        _ = try? await imports.processImages(limit: 1)
     }
 
     private func refresh(_ task: BGTask) {

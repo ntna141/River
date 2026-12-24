@@ -100,7 +100,7 @@ The store gives the extension its own ID, and River only accepts the ID it knows
 1. Upload the zip and save it as a draft, without submitting.
 2. In the dashboard open the Package tab, choose View public key, and copy the text between the BEGIN and END lines with the line breaks removed.
 3. Put that text in `chrome/manifest.json` as `"key"`.
-4. Put the item ID shown in the dashboard in `ChromeLink.extensionID` in `RiverKit/Sources/RiverMacKit/ChromeLink.swift`.
+4. Put the item ID shown in the dashboard in `ChromeLink.extensionID` in `RiverKit/Sources/RiverMacCapture/ChromeLink.swift`.
 5. Rebuild River and run it once, so the helper is registered for the new ID.
 
 After that the folder loaded in developer mode and the store version have the same ID.

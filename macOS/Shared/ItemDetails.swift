@@ -1,6 +1,8 @@
 import AppKit
-import RiverCore
-import RiverKit
+import RiverDesign
+import RiverEditor
+import RiverLibrary
+import RiverUI
 import SwiftUI
 
 struct EntryTrail: View {

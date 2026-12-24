@@ -34,6 +34,26 @@ export function closeTag(open, name, block) {
   return null
 }
 
+export function picturesToPaste(files, words) {
+  const text = words.trim()
+  if (text && !/^[a-z][a-z0-9+.-]*:\S+$/i.test(text)) return []
+  return files.filter((file) => file.type.startsWith("image/") && file.type !== "image/svg+xml")
+}
+
+export function pastedLines(lines, before) {
+  return `${before.trim() ? "\n" : ""}${lines.join("\n")}\n`
+}
+
+export function mapPaste(place, changes) {
+  let isEdited = false
+  changes.iterChanges((from, to) => { isEdited ||= from < place.to && to > place.from })
+  if (isEdited || place.from === place.to) {
+    const at = changes.mapPos(place.to, isEdited ? 1 : -1)
+    return { ...place, from: at, to: at }
+  }
+  return { ...place, from: changes.mapPos(place.from, 1), to: changes.mapPos(place.to, -1) }
+}
+
 export function drawingSize(source) {
   const open = source.slice(0, source.indexOf(">"))
   const width = /\swidth="([\d.]+)(?:px)?"/.exec(open)

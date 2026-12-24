@@ -1,5 +1,5 @@
 import AppKit
-import RiverHelperKit
+import RiverHelperLink
 
 @main
 enum RiverHelperLaunch {
@@ -73,7 +73,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
         self.notch = notch
 
         shortcut = WindowShortcut(hotKeys) { [weak self] action in
-            self?.pressed(action)
+            self?.pressedShortcut(action)
         }
 
         statusItem = StatusItem(
@@ -133,6 +133,14 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func pressedShortcut(_ action: ShortcutAction) {
+        if action != .capture, river?.isActive == true {
+            send(.press(action))
+        } else {
+            pressed(action)
+        }
+    }
+
     private func pressed(_ action: ShortcutAction) {
         switch action {
         case .capture: send(.catchWindow)
@@ -178,7 +186,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
         case .press(let action):
             pressed(action)
         case .setModelStatus, .setUserTags, .notchSearchResults, .notchSimilarResults, .notchThumbnailResult,
-             .notchItemDetail, .notchNoteSaved, .libraryUpdated:
+             .notchItemDetail, .notchNoteSaved, .notchPictureAdded, .libraryUpdated:
             bridge?.handle(command)
         }
     }

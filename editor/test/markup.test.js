@@ -1,7 +1,36 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { RangeSetBuilder, RangeValue } from "@codemirror/state"
-import { addTableColumn, addTableRow, closeTag, drawingSize, hiddenToEnd, parseTable, readTag } from "../src/markup.js"
+import { ChangeSet, RangeSetBuilder, RangeValue } from "@codemirror/state"
+import { addTableColumn, addTableRow, closeTag, drawingSize, hiddenToEnd, mapPaste, parseTable, pastedLines, picturesToPaste, readTag } from "../src/markup.js"
+
+test("takes the images of a paste unless it also holds words", () => {
+  const files = [{ type: "image/png" }, { type: "image/svg+xml" }, { type: "application/pdf" }, { type: "image/jpeg" }]
+  const images = [files[0], files[3]]
+  assert.deepEqual(picturesToPaste(files, ""), images)
+  assert.deepEqual(picturesToPaste(files, " \n"), images)
+  assert.deepEqual(picturesToPaste(files, "https://example.com/a.png\n"), images)
+  assert.deepEqual(picturesToPaste(files, "two words"), [])
+  assert.deepEqual(picturesToPaste(files, "see https://example.com"), [])
+  assert.deepEqual(picturesToPaste([], ""), [])
+})
+
+test("puts pasted pictures on lines of their own", () => {
+  assert.equal(pastedLines(["![](a)"], ""), "![](a)\n")
+  assert.equal(pastedLines(["![](a)"], "  "), "![](a)\n")
+  assert.equal(pastedLines(["![](a)", "![](b)"], "some words"), "\n![](a)\n![](b)\n")
+})
+
+test("a waiting paste keeps its place while the text around it changes", () => {
+  const change = (from, to, insert) => ChangeSet.of({ from, to, insert }, 20)
+  const at = (from, to, changes) => mapPaste({ from, to, inTitle: false }, changes)
+  assert.deepEqual(at(5, 5, change(0, 0, "abc")), { from: 8, to: 8, inTitle: false })
+  assert.deepEqual(at(5, 5, change(5, 5, "abc")), { from: 5, to: 5, inTitle: false })
+  assert.deepEqual(at(5, 9, change(5, 5, "abc")), { from: 8, to: 12, inTitle: false })
+  assert.deepEqual(at(5, 9, change(9, 9, "abc")), { from: 5, to: 9, inTitle: false })
+  assert.deepEqual(at(5, 9, change(5, 9, "abc")), { from: 8, to: 8, inTitle: false })
+  assert.deepEqual(at(5, 9, change(2, 12, "")), { from: 2, to: 2, inTitle: false })
+  assert.deepEqual(at(5, 9, change(6, 7, "abc")), { from: 11, to: 11, inTitle: false })
+})
 
 test("reads the inline tags it renders", () => {
   assert.deepEqual(readTag("<b>"), { name: "b", closes: false, empty: false })

@@ -7,9 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		253A7404E8A4CE3FE3974E01 /* RiverKit in Frameworks */ = {isa = PBXBuildFile; productRef = 93B7E8BC6FC746755B799CFC /* RiverKit */; };
+		253A7404E8A4CE3FE3974E01 /* RiverLibrary in Frameworks */ = {isa = PBXBuildFile; productRef = B916A88250921007F062D92E /* RiverLibrary */; };
 		344CD63BA5199C9CCA536BFA /* LiveCloudSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24E7932422988D6EBFA9427A /* LiveCloudSyncTests.swift */; };
-		95F00BA5884C58934A522431 /* RiverKit in Frameworks */ = {isa = PBXBuildFile; productRef = AC8A8E7BE9C1189FF1183901 /* RiverKit */; };
+		95F00BA5884C58934A522431 /* RiverLibrary in Frameworks */ = {isa = PBXBuildFile; productRef = 544A60E717464261306337FC /* RiverLibrary */; };
 		C9E336FDCB8B693D53F2E07F /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = C77DC77FC9ACB1E05F0B64B1 /* App.swift */; };
 /* End PBXBuildFile section */
 
@@ -37,7 +37,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				253A7404E8A4CE3FE3974E01 /* RiverKit in Frameworks */,
+				253A7404E8A4CE3FE3974E01 /* RiverLibrary in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -45,7 +45,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				95F00BA5884C58934A522431 /* RiverKit in Frameworks */,
+				95F00BA5884C58934A522431 /* RiverLibrary in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -121,7 +121,7 @@
 			);
 			name = CloudKitLiveTest;
 			packageProductDependencies = (
-				93B7E8BC6FC746755B799CFC /* RiverKit */,
+				B916A88250921007F062D92E /* RiverLibrary */,
 			);
 			productName = CloudKitLiveTest;
 			productReference = 3D0C8E2D88CF24BEDE967D75 /* CloudKitLiveTest.app */;
@@ -141,7 +141,7 @@
 			);
 			name = CloudKitLiveTestTests;
 			packageProductDependencies = (
-				AC8A8E7BE9C1189FF1183901 /* RiverKit */,
+				544A60E717464261306337FC /* RiverLibrary */,
 			);
 			productName = CloudKitLiveTestTests;
 			productReference = E2B8310704CBC2A1723FFB42 /* CloudKitLiveTestTests.xctest */;
@@ -456,13 +456,13 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		93B7E8BC6FC746755B799CFC /* RiverKit */ = {
+		544A60E717464261306337FC /* RiverLibrary */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = RiverKit;
+			productName = RiverLibrary;
 		};
-		AC8A8E7BE9C1189FF1183901 /* RiverKit */ = {
+		B916A88250921007F062D92E /* RiverLibrary */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = RiverKit;
+			productName = RiverLibrary;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
