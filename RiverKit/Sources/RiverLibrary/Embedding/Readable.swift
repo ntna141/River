@@ -1,6 +1,6 @@
 import Foundation
 
-struct Readable {
+package struct Readable {
     private struct Run {
         let readable: Range<Int>
         let original: Range<Int>
@@ -165,7 +165,7 @@ struct Readable {
         return run.isReplaced ? run.original.upperBound : run.original.lowerBound + place - run.readable.lowerBound
     }
 
-    static func drawings(in text: String) -> [Range<String.Index>] {
+    package static func drawings(in text: String) -> [Range<String.Index>] {
         var found: [Range<String.Index>] = []
         var cursor = text.startIndex
         while let open = opening(in: text, from: cursor) {
@@ -206,7 +206,7 @@ struct Readable {
         return nil
     }
 
-    static func words(of drawing: Substring) -> String {
+    package static func words(of drawing: Substring) -> String {
         let tag = drawing.prefix { $0 != ">" }
         let label = tag.firstMatch(of: #/\saria-label="([^"]*)"/#).map { plain($0.1) } ?? ""
         let written = drawing.matches(of: #/<(title|desc|text)\b[^>]*>(.*?)</\1>/#.dotMatchesNewlines()).map { plain($0.2) }

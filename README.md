@@ -18,7 +18,7 @@ Downloads stay on the device until River saves the captured page in **Links**. S
 
 River tries to upload completed downloads to iCloud in the background. If the share extension saves a page itself, it requests a background refresh. iOS decides when River can run. If the upload does not finish, the next sync includes the saved page and its notes.
 
-GitHub Actions checks the unsigned iOS app on pull requests and pushes to `main`. The Release workflow checks the files in each commit on `main`. Changes to iOS or RiverWeb go to TestFlight. Changes to macOS, RiverMacCapture, or RiverHelperLink publish the Mac download and Sparkle update. Changes to shared sources, bundled editor files, or shared build settings release both apps. The workflow checks file paths, so platform-specific code inside a shared file still releases both apps. Changes to tests or documentation alone skip both releases.
+GitHub Actions checks the unsigned iOS app on pull requests and pushes to `main`. The Release workflow checks the files in each commit on `main`. Changes to iOS or RiverWeb go to TestFlight. Changes to macOS, RiverMacCapture, RiverHelperLink, or RiverCLI publish the Mac download and Sparkle update. Changes to shared sources, bundled editor files, or shared build settings release both apps. The workflow checks file paths, so platform-specific code inside a shared file still releases both apps. Changes to tests or documentation alone skip both releases.
 
 For a push with several commits, each platform builds its commits in order. A merge counts as one commit. If GitHub has no previous commit to compare, or the push replaces the branch history, the workflow releases both apps at the new branch tip.
 
@@ -34,6 +34,31 @@ The iOS job uses the repository secret `APPLE_TEAM_ID`. Allow the `testflight` G
 The local CloudKit schema is in [iOS/River.ckdb](iOS/River.ckdb). River uses the private database in `iCloud.app.syncedvector.river`. Compare the schema with the live development schema and [Records.swift](RiverKit/Sources/RiverLibrary/Sync/Records.swift) before deployment. Check `File.crop` for image crops and `Item.file` for documents larger than 500,000 bytes.
 
 For TestFlight, the app needs an App Store Connect record and the production CloudKit schema. Sign in to Xcode with the same team. Run `./script/testflight.sh --upload` to archive, sign, and upload the current checkout. Xcode manages the build number. To distribute the build to external testers, add it to the external group in App Store Connect and submit it for TestFlight review if required.
+
+## Command line
+
+On the Mac, turn on **Settings → Command Line** to let AI agents search, read and edit your library. River adds a `river` command to `~/.local/bin`, which must be on your `PATH`, and an [agent skill](https://agentskills.io) to `~/.agents/skills`, the folder that Codex, Gemini CLI, Cursor and other agents share. Claude Code only reads `~/.claude/skills`, so River links the skill there if you use it.
+
+```sh
+river search leek soup --tag food
+river search --exact "190 ms" --since 2026-12
+river list --kind note --on yesterday
+river list --source x.com --untagged
+river show 1f0c2b7e
+river find 1f0c2b7e "cache rate"
+river picture 1f0c2b7e
+river tags
+river new "Buy leeks" --tag food
+river edit 1f0c2b7e --old "two leeks" --new "three leeks"
+river append 1f0c2b7e "Add cream at the end"
+river undo 1f0c2b7e
+river tag 1f0c2b7e dinner
+river untag 1f0c2b7e dinner
+river trash 1f0c2b7e
+river restore 1f0c2b7e
+```
+
+The command asks the running app, and opens River in the background if needed. Edits appear at once in open notes and sync as usual. `river undo` reverses the last edit made with the command and keeps what you changed since. Trashed items stay in Recently Deleted for 30 days. Run `river help` for every option. Turning the setting off removes the command and the skill.
 
 ## Engines
 

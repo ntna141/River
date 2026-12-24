@@ -1,4 +1,5 @@
 import AppKit
+import RiverCLI
 import RiverMacCapture
 import RiverUI
 import SwiftUI
@@ -8,6 +9,10 @@ enum Launch {
     static func main() {
         if ChromeHost.isLaunch(CommandLine.arguments) {
             ChromeHost.relay(to: ChromeLink.socket)
+        } else if CLIRelay.isLaunch(CommandLine.arguments) {
+            CLIRelay.run(
+                CommandLine.arguments, isOn: UserDefaults.standard.bool(forKey: PreferenceKey.commandLine), app: Bundle.main.bundleURL
+            )
         } else {
             UserDefaults.standard.register(defaults: ["NSAutoFillHeuristicControllerEnabled": false])
             RiverMacApp.main()
@@ -45,6 +50,7 @@ struct RiverMacApp: App {
             SettingsView(river: try? appDelegate.river.get())
                 .environment(appDelegate.shortcuts)
                 .environment(appDelegate.chrome)
+                .environment(appDelegate.commandLine)
                 .environment(appDelegate.updates)
         }
     }
@@ -69,6 +75,7 @@ private struct MainHost: View {
         }
         .environment(appDelegate.shortcuts)
         .environment(appDelegate.chrome)
+        .environment(appDelegate.commandLine)
         .environment(appDelegate.updates)
         .background(WindowBinder { window in
             appDelegate.registerMainWindow(window)

@@ -63,6 +63,21 @@ struct ItemDoc {
         return ItemDoc(id, document: fork)
     }
 
+    func undo(_ edit: UndoableEdits.Edit, from version: Data) throws -> Bool {
+        if version == edit.versionAfter {
+            try setText(edit.before)
+            return true
+        }
+        guard let fork = fork(at: edit.versionAfter) else { return false }
+        try fork.setText(edit.before)
+        return try merge(fork)
+    }
+
+    func history(at version: Data) -> ItemDoc? {
+        guard let seen = try? Frontiers.decode(bytes: version), let past = try? document.forkAt(frontiers: seen) else { return nil }
+        return ItemDoc(id, document: past)
+    }
+
     func fill(
         text: String, source: Item.Source?, sources: [SourceLink] = [], kind: Item.Kind? = nil, asset: String? = nil,
         cloudAsset: String? = nil, at date: Date

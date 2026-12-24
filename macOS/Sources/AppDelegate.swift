@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let shortcuts = ShortcutStore()
     let helper = HelperBridge()
     let chrome = ChromeExtension()
+    let commandLine = CommandLineTool()
     let trial = CatchTrial()
     let updates = Updater()
     weak var mainWindow: NSWindow?
@@ -58,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         guard case .success(let river) = river else { return }
         notchService = NotchService(river: river, helper: helper)
+        commandLine.start(river.library)
         let pages = CaughtPages(
             directory: URL.applicationSupportDirectory.appendingPathComponent("River/caught"), library: river.library
         )

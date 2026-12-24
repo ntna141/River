@@ -275,6 +275,23 @@ import UniformTypeIdentifiers
         }
     }
 
+    @Test func aPictureFoundByItsLookSaysWhichOne() async throws {
+        try await withLibrary { library, directory in
+            let fake = fakeEmbedder()
+            let embedder = TextEmbedder(
+                model: "fake", maxTokens: 500, minimumScore: 0.5,
+                countTokens: fake.countTokens, embedDocuments: fake.embedDocuments, embedQuery: fake.embedQuery,
+                embedPictures: { images in images.map { _ in .success(meaning("garden")) } }
+            )
+            await library.startEmbedding(with: embedder, quiet: .seconds(3600))
+            let file = try picture(width: 300, height: 200, in: directory)
+            let added = try await library.add(kind: .picture, attaching: Attachment(name: "a.png", type: "public.png", contents: file))
+            await library.flushEmbedding()
+            let hits = try await library.search("flower")
+            #expect(hits.map(\.id) == [added.item] && hits.first?.place == .picture(added.file))
+        }
+    }
+
     @Test func longDocumentIgnoresStrayChunkUnlessViewportMatches() async throws {
         try await withLibrary { library, directory in
             let fake = fakeEmbedder()

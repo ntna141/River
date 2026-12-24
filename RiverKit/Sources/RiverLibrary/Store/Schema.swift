@@ -180,6 +180,19 @@ enum Schema {
                 }
             }
         }
+        migrator.registerMigration("20261224093000_undoable_edits") { db in
+            try db.execute(sql: """
+                CREATE TABLE undoable_edits (
+                    row            INTEGER PRIMARY KEY,
+                    item_id        TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+                    before         TEXT NOT NULL,
+                    version_before BLOB NOT NULL,
+                    version_after  BLOB NOT NULL,
+                    edited         INTEGER NOT NULL
+                );
+                CREATE INDEX undoable_edits_by_item ON undoable_edits(item_id, row);
+                """)
+        }
         return migrator
     }
 

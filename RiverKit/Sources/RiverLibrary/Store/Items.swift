@@ -173,32 +173,45 @@ enum Items {
         return try Int.fetchOne(statement, arguments: [id.rawValue]) != nil
     }
 
+    static func ids(_ db: Database, startingWith start: String, trashed: Bool, limit: Int) throws -> [Item.ID] {
+        let statement = try db.cachedStatement(
+            sql: """
+                SELECT id FROM items
+                WHERE id >= :start AND substr(id, 1, length(:start)) = :start AND (trashed IS NOT NULL) = :trashed
+                ORDER BY id LIMIT :limit
+                """
+        )
+        return try String.fetchAll(statement, arguments: ["start": start, "trashed": trashed, "limit": limit]).map(Item.ID.init(rawValue:))
+    }
+
     static func get(_ db: Database, _ id: Item.ID) throws -> Item? {
         let statement = try db.cachedStatement(sql: "SELECT \(columns) FROM items WHERE id = ?")
         return try Row.fetchOne(statement, arguments: [id.rawValue]).map(item)
     }
 
     static func list(
-        _ db: Database, before: Item?, limit: Int, tagged tag: String?, kind: Item.Kind? = nil, origin: String? = nil,
-        previewOnly: Bool = false
+        _ db: Database, before: Item?, limit: Int, filter: ItemFilter, previewOnly: Bool = false
     ) throws -> [Item] {
-        var conditions = ["trashed IS NULL"]
         var arguments: [String: (any DatabaseValueConvertible)?] = ["limit": limit]
         let shown = previewOnly ? previewColumns : columns
-        if let kind {
-            conditions.append("kind = :kind")
-            arguments["kind"] = kind.rawValue
-        }
-        if let origin {
-            conditions.append("origin = :origin")
-            arguments["origin"] = origin
-        }
-        if let tag {
-            conditions.append(
-                "EXISTS (SELECT 1 FROM item_tags WHERE item_id = items.id AND tag_id = (SELECT id FROM tags WHERE name = :tag) AND kind != 2)"
-            )
-            arguments["tag"] = tag
-        }
+        let conditions = listed(before: before, filter: filter, &arguments)
+        let statement = try db.cachedStatement(
+            sql: "SELECT \(shown) FROM items WHERE \(conditions) ORDER BY pin NULLS LAST, created DESC, id DESC LIMIT :limit"
+        )
+        return try Row.fetchAll(statement, arguments: StatementArguments(arguments)).map(item)
+    }
+
+    static func count(_ db: Database, before: Item?, filter: ItemFilter) throws -> Int {
+        var arguments: [String: (any DatabaseValueConvertible)?] = [:]
+        let conditions = listed(before: before, filter: filter, &arguments)
+        let statement = try db.cachedStatement(sql: "SELECT count(*) FROM items WHERE \(conditions)")
+        return try Int.fetchOne(statement, arguments: StatementArguments(arguments))!
+    }
+
+    private static func listed(
+        before: Item?, filter: ItemFilter, _ arguments: inout [String: (any DatabaseValueConvertible)?]
+    ) -> String {
+        var conditions = ["trashed IS NULL"] + filter.conditions(&arguments)
         if let before {
             if let pin = before.pin {
                 conditions.append("(pin IS NULL OR pin > :pin OR (pin = :pin AND (created, id) < (:created, :id)))")
@@ -209,11 +222,17 @@ enum Items {
             arguments["created"] = before.createdAt.milliseconds
             arguments["id"] = before.id.rawValue
         }
-        let filter = conditions.joined(separator: " AND ")
+        return conditions.joined(separator: " AND ")
+    }
+
+    static func origins(_ db: Database) throws -> [(name: String, count: Int)] {
         let statement = try db.cachedStatement(
-            sql: "SELECT \(shown) FROM items WHERE \(filter) ORDER BY pin NULLS LAST, created DESC, id DESC LIMIT :limit"
+            sql: """
+                SELECT origin, count(*) AS total FROM items WHERE origin IS NOT NULL AND trashed IS NULL
+                GROUP BY origin ORDER BY total DESC, origin
+                """
         )
-        return try Row.fetchAll(statement, arguments: StatementArguments(arguments)).map(item)
+        return try Row.fetchAll(statement).map { ($0["origin"], $0["total"]) }
     }
 
     static func trashed(_ db: Database) throws -> [Item] {

@@ -12,7 +12,7 @@ def platforms(path):
         return ()
     if path.startswith(("iOS/", "RiverKit/Sources/RiverWeb/")) or path == "script/testflight.sh":
         return ("ios",)
-    if path.startswith(("macOS/", "RiverKit/Sources/RiverMacCapture/", "RiverKit/Sources/RiverHelperLink/")) or path == "script/release.sh":
+    if path.startswith(("macOS/", "RiverKit/Sources/RiverMacCapture/", "RiverKit/Sources/RiverHelperLink/", "RiverKit/Sources/RiverCLI/")) or path == "script/release.sh":
         return ("mac",)
     if path.startswith(("Shared/", "RiverKit/Sources/")) or path in (
         "RiverKit/Package.swift", "RiverKit/Package.resolved", "Config.xcconfig", "project.yml", "script/release-version.sh"
