@@ -8,6 +8,7 @@
     "build": "esbuild src/editor.js --bundle --minify --format=iife --target=safari17 --outfile=../Shared/Editor/editor.js && rm -rf ../Shared/Editor/katex && mkdir -p ../Shared/Editor/katex/fonts && cp node_modules/katex/dist/katex.min.css ../Shared/Editor/katex/ && cp node_modules/katex/dist/fonts/*.woff2 ../Shared/Editor/katex/fonts/"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.8.0",
     "@codemirror/lang-cpp": "^6.0.2",
     "@codemirror/lang-css": "^6.3.0",

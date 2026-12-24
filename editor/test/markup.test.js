@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { ChangeSet, RangeSetBuilder, RangeValue } from "@codemirror/state"
-import { addTableColumn, addTableRow, closeTag, drawingSize, hiddenToEnd, mapPaste, parseTable, pastedLines, picturesToPaste, readTag } from "../src/markup.js"
+import { closeTag, drawingSize, hiddenToEnd, mapPaste, parseTable, pastedLines, picturesToPaste, readTag } from "../src/markup.js"
 
 test("takes the images of a paste unless it also holds words", () => {
   const files = [{ type: "image/png" }, { type: "image/svg+xml" }, { type: "application/pdf" }, { type: "image/jpeg" }]
@@ -127,24 +127,4 @@ test("detects hidden trailing syntax reaching the end of a line", () => {
   const mixed = build([[10, 12, other], [12, 14, hidden]])
   assert.equal(hiddenToEnd(mixed, 10, 0, 14, (v) => v === hidden), false)
   assert.equal(hiddenToEnd(mixed, 12, 0, 14, (v) => v === hidden), true)
-})
-
-test("adds rows and columns to outer-pipe and pipe-free tables", () => {
-  const piped = "| A | B |\n| :--- | ---: |\n| 1 | 2 |"
-  const withRow = addTableRow(piped)
-  assert.ok(withRow)
-  assert.equal(parseTable(withRow.text).rows.length, 2)
-  assert.equal(parseTable(withRow.text).headers.length, 2)
-  const withCol = addTableColumn(withRow.text)
-  assert.ok(withCol)
-  assert.equal(parseTable(withCol.text).headers.length, 3)
-  assert.equal(parseTable(withCol.text).rows.length, 2)
-
-  const bare = "A | B\n--- | ---\n1 | 2"
-  const bareRow = addTableRow(bare)
-  assert.ok(bareRow)
-  assert.equal(parseTable(bareRow.text).rows.length, 2)
-  const bareCol = addTableColumn(bareRow.text)
-  assert.ok(bareCol)
-  assert.equal(parseTable(bareCol.text).headers.length, 3)
 })

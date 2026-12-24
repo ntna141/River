@@ -69,7 +69,9 @@ public struct NoteBlock: Identifiable, Equatable, Sendable {
             } else if let found = trimmed.wholeMatch(of: />\s?(.*)/) {
                 add(.quote, found.1)
             } else if let found = line.wholeMatch(of: /(\s*)(?:[-*+]|(\d+[.)]))\s+(.*)/) {
-                add(.item(marker: found.2.map(String.init) ?? "•", depth: found.1.count / 2), found.3)
+                let box = found.2 == nil ? found.3.prefixMatch(of: /\[([ xX])\]\s/) : nil
+                let marker = box.map { $0.1 == " " ? "☐" : "☑" } ?? found.2.map(String.init) ?? "•"
+                add(.item(marker: marker, depth: found.1.count / 2), box.map { found.3[$0.range.upperBound...] } ?? found.3)
             } else {
                 add(.paragraph, trimmed)
             }

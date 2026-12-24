@@ -117,7 +117,7 @@ struct ArticleView: View {
     }
 
     private var escapeAction: (() -> Void)? {
-        guard isEscapeOn && isKey else { return nil }
+        guard isEscapeOn && isKey && !controller.isMenuOpen else { return nil }
         switch inputMode {
         case .finding:
             return closeFind

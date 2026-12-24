@@ -54,7 +54,8 @@ xcodebuild test \
   -destination "id=$UDID" \
   -derivedDataPath "$DERIVED_DATA" \
   CODE_SIGNING_ALLOWED=NO \
-  -only-testing:RiverTests
+  -only-testing:RiverTests \
+  -only-testing:RiverUITests/EditorBlocksUITests
 
 xcrun simctl io "$UDID" recordVideo --codec=h264 --force "$VIDEO_OUT" &
 REC_PID=$!
@@ -69,7 +70,7 @@ xcodebuild test \
   -destination "id=$UDID" \
   -derivedDataPath "$DERIVED_DATA" \
   CODE_SIGNING_ALLOWED=NO \
-  -only-testing:RiverUITests || TEST_STATUS=$?
+  -only-testing:RiverUITests/EditorFuzzUITests || TEST_STATUS=$?
 
 kill -INT "$REC_PID" 2>/dev/null || true
 wait "$REC_PID" 2>/dev/null || true

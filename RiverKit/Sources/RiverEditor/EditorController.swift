@@ -3,10 +3,11 @@ import AppKit
 #else
 import UIKit
 #endif
+import Observation
 import WebKit
 
 extension MarkdownEditor {
-    @MainActor
+    @MainActor @Observable
     public final class Controller {
         public struct Place: Sendable {
             let isInTitle: Bool
@@ -15,9 +16,29 @@ extension MarkdownEditor {
             let top: Double
         }
 
-        weak var view: EditorWebView?
+        public enum Block: String, Sendable {
+            case title, subhead, numbered, quote, table, code, image, divider, formula
+        }
 
-        public init() {}
+        public enum TableAction: String, Sendable {
+            case addRow = "add-row"
+            case addColumn = "add-col"
+            case alignLeft = "align-left"
+            case alignCenter = "align-center"
+            case alignRight = "align-right"
+            case deleteRow = "delete-row"
+            case deleteColumn = "delete-col"
+            case delete
+        }
+
+        @ObservationIgnored weak var view: EditorWebView?
+        public let canPickImages: Bool
+        public internal(set) var isInTable = false
+        public internal(set) var isMenuOpen = false
+
+        public init(canPickImages: Bool = true) {
+            self.canPickImages = canPickImages
+        }
 
         #if os(macOS)
         public struct FindQuery: Equatable {
@@ -150,6 +171,32 @@ extension MarkdownEditor {
 
         public func prefix(_ mark: String) {
             view?.call("river.prefix(mark)", ["mark": mark])
+        }
+
+        public func insert(_ block: Block) {
+            guard let view else { return }
+            view.callAsyncJavaScript(
+                "return river.insert(name)", arguments: ["name": block.rawValue], in: nil, in: .page
+            ) { [weak view] _ in
+                #if !os(macOS)
+                if block != .image {
+                    view?.becomeFirstResponder()
+                }
+                #endif
+            }
+        }
+
+        public func changeTable(_ action: TableAction) {
+            view?.call("river.table(action)", ["action": action.rawValue])
+        }
+
+        func show(isInTable: Bool, isMenuOpen: Bool) {
+            if self.isInTable != isInTable {
+                self.isInTable = isInTable
+            }
+            if self.isMenuOpen != isMenuOpen {
+                self.isMenuOpen = isMenuOpen
+            }
         }
     }
 }

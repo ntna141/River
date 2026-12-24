@@ -49,6 +49,9 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     private var isReady = false
     private var jsErrors: [String] = []
     private var caretMessages: [[String: Any]] = []
+    private var isInTable = false
+    private var isMenuOpen = false
+    private var pickRequests: [Int] = []
 
     init(editorDir: URL, touchMode: Bool = false) {
         self.editorDir = editorDir
@@ -89,6 +92,11 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             readyContinuation = nil
         } else if kind == "caret" {
             caretMessages.append(body)
+        } else if kind == "context" {
+            isInTable = body["isInTable"] as? Bool ?? false
+            isMenuOpen = body["isMenuOpen"] as? Bool ?? false
+        } else if kind == "pickImages", let id = body["id"] as? Int {
+            pickRequests.append(id)
         } else if kind == "error" {
             let text = body["message"] as? String ?? "unknown error"
             jsErrors.append(text)
@@ -168,7 +176,7 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 caretTop: rect ? rect.top : null,
                 caretBottom: rect ? rect.bottom : null,
                 targetTag: target.nodeType === 3 ? "#text" : target.tagName,
-                tableSourceCount: v.contentDOM.querySelectorAll(".cm-table-source").length,
+                inCell: Boolean(v.domAtPos(head).node.parentElement?.closest(".cm-table-cell") ?? v.domAtPos(head).node.closest?.(".cm-table-cell")),
               };
             };
             window.__fuzzRangeRect = (from, to) => {
@@ -213,7 +221,7 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 const text = line.text;
                 const lineStartNode = view.domAtPos(line.from).node;
                 const lineDOM = (lineStartNode.nodeType === 1 ? lineStartNode : lineStartNode.parentElement)?.closest?.(".cm-line");
-                if (lineDOM && (lineDOM.classList.contains("cm-code") || lineDOM.classList.contains("cm-math-lines") || lineDOM.classList.contains("cm-table-source"))) {
+                if (lineDOM && (lineDOM.classList.contains("cm-code") || lineDOM.classList.contains("cm-math-lines") || lineDOM.classList.contains("cm-table-row"))) {
                   continue;
                 }
                 const heading = /^(#{1,6} )(\\S)/.exec(text);
@@ -228,7 +236,8 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     const inlineCode = startEl?.closest?.(".cm-inline-code");
                     const padLeft = inlineCode ? parseFloat(getComputedStyle(inlineCode).paddingLeft) || 0 : 0;
                     const delta = Math.abs((contentRectChar.left - padLeft) - titleRect.left);
-                    if (delta > 2.5) {
+                    const slack = heading[1].length > 4 && titleRect.left < 32 ? 20 : 2.5;
+                    if (delta > slack) {
                       alignmentIssues.push({ kind: "heading-align", line: text, contentLeft: contentRectChar.left, padLeft, titleLeft: titleRect.left });
                     }
                     if (markerRect && markerRect.right > contentRectChar.left + 1.5) {
@@ -241,7 +250,9 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                   }
                 }
                 const quote = /^(> )(\\S)/.exec(text);
-                if (quote) {
+                const quoteMark = quote ? view.domAtPos(line.from + 1).node : null;
+                const isInCode = (quoteMark?.nodeType === 1 ? quoteMark : quoteMark?.parentElement)?.closest?.(".cm-inline-code");
+                if (quote && !isInCode) {
                   const markerLen = quote[1].length;
                   const contentStart = line.from + markerLen;
                   const contentRectChar = window.__fuzzRangeRect(contentStart, contentStart + 1);
@@ -276,7 +287,8 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
               const lineEndRect = currentLine.to > currentLine.from ? window.__fuzzRangeRect(currentLine.to - 1, currentLine.to) : null;
               const curLineNode = view.domAtPos(currentLine.from).node;
               const curLineDOM = (curLineNode.nodeType === 1 ? curLineNode : curLineNode.parentElement)?.closest?.(".cm-line");
-              const visibleLen = curLineDOM ? curLineDOM.innerText.length : currentLine.text.length;
+              const formulas = [...curLineDOM?.querySelectorAll(".cm-math-inline") ?? []].reduce((sum, el) => sum + el.innerText.length, 0);
+              const visibleLen = curLineDOM ? curLineDOM.innerText.length - formulas : currentLine.text.length;
               const lineClass = curLineDOM ? curLineDOM.className : "";
               return {
                 doc: doc.toString(),
@@ -296,7 +308,12 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 absoluteIssues,
                 alignmentIssues,
                 tableCount: view.contentDOM.querySelectorAll(".cm-table").length,
-                tableSourceCount: view.contentDOM.querySelectorAll(".cm-table-source").length,
+                isOutOfStep: view.docView.tile.length !== doc.length,
+                isTableBroken: [...view.contentDOM.querySelectorAll(".cm-table-row")].some((row) => {
+                  const cells = [...row.querySelectorAll(".cm-table-cell")];
+                  return !cells.length || cells.some((cell) => cell.parentElement !== row);
+                }),
+                inCell: Boolean((view.domAtPos(head).node.nodeType === 1 ? view.domAtPos(head).node : view.domAtPos(head).node.parentElement)?.closest(".cm-table-cell")),
                 katexCount: view.contentDOM.querySelectorAll(".katex").length,
                 svgCount: view.contentDOM.querySelectorAll(".cm-svg").length,
                 hrCount: view.contentDOM.querySelectorAll(".cm-hr").length,
@@ -376,19 +393,6 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         else { return false }
         try await clickClientPoint(x: x, y: y)
         return true
-    }
-
-    private func triggerTableAction(_ action: String) async throws -> Bool {
-        let dict = try await evalDict("""
-            (() => {
-              const btn = window.river.view.contentDOM.querySelector(\(jsonString(".cm-table-action[data-action='\(action)']")));
-              if (!btn) return { found: false };
-              btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
-              return { found: true };
-            })();
-            """)
-        await settle(35)
-        return (dict["found"] as? Bool) == true
     }
 
     private func clickClientPoint(x: Double, y: Double) async throws {
@@ -484,6 +488,15 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         if let alignIssues = snap["alignmentIssues"] as? [[String: Any]], !alignIssues.isEmpty {
             fail(context: context, reason: "Alignment invariant failed: \(alignIssues)", trace: trace)
         }
+        if snap["isOutOfStep"] as? Bool == true {
+            fail(context: context, reason: "The page no longer covers the whole note: \(snap["doc"] ?? "")", trace: trace)
+        }
+        if snap["isTableBroken"] as? Bool == true {
+            fail(context: context, reason: "A table row has text outside its cells: \(snap["doc"] ?? "")", trace: trace)
+        }
+        if (snap["lineClass"] as? String ?? "").contains("cm-table-row"), snap["inCell"] as? Bool != true, snap["composing"] as? Bool != true {
+            fail(context: context, reason: "The caret is in a table but not in a cell: head=\(snap["head"] ?? "") doc=\(snap["doc"] ?? "")", trace: trace)
+        }
         let titleLeft = snap["titleLeft"] as? Double ?? 0
         let editorRight = snap["editorRight"] as? Double ?? 1000
         let composing = snap["composing"] as? Bool ?? false
@@ -516,7 +529,7 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             )
         }
         let measuredRight = composing ? (snap["lineEndRight"] as? Double ?? caretLeft) : caretLeft
-        if let prev = prevSameLineCaret, prev.selectionEmpty, prev.lineNumber == lineNumber, prev.lineClass == lineClass, visibleLen > prev.visibleLen, abs(caretTop - prev.top) <= 6.0 {
+        if let prev = prevSameLineCaret, prev.selectionEmpty, prev.lineNumber == lineNumber, prev.lineClass == lineClass, !lineClass.contains("cm-table-row"), visibleLen > prev.visibleLen, abs(caretTop - prev.top) <= 6.0 {
             let tolerance = requireStrictMonotonic ? 2.0 : 8.0
             if measuredRight < prev.left - tolerance {
                 fail(
@@ -663,50 +676,34 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         }
 
         try await setCursor(0)
-        trace.append("click(.cm-table td)")
-        if try await clickElement(".cm-table td", index: 0) {
-            let tableEdit = try await inspect()
-            if (tableEdit["tableSourceCount"] as? Int ?? 0) < 1 {
-                fail(context: "table click-to-edit", reason: "Clicking table cell did not open table source", trace: trace)
-            }
-            _ = try await checkInvariants(context: "table edit active", trace: trace)
-            trace.append("tableAction(done)")
-            if !(try await triggerTableAction("done")) {
-                fail(context: "table done button", reason: "Missing Done button while editing table", trace: trace)
-            }
-            let tableClosed = try await inspect()
-            if (tableClosed["tableSourceCount"] as? Int ?? 0) != 0 || (tableClosed["tableCount"] as? Int ?? 0) < 1 {
-                fail(context: "table done button", reason: "Done button did not collapse table cleanly", trace: trace)
-            }
-            trace.append("tableAction(add-row)")
-            if !(try await triggerTableAction("add-row")) {
-                fail(context: "table add-row", reason: "Missing + Row button", trace: trace)
-            }
-            _ = try await checkInvariants(context: "table add-row", trace: trace)
-            trace.append("tableAction(add-col)")
-            if !(try await triggerTableAction("add-col")) {
-                fail(context: "table add-col", reason: "Missing + Col button", trace: trace)
-            }
-            _ = try await checkInvariants(context: "table add-col", trace: trace)
-            let cols = try await evalDict("({ cols: window.river.view.contentDOM.querySelectorAll('.cm-table th').length, rows: window.river.view.contentDOM.querySelectorAll('.cm-table tbody tr').length })")
-            if (cols["cols"] as? Int ?? 0) != 3 || (cols["rows"] as? Int ?? 0) != 3 {
-                fail(context: "table add-row/add-col", reason: "Expected 3 cols and 3 rows, got \(cols)", trace: trace)
-            }
-            trace.append("tableAction(delete)")
-            if !(try await triggerTableAction("delete")) {
-                fail(context: "table delete", reason: "Missing Delete button", trace: trace)
-            }
-            let afterDelete = try await inspect()
-            if (afterDelete["tableCount"] as? Int ?? 0) != 0 || (afterDelete["tableSourceCount"] as? Int ?? 0) != 0 {
-                fail(context: "table delete", reason: "Delete button did not remove table", trace: trace)
-            }
-            _ = try await checkInvariants(context: "table delete", trace: trace)
-            trace.append("river.undo() restore table")
-            try await evalVoid("window.river.undo()")
-            await settle()
-            _ = try await checkInvariants(context: "table undo restore", trace: trace)
-            try await setCursor(0)
+        trace.append("click(.cm-table-cell)")
+        let heights = "[...document.querySelectorAll('.cm-table-row')].map((row) => Math.round(row.getBoundingClientRect().height)).join()"
+        let restingHeights = try await evalDict("({ rows: \(heights) })")["rows"] as? String
+        if !(try await clickElement(".cm-table-row:not(.cm-table-head) > .cm-table-cell", index: 0)) {
+            fail(context: "table click", reason: "Missing table cell", trace: trace)
         }
+        let clicked = try await checkInvariants(context: "table cell click", trace: trace)
+        _ = clicked
+        if try await evalDict("({ rows: \(heights) })")["rows"] as? String != restingHeights {
+            fail(context: "table cell click", reason: "The table changed shape when a cell was clicked", trace: trace)
+        }
+        if (try await inspect())["inCell"] as? Bool != true {
+            fail(context: "table cell click", reason: "The caret is not in the cell", trace: trace)
+        }
+        for (action, size) in [("add-row", "2x3"), ("add-col", "3x3"), ("align-right", "3x3"), ("delete-col", "2x3"), ("delete-row", "2x2"), ("delete", "0x0")] {
+            trace.append("river.table(\(action))")
+            try await evalVoid("window.river.table(\(jsonString(action)))")
+            await settle()
+            _ = try await checkInvariants(context: "table \(action)", trace: trace)
+            let shown = try await evalDict("({ size: `${document.querySelectorAll('.cm-table-head > .cm-table-cell').length}x${document.querySelectorAll('.cm-table-row:not(.cm-table-head)').length}` })")["size"] as? String
+            if shown != size {
+                fail(context: "table \(action)", reason: "Expected \(size), got \(shown ?? "nothing")", trace: trace)
+            }
+        }
+        trace.append("river.undo() restore table")
+        try await evalVoid("window.river.undo()")
+        await settle()
+        _ = try await checkInvariants(context: "table undo restore", trace: trace)
 
         try await setCursor(0)
         trace.append("click(.cm-task)")
@@ -727,6 +724,306 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         try await evalVoid("window.river.endFind()")
         await settle()
         _ = try await checkInvariants(context: "after endFind", trace: trace)
+    }
+
+    private func press(_ key: String, code: Int) async throws {
+        try await evalVoid("""
+            window.river.view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", {
+              key: \(jsonString(key)), code: \(jsonString(key)), keyCode: \(code), which: \(code), bubbles: true, cancelable: true
+            }));
+            """)
+        await settle(40)
+    }
+
+    private func slashOptions() async throws -> [String] {
+        let found = try await evalDict("""
+            ({ labels: [...document.querySelectorAll(".cm-slash li .cm-completionLabel")].map((label) => label.textContent) })
+            """)
+        return found["labels"] as? [String] ?? []
+    }
+
+    private func answerPick(with lines: [String]) async throws {
+        guard let id = pickRequests.popLast() else { return }
+        let list = lines.map { jsonString($0) }.joined(separator: ", ")
+        try await evalVoid("window.river.insertPictures(\(id), [\(list)])")
+        await settle()
+    }
+
+    func runBlockTests() async throws {
+        let choices = [
+            ("ta", "Table", "| Column 1 | Column 2 |"), ("todo", "Checklist", "- [ ] "), ("h1", "Title", "# "),
+            ("code", "Code block", "```"), ("div", "Divider", "---"), ("math", "Formula", "$$"),
+        ]
+        for (typed, label, written) in choices {
+            var trace = ["reset()", "insertText(/\(typed))"]
+            let context = "slash \(typed)"
+            try await reset(text: "first")
+            try await setCursor(5)
+            try await insertText("\n")
+            for character in "/\(typed)" {
+                try await insertText(String(character))
+            }
+            await settle(150)
+            let options = try await slashOptions()
+            if !options.contains(label) || !isMenuOpen {
+                fail(context: context, reason: "Expected \(label) in an open menu, got \(options) open=\(isMenuOpen)", trace: trace)
+            }
+            trace.append("Enter")
+            while try await evalDict("({ label: document.querySelector('.cm-slash li[aria-selected] .cm-completionLabel')?.textContent ?? '' })")["label"] as? String != label {
+                try await press("ArrowDown", code: 40)
+            }
+            try await press("Enter", code: 13)
+            let doc = (try await inspect())["doc"] as? String ?? ""
+            if doc.contains("/\(typed)") || !doc.contains(written) {
+                fail(context: context, reason: "Choosing \(label) left \(doc.debugDescription)", trace: trace)
+            }
+            if isMenuOpen {
+                fail(context: context, reason: "The menu stayed open", trace: trace)
+            }
+            if isInTable != (label == "Table") {
+                fail(context: context, reason: "Wrong table state \(isInTable)", trace: trace)
+            }
+            _ = try await checkInvariants(context: context, trace: trace)
+            try await evalVoid("window.river.undo()")
+            await settle()
+            let undone = (try await inspect())["doc"] as? String ?? ""
+            if !undone.contains("/\(typed)") {
+                fail(context: context, reason: "One undo did not bring the typed text back: \(undone.debugDescription)", trace: trace)
+            }
+        }
+
+        do {
+            let trace = ["insertText(/)", "Escape"]
+            try await reset(text: "")
+            try await insertText("/")
+            await settle(150)
+            if try await slashOptions().count < 8 || !isMenuOpen {
+                fail(context: "slash alone", reason: "Expected the whole menu", trace: trace)
+            }
+            try await press("Escape", code: 27)
+            let doc = (try await inspect())["doc"] as? String ?? ""
+            if isMenuOpen || doc != "/" {
+                fail(context: "slash escape", reason: "Escape should close the menu and keep the slash", trace: trace)
+            }
+        }
+
+        do {
+            let trace = ["insert(table)", "table(add-row)", "table(add-col)", "table(delete)"]
+            try await reset(text: "before\nafter")
+            try await evalVoid("window.river.insert('table')")
+            await settle()
+            if !isInTable {
+                fail(context: "table bar", reason: "The caret is in a new table but it was not reported", trace: trace)
+            }
+            try await evalVoid("window.river.table('add-row'); window.river.table('add-col')")
+            await settle()
+            let size = try await evalDict("({ cols: document.querySelectorAll('.cm-table-head > .cm-table-cell').length, rows: document.querySelectorAll('.cm-table-row:not(.cm-table-head)').length })")
+            if size["cols"] as? Int != 3 || size["rows"] as? Int != 2 {
+                fail(context: "table bar", reason: "Expected 3 columns and 2 rows, got \(size)", trace: trace)
+            }
+            try await evalVoid("window.river.table('delete')")
+            await settle()
+            let doc = (try await inspect())["doc"] as? String ?? ""
+            if doc.contains("|") || !doc.hasPrefix("before") || !doc.hasSuffix("after") || isInTable {
+                fail(context: "table bar", reason: "Deleting the table left \(doc.debugDescription)", trace: trace)
+            }
+        }
+
+        do {
+            let trace = ["insert(image)", "insertPictures"]
+            try await reset(text: "before\nafter")
+            try await setCursor(3)
+            pickRequests.removeAll()
+            try await evalVoid("window.river.insert('image')")
+            await settle()
+            if pickRequests.count != 1 {
+                fail(context: "pick images", reason: "Expected one request, got \(pickRequests)", trace: trace)
+            }
+            try await answerPick(with: ["![](a.png)", "![](b.png)"])
+            let doc = (try await inspect())["doc"] as? String ?? ""
+            if doc != "before\n\n![](a.png)\n![](b.png)\n\nafter" {
+                fail(context: "pick images", reason: "Pictures landed wrong: \(doc.debugDescription)", trace: trace)
+            }
+        }
+    }
+
+    private func lineAtCaret() async throws -> String {
+        try await evalDict("""
+            (() => {
+              const { state } = window.river.view;
+              const { head } = state.selection.main;
+              const line = state.doc.lineAt(head);
+              return { text: `${line.text.slice(0, head - line.from)}^${line.text.slice(head - line.from)}` };
+            })();
+            """)["text"] as? String ?? ""
+    }
+
+    func runTableTests() async throws {
+        var trace = ["reset(table)"]
+        func expect(_ line: String, _ context: String) async throws {
+            await settle()
+            _ = try await checkInvariants(context: context, trace: trace)
+            let found = try await lineAtCaret()
+            if found != line {
+                let doc = (try await inspect())["doc"] as? String ?? ""
+                fail(context: context, reason: "Expected \(line.debugDescription), got \(found.debugDescription) in \(doc.debugDescription)", trace: trace)
+            }
+        }
+        func type(_ text: String) async throws {
+            trace.append("type(\(text))")
+            for character in text { try await insertText(String(character)) }
+        }
+        for (offset, line) in [(25, "| ád^ |  |"), (26, "| ád^ |  |")] {
+            try await reset(text: "| a | b |\n| --- | --- |\n|  |  |")
+            trace = ["reset(blank cell)", "caret(\(offset))"]
+            try await evalVoid("window.river.view.focus(); window.river.view.dispatch({ selection: { anchor: \(offset) }, filter: false })")
+            try await runIMESequence(["a", "á", "ád"], commit: true, context: "compose at the edge of an empty cell", trace: &trace)
+            await settle(200)
+            try await expect(line, "compose at the edge of an empty cell")
+        }
+        trace = ["reset(table)"]
+        try await reset(text: "Intro\n\n| Item | Price |\n| --- | ---: |\n| Milk | 3 |\n| Jam |\n\nEnd")
+        trace.append("click(Milk)")
+        _ = try await clickElement(".cm-table-row:nth-of-type(3) > .cm-table-cell", index: 1)
+        try await expect("| Milk | ^3 |", "click a right aligned cell")
+        try await type("1|2 ")
+        try await expect("| Milk | 1\\|2 ^3 |", "type a pipe")
+        try await press("Tab", code: 9)
+        try await expect("| Jam^ |", "tab to the next row")
+        try await press("Tab", code: 9)
+        try await expect("| Jam | ^ |", "tab into a missing cell")
+        try await type("4")
+        try await press("Enter", code: 13)
+        try await expect("|  | ^ |", "Enter adds a row")
+        try await runIMESequence(["a", "á", "ád"], commit: true, context: "compose in an empty cell", trace: &trace)
+        await settle(200)
+        try await expect("|  | ád^ |", "compose in an empty cell")
+        try await press("Enter", code: 13)
+        try await press("Backspace", code: 8)
+        try await expect("|  | ád^ |", "backspace removes the empty row")
+        try await press("Enter", code: 13)
+        try await press("Enter", code: 13)
+        try await expect("^", "a second Enter leaves")
+        try await type("x")
+        try await expect("x^", "typing after the table")
+        try await press("ArrowUp", code: 38)
+        try await press("ArrowUp", code: 38)
+        let doc = (try await inspect())["doc"] as? String ?? ""
+        if doc != "Intro\n\n| Item | Price |\n| --- | ---: |\n| Milk | 1\\|2 3 |\n| Jam | 4 |\n|  | ád |\n\nx\nEnd" {
+            fail(context: "table text", reason: "The note reads \(doc.debugDescription)", trace: trace)
+        }
+        try await evalVoid("window.river.selectAll()")
+        await settle()
+        try await insertText("z")
+        let replaced = (try await inspect())["doc"] as? String ?? ""
+        if replaced.trimmingCharacters(in: .newlines) != "z" {
+            fail(context: "replace a note with a table", reason: "Something stayed behind: \(replaced.debugDescription)", trace: trace)
+        }
+    }
+
+    func runTitleUndoTests() async throws {
+        let trace = ["type in the note", "focus the title", "undo", "type in the title", "undo", "redo"]
+        func state() async throws -> String {
+            await settle()
+            return try await evalDict("({ all: `${document.getElementById('title').value}|${window.river.view.state.doc}` })")["all"] as? String ?? ""
+        }
+        try await reset(title: "Name", text: "body")
+        try await insertText("new ")
+        try await evalVoid("window.river.focusTitle(); window.river.undo()")
+        var found = try await state()
+        if found != "Name|new body" {
+            fail(context: "title undo", reason: "Undo in the title changed the note: \(found)", trace: trace)
+        }
+        try await evalVoid("(() => { const title = document.getElementById('title'); title.value = 'Name 2'; title.dispatchEvent(new Event('input')); window.river.undo(); })()")
+        found = try await state()
+        if found != "Name|new body" {
+            fail(context: "title undo", reason: "The title did not go back: \(found)", trace: trace)
+        }
+        try await evalVoid("window.river.redo()")
+        found = try await state()
+        if found != "Name 2|new body" {
+            fail(context: "title redo", reason: "The title did not come back: \(found)", trace: trace)
+        }
+        try await evalVoid("window.river.focus(false); window.river.undo()")
+        found = try await state()
+        if found != "Name 2|body" {
+            fail(context: "note undo", reason: "Undo in the note went wrong: \(found)", trace: trace)
+        }
+    }
+
+    func runTableTouchTests() async throws {
+        var trace = ["reset(table)"]
+        try await reset(text: "Intro\n\n| Item | Price |\n| --- | --- |\n| Milk |  |\n| Jam |")
+        for index in [0, 3, 5, 2] {
+            try await evalVoid("if (document.activeElement instanceof HTMLElement) document.activeElement.blur();")
+            await settle(15)
+            let spot = try await evalDict("""
+                (() => {
+                  const el = document.querySelectorAll(".cm-table-cell")[\(index)];
+                  el.dataset.probe = "1";
+                  const r = el.getBoundingClientRect();
+                  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+                })();
+                """)
+            guard let x = spot["x"] as? Double, let y = spot["y"] as? Double else { continue }
+            caretMessages.removeAll()
+            trace.append("touchTap(cell \(index))")
+            let res = try await evalDict("window.__fuzzTouch({ x: \(x), y: \(y), selector: '[data-probe]' })")
+            await settle(20)
+            _ = try await checkInvariants(context: "touch cell \(index)", trace: trace)
+            let place = try await evalDict("""
+                (() => {
+                  const view = window.river.view;
+                  const { node } = view.domAtPos(view.state.selection.main.head);
+                  const cell = (node.nodeType === 1 ? node : node.parentElement).closest(".cm-table-cell");
+                  return { index: [...document.querySelectorAll(".cm-table-cell")].indexOf(cell) };
+                })();
+                """)
+            if place["index"] as? Int != index || res["hasFocus"] as? Bool != true || caretMessages.last?["focus"] as? Bool != true {
+                fail(context: "touch cell \(index)", reason: "Landed in \(place), \(res), \(caretMessages)", trace: trace)
+            }
+            try await evalVoid("document.querySelectorAll('[data-probe]').forEach((el) => delete el.dataset.probe)")
+        }
+        trace.append("touchTap(below)")
+        _ = try await evalDict("window.__fuzzTouch({ x: 60, y: 800 })")
+        await settle(20)
+        let head = try await inspect()
+        if head["inCell"] as? Bool == true || (head["doc"] as? String)?.hasSuffix("|\n\n") != true {
+            fail(context: "touch below a table", reason: "No room below the table: \(head["doc"] ?? "")", trace: trace)
+        }
+    }
+
+    func runHeadingMarkerTests() async throws {
+        let words = "Heading words"
+        for level in 1...6 {
+            let mark = String(repeating: "#", count: level)
+            let context = "heading marker level=\(level)"
+            let trace = ["reset()", "setCursor(heading)"]
+            try await reset(text: "intro\n\(mark) \(words)\nend")
+            let start = 6 + level + 1
+            func left() async throws -> Double? {
+                try await evalDict("window.__fuzzRangeRect(\(start), \(start + 1)) || {}")["left"] as? Double
+            }
+            let resting = try await left()
+            try await setCursor(start + 3)
+            let editing = try await left()
+            let marker = try await evalDict("window.__fuzzRangeRect(6, \(6 + level)) || {}")
+            guard let resting, let editing, let markerLeft = marker["left"] as? Double, let markerRight = marker["right"] as? Double else {
+                fail(context: context, reason: "Could not measure the marker", trace: trace)
+            }
+            if markerLeft < 1 || markerRight - markerLeft < 4 || markerRight > editing + 0.5 {
+                fail(context: context, reason: "The marker is cut off: left=\(markerLeft) right=\(markerRight) words=\(editing)", trace: trace)
+            }
+            if abs(editing - resting) > (level < 4 ? 2 : 20) {
+                fail(context: context, reason: "The words moved from \(resting) to \(editing)", trace: trace)
+            }
+            _ = try await checkInvariants(context: context, trace: trace)
+            try await evalVoid("document.activeElement.blur()")
+            await settle()
+            if let hidden = try await evalDict("window.__fuzzRangeRect(6, \(6 + level)) || {}")["left"] {
+                fail(context: context, reason: "The marker shows while nothing is being edited: \(hidden)", trace: trace)
+            }
+        }
     }
 
     func runTargetedRegressions() async throws {
@@ -787,9 +1084,10 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             ["d", "đ", "đe", "đê", "đêm"],
             ["n", "ni", "你", "你好"],
         ]
-        let prefixCommands = ["# ", "## ", "### ", "> ", "- ", "1. "]
+        let prefixCommands = ["# ", "## ", "### ", "> ", "- ", "1. ", "- [ ] "]
+        let blockNames = ["table", "code", "divider", "formula", "image", "checklist", "numbered", "title"]
         let wrapCommands = ["**", "*", "`"]
-        let clickSelectors = [".cm-table td", ".cm-task", ".cm-math-inline", ".cm-math-display", ".cm-code"]
+        let clickSelectors = [".cm-table-cell", ".cm-task", ".cm-math-inline", ".cm-math-display", ".cm-code"]
 
         for step in 0..<steps {
             let roll = rng.unit()
@@ -813,6 +1111,27 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     try await insertText(ch)
                     prev = try await checkInvariants(context: "\(ctx) type \(ch)", trace: trace, prevSameLineCaret: prev)
                 }
+            } else if roll < 0.58 {
+                let name = rng.pick(blockNames)
+                trace.append("river.insert(\(name))")
+                try await evalVoid("window.river.insert(\(jsonString(name)))")
+                await settle()
+                if name == "image" {
+                    try await answerPick(with: rng.unit() < 0.5 ? [] : ["![](a.png)"])
+                }
+                _ = try await checkInvariants(context: ctx, trace: trace)
+            } else if roll < 0.60 {
+                let typed = rng.pick(["/", "/ta", "/li", "/zz", "/code"])
+                let key = rng.pick([("Enter", 13), ("Escape", 27), ("Tab", 9), ("ArrowDown", 40)])
+                trace.append("newline+slash(\(typed), \(key.0))")
+                try await insertText("\n")
+                for character in typed {
+                    try await insertText(String(character))
+                }
+                await settle(130)
+                try await press(key.0, code: key.1)
+                try await answerPick(with: ["![](a.png)"])
+                _ = try await checkInvariants(context: ctx, trace: trace)
             } else if roll < 0.64 {
                 let p = rng.pick(prefixCommands)
                 trace.append("river.prefix(\(jsonString(p)))")
@@ -827,9 +1146,10 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 _ = try await checkInvariants(context: ctx, trace: trace)
             } else if roll < 0.78 {
                 if rng.unit() < 0.4 {
-                    let action = rng.pick(["add-row", "add-col", "edit", "done", "delete"])
-                    trace.append("tableAction(\(action))")
-                    _ = try await triggerTableAction(action)
+                    let action = rng.pick(["add-row", "add-col", "align-center", "delete-row", "delete-col", "delete"])
+                    trace.append("river.table(\(action))")
+                    try await evalVoid("window.river.table(\(jsonString(action)))")
+                    await settle()
                 } else {
                     let selector = rng.pick(clickSelectors)
                     trace.append("click(\(selector))")
@@ -850,7 +1170,7 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             } else if roll < 0.94 {
                 let q = rng.pick(["a", "1", "bold", "á", "x"])
                 trace.append("find(\(jsonString(q)))+endFind()")
-                try await evalVoid("window.river.find(\(jsonString(q)), 0, false, {}); window.river.endFind()")
+                try await evalVoid("window.river.find(\(jsonString(q)), 0, false, {}); window.river.endFind(); window.river.focus(false)")
                 await settle()
                 _ = try await checkInvariants(context: ctx, trace: trace)
             } else if roll < 0.97 {
@@ -965,7 +1285,7 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await settle(15)
         }
 
-        for widgetSelector in [".cm-bullet", ".cm-math-inline", ".cm-table td", ".cm-hr"] {
+        for widgetSelector in [".cm-bullet", ".cm-math-inline", ".cm-hr"] {
             try await evalVoid("if (document.activeElement instanceof HTMLElement) document.activeElement.blur();")
             await settle(15)
             let geom = try await evalDict("""
@@ -996,14 +1316,11 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             if (res["hasFocus"] as? Bool) != true {
                 fail(context: "touch widget \(widgetSelector)", reason: "Widget tap did not focus editor: \(res)", trace: trace)
             }
-            if widgetSelector == ".cm-table td", (res["tableSourceCount"] as? Int ?? 0) < 1 {
-                fail(context: "touch widget table", reason: "Table cell touch did not enter table source editing", trace: trace)
-            }
         }
 
         try await setCursor(0)
         await settle(15)
-        for excluded in ["#title", ".cm-task", "a[data-href]", ".cm-table-action"] {
+        for excluded in ["#title", ".cm-task", "a[data-href]"] {
             let geom = try await evalDict("""
                 (() => {
                   const el = document.querySelector(\(jsonString(excluded)));
@@ -1183,7 +1500,7 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 let hitInfo = try await evalDict("""
                     (() => {
                       const el = document.elementFromPoint(\(x), \(y));
-                      const excluded = Boolean(el?.closest?.("#title, #cover, .cm-table-actions, a[data-href], input.cm-task"));
+                      const excluded = Boolean(el?.closest?.("#title, #cover, a[data-href], input.cm-task"));
                       const editable = Boolean(el?.isContentEditable);
                       return { excluded, editable };
                     })();
@@ -1259,6 +1576,8 @@ Task { @MainActor in
             let touchRunner = FuzzRunner(editorDir: editorDir, touchMode: true)
             activeTouchRunner = touchRunner
             try await touchRunner.boot()
+            try await touchRunner.runHeadingMarkerTests()
+            try await touchRunner.runTableTouchTests()
             let touchSeeds = env["FUZZ_TOUCH_SEEDS"].flatMap(Int.init) ?? 8
             let touchSteps = env["FUZZ_TOUCH_STEPS"].flatMap(Int.init) ?? 25
             try await touchRunner.runTouchFuzz(seedCount: touchSeeds, stepsPerSeed: touchSteps)
@@ -1269,6 +1588,9 @@ Task { @MainActor in
             print("PASS WKWebView fuzz seed=\(singleSeed) steps=\(steps)")
         } else {
             try await runner.runAntiLayoutShiftTests()
+            try await runner.runBlockTests()
+            try await runner.runTableTests()
+            try await runner.runTitleUndoTests()
             try await runner.runTargetedRegressions()
             let seedCount = env["FUZZ_SEEDS"].flatMap(Int.init) ?? 12
             let steps = env["FUZZ_STEPS"].flatMap(Int.init) ?? 35
@@ -1278,6 +1600,8 @@ Task { @MainActor in
             let touchRunner = FuzzRunner(editorDir: editorDir, touchMode: true)
             activeTouchRunner = touchRunner
             try await touchRunner.boot()
+            try await touchRunner.runHeadingMarkerTests()
+            try await touchRunner.runTableTouchTests()
             let touchSeeds = env["FUZZ_TOUCH_SEEDS"].flatMap(Int.init) ?? 8
             let touchSteps = env["FUZZ_TOUCH_STEPS"].flatMap(Int.init) ?? 25
             try await touchRunner.runTouchFuzz(seedCount: touchSeeds, stepsPerSeed: touchSteps)

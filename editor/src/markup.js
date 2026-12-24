@@ -63,7 +63,7 @@ export function drawingSize(source) {
   return size && size[0] > 0 && size[1] > 0 ? size : null
 }
 
-function splitTableRow(line, lineStart) {
+export function splitTableRow(line, lineStart) {
   let start = 0
   let end = line.length
   while (start < end && (line[start] === " " || line[start] === "\t")) start += 1
@@ -82,7 +82,10 @@ function splitTableRow(line, lineStart) {
     let right = cellEnd
     while (left < right && (line[left] === " " || line[left] === "\t")) left += 1
     while (right > left && (line[right - 1] === " " || line[right - 1] === "\t")) right -= 1
-    cells.push({ text: line.slice(left, right).replace(/\\\|/g, "|"), offset: lineStart + left })
+    cells.push({
+      text: line.slice(left, right).replace(/\\\|/g, "|"), offset: lineStart + left,
+      open: lineStart + cellStart, close: lineStart + cellEnd,
+    })
   }
   for (let at = start; at < end; at += 1) {
     const ch = line[at]
@@ -127,39 +130,6 @@ export function parseTable(source) {
     rows.push(cells)
   }
   return { headers, alignments, rows }
-}
-
-export function addTableRow(source) {
-  const table = parseTable(source)
-  if (!table) return null
-  const cols = table.headers.length
-  const outer = source.trimStart().startsWith("|")
-  const row = outer
-    ? `| ${Array(cols).fill("").join(" | ")} |`
-    : Array(cols).fill(" ").join("|")
-  const cursorOffset = source.length + 1 + (outer ? 2 : 0)
-  return { text: `${source}\n${row}`, cursorOffset }
-}
-
-export function addTableColumn(source) {
-  const table = parseTable(source)
-  if (!table) return null
-  const lines = source.split("\n")
-  const outer = source.trimStart().startsWith("|")
-  let cursorOffset = 0
-  const next = lines.map((line, index) => {
-    const trimmed = line.trimEnd()
-    if (!trimmed) return line
-    const cell = index === 1 ? "---" : (!outer && index === 0 ? "Col" : " ")
-    if (outer) {
-      const base = trimmed.endsWith("|") ? trimmed : `${trimmed} |`
-      if (index === 0) cursorOffset = base.length + 1
-      return `${base} ${cell} |`
-    }
-    if (index === 0) cursorOffset = trimmed.length + 3
-    return `${trimmed} | ${cell}`
-  })
-  return { text: next.join("\n"), cursorOffset }
 }
 
 export function hiddenToEnd(decorations, pos, lineFrom, lineTo, isHidden) {

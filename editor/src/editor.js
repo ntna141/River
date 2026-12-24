@@ -1,12 +1,15 @@
-import { EditorSelection, EditorState, StateEffect, StateField, Transaction } from "@codemirror/state"
-import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from "@codemirror/view"
+import { EditorSelection, EditorState, Prec, StateEffect, StateField, Transaction } from "@codemirror/state"
+import { Decoration, EditorView, ViewPlugin, WidgetType, getTooltip, keymap, showTooltip, tooltips } from "@codemirror/view"
+import { acceptCompletion, autocompletion, completionStatus, pickedCompletion } from "@codemirror/autocomplete"
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore, redo, redoDepth, selectAll, undo, undoDepth } from "@codemirror/commands"
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown"
 import { languages } from "./languages.js"
 import { HighlightStyle, forceParsing, indentUnit, syntaxHighlighting, syntaxTree } from "@codemirror/language"
 import { tags as t } from "@lezer/highlight"
 import katex from "katex"
-import { addTableColumn, addTableRow, closeTag, drawingSize, hiddenToEnd, inlineTags, mapPaste, palette, parseTable, pastedLines, picturesToPaste, readTag } from "./markup.js"
+import { closeTag, drawingSize, hiddenToEnd, inlineTags, mapPaste, palette, pastedLines, picturesToPaste, readTag } from "./markup.js"
+import { changeTable, crossesCells, enterCell, eraseBack, goAlong, goDown, leaveAbove, leaveBelow, nearestCell, tableAt, tableState, tables } from "./tables.js"
+import { blockChange, blockOptions, insertBlock, markLines, matchingBlocks, slashChange, slashQuery } from "./blocks.js"
 import { colorTransaction, highlightSyntax } from "./colors.js"
 import { endFind, find, findState } from "./find.js"
 
@@ -29,6 +32,7 @@ const pastes = new Map()
 
 const setPictures = StateEffect.define()
 const hold = StateEffect.define()
+const refresh = StateEffect.define()
 
 const held = StateField.define({
   create: () => null,
@@ -39,6 +43,7 @@ const held = StateField.define({
 })
 
 const isHoldChange = (tr) => tr.effects.some((effect) => effect.is(hold))
+const isRefresh = (tr) => tr.effects.some((effect) => effect.is(refresh))
 
 const style = HighlightStyle.define([
   { tag: t.heading, fontWeight: "700", color: "var(--ink)" },
@@ -127,44 +132,43 @@ const theme = EditorView.theme({
   ".cm-html-span.red": { color: "light-dark(#a1162e, #ffa6a6)" },
   ".cm-html-code": { fontFamily: "var(--mono)", fontSize: "0.85em" },
   ".cm-svg img": { width: "100%", maxHeight: `${tallestDrawing}px`, objectFit: "contain", objectPosition: "left top" },
-  ".cm-table-wrap": { position: "relative", padding: "8px 0 12px" },
-  ".cm-table-scroll": { overflowX: "auto" },
-  ".cm-table-actions": {
-    position: "absolute", top: "14px", right: "6px", display: "flex", alignItems: "center", gap: "2px",
-    padding: "2px", borderRadius: "7px", backgroundColor: "var(--page)", border: "1px solid var(--faint)",
-    boxShadow: "0 2px 8px rgba(0, 0, 0, 0.08)", opacity: "0", pointerEvents: "none",
-    transition: "opacity 0.14s ease", zIndex: "2",
+  ".cm-table-scroll": { overflowX: "auto", padding: "8px 0 12px" },
+  ".cm-tooltip.cm-slash": {
+    border: "none", borderRadius: "13px", padding: "6px", overflow: "hidden",
+    backgroundColor: "light-dark(#ffffff, #1c1c1e)",
+    boxShadow: "0 5px 24px light-dark(rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.6)), 0 0 0 1px light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1))",
   },
-  ".cm-table-wrap:hover .cm-table-actions, .cm-table-wrap:focus-within .cm-table-actions": {
-    opacity: "1", pointerEvents: "auto",
+  ".cm-tooltip.cm-slash > ul": { fontFamily: "inherit", minWidth: "220px", maxHeight: "var(--slash-height, 268px)", scrollbarWidth: "none" },
+  ".cm-tooltip.cm-slash > ul > li": {
+    display: "flex", alignItems: "center", gap: "9px", height: "34px", padding: "0 8px", borderRadius: "8px",
+    fontSize: "14px", lineHeight: "1", color: "var(--ink)", cursor: "default",
   },
-  ".cm-table-action": {
-    appearance: "none", border: "none", background: "transparent", color: "var(--gray)",
-    font: "500 11.5px/1 -apple-system, BlinkMacSystemFont, sans-serif",
-    padding: "5px 7px", borderRadius: "5px", cursor: "pointer", whiteSpace: "nowrap",
+  ".cm-tooltip.cm-slash > ul > li[aria-selected]": { backgroundColor: "var(--chip)", color: "var(--ink)" },
+  ".cm-slash-icon": { width: "18px", flex: "none", color: "var(--gray)", fontSize: "12px", fontWeight: "600" },
+  ".cm-slash-icon svg": {
+    display: "block", width: "18px", height: "18px", fill: "none", stroke: "currentColor", strokeWidth: "1.6",
+    strokeLinecap: "round", strokeLinejoin: "round",
   },
-  ".cm-table-action:hover": { backgroundColor: "var(--chip)", color: "var(--ink)" },
-  ".cm-table-action[data-action='delete']:hover": { backgroundColor: "rgba(255, 59, 48, 0.12)", color: "#d70015" },
+  ".cm-slash .cm-completionDetail": {
+    margin: "0 0 0 auto", paddingLeft: "16px", fontStyle: "normal", fontFamily: "var(--mono)", fontSize: "11px", color: "var(--gray)",
+  },
   ".cm-table": {
-    width: "100%", borderCollapse: "separate", borderSpacing: "0", fontSize: "14px", lineHeight: "1.5",
-    fontVariantNumeric: "tabular-nums", border: "1px solid var(--faint)", borderRadius: "8px", overflow: "hidden",
+    display: "table", boxSizing: "border-box", width: "100%", borderCollapse: "separate", borderSpacing: "0", fontSize: "14px",
+    lineHeight: "1.5", fontVariantNumeric: "tabular-nums", border: "1px solid var(--faint)", borderRadius: "8px", overflow: "hidden",
   },
-  ".cm-table th, .cm-table td": {
-    padding: "8px 12px", textAlign: "left", verticalAlign: "top",
+  ".cm-table > .cm-table-row": { display: "table-row", color: "var(--body)" },
+  ".cm-table > .cm-table-head": { color: "var(--ink)", backgroundColor: "var(--code-background)" },
+  ".cm-table-row > br, .cm-table-row > img, .cm-table-rule": { display: "none" },
+  ".cm-table-cell": {
+    display: "table-cell", boxSizing: "border-box", height: "38px", minWidth: "44px", padding: "8px 12px", textAlign: "left", verticalAlign: "top",
     borderBottom: "1px solid var(--faint)", borderRight: "1px solid var(--faint)",
   },
-  ".cm-table th:last-child, .cm-table td:last-child": { borderRight: "none" },
-  ".cm-table tbody tr:last-child td": { borderBottom: "none" },
-  ".cm-table:not(:has(tbody tr)) thead th": { borderBottom: "none" },
-  ".cm-table th": { fontWeight: "600", color: "var(--ink)", backgroundColor: "var(--code-background)" },
-  ".cm-table td": { color: "var(--body)" },
-  ".cm-table strong": { fontWeight: "650", color: "var(--ink)" },
-  ".cm-table del": { color: "var(--gray)" },
+  ".cm-table-cell:not(:has(~ .cm-table-cell))": { borderRight: "none" },
+  ".cm-table-last > .cm-table-cell": { borderBottom: "none" },
   ".cm-table-link": {
     color: "var(--ink)", textDecoration: "underline", textDecorationColor: "var(--faint)",
     textUnderlineOffset: "3px", cursor: "pointer",
   },
-  ".cm-table-source": { fontFamily: "var(--mono)", fontSize: "13px", lineHeight: "1.6", color: "var(--code-text)" },
 })
 
 class Bullet extends WidgetType {
@@ -352,10 +356,14 @@ function cursors(state) {
 }
 
 const markerWidths = new Map()
+const smallestMarker = 9
 let markerProbe = null
+let gutter = 32
 
-function measureMarker(mark, hasSpace, level, isQuote = false) {
-  const key = `${level}:${isQuote ? 1 : 0}:${mark}:${hasSpace ? 1 : 0}`
+const headingFont = (level) => ({ 1: [28, "-0.4px"], 2: [21, "-0.2px"], 3: [18, "0px"] })[level] ?? [16, "0px"]
+
+function measureMarker(mark, hasSpace, level, isQuote = false, markSize = null) {
+  const key = `${level}:${isQuote ? 1 : 0}:${mark}:${hasSpace ? 1 : 0}:${markSize ?? ""}`
   const cached = markerWidths.get(key)
   if (cached !== undefined) return cached
   if (!markerProbe) {
@@ -363,13 +371,13 @@ function measureMarker(mark, hasSpace, level, isQuote = false) {
     markerProbe.style.cssText = "position:fixed;top:-9999px;left:-9999px;visibility:hidden;white-space:pre;pointer-events:none;"
     document.body.appendChild(markerProbe)
   }
-  const sizes = { 1: ["28px", "-0.4px"], 2: ["21px", "-0.2px"], 3: ["18px", "0px"] }
-  const [size, tracking] = sizes[level] ?? ["16px", "0px"]
-  markerProbe.style.fontSize = size
+  const [size, tracking] = headingFont(level)
+  markerProbe.style.fontSize = `${size}px`
   markerProbe.style.letterSpacing = tracking
   markerProbe.textContent = ""
   const prefix = document.createElement("span")
   prefix.style.fontWeight = "400"
+  if (markSize) prefix.style.fontSize = `${markSize}px`
   prefix.textContent = mark
   markerProbe.appendChild(prefix)
   if (hasSpace) {
@@ -383,8 +391,21 @@ function measureMarker(mark, hasSpace, level, isQuote = false) {
   return width
 }
 
+function fitMarker(mark, hasSpace, level) {
+  const room = Math.max(0, gutter - 3)
+  const width = measureMarker(mark, hasSpace, level)
+  if (width <= room) return { width, style: null }
+  const space = hasSpace ? measureMarker("", true, level) : 0
+  const fitted = (headingFont(level)[0] * (room - space)) / (width - space)
+  const size = Math.max(smallestMarker, Math.floor(fitted * 10) / 10)
+  const fittedWidth = measureMarker(mark, hasSpace, level, false, size)
+  const pull = Math.max(0, Math.min(fittedWidth - room, space - 1.5))
+  return { width: Math.min(room, fittedWidth - pull), style: `font-size: ${size}px; margin-right: ${-pull}px` }
+}
+
 function livePreview(view) {
   const { state } = view
+  const isEditing = document.activeElement === view.contentDOM
   const { heads, lines } = cursors(state)
   const onLine = (pos) => lines.has(state.doc.lineAt(pos).number)
   const touches = (from, to) => heads.some((head) => head >= from && head <= to)
@@ -397,16 +418,26 @@ function livePreview(view) {
   const hideMarks = (node, mark) => {
     for (const child of node.node.getChildren(mark)) conceal(child.from, child.to)
   }
+  const linkInTable = (node) => {
+    const url = node.node.getChild("URL")
+    if (!url || node.node.parent?.name !== "TableCell") return
+    add(node.from, node.to, Decoration.mark({
+      tagName: "a", class: "cm-table-link", attributes: { "data-href": state.sliceDoc(url.from, url.to) },
+    }))
+  }
   const hang = (from, to, level, isQuote = false) => {
     const end = withSpace(to)
-    if (!onLine(from)) return add(from, end, hide)
+    if (!isEditing || !onLine(from)) return add(from, end, hide)
     const line = state.doc.lineAt(from)
     if (from !== line.from) return
     const hasSpace = end > to
-    const width = measureMarker(state.sliceDoc(from, to), hasSpace, level, isQuote)
+    const mark = state.sliceDoc(from, to)
     if (!isQuote) {
+      const { width, style } = fitMarker(mark, hasSpace, level)
       add(line.from, line.from, lineClass("cm-hangs", { style: `--hang: ${width}px` }))
+      if (style) add(from, to, Decoration.mark({ attributes: { style } }))
     } else if (hasSpace) {
+      const width = measureMarker(mark, hasSpace, level, true)
       add(line.from, line.from, lineClass("cm-hangs-quote", { style: `--hang: ${width}px` }))
       add(from, to, hanging)
     }
@@ -505,11 +536,16 @@ function livePreview(view) {
           case "HorizontalRule":
             if (!onLine(node.from)) add(node.from, node.to, rule)
             return
+          case "TableCell":
+            for (const { index } of state.sliceDoc(node.from, node.to).matchAll(/\\\|/g)) {
+              add(node.from + index, node.from + index + 1, hideInline)
+            }
+            return
           case "Image":
-          case "Table":
             return false
           case "Link": {
             if (touches(node.from, node.to)) return
+            linkInTable(node)
             const marks = node.node.getChildren("LinkMark")
             if (marks.length >= 2) {
               conceal(marks[0].from, marks[0].to)
@@ -518,7 +554,9 @@ function livePreview(view) {
             return
           }
           case "Autolink":
-            if (!touches(node.from, node.to)) hideMarks(node, "LinkMark")
+            if (touches(node.from, node.to)) return
+            linkInTable(node)
+            hideMarks(node, "LinkMark")
             return
           case "InlineMath": {
             const source = state.sliceDoc(node.from + 1, node.to - 1)
@@ -564,7 +602,7 @@ function livePreview(view) {
 const preview = ViewPlugin.fromClass(class {
   constructor(view) { this.decorations = livePreview(view) }
   update(update) {
-    if (update.docChanged || update.selectionSet || update.viewportChanged || update.transactions.some(isHoldChange) || syntaxTree(update.startState) !== syntaxTree(update.state)) {
+    if (update.docChanged || update.selectionSet || update.viewportChanged || update.transactions.some((tr) => isHoldChange(tr) || isRefresh(tr)) || syntaxTree(update.startState) !== syntaxTree(update.state)) {
       this.decorations = livePreview(update.view)
     }
   }
@@ -774,336 +812,6 @@ const math = StateField.define({
   provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 })
 
-const inlineParser = markdownLanguage.parser.configure([mathSyntax, highlightSyntax])
-
-function renderInlineRange(text, parent, from, to, node) {
-  let cursor = from
-  const stack = [{ el: parent, name: null }]
-  const current = () => stack[stack.length - 1].el
-  const appendText = (end) => {
-    if (end > cursor) current().appendChild(document.createTextNode(text.slice(cursor, end)))
-  }
-  const renderInlineNode = (src, target, item) => {
-    switch (item.name) {
-      case "StrongEmphasis":
-      case "Emphasis":
-      case "Strikethrough":
-      case "Highlight": {
-        const tags = { StrongEmphasis: "strong", Emphasis: "em", Strikethrough: "del", Highlight: "mark" }
-        const el = document.createElement(tags[item.name])
-        if (item.name === "Highlight") el.className = "cm-html-mark"
-        renderInlineRange(src, el, item.firstChild.to, item.lastChild.from, item)
-        target.appendChild(el)
-        return
-      }
-      case "InlineCode": {
-        const marks = item.getChildren("CodeMark")
-        const innerFrom = marks[0] ? marks[0].to : item.from
-        const innerTo = marks.length > 1 ? marks[marks.length - 1].from : item.to
-        const el = document.createElement("code")
-        el.className = "cm-inline-code"
-        el.textContent = src.slice(innerFrom, innerTo)
-        target.appendChild(el)
-        return
-      }
-      case "Link": {
-        const marks = item.getChildren("LinkMark")
-        const urlNode = item.getChild("URL")
-        const el = document.createElement("a")
-        el.className = "cm-table-link"
-        if (urlNode) el.dataset.href = src.slice(urlNode.from, urlNode.to)
-        const closeBracket = marks.length >= 2 ? marks[1].from : item.to
-        const openEnd = marks[0] ? marks[0].to : item.from
-        renderInlineRange(src, el, openEnd, closeBracket, item)
-        target.appendChild(el)
-        return
-      }
-      case "Autolink": {
-        const urlNode = item.getChild("URL")
-        const url = urlNode ? src.slice(urlNode.from, urlNode.to) : src.slice(item.from, item.to).replace(/^<|>$/g, "")
-        const el = document.createElement("a")
-        el.className = "cm-table-link"
-        el.dataset.href = url
-        el.textContent = url
-        target.appendChild(el)
-        return
-      }
-      case "InlineMath": {
-        const holder = document.createElement("span")
-        holder.className = "cm-math-inline"
-        holder.innerHTML = rendered(src.slice(item.from + 1, item.to - 1), false)
-        target.appendChild(holder)
-        return
-      }
-      case "Escape": {
-        target.appendChild(document.createTextNode(src.slice(item.from + 1, item.to)))
-        return
-      }
-      default: {
-        target.appendChild(document.createTextNode(src.slice(item.from, item.to)))
-      }
-    }
-  }
-  for (let child = node.firstChild; child; child = child.nextSibling) {
-    if (child.to <= from || child.from >= to) continue
-    if (child.name === "HTMLTag") {
-      const raw = text.slice(child.from, child.to)
-      if (/^<br\s*\/?>$/i.test(raw)) {
-        appendText(child.from)
-        current().appendChild(document.createElement("br"))
-        cursor = child.to
-        continue
-      }
-      const tag = readTag(raw)
-      if (tag && !tag.empty) {
-        appendText(child.from)
-        if (!tag.closes) {
-          const el = document.createElement(tag.name === "a" ? "span" : tag.name)
-          el.className = htmlClass(tag.name, tag.color)
-          current().appendChild(el)
-          stack.push({ el, name: tag.name })
-        } else {
-          for (let at = stack.length - 1; at > 0; at -= 1) {
-            if (stack[at].name === tag.name) {
-              stack.length = at
-              break
-            }
-          }
-        }
-        cursor = child.to
-        continue
-      }
-    }
-    appendText(child.from)
-    renderInlineNode(text, current(), child)
-    cursor = child.to
-  }
-  appendText(to)
-}
-
-function fillCell(element, text) {
-  if (!text) return
-  const tree = inlineParser.parse(text)
-  const root = tree.topNode
-  const block = root.firstChild
-  if (block && block.from === 0 && block.to === text.length && block.name === "Paragraph") {
-    renderInlineRange(text, element, 0, text.length, block)
-  } else {
-    renderInlineRange(text, element, 0, text.length, root)
-  }
-}
-
-class TableWidget extends WidgetType {
-  constructor(table, source, basePos, endPos, isEditing) {
-    super()
-    this.table = table
-    this.source = source
-    this.basePos = basePos
-    this.endPos = endPos
-    this.isEditing = isEditing
-  }
-  eq(other) {
-    return other.source === this.source && other.basePos === this.basePos
-      && other.endPos === this.endPos && other.isEditing === this.isEditing
-  }
-  get estimatedHeight() { return (1 + this.table.rows.length) * 37 + 20 }
-  toDOM(view) {
-    const wrap = document.createElement("div")
-    wrap.className = "cm-table-wrap"
-    const scroll = document.createElement("div")
-    scroll.className = "cm-table-scroll"
-    const el = document.createElement("table")
-    el.className = "cm-table"
-    const thead = document.createElement("thead")
-    const headRow = document.createElement("tr")
-    this.table.headers.forEach((cell, col) => {
-      const th = document.createElement("th")
-      if (this.table.alignments[col]) th.style.textAlign = this.table.alignments[col]
-      th.dataset.pos = String(this.basePos + cell.offset)
-      fillCell(th, cell.text)
-      headRow.appendChild(th)
-    })
-    thead.appendChild(headRow)
-    el.appendChild(thead)
-    if (this.table.rows.length) {
-      const tbody = document.createElement("tbody")
-      for (const row of this.table.rows) {
-        const tr = document.createElement("tr")
-        row.forEach((cell, col) => {
-          const td = document.createElement("td")
-          if (this.table.alignments[col]) td.style.textAlign = this.table.alignments[col]
-          td.dataset.pos = String(this.basePos + cell.offset)
-          fillCell(td, cell.text)
-          tr.appendChild(td)
-        })
-        tbody.appendChild(tr)
-      }
-      el.appendChild(tbody)
-    }
-    el.addEventListener("pointerdown", (event) => {
-      if (event.pointerType === "mouse" && !event.metaKey) return
-      const anchor = event.target instanceof Element ? event.target.closest("a[data-href]") : null
-      if (!anchor) return
-      event.preventDefault()
-      event.stopPropagation()
-      post({ kind: "open", url: anchor.dataset.href })
-    })
-    scroll.appendChild(el)
-    wrap.appendChild(scroll)
-
-    const actions = document.createElement("div")
-    actions.className = "cm-table-actions"
-    actions.contentEditable = "false"
-    const buttons = [
-      { id: "add-row", label: "+ Row" },
-      { id: "add-col", label: "+ Col" },
-      { id: this.isEditing ? "done" : "edit", label: this.isEditing ? "Done" : "Edit" },
-      { id: "delete", label: "Delete" },
-    ]
-    for (const item of buttons) {
-      const button = document.createElement("button")
-      button.type = "button"
-      button.className = "cm-table-action"
-      button.dataset.action = item.id
-      button.textContent = item.label
-      button.addEventListener("pointerdown", (event) => {
-        event.preventDefault()
-        event.stopPropagation()
-        this.perform(view, item.id)
-      })
-      actions.appendChild(button)
-    }
-    wrap.appendChild(actions)
-    return wrap
-  }
-  perform(view, action) {
-    const doc = view.state.doc
-    const from = this.basePos
-    const to = this.endPos
-    if (from < 0 || to > doc.length || doc.sliceString(from, to) !== this.source) return
-    if (action === "edit") {
-      const target = Math.min(from + (this.table.headers[0]?.offset ?? 0), doc.length)
-      view.dispatch({ selection: EditorSelection.cursor(target), scrollIntoView: true })
-      view.focus()
-      return
-    }
-    if (action === "done") {
-      if (to < doc.length) {
-        view.dispatch({ selection: EditorSelection.cursor(Math.min(to + 1, doc.length)), scrollIntoView: true })
-      } else {
-        view.dispatch({
-          changes: { from: to, to, insert: "\n" },
-          selection: EditorSelection.cursor(to + 1),
-          userEvent: "input",
-        })
-      }
-      view.focus()
-      return
-    }
-    if (action === "add-row") {
-      const updated = addTableRow(this.source)
-      if (!updated) return
-      view.dispatch({
-        changes: { from, to, insert: updated.text },
-        selection: EditorSelection.cursor(from + updated.cursorOffset),
-        userEvent: "input",
-        scrollIntoView: true,
-      })
-      view.focus()
-      return
-    }
-    if (action === "add-col") {
-      const updated = addTableColumn(this.source)
-      if (!updated) return
-      view.dispatch({
-        changes: { from, to, insert: updated.text },
-        selection: EditorSelection.cursor(from + updated.cursorOffset),
-        userEvent: "input",
-        scrollIntoView: true,
-      })
-      view.focus()
-      return
-    }
-    if (action === "delete") {
-      let delFrom = from
-      let delTo = to
-      if (delTo < doc.length && doc.sliceString(delTo, delTo + 1) === "\n") {
-        delTo += 1
-      } else if (delFrom > 0 && doc.sliceString(delFrom - 1, delFrom) === "\n") {
-        delFrom -= 1
-      }
-      view.dispatch({
-        changes: { from: delFrom, to: delTo, insert: "" },
-        selection: EditorSelection.cursor(Math.min(delFrom, doc.length - (delTo - delFrom))),
-        userEvent: "delete",
-      })
-      view.focus()
-    }
-  }
-  ignoreEvent(event) {
-    return event.target instanceof Element && Boolean(event.target.closest(".cm-table-actions"))
-  }
-}
-
-const parsedTables = new Map()
-
-function cachedTable(source) {
-  if (!parsedTables.has(source)) {
-    if (parsedTables.size > 500) parsedTables.clear()
-    parsedTables.set(source, parseTable(source))
-  }
-  return parsedTables.get(source)
-}
-
-function tableDecorations(state) {
-  const found = []
-  const ranges = []
-  const { heads } = cursors(state)
-  const touches = (from, to) => heads.some((head) => head >= from && head <= to)
-  syntaxTree(state).iterate({
-    enter: (node) => {
-      if (node.name === "Table") {
-        const first = state.doc.lineAt(node.from)
-        const last = state.doc.lineAt(node.to)
-        const source = state.sliceDoc(first.from, last.to)
-        const parsed = cachedTable(source)
-        if (!parsed) return false
-        ranges.push([first.from, last.to])
-        const isEditing = touches(first.from, last.to)
-        const widget = new TableWidget(parsed, source, first.from, last.to, isEditing)
-        if (isEditing) {
-          for (let number = first.number; number <= last.number; number += 1) {
-            found.push(Decoration.line({ class: "cm-table-source" }).range(state.doc.line(number).from))
-          }
-          found.push(Decoration.widget({ widget, block: true, side: 1 }).range(last.to))
-        } else {
-          found.push(Decoration.replace({ widget, block: true }).range(first.from, last.to))
-        }
-        return false
-      }
-      if (/^(FencedCode|CodeBlock|HTMLBlock)$/.test(node.name)) return false
-    },
-  })
-  return { decorations: Decoration.set(found, true), ranges }
-}
-
-const tables = StateField.define({
-  create: tableDecorations,
-  update(value, tr) {
-    if (tr.docChanged || syntaxTree(tr.startState) !== syntaxTree(tr.state)) {
-      return tableDecorations(tr.state)
-    }
-    if (tr.selection || isHoldChange(tr)) {
-      if (!value.ranges.length) return value
-      if (rangesTouched(value.ranges, cursors(tr.startState).heads) || rangesTouched(value.ranges, cursors(tr.state).heads)) {
-        return tableDecorations(tr.state)
-      }
-    }
-    return value
-  },
-  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
-})
-
 const drawingsAreAtomic = EditorView.atomicRanges.of((view) => {
   const ranges = []
   const decorations = view.state.field(pictures).decorations
@@ -1114,14 +822,21 @@ const drawingsAreAtomic = EditorView.atomicRanges.of((view) => {
 })
 
 function color(kind, color) {
+  if (isAcrossCells()) return
   const transaction = colorTransaction(view.state, kind, color)
   if (transaction) view.dispatch({ ...transaction, userEvent: "input" })
   view.focus()
 }
 
+const isAcrossCells = () => {
+  const { from, to } = view.state.selection.main
+  return from < to && crossesCells(view.state.field(tableState).tables, from, to)
+}
+
 function wrap(mark) {
   const { state } = view
   const range = state.selection.main
+  if (isAcrossCells()) return true
   const size = mark.length
   const before = state.sliceDoc(range.from - size, range.from)
   const after = state.sliceDoc(range.to, range.to + size)
@@ -1143,6 +858,7 @@ function wrap(mark) {
 }
 
 function link() {
+  if (isAcrossCells()) return true
   const { state } = view
   const range = state.selection.main
   const picked = state.sliceDoc(range.from, range.to)
@@ -1156,28 +872,217 @@ function link() {
   return true
 }
 
-function prefix(mark) {
-  const { state } = view
-  const range = state.selection.main
-  const first = state.doc.lineAt(range.from)
-  const last = state.doc.lineAt(range.to)
-  const lines = []
-  for (let number = first.number; number <= last.number; number++) lines.push(state.doc.line(number))
-  const isHeading = mark.startsWith("#")
-  const marked = lines.every((line) => line.text.startsWith(mark))
-  const changes = state.changes(lines.map((line) => {
-    if (marked) return { from: line.from, to: line.from + mark.length }
-    const bare = isHeading ? /^#*\s*/.exec(line.text)[0].length : 0
-    return { from: line.from, to: line.from + bare, insert: mark }
-  }))
-  view.dispatch({
-    changes,
-    selection: EditorSelection.range(changes.mapPos(first.from, -1), changes.mapPos(last.to, 1)),
-    userEvent: "input",
-  })
+function apply(change, userEvent = "input") {
+  if (change) view.dispatch({ ...change, scrollIntoView: true, userEvent })
   view.focus()
+  return Boolean(change)
+}
+
+const prefix = (mark) => apply(markLines(view.state, mark))
+
+function startAtEnd() {
+  if (hasCaret || document.activeElement === view.contentDOM) return
+  view.dispatch({ selection: EditorSelection.cursor(view.state.doc.length) })
+}
+
+function insert(name) {
+  startAtEnd()
+  if (name === "image") {
+    pickPictures()
+    return true
+  }
+  const isApplied = apply(blockChange(view.state, name))
+  if (isApplied) showCaret()
+  return isApplied
+}
+
+function pickPictures() {
+  const id = ++pasteCount
+  const { head } = view.state.selection.main
+  pastes.set(id, { from: head, to: head, inTitle: false, isBlock: true })
+  post({ kind: "pickImages", id })
+}
+
+function tableAtCaret(state) {
+  return tableAt(state.field(tableState).tables, state.selection.main.head)
+}
+
+function inTable(change) {
+  return (view) => {
+    const table = tableAtCaret(view.state)
+    const spec = table && change(view.state, table, nearestCell(table, view.state.selection.main.head))
+    if (spec) view.dispatch(spec)
+    return Boolean(spec)
+  }
+}
+
+function table(action) {
+  const isChanged = inTable((state, table, place) => changeTable(state, table, action, place))(view)
+  if (isChanged) {
+    view.focus()
+    showCaret()
+  }
+  return isChanged
+}
+
+function closestIn(cell, x, y) {
+  let best = { pos: cell.to, distance: Infinity }
+  for (let pos = cell.from; pos <= cell.to; pos += 1) {
+    const rect = view.coordsAtPos(pos)
+    if (!rect) continue
+    const away = y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0
+    const distance = away * 1000 + Math.abs(rect.left - x)
+    if (distance < best.distance) best = { pos, distance }
+  }
+  return best.pos
+}
+
+function step(isDown) {
+  return inTable((state, table, { row, col }) => {
+    const { main } = state.selection
+    if (!main.empty) return null
+    const cell = table.rows[row].cells[col]
+    const caret = view.coordsAtPos(main.head)
+    const edge = view.coordsAtPos(isDown ? cell.to : cell.from)
+    if (caret && edge && (isDown ? edge.top > caret.bottom - 2 : edge.bottom < caret.top + 2)) return null
+    const next = row + (isDown ? 1 : -1)
+    if (next < 0) return leaveAbove(table)
+    if (next >= table.rows.length) return leaveBelow(state, table)
+    const target = table.rows[next].cells[col]
+    if (!target || !caret) return enterCell(table, next, col)
+    const near = view.coordsAtPos(isDown ? target.from : target.to)
+    const pos = near ? closestIn(target, caret.left, (near.top + near.bottom) / 2) : target.to
+    return { selection: EditorSelection.cursor(pos), scrollIntoView: true, userEvent: "select" }
+  })
+}
+
+const breakInCell = inTable((state) => ({ ...state.replaceSelection("<br>"), scrollIntoView: true, userEvent: "input" }))
+
+const tableKeys = Prec.highest(keymap.of([
+  { key: "Enter", run: inTable(goDown), shift: breakInCell },
+  { key: "Tab", run: inTable((state, table, place) => goAlong(state, table, place, 1)), shift: inTable((state, table, place) => goAlong(state, table, place, -1)) },
+  { key: "ArrowDown", run: step(true) },
+  { key: "ArrowUp", run: step(false) },
+  { key: "Backspace", run: inTable(eraseBack) },
+]))
+
+function pressMissing(target) {
+  const holder = target instanceof Element ? target.closest("[data-missing]") : null
+  if (!holder) return false
+  const table = tableAt(view.state.field(tableState).tables, view.posAtDOM(holder))
+  if (!table) return false
+  view.dispatch(enterCell(table, nearestCell(table, view.posAtDOM(holder)).row, Number(holder.dataset.missing)))
   return true
 }
+
+function pressBelowTable(y) {
+  const { doc } = view.state
+  const table = view.state.field(tableState).tables.find(({ to }) => to === doc.length)
+  if (!table) return false
+  const last = view.contentDOM.querySelector(".cm-table-scroll:last-child")
+  if (!last || y <= last.getBoundingClientRect().bottom) return false
+  view.dispatch(leaveBelow(view.state, table))
+  return true
+}
+
+const slashMark = document.createElementNS("http://www.w3.org/2000/svg", "svg")
+slashMark.setAttribute("viewBox", "0 0 18 18")
+const slashIcons = {
+  title: "H1",
+  heading: "H2",
+  subhead: "H3",
+  list: "M7 4.5h8M7 9h8M7 13.5h8M3 4.5h.01M3 9h.01M3 13.5h.01",
+  numbered: "M8 4.5h7M8 9h7M8 13.5h7M3 3.5l1-.5v3.5M2.8 11.5h2l-2 3h2",
+  checklist: "M6 3h6a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3zM6 9l2.2 2.2L12 7",
+  quote: "M3 3.5v11M7 6h8M7 11h6",
+  table: "M4.5 3.5h9a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM2.5 7.5h13M9 7.5v7",
+  code: "M6 5L2.5 9 6 13M12 5l3.5 4L12 13",
+  image: "M4.5 3.5h9a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM3 13l4-4 3 3 2-2 3 3",
+  divider: "M2.5 9h13",
+  formula: "M13 4H5l4.5 5L5 14h8",
+}
+
+function renderSlashIcon({ name }) {
+  const holder = document.createElement("span")
+  holder.className = "cm-slash-icon"
+  holder.setAttribute("aria-hidden", "true")
+  if (/^H\d$/.test(slashIcons[name])) {
+    holder.textContent = slashIcons[name]
+    return holder
+  }
+  const icon = slashMark.cloneNode()
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path")
+  path.setAttribute("d", slashIcons[name])
+  icon.appendChild(path)
+  holder.appendChild(icon)
+  return holder
+}
+
+function applySlash(view, completion, from, to) {
+  const start = view.state.doc.lineAt(from).from
+  view.dispatch({
+    ...slashChange(view.state, start, to, completion.name),
+    annotations: pickedCompletion.of(completion),
+    scrollIntoView: true,
+    userEvent: "input.complete",
+  })
+  if (completion.name === "image") pickPictures()
+}
+
+const slashCompletions = new Map(
+  blockOptions.map(({ name, label, hint }) => [name, { name, label, detail: hint, apply: applySlash }]),
+)
+
+function menuSpace() {
+  const shown = window.visualViewport
+  const top = shown ? shown.pageTop - window.scrollY : 0
+  return {
+    top: top + 4,
+    left: 8,
+    right: document.documentElement.clientWidth - 8,
+    bottom: top + (shown?.height ?? window.innerHeight) - 72,
+  }
+}
+
+function fitSlashMenu(pos) {
+  const caret = view.coordsAtPos(pos)
+  if (!caret) return
+  const { top, bottom } = menuSpace()
+  const room = Math.max(caret.top - top, bottom - caret.bottom) - 18
+  document.documentElement.style.setProperty("--slash-height", `${Math.max(72, Math.min(268, room))}px`)
+}
+
+function slashSource({ state, pos }) {
+  const found = slashQuery(state, pos)
+  if (!found) return null
+  const options = matchingBlocks(found.query)
+    .filter(({ name }) => name !== "image" || canPickImages)
+    .map(({ name }) => slashCompletions.get(name))
+  if (options.length) fitSlashMenu(pos)
+  return options.length ? { from: found.from, options, filter: false } : null
+}
+
+const slashMenu = [
+  autocompletion({
+    override: [slashSource],
+    icons: false,
+    activateOnTypingDelay: 0,
+    tooltipClass: () => "cm-slash",
+    addToOptions: [{ render: renderSlashIcon, position: 20 }],
+  }),
+  tooltips({
+    tooltipSpace: ({ state }) => {
+      if (completionStatus(state) === "active") fitSlashMenu(state.selection.main.head)
+      return menuSpace()
+    },
+  }),
+  EditorView.updateListener.of(({ view, state }) => {
+    for (const tooltip of state.facet(showTooltip)) {
+      const menu = tooltip && getTooltip(view, tooltip)
+      if (menu) menu.resize = false
+    }
+  }),
+]
 
 function linkAt(pos) {
   for (let node = syntaxTree(view.state).resolveInner(pos, 1); node; node = node.parent) {
@@ -1199,7 +1104,15 @@ function setBottomInset(value) {
   bottomInset = Number.isFinite(value) && value >= 0 ? value : 120
   document.documentElement.style.setProperty("--bottom-inset", `${bottomInset}px`)
 }
+const titlePast = []
+const titleFuture = []
+const titlePause = 500
+let knownTitle = ""
+let titleEditedAt = -Infinity
 let shownHistory = ""
+let shownContext = ""
+let hasCaret = false
+let canPickImages = true
 
 function renderCover(name) {
   coverName = name || null
@@ -1223,12 +1136,22 @@ function renderCover(name) {
 
 function reportHistory() {
   const inTitle = document.activeElement === title
-  const canUndo = inTitle || undoDepth(view.state) > 0
-  const canRedo = inTitle || redoDepth(view.state) > 0
+  const canUndo = inTitle ? titlePast.length > 0 : undoDepth(view.state) > 0
+  const canRedo = inTitle ? titleFuture.length > 0 : redoDepth(view.state) > 0
   const history = `${canUndo} ${canRedo}`
   if (history === shownHistory) return
   shownHistory = history
   post({ kind: "history", canUndo, canRedo })
+}
+
+function reportContext() {
+  const isEditing = document.activeElement === view.contentDOM
+  const isInTable = isEditing && Boolean(tableAtCaret(view.state))
+  const isMenuOpen = isEditing && completionStatus(view.state) === "active"
+  const context = `${isInTable} ${isMenuOpen}`
+  if (context === shownContext) return
+  shownContext = context
+  post({ kind: "context", isInTable, isMenuOpen })
 }
 
 function fitTitle() {
@@ -1245,6 +1168,7 @@ const bridge = EditorView.updateListener.of((update) => {
     post({ kind: "text", text: update.state.doc.toString(), version })
   }
   if (update.docChanged || update.focusChanged) reportHistory()
+  reportContext()
 })
 
 const readFile = (file) => new Promise((resolve, reject) => {
@@ -1277,7 +1201,15 @@ function insertPictures(id, lines) {
   if (!place) return false
   pastes.delete(id)
   if (!lines.length) return true
-  const { from, to, inTitle } = place
+  const { from, to, inTitle, isBlock } = place
+  if (isBlock) {
+    const { main } = view.state.selection
+    const { changes, selection } = insertBlock(view.state, from, lines.join("\n"))
+    const follows = main.empty && main.head === from
+    view.dispatch({ changes, selection: follows ? selection : undefined, scrollIntoView: follows, userEvent: "input.paste" })
+    if (follows) showCaret()
+    return true
+  }
   const { doc, selection } = view.state
   const insert = pastedLines(lines, doc.sliceString(doc.lineAt(from).from, from))
   const { main } = selection
@@ -1299,12 +1231,15 @@ function snapToEnd(state, decorations, pos) {
 
 function pointerAt(view, event) {
   const target = event.target instanceof Element ? event.target : event.target?.parentElement
-  const cell = target ? target.closest("th[data-pos], td[data-pos]") : null
-  if (cell) {
-    const pos = Math.min(Number(cell.dataset.pos), view.state.doc.length)
-    if (!Number.isNaN(pos)) return { pos, assoc: 1 }
-  }
+  const holder = target ? target.closest(".cm-table-cell[data-col]") : null
   const found = view.posAndSideAtCoords({ x: event.clientX, y: event.clientY }, false)
+  const table = holder && tableAt(view.state.field(tableState).tables, view.posAtDOM(holder))
+  if (table) {
+    const { row, col } = nearestCell(table, view.posAtDOM(holder))
+    const cell = table.rows[row].cells[col]
+    if (found.pos >= cell.from && found.pos <= cell.to) return found
+    return { pos: closestIn(cell, event.clientX, event.clientY), assoc: 1 }
+  }
   const snapped = snapToEnd(view.state, view.plugin(preview)?.decorations, found.pos)
   return snapped === found.pos ? found : { pos: snapped, assoc: -1 }
 }
@@ -1316,6 +1251,42 @@ function postCaretRect(rect, focus = false, immediate = false) {
   if (immediate) payload.immediate = true
   post(payload)
 }
+
+const keyboardSettles = 600
+
+function showCaret() {
+  if (!navigator.maxTouchPoints) return
+  const { main } = view.state.selection
+  const show = () => {
+    if (!view.state.selection.main.eq(main)) return
+    view.requestMeasure({
+      read: () => view.coordsAtPos(main.head),
+      write: (rect) => postCaretRect(rect),
+    })
+  }
+  show()
+  setTimeout(show, keyboardSettles)
+}
+
+const toolbarClearance = 76
+const scrollSettles = 350
+let uncovering = 0
+
+function uncoverCaret() {
+  const shown = window.visualViewport
+  if (!shown || window.innerHeight - shown.height <= 1) return
+  const rect = view.coordsAtPos(view.state.selection.main.head)
+  const limit = shown.pageTop - window.scrollY + shown.height - toolbarClearance
+  if (rect && rect.bottom > limit + 1) postCaretRect(rect)
+}
+
+const keepUncovered = EditorView.scrollHandler.of(() => {
+  if (!navigator.maxTouchPoints) return false
+  requestAnimationFrame(uncoverCaret)
+  clearTimeout(uncovering)
+  uncovering = setTimeout(uncoverCaret, scrollSettles)
+  return false
+})
 
 let tapCursor = null
 let tapExpires = 0
@@ -1341,6 +1312,7 @@ function installTouchFocus() {
   let tapScrollY = 0
 
   document.body.addEventListener("touchstart", (event) => {
+    clearTimeout(uncovering)
     tapCursor = null
     if (event.touches.length !== 1) {
       tapStart = null
@@ -1349,7 +1321,7 @@ function installTouchFocus() {
     }
     const touch = event.touches[0]
     const target = event.target instanceof Element ? event.target : event.target?.parentElement
-    if (target?.closest("#title, #cover, .cm-table-actions, a[data-href], input.cm-task")) {
+    if (target?.closest("#title, #cover, .cm-tooltip, a[data-href], input.cm-task")) {
       tapStart = null
       tapPoint = null
       return
@@ -1387,9 +1359,11 @@ function installTouchFocus() {
     if (!touch) return
     const targetEl = touch.target instanceof Element ? touch.target : touch.target?.parentElement
     const wasEditable = Boolean(targetEl?.isContentEditable)
+    const isPlaced = pressMissing(targetEl) || pressBelowTable(touch.clientY)
     const bounds = view.contentDOM.getBoundingClientRect()
     const clientX = Math.min(Math.max(touch.clientX, bounds.left + 1), bounds.right - 1)
-    const { pos, assoc } = pointerAt(view, { target: touch.target, clientX, clientY: touch.clientY })
+    const { pos, assoc } = isPlaced ? { pos: view.state.selection.main.head, assoc: 1 }
+      : pointerAt(view, { target: touch.target, clientX, clientY: touch.clientY })
     view.dispatch({ selection: EditorSelection.cursor(pos, assoc), userEvent: "select.pointer" })
     tapCursor = view.state.selection.main
     tapExpires = performance.now() + 600
@@ -1419,6 +1393,7 @@ const editorExtensions = [
     { key: "Mod-i", run: () => wrap("*") },
     { key: "Mod-e", run: () => wrap("`") },
     { key: "Mod-k", run: link },
+    { key: "Tab", run: acceptCompletion },
     { key: "Tab", run: indentMore, shift: indentLess },
     ...historyKeymap,
     ...defaultKeymap,
@@ -1431,14 +1406,17 @@ const editorExtensions = [
   pictures,
   drawingsAreAtomic,
   math,
-  tables,
+  Prec.lowest(tables),
+  slashMenu,
   findState,
+  tableKeys,
   bridge,
   EditorView.scrollMargins.of(() => {
     if (!navigator.maxTouchPoints) return { top: 40, bottom: bottomInset }
     const covered = window.visualViewport ? Math.max(0, window.innerHeight - window.visualViewport.height) : 0
-    return { top: 12, bottom: covered + 76 }
+    return { top: 12, bottom: covered + toolbarClearance }
   }),
+  keepUncovered,
   EditorView.mouseSelectionStyle.of((view, event) => {
     if (event.button !== 0 || event.detail !== 1) return null
     const down = { x: event.clientX, y: event.clientY }
@@ -1481,10 +1459,32 @@ const editorExtensions = [
   EditorView.domEventHandlers({
     paste(event, view) {
       const { from, to } = view.state.selection.main
-      return pastePictures(event, { from, to, inTitle: false })
+      const isBlock = Boolean(tableAtCaret(view.state))
+      return pastePictures(event, { from: isBlock ? to : from, to, inTitle: false, isBlock })
+    },
+    beforeinput(event, view) {
+      if (navigator.maxTouchPoints || !/^insert(LineBreak|Paragraph)$/.test(event.inputType)) return false
+      if (!inTable(goDown)(view)) return false
+      event.preventDefault()
+      return true
+    },
+    pointerdown(event) {
+      if (event.pointerType === "mouse" && !event.metaKey) return false
+      const anchor = event.target instanceof Element ? event.target.closest("a[data-href]") : null
+      if (!anchor) return false
+      event.preventDefault()
+      event.stopPropagation()
+      post({ kind: "open", url: anchor.dataset.href })
+      return true
     },
     mousedown(event, view) {
+      if (event.button === 0 && !event.metaKey && !event.shiftKey && (pressMissing(event.target) || pressBelowTable(event.clientY))) {
+        event.preventDefault()
+        view.focus()
+        return true
+      }
       if (!event.metaKey) return false
+      if (event.target instanceof Element && event.target.closest("a[data-href]")) return true
       const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
       if (pos == null) return false
       const snapped = snapToEnd(view.state, view.plugin(preview)?.decorations, pos)
@@ -1513,6 +1513,21 @@ view = new EditorView({
 })
 installTouchFocus()
 
+const redraw = () => queueMicrotask(() => view.dispatch({ effects: refresh.of(null) }))
+view.contentDOM.addEventListener("focus", () => {
+  hasCaret = true
+  redraw()
+})
+view.contentDOM.addEventListener("blur", redraw)
+
+function measureGutter() {
+  const left = view.contentDOM.getBoundingClientRect().left
+  if (left === gutter) return
+  gutter = left
+  view.dispatch({ effects: refresh.of(null) })
+}
+new ResizeObserver(measureGutter).observe(document.body)
+
 const release = () => {
   if (view.state.field(held)) view.dispatch({ effects: hold.of(null) })
 }
@@ -1522,16 +1537,44 @@ window.addEventListener("mousemove", (event) => {
   if (event.buttons === 0) release()
 })
 
-title.addEventListener("input", () => {
-  if (title.value.includes("\n")) title.value = title.value.replace(/\s*\n\s*/g, " ")
+function forgetTitleEdits() {
+  titlePast.length = 0
+  titleFuture.length = 0
+  titleEditedAt = -Infinity
+  knownTitle = title.value
+}
+
+function titleChanged() {
+  knownTitle = title.value
   fitTitle()
   titleVersion += 1
   post({ kind: "title", title: title.value, version: titleVersion })
+  reportHistory()
+}
+
+function stepTitle(from, to) {
+  if (!from.length) return
+  to.push(title.value)
+  title.value = from.pop()
+  titleEditedAt = -Infinity
+  title.setSelectionRange(title.value.length, title.value.length)
+  titleChanged()
+}
+
+title.addEventListener("input", () => {
+  if (title.value.includes("\n")) title.value = title.value.replace(/\s*\n\s*/g, " ")
+  const now = performance.now()
+  if (now - titleEditedAt > titlePause) titlePast.push(knownTitle)
+  titleEditedAt = now
+  titleFuture.length = 0
+  titleChanged()
 })
 title.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.isComposing) {
     event.preventDefault()
     focus(true)
+    const first = tableAt(view.state.field(tableState).tables, 0)
+    if (first) view.dispatch(leaveAbove(first))
   } else if (event.key === "ArrowDown" && title.selectionStart === title.value.length) {
     event.preventDefault()
     focus(true)
@@ -1582,13 +1625,9 @@ function setTitle(text, basedOn) {
   if (title.value !== text) {
     title.value = text
     fitTitle()
+    forgetTitleEdits()
+    reportHistory()
   }
-  return true
-}
-
-function inTitle(command) {
-  if (document.activeElement !== title) return false
-  document.execCommand(command)
   return true
 }
 
@@ -1617,7 +1656,6 @@ function clearResources() {
   drawings.clear()
   drawingSizes.clear()
   typeset.clear()
-  parsedTables.clear()
 }
 
 function reset() {
@@ -1625,15 +1663,18 @@ function reset() {
   version = 0
   titleVersion = 0
   shownHistory = ""
+  hasCaret = false
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   clearResources()
   setBottomInset(120)
   renderCover(null)
   title.value = ""
+  forgetTitleEdits()
   fitTitle()
   view.setState(createState(""))
   window.scrollTo(0, 0)
   reportHistory()
+  reportContext()
 }
 
 async function load({ pictures: picData, title: titleText, text, cover: coverPic, bottomInset: nextBottomInset }) {
@@ -1641,10 +1682,12 @@ async function load({ pictures: picData, title: titleText, text, cover: coverPic
   version = 0
   titleVersion = 0
   shownHistory = ""
+  hasCaret = false
   clearResources()
   setBottomInset(nextBottomInset)
   for (const [name, value] of Object.entries(picData)) known.set(name, readPicture(value))
   title.value = titleText
+  forgetTitleEdits()
   fitTitle()
   renderCover(coverPic)
   view.setState(createState(text))
@@ -1666,6 +1709,7 @@ async function load({ pictures: picData, title: titleText, text, cover: coverPic
   await nextFrame()
   if (token !== generation) return false
   reportHistory()
+  reportContext()
   return true
 }
 
@@ -1675,7 +1719,8 @@ function run(command) {
 }
 
 window.river = {
-  load, reset, set, setTitle, wrap, color, link, prefix, focus, show, insertPictures, painted, view,
+  load, reset, set, setTitle, wrap, color, link, prefix, insert, table, focus, show, insertPictures, painted, view,
+  allowImages: (isAllowed) => { canPickImages = isAllowed },
   focusContent: () => {
     if (document.activeElement === view.contentDOM) view.contentDOM.blur()
     view.contentDOM.focus({ preventScroll: true })
@@ -1683,8 +1728,8 @@ window.river = {
   find: (query, step, refresh, options) => find(view, title, query, step, refresh, options),
   endFind: () => endFind(view, title),
   focusTitle: () => title.focus(),
-  undo: () => inTitle("undo") || run(undo),
-  redo: () => inTitle("redo") || run(redo),
+  undo: () => (document.activeElement === title ? stepTitle(titlePast, titleFuture) : run(undo)),
+  redo: () => (document.activeElement === title ? stepTitle(titleFuture, titlePast) : run(redo)),
   selectAll: () => (document.activeElement === title ? title.select() : run(selectAll)),
 }
 post({ kind: "ready" })
