@@ -280,6 +280,7 @@ enum Sample {
     }
 
     private func pixels(_ view: NSView) -> [Float]? {
+        view.window?.displayIfNeeded()
         view.layoutSubtreeIfNeeded()
         let width = Int(view.bounds.width)
         let height = Int(view.bounds.height)
