@@ -26,6 +26,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift", from: "7.6.0"),
         .package(url: "https://github.com/loro-dev/loro-swift", exact: "1.19.1"),
+        .package(url: "https://github.com/weichsel/ZIPFoundation", from: "0.9.21"),
         gemmbeddings,
     ],
     targets: [
@@ -35,6 +36,7 @@ let package = Package(
                 .product(name: "GRDB", package: "GRDB.swift"),
                 .product(name: "Loro", package: "loro-swift"),
                 .product(name: "Gemmbeddings", package: "Gemmbeddings"),
+                .product(name: "ZIPFoundation", package: "ZIPFoundation"),
             ],
             swiftSettings: [.enableUpcomingFeature("InternalImportsByDefault")]
         ),
@@ -55,6 +57,7 @@ let package = Package(
                 "RiverUI",
                 .product(name: "GRDB", package: "GRDB.swift"),
                 .product(name: "Loro", package: "loro-swift"),
+                .product(name: "ZIPFoundation", package: "ZIPFoundation"),
             ]
         ),
         .executableTarget(name: "RiverBench", dependencies: ["RiverImages", "RiverEditor", "RiverGrid", "RiverPanes"], path: "Bench"),

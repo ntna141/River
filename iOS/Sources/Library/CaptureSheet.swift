@@ -193,8 +193,9 @@ struct CaptureSheet: View {
                 CreateNoteButton(session)
             } else {
                 Spacer(minLength: 12)
-                if prepared.opened != nil {
-                    Button(entry.match.map { "Open page \($0.page + 1)" } ?? "Open file", systemImage: "doc") { isFileOpen = true }
+                if let opened = prepared.opened {
+                    let page = opened.isPDF ? entry.match?.page : nil
+                    Button(page.map { "Open page \($0 + 1)" } ?? "Open file", systemImage: "doc") { isFileOpen = true }
                 }
                 EditorButton(session)
             }

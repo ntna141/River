@@ -9,17 +9,19 @@ import UIKit
 enum FileText {
     static let maxLength = 500_000
 
-    static func read(_ file: URL, type: UTType) -> String? {
-        let text: String?
-        if let document = document(type) {
-            text = try? NSAttributedString(url: file, options: [.documentType: document], documentAttributes: nil).string
+    static func read(_ file: URL, type: UTType) -> [Int: String]? {
+        let pages: [String]
+        if OfficeFile.canRead(type) {
+            pages = OfficeFile(file)?.pages(upTo: maxLength) ?? []
+        } else if let document = document(type) {
+            pages = [(try? NSAttributedString(url: file, options: [.documentType: document], documentAttributes: nil).string) ?? ""]
         } else if type.conforms(to: .text) {
-            text = plain(file)
+            pages = [plain(file) ?? ""]
         } else {
             return nil
         }
-        guard let text, !text.allSatisfy(\.isWhitespace) else { return "" }
-        return String(text.prefix(maxLength))
+        return Dictionary(uniqueKeysWithValues: pages.enumerated().map { ($0.offset, String($0.element.prefix(maxLength))) })
+            .filter { !$0.value.allSatisfy(\.isWhitespace) }
     }
 
     private static func plain(_ file: URL) -> String? {
@@ -31,13 +33,11 @@ enum FileText {
     }
 
     private static func document(_ type: UTType) -> NSAttributedString.DocumentType? {
-        var kinds: [(UTType?, NSAttributedString.DocumentType)] = [(.rtf, .rtf)]
+        if type.conforms(to: .rtf) { return .rtf }
         #if os(macOS)
-        kinds += [
-            (UTType("org.openxmlformats.wordprocessingml.document"), .officeOpenXML), (UTType("com.microsoft.word.doc"), .docFormat),
-            (UTType("org.oasis-open.opendocument.text"), .openDocument),
-        ]
+        if let word = UTType("com.microsoft.word.doc"), type.conforms(to: word) { return .docFormat }
+        if let open = UTType("org.oasis-open.opendocument.text"), type.conforms(to: open) { return .openDocument }
         #endif
-        return kinds.first { $0.0.map(type.conforms(to:)) == true }?.1
+        return nil
     }
 }

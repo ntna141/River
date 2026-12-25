@@ -30,7 +30,7 @@ struct UnreadFile: Sendable {
                 read.isUnsupported = true
                 return read
             }
-            if !text.isEmpty { read.text[0] = text }
+            read.text = text
             read.isFinished = true
             return read
         }
