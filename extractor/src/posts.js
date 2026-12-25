@@ -1,5 +1,5 @@
 import Defuddle from "defuddle/full";
-import { frame, headingText, isSeen, posterOf, shownPart, wordCount, words } from "./dom.js";
+import { frame, headingText, isSeen, posterOf, shownPart, uncovered, wordCount, words } from "./dom.js";
 
 const sites = [
   { host: /(^|\.)(x|twitter)\.com$/, post: /^\/\w{1,15}\/status\/\d+(?=\/|$)/ },
@@ -24,12 +24,23 @@ function address(link) {
   }
 }
 
+function sitePost(url) {
+  const site = sites.find(({ host }) => host.test(url.hostname));
+  const path = site && url.pathname.match(site.post)?.[0];
+  return path ? { path, isHere: site.host.test(location.hostname) } : undefined;
+}
+
+function isFromElsewhere(link) {
+  const found = address(link);
+  return found !== "" && sitePost(new URL(found))?.isHere === false;
+}
+
 function postAddress(link, whole) {
   const found = address(link);
   if (found === "") return "";
   const url = new URL(found);
-  const path = url.pathname.match(sites.find(({ host }) => host.test(url.hostname))?.post)?.[0];
-  if (!path) return "";
+  const { path, isHere } = sitePost(url) ?? {};
+  if (!isHere) return "";
   if (whole && url.pathname.slice(path.length).replace(/^\//, "") !== "") return "";
   url.pathname = path;
   url.search = "";
@@ -40,7 +51,8 @@ function permalink(entry, entrySelector) {
   const own = (link) => link.closest(entrySelector) === entry;
   const all = [...entry.querySelectorAll("a[href]")].filter(own);
   const lead = (link) => all.slice(0, all.indexOf(link) + 1).map((one) => words(one.textContent)).filter((text) => text !== "");
-  const stamped = [...entry.querySelectorAll("a[href] time")].map((time) => time.closest("a[href]")).find(own);
+  const stamped = [...entry.querySelectorAll("a[href] time")].map((time) => time.closest("a[href]"))
+    .find((link) => own(link) && !isFromElsewhere(link));
   if (stamped) return { url: postAddress(stamped, false) || address(stamped), lead: lead(stamped), headline: "" };
   const posted = all.find((link) => postAddress(link, true) !== "");
   if (posted) return { url: postAddress(posted, true), lead: lead(posted), headline: "" };
@@ -120,8 +132,9 @@ function feed() {
   const outermost = all.filter((entry) => !entry.parentElement?.closest(entrySelector)).length;
   if (links.length === 0 || (links.length === 1 && outermost < 3) || isPostAddress(links)) return [];
   const seen = new Set();
+  const open = uncovered(entries.map(({ element }) => element));
   const shown = entries
-    .map((entry) => ({ ...entry, box: shownPart(entry.element) }))
+    .map((entry) => ({ ...entry, box: shownPart(entry.element, open) }))
     .filter(({ url, box }) => box.width > 0 && box.height > 0 && !seen.has(url) && seen.add(url));
   if (covered(shown.map(({ box }) => [box.y, box.y + box.height])) * 2 < innerHeight) return [];
   const whole = shown.filter(({ box }) => box.share >= 0.5 || box.height * 2.5 >= innerHeight);
