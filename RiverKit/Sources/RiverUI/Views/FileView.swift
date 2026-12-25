@@ -57,7 +57,7 @@ private final class MatchedPDFView: PDFView {
         guard let match, bounds.width > 0, bounds.height > 0 else { return }
         self.match = nil
         guard let page = document?.page(at: match.page) else { return }
-        let found = match.ranges(in: page.string ?? "").compactMap(page.selection(for:))
+        let found = SearchWords.ranges(of: match.query, in: page.string ?? "").compactMap(page.selection(for:))
         for selection in found {
             selection.color = .systemYellow.withAlphaComponent(0.45)
         }

@@ -6,7 +6,6 @@ actor Indexer {
     static let chunkTokens = 500
     static let pictureSide = 1600
     static let pictureBatch = 8
-    private static let readingPause: TimeInterval = 60
 
     private struct Piece {
         let filePage: FilePage?
@@ -29,8 +28,6 @@ actor Indexer {
     nonisolated let embedder: TextEmbedder
     private let recognize: @Sendable (CGImage) async throws -> String
     private var failedPreviews = Set<Item.ID>()
-    private var failedFiles = Set<FileID>()
-    private var flushes = 0
     private weak var library: Library?
     private let quiet: TimeInterval
     private let whileOpen: TimeInterval
@@ -43,7 +40,7 @@ actor Indexer {
 
     init(
         library: Library, embedder: TextEmbedder, quiet: Duration, whileOpen: Duration = .seconds(60),
-        recognize: @escaping @Sendable (CGImage) async throws -> String = LinkPreviewOCR.recognize
+        recognize: @escaping @Sendable (CGImage) async throws -> String = CatchEncoder.readText(in:)
     ) {
         self.recognize = recognize
         self.library = library
@@ -77,8 +74,6 @@ actor Indexer {
 
     func flush() async {
         guard !stopped else { return }
-        flushes += 1
-        defer { flushes -= 1 }
         while let active {
             await active.value
         }
@@ -104,10 +99,7 @@ actor Indexer {
         defer { active = nil }
         while dirty, !stopped, !Task.isCancelled {
             dirty = false
-            while !stopped, !Task.isCancelled {
-                if await embedPending(quiet: quiet) > 0 { continue }
-                guard await readPages() else { break }
-            }
+            while !stopped, !Task.isCancelled, await embedPending(quiet: quiet) > 0 {}
         }
     }
 
@@ -119,40 +111,10 @@ actor Indexer {
             }
         }
         while !stopped, !Task.isCancelled, await embedPending(quiet: 0, flushing: true) > 0 {}
-        if timer == nil, await unreadFile() != nil {
-            scheduleWakeUp(at: Date().addingTimeInterval(Self.readingPause))
-        }
-    }
-
-    private func unreadFile(of item: Item.ID? = nil) async -> UnreadFile? {
-        let failed = failedFiles
-        do {
-            return try await library?.read { try UnreadFile.first($0, of: item, skipping: failed) }
-        } catch {
-            log.error("could not look for unread files: \(error.localizedDescription, privacy: .public)")
-            return nil
-        }
-    }
-
-    @discardableResult
-    private func readPages(of item: Item.ID? = nil) async -> Bool {
-        guard !stopped, flushes == 0, let library, let unread = await unreadFile(of: item) else { return false }
-        do {
-            let read = try await unread.read(at: library.location(unread.file), recognize: recognize)
-            try Task.checkCancellation()
-            try await library.save(read, of: unread)
-        } catch is CancellationError {
-            return false
-        } catch {
-            failedFiles.insert(unread.file)
-            log.error("could not read a file: \(String(describing: error), privacy: .public)")
-        }
-        return true
     }
 
     private func scheduleWakeUp(at deadline: Date?) {
         timer?.cancel()
-        timer = nil
         guard !stopped, let deadline else { return }
         timer = Task(priority: .utility) { [weak self] in
             let delay = deadline.timeIntervalSinceNow
@@ -176,7 +138,7 @@ actor Indexer {
             if preview.file == nil {
                 results.append((preview, ""))
             } else if let image, let text = try? await recognize(image) {
-                results.append((preview, TextLines.clean(text)))
+                results.append((preview, text))
             } else {
                 failedPreviews.insert(preview.item)
             }
@@ -211,7 +173,6 @@ actor Indexer {
             }
             scheduleWakeUp(at: next)
             guard let first = captures.first else { return await embed(others, in: library) }
-            await readPages(of: first)
             var finished = await embed([first], in: library)
             if captures.count > 1, !Task.isCancelled {
                 finished += await embed(Array(captures.dropFirst()), in: library)

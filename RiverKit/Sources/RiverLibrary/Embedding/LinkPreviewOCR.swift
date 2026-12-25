@@ -1,4 +1,3 @@
-import CoreGraphics
 import Foundation
 import GRDB
 
@@ -12,10 +11,6 @@ struct LinkPreviewOCR: Equatable, Sendable {
         let picture = try Files.picture(db, of: item)
         file = picture?.file
         crop = picture?.crop
-    }
-
-    static func recognize(_ image: CGImage) async throws -> String {
-        try await CatchEncoder.readLines(in: image).map(\.text).joined(separator: "\n")
     }
 }
 

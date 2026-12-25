@@ -66,7 +66,7 @@ import Testing
     @Test func aScanIsReadEmbeddedAndOpensAtTheRightPage() async throws {
         try await withLibrary { library, directory in
             let embedded = Embedded()
-            try await FileImport.bring(try pdf([.scan("Rent is due monthly"), .scan("Pets need a deposit")], in: directory), into: library)
+            try await FileImport.store(try pdf([.scan("Rent is due monthly"), .scan("Pets need a deposit")], in: directory), in: library)
             #expect(try await library.search("deposit").isEmpty)
 
             await library.startEmbedding(with: fakeEmbedder(recording: embedded))
@@ -84,16 +84,16 @@ import Testing
     @Test func onlyPagesWithLittleTextAreRecognizedAndNeverTwice() async throws {
         try await withLibrary { library, directory in
             let file = try pdf([.text(long), .scan("words"), .text("Scanned with an app"), .blank], in: directory)
-            try await FileImport.bring(file, into: library)
+            try await FileImport.store(file, in: library)
             let count = Embedded()
             for _ in 0..<2 {
-                let worker = Indexer(library: library, embedder: fakeEmbedder(), quiet: .zero) { _ in
+                let reader = FileReader(library: library) { _ in
                     await count.add(["page"])
                     return await count.all.count == 3 ? "" : "Everything the camera saw"
                 }
-                await worker.wakeUp()
+                await reader.start(listeningTo: library.updates())
                 #expect(try await eventually { try await isRead(library) })
-                await worker.stop()
+                await reader.stop()
             }
             #expect(await count.all.count == 3)
             let pages = try await library.text(of: original(library).id)
@@ -108,7 +108,7 @@ import Testing
     @Test func aLongScanIsReadInBatchesUpToALimit() async throws {
         try await withLibrary { library, directory in
             let pages = Array(repeating: Page.blank, count: UnreadFile.batch + 2) + [.text(long)]
-            try await FileImport.bring(try pdf(pages, in: directory), into: library)
+            try await FileImport.store(try pdf(pages, in: directory), in: library)
             let url = library.location(try await original(library).id)
 
             let first = try await unread(library)
@@ -121,53 +121,89 @@ import Testing
             #expect(second.next == UnreadFile.batch)
             #expect(second.recognized == UnreadFile.batch)
             let rest = try await second.read(at: url) { _ in "Seen" }
-            #expect(rest.text.keys.sorted() == [UnreadFile.batch, UnreadFile.batch + 1])
+            #expect(rest.text.keys.sorted() == [UnreadFile.batch, UnreadFile.batch + 1, UnreadFile.batch + 2])
             #expect(rest.isFinished)
 
-            let spent = UnreadFile(item: second.item, file: second.file, next: 0, recognized: UnreadFile.maxRecognized, saved: [:])
+            let spent = UnreadFile(
+                item: second.item, file: second.file, type: .pdf, isNew: false, next: 0, recognized: UnreadFile.maxRecognized, saved: [:]
+            )
             let limited = try await spent.read(at: url) { _ in "Seen" }
             #expect(limited.text.keys.sorted() == [UnreadFile.batch + 2])
             #expect(limited.isFinished)
         }
     }
 
-    @Test func flushingDoesNotWaitForAScanToBeRead() async throws {
+    @Test func flushingDoesNotWaitForAScanAndTheScanIsNotEmbeddedBeforeItIsRead() async throws {
         try await withLibrary { library, directory in
-            try await FileImport.bring(try pdf([.scan("words")], in: directory), into: library)
-            let count = Embedded()
-            let worker = Indexer(library: library, embedder: fakeEmbedder(), quiet: .zero) { _ in
-                await count.add(["page"])
-                return ""
+            let embedded = Embedded()
+            let (gate, open) = AsyncStream.makeStream(of: Void.self)
+            await library.startReading { _ in
+                for await _ in gate {}
+                return "Lantern"
             }
-            await worker.flush()
-            #expect(await count.all.isEmpty)
-            #expect(try await library.waiting(model: "fake") == 0)
-            await worker.stop()
+            try await FileImport.store(try pdf([.scan("words")], in: directory), in: library)
+            await library.startEmbedding(with: fakeEmbedder(recording: embedded))
+            await library.flushEmbedding()
+            #expect(await embedded.all.isEmpty)
+            open.finish()
+            #expect(try await eventually { await embedded.all.contains("Lantern") })
+        }
+    }
+
+    @Test func aScanIsFoundByItsWordsWithoutAModel() async throws {
+        try await withLibrary { library, directory in
+            await library.startReading { _ in "Lantern" }
+            try await FileImport.store(try pdf([.scan("words")], in: directory), in: library)
+            #expect(try await eventually { try await library.search("lantern").count == 1 })
         }
     }
 
     @Test func aFileThatCannotBeRecognizedDoesNotHoldUpTheOthers() async throws {
         try await withLibrary { library, directory in
             for _ in 0..<2 {
-                try await FileImport.bring(try pdf([.scan("words")], in: directory), into: library)
+                try await FileImport.store(try pdf([.scan("words")], in: directory), in: library)
             }
             let count = Embedded()
-            let worker = Indexer(library: library, embedder: fakeEmbedder(), quiet: .zero) { _ in
+            await library.startReading { _ in
                 await count.add(["page"])
                 if await count.all.count == 1 { throw Oops() }
                 return "Lantern"
             }
-            await worker.wakeUp()
             #expect(try await eventually { try await library.search("lantern").count == 1 })
-            await worker.stop()
             #expect(await count.all.count == 2)
+            await library.startEmbedding(with: fakeEmbedder())
+            await library.flushEmbedding()
+            #expect(try await library.waiting(model: "fake") == 0)
         }
+    }
+
+    @Test func aFileThisDeviceCannotReadIsStillEmbeddedAndTriedAgainLater() async throws {
+        try await withLibrary { library, directory in
+            let folder = directory.appendingPathComponent("source")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent("model.bin")
+            try Data([0, 1, 2, 255]).write(to: file)
+            try await FileImport.store(file, in: library)
+            await library.startEmbedding(with: fakeEmbedder())
+            #expect(try await eventually { try await !unread(library).isNew })
+            #expect(try await eventually { try await library.search("model").count == 1 })
+            await library.flushEmbedding()
+            #expect(try await library.waiting(model: "fake") == 0)
+        }
+    }
+
+    @Test func wordsReadOnTheMacAreKeptWhereTheFileCannotBeRead() async throws {
+        let read = try await UnreadFile(
+            item: Item.ID(), file: FileID(), type: .data, isNew: true, next: 0, recognized: 0, saved: [0: "Quarterly harbour budget"]
+        ).read(at: URL(filePath: "/nowhere")) { _ in "" }
+        #expect(read.isFinished)
+        #expect(read.text.isEmpty)
     }
 
     @Test func textReadOnOneDeviceIsNotReadAgainOnAnother() async throws {
         let cloud = FakeCloud()
         let a = try await Device(cloud), b = try await Device(cloud)
-        try await FileImport.bring(try pdf([.scan("words"), .blank], in: a.directory), into: a.library)
+        try await FileImport.store(try pdf([.scan("words"), .blank], in: a.directory), in: a.library)
         let scan = try await unread(a.library)
         let seen = Embedded()
         let read = try await scan.read(at: a.library.location(scan.file)) { _ in

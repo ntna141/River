@@ -1,10 +1,10 @@
 import Foundation
+import RiverDesign
 import Testing
-@testable import RiverUI
 
-@Suite struct FileMatchTests {
+@Suite struct SearchWordsTests {
     private func found(_ query: String, in text: String) -> [String] {
-        FileMatch(page: 0, query: query).ranges(in: text).map { (text as NSString).substring(with: $0) }
+        SearchWords.ranges(of: query, in: text).map { (text as NSString).substring(with: $0) }
     }
 
     @Test func aPhraseIsFoundAcrossLinesAndInAnyCase() {

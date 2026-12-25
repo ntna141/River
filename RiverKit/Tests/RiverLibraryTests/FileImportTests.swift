@@ -35,7 +35,7 @@ import Testing
     @Test func aPDFKeepsItsFileACoverAndTheTextOfEachPage() async throws {
         try await withLibrary { library, directory in
             let data = pdf(["Rivers carry sediment", "", "Deltas form slowly"], title: "A Study of Rivers")
-            try await FileImport.bring(try write(data, "paper.pdf", in: directory), into: library)
+            try await FileImport.store(try write(data, "paper.pdf", in: directory), in: library)
             let item = try #require(try await library.items().first)
             #expect(item.kind == .file)
             #expect(item.text == "# A Study of Rivers")
@@ -44,13 +44,16 @@ import Testing
             #expect(files.primaryImage(for: .file)?.name == "cover.jpg")
             let original = try #require(files.original)
             #expect(try Data(contentsOf: library.location(original.id)) == data)
-            #expect(try await library.text(of: original.id).keys.sorted() == [0, 2])
+            await library.startReading()
+            #expect(try await eventually { try await library.text(of: original.id).keys.sorted() == [0, 1, 2] })
         }
     }
 
     @Test func aSearchFindsTheFileAndThePage() async throws {
         try await withLibrary { library, directory in
-            try await FileImport.bring(try write(pdf(["Rivers carry sediment", "Deltas form slowly"]), "paper.pdf", in: directory), into: library)
+            try await FileImport.store(try write(pdf(["Rivers carry sediment", "Deltas form slowly"]), "paper.pdf", in: directory), in: library)
+            await library.startReading()
+            #expect(try await eventually { try await !library.search("deltas").isEmpty })
             let hit = try #require(try await library.search("deltas").first)
             #expect(hit.item.text == "# paper")
             #expect(hit.page == 1)
@@ -60,10 +63,10 @@ import Testing
     @Test func aHeadingReplacesAMeaninglessNameOnly() async throws {
         try await withLibrary { library, directory in
             for (name, title) in [("1706.03762v7.pdf", "Rivers carry sediment"), ("Lease 2026.pdf", "Lease 2026")] {
-                try await FileImport.bring(try write(pdf(["Rivers carry sediment"]), name, in: directory), into: library)
+                try await FileImport.store(try write(pdf(["Rivers carry sediment"]), name, in: directory), in: library)
                 #expect(try await library.items().first?.text == "# \(title)")
             }
-            try await FileImport.bring(try write(pdf([""]), "2024-11-03.pdf", in: directory), into: library)
+            try await FileImport.store(try write(pdf([""]), "2024-11-03.pdf", in: directory), in: library)
             #expect(try await library.items().first?.text == "# 2024-11-03")
         }
     }
@@ -73,17 +76,18 @@ import Testing
             let word = try NSAttributedString(string: "Quarterly harbour budget").data(
                 from: NSRange(location: 0, length: 24), documentAttributes: [.documentType: NSAttributedString.DocumentType.officeOpenXML]
             )
-            try await FileImport.bring(try write(word, "budget.docx", in: directory), into: library)
-            try await FileImport.bring(try write(Data("let tide = 4".utf8), "tide.swift", in: directory), into: library)
-            #expect(try await library.search("harbour").map(\.item.text) == ["# budget"])
-            #expect(try await library.search("tide").map(\.item.text) == ["# tide"])
+            try await FileImport.store(try write(word, "budget.docx", in: directory), in: library)
+            try await FileImport.store(try write(Data("let tide = 4".utf8), "tide.swift", in: directory), in: library)
+            await library.startReading()
+            #expect(try await eventually { try await library.search("harbour").map(\.item.text) == ["# budget"] })
+            #expect(try await eventually { try await library.search("tide").map(\.item.text) == ["# tide"] })
         }
     }
 
     @Test func aFileRiverCannotReadIsStillKept() async throws {
         try await withLibrary { library, directory in
             let data = Data([0, 1, 2, 255])
-            try await FileImport.bring(try write(data, "model.bin", in: directory), into: library)
+            try await FileImport.store(try write(data, "model.bin", in: directory), in: library)
             let item = try #require(try await library.items(kinds: [.file]).first)
             let original = try #require(try await library.files(of: item.id).original)
             #expect(try Data(contentsOf: library.location(original.id)) == data)
@@ -93,14 +97,14 @@ import Testing
 
     @Test func foldersEmptyFilesAndLargeFilesAreRefused() async throws {
         try await withLibrary { library, directory in
-            await #expect(throws: FileImport.Failure.folder) { try await FileImport.bring(directory, into: library) }
+            await #expect(throws: FileImport.Failure.folder) { try await FileImport.store(directory, in: library) }
             let empty = try write(Data(), "empty.txt", in: directory)
-            await #expect(throws: FileImport.Failure.empty) { try await FileImport.bring(empty, into: library) }
+            await #expect(throws: FileImport.Failure.empty) { try await FileImport.store(empty, in: library) }
             let large = try write(Data([1]), "large.bin", in: directory)
             let handle = try FileHandle(forWritingTo: large)
             try handle.truncate(atOffset: UInt64(FileImport.maxBytes) + 1)
             try handle.close()
-            await #expect(throws: FileImport.Failure.tooLarge) { try await FileImport.bring(large, into: library) }
+            await #expect(throws: FileImport.Failure.tooLarge) { try await FileImport.store(large, in: library) }
             #expect(try await library.items().isEmpty)
         }
     }
@@ -113,7 +117,7 @@ import Testing
 
     @Test func aFileNamedLikeAPastedImageIsNeverSweptAway() async throws {
         try await withLibrary { library, directory in
-            try await FileImport.bring(try write(pdf(["Rivers"]), "image-3.pdf", in: directory), into: library)
+            try await FileImport.store(try write(pdf(["Rivers"]), "image-3.pdf", in: directory), in: library)
             _ = try await library.sweepUnusedImages(at: Date(), deleting: true)
             let later = Date().addingTimeInterval(UnusedImages.keptFor * 2)
             #expect(try await library.sweepUnusedImages(at: later, deleting: true).isEmpty)
@@ -124,7 +128,9 @@ import Testing
         let cloud = FakeCloud()
         let (a, b) = (try await Device(cloud), try await Device(cloud))
         let data = pdf(["Rivers carry sediment", "Deltas form slowly"])
-        try await FileImport.bring(try write(data, "paper.pdf", in: a.directory), into: a.library)
+        try await FileImport.store(try write(data, "paper.pdf", in: a.directory), in: a.library)
+        await a.library.startReading()
+        #expect(try await eventually { try await !a.library.search("deltas").isEmpty })
         try await settle([a, b])
         let item = try #require(try await b.library.items().first)
         #expect(item.kind == .file)
@@ -155,7 +161,7 @@ import Testing
     @Test func openingAFileGivesACopyWithItsNameThatCannotBeChanged() async throws {
         try await withLibrary { library, directory in
             let data = pdf(["Rivers"])
-            try await FileImport.bring(try write(data, "paper.pdf", in: directory), into: library)
+            try await FileImport.store(try write(data, "paper.pdf", in: directory), in: library)
             let item = try #require(try await library.items().first)
             let entry = LibraryEntry(item: item, snippet: "", picture: await LibraryModel.pictures(of: [item.id], in: library)[item.id])
             #expect(entry.kind == .file)
@@ -168,6 +174,16 @@ import Testing
             #expect(try Data(contentsOf: opened.url) == data)
             #expect(!FileManager.default.isWritableFile(atPath: opened.url.path))
             #expect(prepared.captured.isEmpty)
+            #expect(!prepared.canToggle)
+
+            await library.startReading()
+            #expect(try await eventually { try await library.search("rivers").first?.page == 0 })
+            let read = await PreparedCapture.prepare(entry: entry, scale: 1, library: library)
+            #expect(read.canToggle)
+            #expect(read.capturedText == "Rivers")
+            let note = try await library.item(library.note(from: try #require(read.file)))
+            #expect(note.kind == .note)
+            #expect(note.text == "# paper\n\nRivers")
         }
     }
 }

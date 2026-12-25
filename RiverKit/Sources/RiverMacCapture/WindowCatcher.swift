@@ -60,7 +60,7 @@ public struct WindowCatcher: Sendable {
         var page = accessibility
         if page.text.isEmpty {
             page = CaughtText(
-                text: PageText.clean(await CatchEncoder.recognizeText(in: image)), url: page.url,
+                text: await CatchEncoder.recognizeText(in: image), url: page.url,
                 method: .recognition, outcome: page.outcome, matchedWindow: page.matchedWindow
             )
         }

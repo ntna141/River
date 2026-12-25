@@ -58,7 +58,7 @@ public enum PhotoImport {
         async let words = recognize(image)
         let fitted = min(scale, Double(longestStored) / Double(max(image.width, image.height)))
         let picture = try await CatchEncoder.encode(image, scale: fitted, quality: quality)
-        let text = TextLines.clean(await words)
+        let text = await words
         return PreparedImport(
             record: CatchRecord(source: nil, type: picture.type), picture: picture, text: text, added: added,
             asset: asset ?? key(of: original)
@@ -86,14 +86,6 @@ public enum PhotoImport {
     }
 
     @concurrent
-    package static func process(_ job: ImportJob, in library: Library) async throws -> Bool {
-        guard case .image(let asset) = job.source else { throw Failure.unreadable }
-        let file = library.downloadsDirectory.appending(path: job.originalPath)
-        let original = try Data(contentsOf: file, options: .mappedIfSafe)
-        return try await bring(original, asset: asset, into: library, completing: job)
-    }
-
-    @concurrent
     static func bring(
         _ original: Data, asset: String, into library: Library, tags: Set<String> = [], completing job: ImportJob? = nil
     ) async throws -> Bool {
@@ -108,13 +100,11 @@ public enum PhotoImport {
         do {
             _ = try await store(prepared, in: library, tags: tags, completing: job, skipDuplicate: true)
             return true
-        } catch is Duplicate {
+        } catch is DuplicateImport {
             if let job { try await library.finishImport(job) }
             return false
         }
     }
-
-    struct Duplicate: Error {}
 
     private static func store(
         _ prepared: PreparedImport, in library: Library, tags: Set<String> = [], completing job: ImportJob?, skipDuplicate: Bool

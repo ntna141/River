@@ -183,7 +183,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             let processing = task is BGProcessingTask
             var success = false
             do {
-                _ = try await imports?.processImages(limit: processing ? .max : 1)
+                _ = try await imports?.processFiles(limit: processing ? .max : 1)
                 try Task.checkCancellation()
                 await river.embedInBackground()
                 try Task.checkCancellation()

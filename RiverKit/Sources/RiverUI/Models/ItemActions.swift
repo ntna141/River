@@ -76,31 +76,22 @@ public struct ItemActions {
         }
     }
 
-    public func importFiles(_ files: [URL]) {
+    public func importFiles(_ files: [URL], with queue: ImportQueue) {
         guard !files.isEmpty else { return }
-        let library = model.library
-        let tags = Set(model.request.tag.map { [$0] } ?? [])
+        let tags = model.request.tag.map { [$0] } ?? []
         toast.show(
             files.count == 1 ? "Adding \(files[0].lastPathComponent)" : "Adding \(files.count) files", symbol: "square.and.arrow.down",
             spelledOut: true
         )
         Task {
-            var added = 0
-            var failure: String?
-            for file in files {
-                let isScoped = file.startAccessingSecurityScopedResource()
-                defer { if isScoped { file.stopAccessingSecurityScopedResource() } }
-                do {
-                    try await FileImport.bring(file, into: library, tags: tags)
-                    added += 1
-                } catch {
-                    failure = (error as? FileImport.Failure)?.errorDescription ?? "Could not add \(file.lastPathComponent)"
-                }
-            }
-            if let failure {
-                toast.show(added == 0 ? failure : "Added \(added) of \(files.count). \(failure)", symbol: Self.failed, spelledOut: true)
+            let added = await queue.add(files, tags: tags)
+            if let failure = added.failure {
+                let detail = files.count == 1 ? failure : "Added \(added.saved) of \(files.count). \(failure)"
+                toast.show(detail, symbol: Self.failed, spelledOut: true)
+            } else if added.saved == 0, added.duplicates > 0 {
+                toast.show("Already in River", symbol: "checkmark", spelledOut: true)
             } else {
-                toast.show(added == 1 ? "Added" : "Added \(added) files", spelledOut: true)
+                toast.show(added.saved == 1 ? "Added" : "Added \(added.saved) files", spelledOut: true)
             }
         }
     }

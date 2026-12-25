@@ -108,7 +108,7 @@ struct LibraryView: View {
         }
         .fileImporter(isPresented: $isImporting, allowedContentTypes: [.item], allowsMultipleSelection: true) { picked in
             if case .success(let files) = picked {
-                actions.importFiles(files)
+                importFiles(files)
             }
         }
         .focusedSceneValue(settings)
@@ -266,7 +266,7 @@ struct LibraryView: View {
             .background(Palette.window.ignoresSafeArea())
             .dropDestination(for: URL.self) { dropped, _ in
                 let files = dropped.filter(\.isFileURL)
-                actions.importFiles(files)
+                importFiles(files)
                 return !files.isEmpty
             } isTargeted: {
                 isDropping = $0
@@ -688,6 +688,12 @@ struct LibraryView: View {
         .animation(.bar, value: selection.isSelecting)
         .animation(.bar, value: selection.isTagPickerOpen)
         .animation(.bar, value: updates.availableVersion)
+    }
+
+    private func importFiles(_ files: [URL]) {
+        if let imports {
+            actions.importFiles(files, with: imports)
+        }
     }
 
     private var addPanel: some View {

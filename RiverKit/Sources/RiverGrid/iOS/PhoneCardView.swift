@@ -880,29 +880,9 @@ final class PhoneCardView: UIView, UIGestureRecognizerDelegate {
     }
 
     private static func excerptString(_ text: String, query: String, font: UIFont, colors: CardColors) -> NSAttributedString {
-        let words = query.split(whereSeparator: \.isWhitespace).filter { $0.count > 1 }
-        if words.isEmpty {
-            return NSAttributedString(
-                string: text,
-                attributes: [.font: font, .foregroundColor: colors.grayUI]
-            )
-        }
-        let attributed = NSMutableAttributedString(
-            string: text,
-            attributes: [.font: font, .foregroundColor: colors.grayUI]
-        )
-        let source = text as NSString
-        let full = NSRange(location: 0, length: source.length)
-        for word in words {
-            let term = String(word)
-            var search = full
-            while search.length > 0 {
-                let found = source.range(of: term, options: [.caseInsensitive, .diacriticInsensitive], range: search)
-                if found.location == NSNotFound { break }
-                attributed.addAttribute(.foregroundColor, value: colors.inkUI, range: found)
-                let next = found.location + found.length
-                search = NSRange(location: next, length: full.length - next)
-            }
+        let attributed = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: colors.grayUI])
+        for range in SearchWords.ranges(of: query, in: text) {
+            attributed.addAttribute(.foregroundColor, value: colors.inkUI, range: range)
         }
         return attributed
     }

@@ -62,7 +62,7 @@ let package = Package(
         .testTarget(name: "RiverEditorTests", dependencies: ["RiverEditor"]),
         .testTarget(name: "RiverGridTests", dependencies: ["RiverGrid", "RiverImages"]),
         .testTarget(name: "RiverPanesTests", dependencies: ["RiverPanes"]),
-        .testTarget(name: "RiverUIModelTests", dependencies: ["RiverUI", "RiverLibrary"]),
+        .testTarget(name: "RiverUIModelTests", dependencies: ["RiverUI", "RiverLibrary", "RiverWeb"]),
         .testTarget(name: "RiverWebTests", dependencies: ["RiverWeb", "RiverLibrary", "RiverUI"]),
         .testTarget(name: "RiverMacCaptureTests", dependencies: ["RiverMacCapture", "RiverLibrary", "RiverHelperLink"], resources: [.copy("Fixtures")]),
         .testTarget(name: "RiverCLITests", dependencies: ["RiverCLI", "RiverLibrary"]),

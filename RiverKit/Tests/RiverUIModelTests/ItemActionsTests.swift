@@ -1,6 +1,7 @@
 import Foundation
 import RiverDesign
 import RiverLibrary
+import RiverWeb
 import RiverUI
 import SQLite3
 import Testing
@@ -150,7 +151,7 @@ import Testing
             model.navigate(kind: LibraryTab.docs.kind, tag: nil)
             let watching = Task { await model.watch(model.request) }
             defer { watching.cancel() }
-            ItemActions(model: model, toast: toast).importFiles([file])
+            ItemActions(model: model, toast: toast).importFiles([file], with: ImportQueue(library: library))
             #expect(try await eventually { model.entries.count == 2 })
             #expect(model.entries.contains { $0.id == page })
             let entry = try #require(model.entries.first { $0.kind == .file })
@@ -166,10 +167,12 @@ import Testing
             try Data("Harbour budget".utf8).write(to: file)
             let model = LibraryModel(library: library)
             model.request.tag = "harbour"
-            ItemActions(model: model, toast: toast).importFiles([file])
+            ItemActions(model: model, toast: toast).importFiles([file], with: ImportQueue(library: library))
             #expect(try await shows("Added", "checkmark", after: 1))
             #expect(toast.isSpelledOut)
             #expect(try await library.items().first?.tags == ["harbour"])
+            ItemActions(model: model, toast: toast).importFiles([file], with: ImportQueue(library: library))
+            #expect(try await shows("Already in River", "checkmark", after: 3))
         }
     }
 

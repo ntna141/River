@@ -25,6 +25,7 @@ public actor Library {
     var embedsPictures: Bool { indexer?.embedder.embedPictures != nil }
 
     private var indexer: Indexer?
+    private var reader: FileReader?
     private var queryEmbeddings: [(model: String, query: String, vector: [Float])] = []
     private var tagProfiles: [String: AutoTagger.TagProfile] = [:]
     private let tagProfileCache: TagProfileCache?
@@ -145,9 +146,12 @@ public actor Library {
     }
 
     package func addFile(
-        note: String, source: Item.Source?, tags: Set<String>, at date: Date, attaching attachments: [Attachment], completing job: ImportJob?
+        note: String, source: Item.Source?, tags: Set<String>, asset: String, at date: Date, attaching attachments: [Attachment],
+        completing job: ImportJob?
     ) throws -> Item.ID {
-        try add(note: note, source: source, tags: tags, kind: .file, at: date, attaching: attachments) { db, _, _ in
+        try add(
+            note: note, source: source, tags: tags, kind: .file, asset: asset, at: date, attaching: attachments, skipDuplicate: job?.isFile == true
+        ) { db, _, _ in
             try job?.finish(db)
         }.item
     }
@@ -159,14 +163,14 @@ public actor Library {
             guard let stored = try Files.file(db, file), let item = try Items.get(db, stored.item) else { return nil }
             let files = try Files.of(db, item: stored.item, location: self.location)
             guard let info = files.first(where: { $0.id == file }) else { return nil }
-            let text = try Files.text(db, of: file).sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n")
+            let text = try Files.readableText(db, of: file)
             return (item, info, [info] + files.filter { $0.id != file }, text)
         }
         guard let found else { throw LibraryError.unknownFile(file) }
         let note: String
         if found.item.kind == .link || found.item.kind == .file {
             let title = Titled(found.item.text).title
-            note = Titled(title: title, body: Titled(found.text).body).text
+            note = Titled(title: title, body: found.item.kind == .file ? found.text : Titled(found.text).body).text
         } else {
             let picture = NotePicture.line(of: found.file.name)
             let isWritten = found.text.hasPrefix(picture) || Titled(found.text).body.drop(while: \.isNewline).hasPrefix(picture)
@@ -191,14 +195,12 @@ public actor Library {
         let doc = try ItemDoc(Item.ID(), author: author)
         try doc.fill(text: note, source: source, sources: sources, kind: kind, asset: asset, cloudAsset: cloudAsset, at: date)
         let files = attachments.map { _ in FileID() }
-        for (file, attachment) in zip(files, attachments) {
-            for (page, text) in attachment.pages {
-                try doc.setFileText(text, of: file, page: page)
-            }
+        for (file, attachment) in zip(files, attachments) where !attachment.text.isEmpty {
+            try doc.setFileText(attachment.text, of: file, page: 0)
         }
         do {
             try write { db in
-                if skipDuplicate, let asset, try Items.containsAsset(db, asset) { throw PhotoImport.Duplicate() }
+                if skipDuplicate, let asset, try Items.containsAsset(db, asset) { throw DuplicateImport() }
                 try Docs.save(db, doc, over: nil)
                 try CloudStore.markDirty(db, .item(doc.id))
                 try tag(db, doc.id, tags, at: date)
@@ -865,9 +867,17 @@ public actor Library {
         embeddingModel == embedder.model && embedsPictures == (embedder.embedPictures != nil)
     }
 
+    package func startReading(recognize: @escaping @Sendable (CGImage) async throws -> String = CatchEncoder.readText(in:)) async {
+        guard reader == nil else { return }
+        let next = FileReader(library: self, recognize: recognize)
+        reader = next
+        await next.start(listeningTo: updates())
+    }
+
     public func startEmbedding(
         with embedder: TextEmbedder, quiet: Duration = .zero, whileOpen: Duration = .seconds(60)
     ) async {
+        await startReading()
         let old = indexer
         let next = Indexer(library: self, embedder: embedder, quiet: quiet, whileOpen: whileOpen)
         let reload = !canReuseTagProfiles(for: embedder)
@@ -1017,7 +1027,7 @@ public actor Library {
     }
 
     func save(_ read: ReadPages, of unread: UnreadFile) throws {
-        try write(announcing: !read.text.isEmpty) { db in
+        try write(announcing: unread.isNew || !read.text.isEmpty) { db in
             guard try Files.exists(db, unread.file) else { return }
             if !read.text.isEmpty {
                 try change(db, unread.item) { doc in
@@ -1049,7 +1059,7 @@ public actor Library {
             let parts = try Files.parts(db, of: item)
             let match = parts.first { $0.filePage?.file == preferred } ?? parts.first
             guard let file = match?.filePage?.file else { return nil }
-            return (file, parts.filter { $0.filePage?.file == file }.map(\.text).joined(separator: "\n"))
+            return (file, try Files.readableText(db, of: file))
         }
     }
 

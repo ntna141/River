@@ -108,19 +108,15 @@ public struct Attachment: Equatable, Sendable {
     public let contents: URL?
     public let preview: Data?
     public let crop: Crop?
-    public let pages: [Int: String]
+    public let text: String
 
     public init(name: String, type: String, contents: URL? = nil, preview: Data? = nil, crop: Crop? = nil, text: String = "") {
-        self.init(name: name, type: type, contents: contents, preview: preview, crop: crop, pages: text.isEmpty ? [:] : [0: text])
-    }
-
-    package init(name: String, type: String, contents: URL?, preview: Data? = nil, crop: Crop? = nil, pages: [Int: String]) {
         self.name = name
         self.type = type
         self.contents = contents
         self.preview = preview
         self.crop = crop
-        self.pages = pages
+        self.text = text
     }
 }
 

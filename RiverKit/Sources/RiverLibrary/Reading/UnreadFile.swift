@@ -12,6 +12,8 @@ struct UnreadFile: Sendable {
 
     let item: Item.ID
     let file: FileID
+    let type: UTType
+    let isNew: Bool
     let next: Int
     let recognized: Int
     let saved: [Int: String]
@@ -19,6 +21,19 @@ struct UnreadFile: Sendable {
     @concurrent
     func read(at url: URL, recognize: @Sendable (CGImage) async throws -> String) async throws -> ReadPages {
         var read = ReadPages(next: next, recognized: recognized)
+        guard type.conforms(to: .pdf) else {
+            guard saved.isEmpty else {
+                read.isFinished = true
+                return read
+            }
+            guard let text = FileText.read(url, type: type) else {
+                read.isUnsupported = true
+                return read
+            }
+            if !text.isEmpty { read.text[0] = text }
+            read.isFinished = true
+            return read
+        }
         guard let pdf = PDFDocument(url: url), !pdf.isLocked else {
             read.isFinished = true
             return read
@@ -34,7 +49,7 @@ struct UnreadFile: Sendable {
             if Self.needsRecognition(own, known: known), read.recognized < Self.maxRecognized {
                 guard read.recognized - recognized < Self.batch else { return read }
                 let image = autoreleasepool { pdf.page(at: index).flatMap { FileImport.picture(of: $0, side: Self.pictureSide) } }
-                let seen = if let image { TextLines.clean(try await recognize(image)) } else { "" }
+                let seen = if let image { try await recognize(image) } else { "" }
                 read.recognized += 1
                 text = seen.count > own.count ? seen : own
             }
@@ -59,26 +74,28 @@ struct ReadPages: Sendable {
     var next: Int
     var recognized: Int
     var isFinished = false
+    var isUnsupported = false
 }
 
 extension UnreadFile {
-    static func first(_ db: Database, of item: Item.ID? = nil, skipping failed: Set<FileID>) throws -> UnreadFile? {
+    static func first(_ db: Database, skipping failed: Set<FileID>) throws -> UnreadFile? {
         let statement = try db.cachedStatement(
             sql: """
-                SELECT files.id, files.item_id, file_reading.next, file_reading.recognized
+                SELECT files.id, files.item_id, files.type, file_reading.next, file_reading.recognized
                 FROM files JOIN items ON items.id = files.item_id LEFT JOIN file_reading ON file_reading.file_id = files.id
-                WHERE items.kind = 'file' AND items.trashed IS NULL AND files.size IS NOT NULL AND files.type = :type
-                    AND file_reading.finished IS NOT 1 AND (:item IS NULL OR items.id = :item)
-                ORDER BY items.created DESC, files.rowid
+                WHERE items.kind = 'file' AND items.trashed IS NULL AND files.size IS NOT NULL AND files.name != ?
+                    AND file_reading.finished IS NOT 1
+                ORDER BY file_reading.file_id IS NOT NULL, items.created DESC, files.rowid
                 """
         )
-        let rows = try Row.fetchCursor(statement, arguments: ["type": UTType.pdf.identifier, "item": item?.rawValue])
+        let rows = try Row.fetchCursor(statement, arguments: [FileImport.coverName])
         while let row = try rows.next() {
             let file = FileID(rawValue: row["id"])
             guard !failed.contains(file) else { continue }
+            let next: Int? = row["next"]
             return UnreadFile(
-                item: Item.ID(rawValue: row["item_id"]), file: file, next: row["next"] ?? 0, recognized: row["recognized"] ?? 0,
-                saved: try Files.text(db, of: file)
+                item: Item.ID(rawValue: row["item_id"]), file: file, type: UTType(row["type"]) ?? .data, isNew: next == nil,
+                next: next ?? 0, recognized: row["recognized"] ?? 0, saved: try Files.text(db, of: file)
             )
         }
         return nil

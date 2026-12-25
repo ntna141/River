@@ -220,6 +220,9 @@ enum Schema {
                 ) WITHOUT ROWID
                 """)
         }
+        migrator.registerMigration("20261225150000_file_imports") { db in
+            try db.execute(sql: "ALTER TABLE link_downloads ADD COLUMN file_name TEXT")
+        }
         return migrator
     }
 

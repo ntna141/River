@@ -194,8 +194,8 @@ struct LibraryView: View {
             sheetContent(active)
         }
         .fileImporter(isPresented: $isImporting, allowedContentTypes: [.item], allowsMultipleSelection: true) { picked in
-            if case .success(let files) = picked {
-                actions.importFiles(files)
+            if case .success(let files) = picked, let imports {
+                actions.importFiles(files, with: imports)
             }
         }
         .onAppear {

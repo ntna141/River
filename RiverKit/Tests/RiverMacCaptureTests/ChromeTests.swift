@@ -60,6 +60,14 @@ final class FakeChrome: Sendable {
     }
 }
 
+private func eventually(_ condition: () async throws -> Bool) async throws -> Bool {
+    for _ in 0..<200 {
+        if try await condition() { return true }
+        try await Task.sleep(for: .milliseconds(25))
+    }
+    return false
+}
+
 @Suite(.enabled(if: Fixture.isAvailable), .timeLimit(.minutes(1))) struct ChromeLinkTests {
     static let pixels = Data("pixels".utf8)
     static let figure = Data("a figure".utf8)
@@ -84,14 +92,6 @@ final class FakeChrome: Sendable {
         defer { chrome.quit() }
         try #require(try await eventually { await link.isConnected })
         try await body(link)
-    }
-
-    private func eventually(_ condition: () async throws -> Bool) async throws -> Bool {
-        for _ in 0..<200 {
-            if try await condition() { return true }
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        return false
     }
 
     static let jane = SourceLink(title: "@jane: Shipping the new index", url: URL(string: "https://x.com/jane/status/111")!)
@@ -534,7 +534,8 @@ final class FakeChrome: Sendable {
             #expect(files.map(\.type) == ["public.jpeg", "com.adobe.pdf"])
             let original = try #require(files.original)
             #expect(try contents(original) == paper)
-            #expect(try await library.text(of: original.id).keys.sorted() == [0, 1])
+            await library.startReading()
+            #expect(try await eventually { try await library.text(of: original.id).keys.sorted() == [0, 1] })
         }
     }
 

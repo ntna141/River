@@ -92,7 +92,12 @@ public enum CatchEncoder {
 
     @concurrent
     public static func recognizeText(in image: CGImage) async -> String {
-        await recognizeLines(in: image).map(\.text).joined(separator: "\n")
+        (try? await readText(in: image)) ?? ""
+    }
+
+    @concurrent
+    package static func readText(in image: CGImage) async throws -> String {
+        TextLines.clean(try await readLines(in: image).map(\.text).joined(separator: "\n"))
     }
 
     static func scaled(_ image: CGImage, by scale: Double) -> CGImage? {
