@@ -252,7 +252,18 @@ final class FuzzRunner: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 const quote = /^(> )(\\S)/.exec(text);
                 const quoteMark = quote ? view.domAtPos(line.from + 1).node : null;
                 const isInCode = (quoteMark?.nodeType === 1 ? quoteMark : quoteMark?.parentElement)?.closest?.(".cm-inline-code");
-                if (quote && !isInCode) {
+                const isList = Boolean(lineDOM?.classList.contains("cm-list"));
+                const item = isList && /^((?:[ \\t]*>[ \\t]?)*[ \\t]*(?:[-*+](?: \\[[ xX]\\])?|\\d{1,9}[.)]) )[\\p{L}\\d](?!\\d*[.)])/u.exec(text);
+                if (item) {
+                  const contentStart = line.from + item[1].length;
+                  const first = window.__fuzzRangeRect(contentStart, contentStart + 1);
+                  const lineStyle = getComputedStyle(lineDOM);
+                  const expected = lineDOM.getBoundingClientRect().left + parseFloat(lineStyle.borderLeftWidth) + parseFloat(lineStyle.paddingLeft);
+                  if (first && Math.abs(first.left - expected) > 2.5) {
+                    alignmentIssues.push({ kind: "list-align", line: text, contentLeft: first.left, expected });
+                  }
+                }
+                if (quote && !isInCode && !isList) {
                   const markerLen = quote[1].length;
                   const contentStart = line.from + markerLen;
                   const contentRectChar = window.__fuzzRangeRect(contentStart, contentStart + 1);

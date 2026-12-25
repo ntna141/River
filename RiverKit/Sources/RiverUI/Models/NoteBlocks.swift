@@ -35,6 +35,7 @@ public struct NoteBlock: Identifiable, Equatable, Sendable {
     public static func blocks(of note: String) -> [NoteBlock] {
         var blocks: [NoteBlock] = []
         var code: [Substring]?
+        var indents: [Int] = []
         func add(_ kind: Kind, _ text: some StringProtocol) {
             blocks.append(NoteBlock(id: blocks.count, kind: kind, text: String(text)))
         }
@@ -43,6 +44,9 @@ public struct NoteBlock: Identifiable, Equatable, Sendable {
         while index < lines.count {
             let line = lines[index]
             let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let first = line.first, !first.isWhitespace, line.prefixMatch(of: /[-*+]\s|\d+[.)]\s/) == nil {
+                indents = []
+            }
             if trimmed.hasPrefix("```") {
                 if let saved = code {
                     add(.code, saved.joined(separator: "\n"))
@@ -71,7 +75,12 @@ public struct NoteBlock: Identifiable, Equatable, Sendable {
             } else if let found = line.wholeMatch(of: /(\s*)(?:[-*+]|(\d+[.)]))\s+(.*)/) {
                 let box = found.2 == nil ? found.3.prefixMatch(of: /\[([ xX])\]\s/) : nil
                 let marker = box.map { $0.1 == " " ? "☐" : "☑" } ?? found.2.map(String.init) ?? "•"
-                add(.item(marker: marker, depth: found.1.count / 2), box.map { found.3[$0.range.upperBound...] } ?? found.3)
+                let indent = found.1.reduce(0) { $1 == "\t" ? ($0 / 4 + 1) * 4 : $0 + 1 }
+                while let last = indents.last, last >= indent {
+                    indents.removeLast()
+                }
+                add(.item(marker: marker, depth: indents.count), box.map { found.3[$0.range.upperBound...] } ?? found.3)
+                indents.append(indent)
             } else {
                 add(.paragraph, trimmed)
             }
