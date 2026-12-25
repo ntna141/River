@@ -81,6 +81,12 @@ const theme = EditorView.theme({
   ".cm-quote": { borderLeft: "3px solid var(--faint)", paddingLeft: "14px" },
   ".cm-quote.cm-hangs-quote": { textIndent: "calc(-1 * var(--hang, 0px) - 17px)" },
   ".cm-quote .cm-hanging": { marginRight: "17px" },
+  ".cm-list": {
+    "--list": "max(var(--level) * var(--list-step), var(--lead, 0px))",
+    paddingLeft: "var(--list)", textIndent: "calc(-1 * var(--lead, var(--list)))",
+  },
+  ".cm-quote.cm-list": { paddingLeft: "calc(14px + var(--list))" },
+  ".cm-quote.cm-list.cm-hangs-quote": { textIndent: "calc(-1 * var(--hang, 0px) - 17px - var(--lead, var(--list)))" },
   ".cm-code": {
     position: "relative", fontFamily: "var(--mono)", fontSize: "13px", lineHeight: "1.6", color: "var(--code-text)",
     backgroundColor: "var(--code-background)", padding: "0 16px",
@@ -100,8 +106,17 @@ const theme = EditorView.theme({
     fontFamily: "var(--mono)", fontSize: "0.85em", color: "var(--code-text)", backgroundColor: "var(--code-background)",
     borderRadius: "5px", padding: "2px 5px",
   },
-  ".cm-bullet": { color: "var(--gray)", display: "inline-block", width: "1.1em" },
-  ".cm-task": { verticalAlign: "-2px", margin: "0 6px 0 1px", accentColor: "var(--ink)" },
+  ".cm-bullet": { display: "inline-block", width: "var(--list, var(--list-step))", textIndent: "0", whiteSpace: "nowrap" },
+  ".cm-bullet::before": {
+    content: "''", display: "inline-block", boxSizing: "border-box", width: "6.5px", height: "6.5px", verticalAlign: "middle",
+    marginLeft: "calc(100% - var(--list-step) * 0.58)", borderRadius: "50%", backgroundColor: "var(--ink)",
+  },
+  ".cm-bullet-ring::before": { backgroundColor: "transparent", border: "1.3px solid var(--ink)" },
+  ".cm-bullet-square::before": { width: "5.5px", height: "5.5px", borderRadius: "0" },
+  ".cm-task": {
+    boxSizing: "border-box", width: "13px", height: "13px", verticalAlign: "-2px", accentColor: "var(--ink)",
+    margin: "0 2px 0 calc(var(--list, 19px) - 19px)",
+  },
   ".cm-task-done": { color: "var(--gray)", textDecoration: "line-through" },
   ".cm-hr": { display: "inline-block", width: "100%", height: "1px", backgroundColor: "var(--faint)", verticalAlign: "middle" },
   ".cm-hide": { display: "none" },
@@ -172,11 +187,11 @@ const theme = EditorView.theme({
 })
 
 class Bullet extends WidgetType {
-  eq() { return true }
+  constructor(shape) { super(); this.shape = shape }
+  eq(other) { return other.shape === this.shape }
   toDOM() {
     const dot = document.createElement("span")
-    dot.className = "cm-bullet"
-    dot.textContent = "•"
+    dot.className = `cm-bullet cm-bullet-${this.shape}`
     return dot
   }
   ignoreEvent() { return false }
@@ -329,7 +344,7 @@ class Drawing extends WidgetType {
   ignoreEvent() { return false }
 }
 
-const bullet = Decoration.replace({ widget: new Bullet() })
+const bullets = ["dot", "ring", "square"].map((shape) => Decoration.replace({ widget: new Bullet(shape) }))
 const hide = Decoration.mark({ class: "cm-hide" })
 const hideInline = Decoration.replace({})
 const isHidden = (value) => value === hideInline || value === hide
@@ -370,7 +385,7 @@ function measureMarker(mark, hasSpace, level, isQuote = false, markSize = null) 
   if (cached !== undefined) return cached
   if (!markerProbe) {
     markerProbe = document.createElement("span")
-    markerProbe.style.cssText = "position:fixed;top:-9999px;left:-9999px;visibility:hidden;white-space:pre;pointer-events:none;"
+    markerProbe.style.cssText = "position:fixed;top:-9999px;left:-9999px;visibility:hidden;white-space:pre;tab-size:4;pointer-events:none;"
     document.body.appendChild(markerProbe)
   }
   const [size, tracking] = headingFont(level)
@@ -403,6 +418,12 @@ function fitMarker(mark, hasSpace, level) {
   const fittedWidth = measureMarker(mark, hasSpace, level, false, size)
   const pull = Math.max(0, Math.min(fittedWidth - room, space - 1.5))
   return { width: Math.min(room, fittedWidth - pull), style: `font-size: ${size}px; margin-right: ${-pull}px` }
+}
+
+function listLevel(node) {
+  let level = 0
+  for (let up = node.parent; up; up = up.parent) if (up.name === "ListItem") level++
+  return level
 }
 
 function livePreview(view) {
@@ -443,6 +464,12 @@ function livePreview(view) {
       add(line.from, line.from, lineClass("cm-hangs-quote", { style: `--hang: ${width}px` }))
       add(from, to, hanging)
     }
+  }
+
+  const listLead = (line) => /^(?:[ \t]*>[ \t]?)*/.exec(line.text)[0].length + line.from
+  const listLine = (line, level, lead = null) => {
+    const width = lead === null ? "" : `; --lead: ${lead ? measureMarker(lead, false, 0) : 0}px`
+    add(line.from, line.from, lineClass("cm-list", { style: `--level: ${level}${width}` }))
   }
 
   for (const { from, to } of view.visibleRanges) {
@@ -513,13 +540,39 @@ function livePreview(view) {
             quoteMarks.push([node.from, node.to])
             return
           case "ListMark": {
-            const end = Math.min(node.to + 1, state.doc.lineAt(node.from).to)
-            if (touches(node.from, end)) return
-            const mark = state.sliceDoc(node.from, node.to)
-            if (node.node.nextSibling?.name === "Task") {
-              add(node.from, end, hide)
-            } else if (/^[-*+]$/.test(mark)) {
-              add(node.from, end, bullet)
+            const line = state.doc.lineAt(node.from)
+            const end = withSpace(node.to)
+            const level = listLevel(node.node)
+            const start = listLead(line)
+            const leads = !state.sliceDoc(start, node.from).trim()
+            const from = leads ? start : node.from
+            const task = node.node.nextSibling?.name === "Task" ? node.node.nextSibling.firstChild : null
+            if (task) {
+              const taskEnd = withSpace(task.to)
+              const isRaw = isEditing && touches(from, taskEnd)
+              if (leads) listLine(line, level, isRaw ? state.sliceDoc(from, taskEnd) : null)
+              if (!isRaw) add(from, task.from, hide)
+              return
+            }
+            // Without its space a marker may still turn out to be emphasis or a plain number.
+            if (end === node.to && isEditing && touches(from, end)) return
+            const isRaw = !/^[-*+]$/.test(state.sliceDoc(node.from, node.to))
+              || isEditing && heads.some((head) => head >= from && head < end)
+            if (leads) listLine(line, level, isRaw ? state.sliceDoc(from, end) : null)
+            if (!isRaw) add(from, end, bullets[(level - 1) % bullets.length])
+            return
+          }
+          case "Task":
+          case "Paragraph": {
+            if (node.node.parent?.name !== "ListItem") return
+            const level = listLevel(node.node)
+            const marked = state.doc.lineAt(node.node.parent.from).number
+            const last = state.doc.lineAt(Math.min(node.to, to)).number
+            for (let number = state.doc.lineAt(Math.max(node.from, from)).number; number <= last; number++) {
+              if (number === marked) continue
+              const line = state.doc.line(number)
+              const start = listLead(line)
+              listLine(line, level, /^[ \t]*/.exec(state.sliceDoc(start, line.to))[0])
             }
             return
           }
@@ -531,8 +584,12 @@ function livePreview(view) {
             }
             const end = withSpace(node.to)
             const list = node.node.parent?.prevSibling
-            if (touches(list?.name === "ListMark" ? list.from : node.from, end)) return
-            add(node.from, end, Decoration.replace({ widget: new Task(checked) }))
+            const line = state.doc.lineAt(node.from)
+            const start = listLead(line)
+            const from = list?.name === "ListMark" ? (state.sliceDoc(start, list.from).trim() ? list.from : start) : node.from
+            if (isEditing && touches(from, end)) return
+            // The space stays in the text: an input method composing beside it keeps it in the page.
+            add(node.from, node.to, Decoration.replace({ widget: new Task(checked) }))
             return
           }
           case "HorizontalRule":

@@ -8,6 +8,7 @@
 <style>
 :root {
   --bottom-inset: 120px;
+  --list-step: 32px;
   --ink: #111111;
   --body: #2c2c2e;
   --gray: #6e6e73;
@@ -82,6 +83,9 @@ main {
   flex-direction: column;
 }
 @media (max-width: 600px) {
+  :root {
+    --list-step: 26px;
+  }
   main {
     padding: 18px 20px 0;
   }

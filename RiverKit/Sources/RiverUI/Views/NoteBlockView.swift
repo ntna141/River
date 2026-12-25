@@ -59,13 +59,12 @@ public struct NoteBlockView: View {
                 .overlay(alignment: .leading) { Rectangle().fill(Palette.line).frame(width: 3) }
                 .padding(.bottom, 8)
         case .item(let marker, let depth):
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(marker)
-                    .foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                ItemMarker(marker: marker, depth: depth)
                 Text(inline)
                     .textSelection(.enabled)
             }
-            .padding(.leading, CGFloat(depth) * 16)
+            .padding(.leading, CGFloat(depth) * ItemMarker.step)
             .padding(.bottom, 4)
         case .code:
             Text(block.text)
@@ -100,6 +99,47 @@ public struct NoteBlockView: View {
         (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
     }
+}
+
+private struct ItemMarker: View {
+    #if os(macOS)
+    static let step: CGFloat = 32
+    #else
+    static let step: CGFloat = 26
+    #endif
+
+    let marker: String
+    let depth: Int
+
+    var body: some View {
+        if marker == "•" {
+            // The hidden letter gives the drawn shape a text baseline to line up with.
+            Text(verbatim: "x")
+                .hidden()
+                .overlay { shape.foregroundStyle(Palette.ink) }
+                .frame(width: Self.step * 0.58, alignment: .leading)
+                .padding(.leading, Self.step * 0.42)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Bullet")
+        } else {
+            Text(marker)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+                .padding(.trailing, 5)
+                .frame(minWidth: Self.step, alignment: .trailing)
+        }
+    }
+
+    @ViewBuilder private var shape: some View {
+        switch depth % 3 {
+        case 0: Circle().frame(width: 6.5, height: 6.5).offset(y: Self.drop)
+        case 1: Circle().strokeBorder(lineWidth: 1.3).frame(width: 6.5, height: 6.5).offset(y: Self.drop)
+        default: Rectangle().frame(width: 5.5, height: 5.5).offset(y: Self.drop)
+        }
+    }
+
+    /// From the middle of the line down to the middle of a lowercase letter.
+    private static let drop: CGFloat = 1.5
 }
 
 public struct CapturedTextPreview: View {
