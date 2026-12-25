@@ -32,7 +32,7 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
     public let isSnippet: Bool
     public let topics: [String]
     public let isPinned: Bool
-    public private(set) var page: Int?
+    public private(set) var match: FileMatch?
     public private(set) var format: String?
 
     public var hasPreview: Bool { kind.isCapture && picture != nil }
@@ -70,9 +70,9 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
         self.isPinned = isPinned
     }
 
-    public init(item: Item, snippet: String, picture: Picture?, captured: String? = nil, page: Int? = nil, fileName: String? = nil) {
+    public init(item: Item, snippet: String, picture: Picture?, captured: String? = nil, match: FileMatch? = nil, fileName: String? = nil) {
         id = item.id
-        self.page = page
+        self.match = match
         format = fileName.flatMap(Self.format(of:))
         link = item.link
         isPinned = item.isPinned

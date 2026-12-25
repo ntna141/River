@@ -57,6 +57,17 @@ import Testing
         }
     }
 
+    @Test func aHeadingReplacesAMeaninglessNameOnly() async throws {
+        try await withLibrary { library, directory in
+            for (name, title) in [("1706.03762v7.pdf", "Rivers carry sediment"), ("Lease 2026.pdf", "Lease 2026")] {
+                try await FileImport.bring(try write(pdf(["Rivers carry sediment"]), name, in: directory), into: library)
+                #expect(try await library.items().first?.text == "# \(title)")
+            }
+            try await FileImport.bring(try write(pdf([""]), "2024-11-03.pdf", in: directory), into: library)
+            #expect(try await library.items().first?.text == "# 2024-11-03")
+        }
+    }
+
     @Test func textAndWordFilesAreReadForSearch() async throws {
         try await withLibrary { library, directory in
             let word = try NSAttributedString(string: "Quarterly harbour budget").data(

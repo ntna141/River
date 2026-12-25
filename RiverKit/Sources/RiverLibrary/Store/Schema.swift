@@ -210,6 +210,16 @@ enum Schema {
                 }
             }
         }
+        migrator.registerMigration("20261225132000_file_reading") { db in
+            try db.execute(sql: """
+                CREATE TABLE file_reading (
+                    file_id    TEXT NOT NULL PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+                    next       INTEGER NOT NULL,
+                    recognized INTEGER NOT NULL,
+                    finished   INTEGER NOT NULL
+                ) WITHOUT ROWID
+                """)
+        }
         return migrator
     }
 

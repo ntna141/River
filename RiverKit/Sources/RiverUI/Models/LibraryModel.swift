@@ -75,7 +75,7 @@ public final class LibraryModel {
         let snippet: String
         let picture: LibraryEntry.Picture?
         let captured: String?
-        let page: Int?
+        let match: FileMatch?
         let fileName: String?
     }
 
@@ -726,7 +726,7 @@ public final class LibraryModel {
             let infos = try await library.tagInfos()
             guard !Task.isCancelled else { return nil }
             pictures.apply(fresh)
-            let nextEntries = await buildEntries(found, pages: Self.pages(of: hits))
+            let nextEntries = await buildEntries(found, matches: Self.matches(of: hits, for: request.query))
             guard !Task.isCancelled else { return nil }
             let made = infos.map(\.name)
             let nextInfos = Dictionary(uniqueKeysWithValues: infos.map { ($0.name, $0) })
@@ -804,7 +804,7 @@ public final class LibraryModel {
             let fresh = await pictures.refreshed(for: extra.map(\.0), in: library)
             guard !Task.isCancelled else { return }
             pictures.apply(fresh)
-            similar = await buildEntries(extra, pages: Self.pages(of: hits))
+            similar = await buildEntries(extra, matches: Self.matches(of: hits, for: request.query))
         } catch {
             log.error("could not search by meaning: \(String(describing: error), privacy: .public)")
         }
@@ -827,11 +827,13 @@ public final class LibraryModel {
         return (try? await library.capturedPreviews(of: ids)) ?? [:]
     }
 
-    private static func pages(of hits: [SearchHit]) -> [Item.ID: Int] {
-        Dictionary(hits.compactMap { hit in hit.page.map { (hit.id, $0) } }, uniquingKeysWith: { first, _ in first })
+    private static func matches(of hits: [SearchHit], for query: String) -> [Item.ID: FileMatch] {
+        Dictionary(
+            hits.compactMap { hit in hit.page.map { (hit.id, FileMatch(page: $0, query: query)) } }, uniquingKeysWith: { first, _ in first }
+        )
     }
 
-    private func buildEntries(_ found: [(Item, String)], pages: [Item.ID: Int] = [:]) async -> [LibraryEntry] {
+    private func buildEntries(_ found: [(Item, String)], matches: [Item.ID: FileMatch] = [:]) async -> [LibraryEntry] {
         let previews = await Self.capturedPreviews(for: found, pictures: pictures, in: library)
         let names = (try? await library.fileNames(of: found.compactMap { $0.0.kind == .file ? $0.0.id : nil })) ?? [:]
         var result = Array<LibraryEntry?>(repeating: nil, count: found.count)
@@ -839,7 +841,7 @@ public final class LibraryModel {
         for (index, pair) in found.enumerated() {
             let (item, snippet) = pair
             let key = EntryKey(
-                item: item, snippet: snippet, picture: pictures[item.id], captured: previews[item.id], page: pages[item.id],
+                item: item, snippet: snippet, picture: pictures[item.id], captured: previews[item.id], match: matches[item.id],
                 fileName: names[item.id]
             )
             if let cached = entryCache[item.id], cached.key == key {
@@ -862,7 +864,7 @@ public final class LibraryModel {
     private static func makeEntries(_ items: [(Int, EntryKey)]) async -> [(Int, EntryKey, LibraryEntry)] {
         items.map { index, key in
             let entry = LibraryEntry(
-                item: key.item, snippet: key.snippet, picture: key.picture, captured: key.captured, page: key.page, fileName: key.fileName
+                item: key.item, snippet: key.snippet, picture: key.picture, captured: key.captured, match: key.match, fileName: key.fileName
             )
             return (index, key, entry)
         }

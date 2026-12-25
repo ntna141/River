@@ -1016,6 +1016,20 @@ public actor Library {
         }
     }
 
+    func save(_ read: ReadPages, of unread: UnreadFile) throws {
+        try write(announcing: !read.text.isEmpty) { db in
+            guard try Files.exists(db, unread.file) else { return }
+            if !read.text.isEmpty {
+                try change(db, unread.item) { doc in
+                    for (page, text) in read.text {
+                        try doc.setFileText(text, of: unread.file, page: page)
+                    }
+                }
+            }
+            try unread.save(db, read)
+        }
+    }
+
     public nonisolated func text(of file: FileID) async throws -> [Int: String] {
         try await database.read { try Files.text($0, of: file) }
     }

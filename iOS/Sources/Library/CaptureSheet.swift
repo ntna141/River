@@ -1,4 +1,3 @@
-import QuickLook
 import RiverDesign
 import RiverLibrary
 import RiverUI
@@ -26,7 +25,7 @@ struct CaptureSheet: View {
     @State private var isAddingTag = false
     @State private var isLeaving = false
     @State private var isZoomed = false
-    @State private var previewed: URL?
+    @State private var isFileOpen = false
     @State private var failure: String?
 
     init(
@@ -91,7 +90,11 @@ struct CaptureSheet: View {
                 ZoomableImageViewer(image: image)
             }
         }
-        .quickLookPreview($previewed)
+        .fullScreenCover(isPresented: $isFileOpen) {
+            if let opened {
+                FileViewer(file: opened, title: entry.title, match: entry.match)
+            }
+        }
         .task {
             await draft.follow()
         }
@@ -139,8 +142,8 @@ struct CaptureSheet: View {
                     .clipShape(.rect(cornerRadius: 8))
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.edge))
                     .onTapGesture {
-                        if let opened {
-                            previewed = opened.url
+                        if opened != nil {
+                            isFileOpen = true
                         } else {
                             isZoomed = true
                         }
@@ -286,8 +289,8 @@ struct CaptureSheet: View {
                 Button("Create note", systemImage: "square.and.pencil", action: makeNote)
                     .disabled(isLeaving)
             } else {
-                if let opened {
-                    Button("Open file", systemImage: "doc") { previewed = opened.url }
+                if opened != nil {
+                    Button(entry.match.map { "Open page \($0.page + 1)" } ?? "Open file", systemImage: "doc") { isFileOpen = true }
                 }
                 Button("Open in editor", systemImage: "arrow.up.left.and.arrow.down.right", action: leaveForEditor)
                     .disabled(!canEdit)
@@ -318,6 +321,38 @@ struct CaptureSheet: View {
                 isLeaving = false
             }
         }
+    }
+}
+
+private struct FileViewer: View {
+    let file: OpenedFile
+    let title: String
+    let match: FileMatch?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 12)
+                ShareLink(item: file.url) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.icon(isFilled: false, size: 44))
+                Button("Close", systemImage: "xmark") { dismiss() }
+                    .buttonStyle(.icon(isFilled: false, size: 44))
+            }
+            .padding(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 8))
+            Rectangle()
+                .fill(Palette.line)
+                .frame(height: 1)
+            FileView(file: file, match: match)
+                .ignoresSafeArea(edges: .bottom)
+        }
+        .background(Palette.well.ignoresSafeArea())
     }
 }
 

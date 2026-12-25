@@ -49,12 +49,18 @@ public enum FileImport {
         defer { try? FileManager.default.removeItem(at: folder) }
         let cover = await cover(of: file, type: type, in: folder)
         try Task.checkCancellation()
-        let title = [text.title, title, (name as NSString).deletingPathExtension].lazy.compactMap { $0 }.first { !$0.isEmpty } ?? name
+        let names = [text.title, title, (name as NSString).deletingPathExtension].compactMap { $0 }.filter { !$0.isEmpty }
+        let title = names.first(where: isDescriptive) ?? (type.conforms(to: .pdf) ? FileText.heading(of: file) : nil) ?? names.first ?? name
         return try await library.addFile(
             note: Titled(title: title, body: notes).text, source: source, tags: tags, at: date,
             attaching: (cover.map { [$0] } ?? []) + [Attachment(name: name, type: type.identifier, contents: file, pages: text.pages)],
             completing: job
         )
+    }
+
+    private static func isDescriptive(_ name: String) -> Bool {
+        let words = name.replacing(#/(?i)\.pdf$/#, with: "")
+        return words.contains(#/\p{L}{3}/#) && words.wholeMatch(of: #/(?i)(document|download|file|scan|untitled)[\s\d()_-]*/#) == nil
     }
 
     private static func isPicture(_ data: Data) -> Bool {
@@ -92,9 +98,11 @@ public enum FileImport {
 
     private static func firstPage(of file: URL) -> CGImage? {
         guard let document = PDFDocument(url: file), let page = document.page(at: 0) else { return nil }
-        let image = withExtendedLifetime(document) {
-            page.thumbnail(of: CGSize(width: coverSide, height: coverSide), for: .cropBox)
-        }
+        return withExtendedLifetime(document) { picture(of: page, side: coverSide) }
+    }
+
+    static func picture(of page: PDFPage, side: CGFloat) -> CGImage? {
+        let image = page.thumbnail(of: CGSize(width: side, height: side), for: .cropBox)
         #if os(macOS)
         return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
         #else

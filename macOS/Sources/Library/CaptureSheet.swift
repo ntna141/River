@@ -132,7 +132,7 @@ struct CaptureSheet: View {
 
     @ViewBuilder private var stage: some View {
         if let opened {
-            FileView(file: opened, page: entry.page)
+            FileView(file: opened, match: entry.match)
                 .framed()
         } else if showsText || (image == nil && !captured.isEmpty) {
             capturedPage
