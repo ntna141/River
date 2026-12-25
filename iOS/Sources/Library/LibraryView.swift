@@ -50,6 +50,7 @@ struct LibraryView: View {
 
     let river: River
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.importQueue) private var imports
     @State private var model: LibraryModel
     @State private var importer: PhotoImporter
     @State private var toast = Toast()
@@ -59,6 +60,8 @@ struct LibraryView: View {
     @State private var selection = ItemSelection(allowsEmpty: false)
     @State private var opening: Task<Void, Never>?
     @State private var isAddingTag = false
+    @State private var isAdding = false
+    @State private var isImporting = false
     @State private var renaming: String?
     @State private var headerHeight: CGFloat = 84
     @State private var isHeaderHidden = false
@@ -118,6 +121,15 @@ struct LibraryView: View {
             }
             .animation(.easeOut(duration: 0.14), value: selection.question != nil)
             .background(Palette.window.ignoresSafeArea())
+            .overlay {
+                if isAdding {
+                    Color.clear
+                        .contentShape(.rect)
+                        .ignoresSafeArea()
+                        .onTapGesture(perform: closeAddPanel)
+                        .accessibilityHidden(true)
+                }
+            }
             .overlay(alignment: .bottom) {
                 if selection.question == nil {
                     bottomBar
@@ -173,12 +185,18 @@ struct LibraryView: View {
         .onChange(of: model.isSearchingMeaning) { pruneSelection() }
         .onChange(of: isSearching) { _, searching in
             if searching {
+                isAdding = false
                 dismissPopovers()
                 isHeaderHidden = false
             }
         }
         .sheet(item: $sheet) { active in
             sheetContent(active)
+        }
+        .fileImporter(isPresented: $isImporting, allowedContentTypes: [.item], allowsMultipleSelection: true) { picked in
+            if case .success(let files) = picked {
+                actions.importFiles(files)
+            }
         }
         .onAppear {
             guard ActionButton.isAvailable, !hasSeenSharingTips, sheet == nil else { return }
@@ -569,7 +587,11 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private var bottomBar: some View {
-        Group {
+        VStack(alignment: .trailing, spacing: Toolbar.gap) {
+            if isAdding, !selection.isSelecting {
+                addPanel
+                    .transition(.bar(from: .bottomTrailing))
+            }
             if selection.isSelecting {
                 selectionBar
             } else {
@@ -586,6 +608,28 @@ struct LibraryView: View {
             collapsedWidth: selection.isSelecting ? nil : Self.barWidth + Toolbar.gap + Self.barHeight + 2 * Self.margin
         )
         .animation(.easeOut(duration: 0.16), value: selection.isSelecting)
+        .animation(.bar, value: isAdding)
+    }
+
+    private var addPanel: some View {
+        AddPanel(
+            importFiles: {
+                closeAddPanel()
+                isImporting = true
+            },
+            saveLink: { url in
+                closeAddPanel()
+                if let imports {
+                    actions.saveLink(url, with: imports)
+                }
+            },
+            newNote: newNote,
+            close: closeAddPanel
+        )
+    }
+
+    private func closeAddPanel() {
+        isAdding = false
     }
 
     private var selectionBar: some View {
@@ -650,19 +694,19 @@ struct LibraryView: View {
             }
             .floating()
 
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                newNote()
-            } label: {
-                Image(systemName: "square.and.pencil")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(Palette.body)
-                    .frame(width: Self.barHeight, height: Self.barHeight)
-                    .floating()
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("New note")
+            AddButton(
+                isOpen: isAdding, size: Self.barHeight,
+                toggle: {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    let opens = !isAdding
+                    prepareForNavigation()
+                    isAdding = opens
+                },
+                newNote: {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    newNote()
+                }
+            )
         }
     }
 
@@ -719,10 +763,7 @@ struct LibraryView: View {
                 actions.toggleTag(ids, tag: tag, add: add)
             }
         case .settings:
-            SettingsView(river: river, importer: importer) { files in
-                sheet = nil
-                actions.importFiles(files)
-            }
+            SettingsView(river: river, importer: importer)
                 .presentationDetents([.medium])
         case .actionButton:
             ActionButtonSetup()
@@ -744,6 +785,7 @@ struct LibraryView: View {
     }
 
     private func prepareForNavigation() {
+        isAdding = false
         dismissPopovers()
         isSearching = false
         if isAddingTag || renaming != nil {

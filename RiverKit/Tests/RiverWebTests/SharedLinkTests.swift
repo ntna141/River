@@ -81,9 +81,9 @@ struct SharedLinkTests {
         #expect(capture.linkPreview == nil)
         #expect(capture.initial?.text == item.text)
         #expect(capture.image != nil)
-        #expect(try await library.search("Article", kind: .link).map(\.id) == [id])
-        #expect(try await library.search("Compare", kind: .link).map(\.id) == [id])
-        #expect(try await library.items(kind: .doc).isEmpty)
+        #expect(try await library.search("Article", kinds: [.link]).map(\.id) == [id])
+        #expect(try await library.search("Compare", kinds: [.link]).map(\.id) == [id])
+        #expect(try await library.items(kinds: [.doc]).isEmpty)
         let note = try await library.note(from: preview)
         #expect(try await library.item(note).text == document.markdown)
     }

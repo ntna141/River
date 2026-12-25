@@ -31,6 +31,8 @@ struct SettingsView: View {
     @Environment(ChromeExtension.self) private var chrome
     @Environment(CommandLineTool.self) private var commandLine
     @Environment(Updater.self) private var updates
+    @Environment(\.importQueue) private var queue
+    @State private var imports = ImportList()
     @AppStorage(PreferenceKey.appearance) private var appearance = Appearance.system
     @AppStorage(PreferenceKey.librarySide) private var librarySide = PaneEdge.trailing
     @State private var permissions = Permissions()
@@ -85,6 +87,9 @@ struct SettingsView: View {
                     }
                 }
             }
+            if let queue, !imports.jobs.isEmpty {
+                ImportRows(imports, queue: queue)
+            }
             SettingsGroup("Shortcuts") {
                 SettingsRow("Capture Window", symbol: "viewfinder") {
                     ShortcutRecorder(shortcuts: shortcuts, target: .capture)
@@ -134,6 +139,7 @@ struct SettingsView: View {
         .padding(EdgeInsets(top: close == nil ? 24 : 10, leading: 24, bottom: 24, trailing: 24))
         .fixedSize(horizontal: false, vertical: true)
         .onChange(of: appearance) { appearance.apply() }
+        .task { await imports.watch(queue) }
         .task {
             while !Task.isCancelled {
                 permissions.refresh()

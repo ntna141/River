@@ -140,9 +140,43 @@ import Testing
         }
     }
 
+    @Test func docsHoldFilesNextToCapturedPages() async throws {
+        try await withLibrary { library, directory in
+            let page = try await library.add("Captured page", kind: .doc)
+            _ = try await library.add("A note", kind: .note)
+            let file = directory.appendingPathComponent("plan.txt")
+            try Data("Harbour budget".utf8).write(to: file)
+            let model = LibraryModel(library: library)
+            model.navigate(kind: LibraryTab.docs.kind, tag: nil)
+            let watching = Task { await model.watch(model.request) }
+            defer { watching.cancel() }
+            ItemActions(model: model, toast: toast).importFiles([file])
+            #expect(try await eventually { model.entries.count == 2 })
+            #expect(model.entries.contains { $0.id == page })
+            let entry = try #require(model.entries.first { $0.kind == .file })
+            #expect(entry.format == "TXT")
+            #expect(entry.card.format == (entry.hasPreview ? "TXT" : nil))
+        }
+    }
+
+    @Test func aFileAddedInATagGetsThatTag() async throws {
+        try await withLibrary { library, directory in
+            try await library.createTag("harbour")
+            let file = directory.appendingPathComponent("plan.txt")
+            try Data("Harbour budget".utf8).write(to: file)
+            let model = LibraryModel(library: library)
+            model.request.tag = "harbour"
+            ItemActions(model: model, toast: toast).importFiles([file])
+            #expect(try await shows("Added", "checkmark", after: 1))
+            #expect(toast.isSpelledOut)
+            #expect(try await library.items().first?.tags == ["harbour"])
+        }
+    }
+
     @Test func everyKindHasItsTab() {
-        #expect(LibraryTab.allCases.map(\.rawValue) == ["Library", "Notes", "Docs", "Files", "Screens", "Links"])
-        #expect(LibraryTab.allCases.map(\.kind) == [nil, .note, .doc, .file, .picture, .link])
+        #expect(LibraryTab.allCases.map(\.rawValue) == ["Library", "Notes", "Docs", "Screens", "Links"])
+        #expect(LibraryTab.allCases.map(\.kind) == [nil, .note, .doc, .picture, .link])
+        #expect(LibraryTab(kind: .file) == .docs)
         for tab in LibraryTab.allCases {
             #expect(LibraryTab(kind: tab.kind) == tab)
         }

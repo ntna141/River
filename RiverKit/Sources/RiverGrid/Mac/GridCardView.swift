@@ -77,6 +77,7 @@ public final class GridCardView: NSView {
     private static let chipHeight: CGFloat = 20
     private static let chipPadding: CGFloat = 7
     private static let pinReach: CGFloat = 5
+    private static let formatInset: CGFloat = 10
     private static let badgeSide: CGFloat = 34
     private static let badgeCircle: CGFloat = 22
     private static let tagFadeWidth: CGFloat = 14
@@ -107,6 +108,7 @@ public final class GridCardView: NSView {
     private let imageLayer = CALayer()
     private let dimLayer = CALayer()
     private let dividerLayer = CALayer()
+    private let formatLayer = CALayer()
     private let textLayer = CardTextLayer()
     private let tagClipLayer = CALayer()
     private let tagLayer = CardTagLayer()
@@ -203,6 +205,8 @@ public final class GridCardView: NSView {
         imageClipLayer.addSublayer(imageLayer)
         imageClipLayer.addSublayer(dimLayer)
         imageClipLayer.addSublayer(dividerLayer)
+        formatLayer.actions = Self.noActions
+        imageClipLayer.addSublayer(formatLayer)
         contentLayer.addSublayer(imageClipLayer)
 
         textLayer.isGeometryFlipped = true
@@ -1119,10 +1123,21 @@ public final class GridCardView: NSView {
         CATransaction.commit()
     }
 
+    private func layoutFormat() {
+        guard let format = entry?.format, let label = BadgeImages.format(format, isDark: isDark, scale: backingScale) else {
+            formatLayer.contents = nil
+            return
+        }
+        formatLayer.contentsScale = backingScale
+        formatLayer.contents = label.image
+        formatLayer.frame = NSRect(origin: CGPoint(x: Self.formatInset, y: Self.formatInset), size: label.size)
+    }
+
     private func layoutImageLayers() {
         let host = imageClipLayer.bounds
         dimLayer.frame = host
         dividerLayer.frame = NSRect(x: 0, y: 0, width: host.width, height: 1)
+        layoutFormat()
         guard let image = loadedImage, host.width > 0, host.height > 0, image.width > 0, image.height > 0 else {
             imageLayer.frame = .zero
             return

@@ -79,7 +79,11 @@ public struct ItemActions {
     public func importFiles(_ files: [URL]) {
         guard !files.isEmpty else { return }
         let library = model.library
-        toast.show(files.count == 1 ? "Adding \(files[0].lastPathComponent)" : "Adding \(files.count) files", symbol: "square.and.arrow.down")
+        let tags = Set(model.request.tag.map { [$0] } ?? [])
+        toast.show(
+            files.count == 1 ? "Adding \(files[0].lastPathComponent)" : "Adding \(files.count) files", symbol: "square.and.arrow.down",
+            spelledOut: true
+        )
         Task {
             var added = 0
             var failure: String?
@@ -87,16 +91,33 @@ public struct ItemActions {
                 let isScoped = file.startAccessingSecurityScopedResource()
                 defer { if isScoped { file.stopAccessingSecurityScopedResource() } }
                 do {
-                    try await FileImport.bring(file, into: library)
+                    try await FileImport.bring(file, into: library, tags: tags)
                     added += 1
                 } catch {
                     failure = (error as? FileImport.Failure)?.errorDescription ?? "Could not add \(file.lastPathComponent)"
                 }
             }
             if let failure {
-                toast.show(added == 0 ? failure : "Added \(added) of \(files.count). \(failure)", symbol: Self.failed)
+                toast.show(added == 0 ? failure : "Added \(added) of \(files.count). \(failure)", symbol: Self.failed, spelledOut: true)
             } else {
-                toast.show(added == 1 ? "Added" : "Added \(added) files")
+                toast.show(added == 1 ? "Added" : "Added \(added) files", spelledOut: true)
+            }
+        }
+    }
+
+    public func saveLink(_ url: URL, with queue: ImportQueue) {
+        let tags = model.request.tag.map { [$0] } ?? []
+        let name = url.host() ?? url.absoluteString
+        toast.show("Saving \(name)", symbol: "link", spelledOut: true)
+        Task {
+            do {
+                switch try await queue.outcome(of: queue.enqueue(url, tags: tags)) {
+                case .saved: toast.show("Saved \(name)", spelledOut: true)
+                case .failed: toast.show("Could not save \(name). Try again in Settings.", symbol: Self.failed, spelledOut: true)
+                case .cancelled: break
+                }
+            } catch {
+                toast.show("Could not save \(name)", symbol: Self.failed, spelledOut: true)
             }
         }
     }

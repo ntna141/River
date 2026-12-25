@@ -73,7 +73,7 @@ import Testing
         try await withLibrary { library, directory in
             let data = Data([0, 1, 2, 255])
             try await FileImport.bring(try write(data, "model.bin", in: directory), into: library)
-            let item = try #require(try await library.items(kind: .file).first)
+            let item = try #require(try await library.items(kinds: [.file]).first)
             let original = try #require(try await library.files(of: item.id).original)
             #expect(try Data(contentsOf: library.location(original.id)) == data)
             #expect(try await library.search("model").map(\.id) == [item.id])

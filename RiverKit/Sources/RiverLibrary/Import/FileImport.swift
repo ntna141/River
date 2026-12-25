@@ -25,13 +25,13 @@ public enum FileImport {
     private static let coverSide: CGFloat = 1600
 
     @concurrent
-    public static func bring(_ file: URL, into library: Library) async throws {
+    public static func bring(_ file: URL, into library: Library, tags: Set<String> = []) async throws {
         let type = try check(file)
         if type.conforms(to: .image), let picture = try? Data(contentsOf: file, options: .mappedIfSafe), isPicture(picture) {
-            _ = try await PhotoImport.bring(picture, asset: PhotoImport.key(of: picture), into: library)
+            _ = try await PhotoImport.bring(picture, asset: PhotoImport.key(of: picture), into: library, tags: tags)
             return
         }
-        try await store(file, in: library)
+        try await store(file, in: library, tags: tags)
     }
 
     @concurrent
@@ -91,8 +91,10 @@ public enum FileImport {
     }
 
     private static func firstPage(of file: URL) -> CGImage? {
-        guard let page = PDFDocument(url: file)?.page(at: 0) else { return nil }
-        let image = page.thumbnail(of: CGSize(width: coverSide, height: coverSide), for: .cropBox)
+        guard let document = PDFDocument(url: file), let page = document.page(at: 0) else { return nil }
+        let image = withExtendedLifetime(document) {
+            page.thumbnail(of: CGSize(width: coverSide, height: coverSide), for: .cropBox)
+        }
         #if os(macOS)
         return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
         #else

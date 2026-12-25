@@ -390,6 +390,7 @@ private struct EditorColorButton: View {
             }
             .padding(12)
             .fixedSize()
+            .frostedPopover()
             .presentationCompactAdaptation(.popover)
         }
     }
@@ -511,6 +512,7 @@ private struct MenuButton: View {
             }
             .padding(8)
             .frame(width: 336)
+            .frostedPopover()
             .presentationCompactAdaptation(.popover)
         }
     }

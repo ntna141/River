@@ -144,10 +144,6 @@ private struct FuzzEditorRoot: View {
 }
 #endif
 
-extension EnvironmentValues {
-    @Entry var importQueue: ImportQueue? = nil
-}
-
 final class AppDelegate: NSObject, UIApplicationDelegate {
     let river = Result { try River() }
     lazy var imports = try? river.map { river in

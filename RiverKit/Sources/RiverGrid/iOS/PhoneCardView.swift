@@ -17,6 +17,7 @@ final class PhoneCardView: UIView, UIGestureRecognizerDelegate {
     static let cornerRadius: CGFloat = 14
     private static let badgeSide: CGFloat = 24
     private static let badgeOffset: CGFloat = 6
+    private static let formatInset: CGFloat = 8
     private static let chipCornerRadius: CGFloat = 6
     private static let chipHorizontalPadding: CGFloat = 7
     private static let compactTitleFont = UIFont.systemFont(ofSize: 14, weight: .semibold)
@@ -51,6 +52,7 @@ final class PhoneCardView: UIView, UIGestureRecognizerDelegate {
     private let imageLayer = CALayer()
     private let dimLayer = CALayer()
     private let dividerLayer = CALayer()
+    private let formatLayer = CALayer()
     private let textLayer = CardTextLayer()
     private let tagClipLayer = CALayer()
     private let tagLayer = CardTagLayer()
@@ -153,6 +155,8 @@ final class PhoneCardView: UIView, UIGestureRecognizerDelegate {
         imageClipLayer.addSublayer(imageLayer)
         imageClipLayer.addSublayer(dimLayer)
         imageClipLayer.addSublayer(dividerLayer)
+        formatLayer.actions = Self.noActions
+        imageClipLayer.addSublayer(formatLayer)
         bodyLayer.addSublayer(imageClipLayer)
 
         textLayer.actions = Self.noActions
@@ -670,10 +674,23 @@ final class PhoneCardView: UIView, UIGestureRecognizerDelegate {
         CATransaction.commit()
     }
 
+    private func layoutFormat(in host: CGRect) {
+        guard let format = entry?.format, let label = BadgeImages.format(format, isDark: isDark, scale: displayScale) else {
+            formatLayer.contents = nil
+            return
+        }
+        formatLayer.contentsScale = displayScale
+        formatLayer.contents = label.image
+        formatLayer.frame = CGRect(
+            origin: CGPoint(x: Self.formatInset, y: host.height - Self.formatInset - label.size.height), size: label.size
+        )
+    }
+
     private func layoutImageLayers() {
         let host = imageClipLayer.bounds
         dimLayer.frame = host
         dividerLayer.frame = CGRect(x: 0, y: max(0, host.height - 1), width: host.width, height: 1)
+        layoutFormat(in: host)
         guard let image = loadedImage, host.width > 0, host.height > 0, image.width > 0, image.height > 0 else {
             imageLayer.frame = .zero
             return
@@ -683,7 +700,8 @@ final class PhoneCardView: UIView, UIGestureRecognizerDelegate {
         let scale = max(host.width / imageWidth, host.height / imageHeight)
         let drawWidth = imageWidth * scale
         let drawHeight = imageHeight * scale
-        imageLayer.frame = CGRect(x: (host.width - drawWidth) / 2, y: 0, width: drawWidth, height: drawHeight)
+        let startsAtLeft = entry?.format.map { $0 != "PDF" } ?? false
+        imageLayer.frame = CGRect(x: startsAtLeft ? 0 : (host.width - drawWidth) / 2, y: 0, width: drawWidth, height: drawHeight)
     }
 
     private static func textLayout(

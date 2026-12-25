@@ -105,6 +105,52 @@ public enum Toolbar {
 
 extension EnvironmentValues {
     @Entry public var isToolbarBare = false
+    @Entry public var isFloatingSolid = false
+}
+
+public struct Frost<Surface: Shape>: View {
+    private static var opacity: Double { 0.6 }
+    private let shape: Surface
+
+    public init(_ shape: Surface = Rectangle()) {
+        self.shape = shape
+    }
+
+    public var body: some View {
+        shape
+            .fill(.thinMaterial)
+            .overlay(shape.fill(Palette.raised.opacity(Self.opacity)))
+    }
+}
+
+private struct Floating<Surface: InsettableShape>: ViewModifier {
+    private static var radius: CGFloat { 12 }
+    private static var drop: CGFloat { 5 }
+    let shape: Surface
+    @Environment(\.isFloatingSolid) private var isSolid
+
+    func body(content: Content) -> some View {
+        if isSolid {
+            content.surface(shape, radius: Self.radius, y: Self.drop)
+        } else {
+            content
+                .background {
+                    ZStack {
+                        shape
+                            .fill(.black)
+                            .shadow(color: Palette.float, radius: Self.radius, y: Self.drop)
+                            .mask {
+                                Rectangle()
+                                    .padding(-4 * Self.radius)
+                                    .overlay(shape.blendMode(.destinationOut))
+                                    .compositingGroup()
+                            }
+                        Frost(shape)
+                    }
+                }
+                .overlay(shape.strokeBorder(Palette.line).allowsHitTesting(false))
+        }
+    }
 }
 
 private struct ToolbarGroup: ViewModifier {
@@ -311,6 +357,30 @@ public struct TabButtonStyle: ButtonStyle {
     }
 }
 
+public struct ProminentButtonStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        Hovering { isHovered, isEnabled in
+            configuration.label
+                .labelStyle(ActionLabelStyle())
+                .font(Control.strong)
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(isEnabled ? Palette.page : Palette.gray)
+                .padding(.horizontal, 12)
+                .frame(height: Control.height)
+                .background(isEnabled ? Palette.ink.opacity(isHovered ? 0.85 : 1) : Palette.chip, in: Control.shape)
+                .opacity(configuration.isPressed ? 0.7 : 1)
+                .contentShape(Control.shape)
+        }
+    }
+}
+
+extension ButtonStyle where Self == ProminentButtonStyle {
+    public static var prominent: ProminentButtonStyle { ProminentButtonStyle() }
+}
+
 public struct DestructiveButtonStyle: ButtonStyle {
     public init() {}
 
@@ -371,7 +441,11 @@ extension View {
     }
 
     public func floating(in shape: some InsettableShape = Toolbar.shape) -> some View {
-        surface(shape, radius: 12, y: 5)
+        modifier(Floating(shape: shape))
+    }
+
+    public func frostedPopover() -> some View {
+        presentationBackground { Frost() }
     }
 
     public func toolbarGroup() -> some View {

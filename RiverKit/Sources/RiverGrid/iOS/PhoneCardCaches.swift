@@ -155,12 +155,21 @@ enum BadgeImages {
         let scale: Int
     }
 
+    private struct FormatKey: Hashable {
+        let text: String
+        let isDark: Bool
+        let scale: Int
+    }
+
+    private static let formatFont = UIFont.systemFont(ofSize: 10, weight: .semibold)
     private static var pins: [Key: CGImage] = [:]
+    private static var formats: [FormatKey: (image: CGImage, size: CGSize)] = [:]
     private static var selections: [Key: CGImage] = [:]
 
     static func clear() {
         pins.removeAll()
         selections.removeAll()
+        formats.removeAll()
     }
 
     static func pin(isDark: Bool, scale: CGFloat) -> CGImage? {
@@ -171,7 +180,7 @@ enum BadgeImages {
         let raised = UIColor(Palette.raised).resolvedColor(with: traits)
         let edge = UIColor(Palette.edge).resolvedColor(with: traits)
         let ink = Palette.inkColor.resolvedColor(with: traits)
-        let image = render(side: 24, scale: CGFloat(s)) { ctx, rect in
+        let image = render(size: CGSize(width: 24, height: 24), scale: CGFloat(s)) { ctx, rect in
             raised.setFill()
             UIBezierPath(ovalIn: rect).fill()
             edge.setStroke()
@@ -192,6 +201,28 @@ enum BadgeImages {
         return image
     }
 
+    static func format(_ text: String, isDark: Bool, scale: CGFloat) -> (image: CGImage, size: CGSize)? {
+        let s = max(1, Int(scale.rounded()))
+        let key = FormatKey(text: text, isDark: isDark, scale: s)
+        if let cached = formats[key] { return cached }
+        let traits = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
+        let textSize = (text as NSString).size(withAttributes: [.font: formatFont])
+        let size = CGSize(width: ceil(textSize.width) + 12, height: 18)
+        let image = render(size: size, scale: CGFloat(s)) { _, rect in
+            Palette.badgeColor.resolvedColor(with: traits).setFill()
+            UIBezierPath(roundedRect: rect, cornerRadius: 5).fill()
+            Palette.rimColor.resolvedColor(with: traits).setStroke()
+            UIBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 4.5).stroke()
+            (text as NSString).draw(
+                at: CGPoint(x: (rect.width - textSize.width) / 2, y: (rect.height - textSize.height) / 2),
+                withAttributes: [.font: formatFont, .foregroundColor: Palette.bodyColor.resolvedColor(with: traits)]
+            )
+        }
+        guard let image else { return nil }
+        formats[key] = (image, size)
+        return (image, size)
+    }
+
     static func selection(isDark: Bool, scale: CGFloat) -> CGImage? {
         let s = max(1, Int(scale.rounded()))
         let key = Key(isDark: isDark, scale: s)
@@ -199,7 +230,7 @@ enum BadgeImages {
         let traits = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
         let ink = Palette.inkColor.resolvedColor(with: traits)
         let page = Palette.pageColor.resolvedColor(with: traits)
-        let image = render(side: 24, scale: CGFloat(s)) { _, rect in
+        let image = render(size: CGSize(width: 24, height: 24), scale: CGFloat(s)) { _, rect in
             ink.setFill()
             UIBezierPath(ovalIn: rect).fill()
             page.setStroke()
@@ -216,13 +247,13 @@ enum BadgeImages {
         return image
     }
 
-    private static func render(side: CGFloat, scale: CGFloat, draw: (CGContext, CGRect) -> Void) -> CGImage? {
+    private static func render(size: CGSize, scale: CGFloat, draw: (CGContext, CGRect) -> Void) -> CGImage? {
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = false
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format)
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
         let image = renderer.image { context in
-            draw(context.cgContext, CGRect(x: 0, y: 0, width: side, height: side))
+            draw(context.cgContext, CGRect(origin: .zero, size: size))
         }
         return image.cgImage
     }

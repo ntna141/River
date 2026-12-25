@@ -152,14 +152,22 @@ enum BadgeImages {
         let scale: Int
     }
 
+    private struct FormatKey: Hashable {
+        let text: String
+        let isDark: Bool
+        let scale: Int
+    }
+
+    private static let formatFont = NSFont.systemFont(ofSize: 10, weight: .semibold)
     private static var pins: [PinKey: CGImage] = [:]
+    private static var formats: [FormatKey: (image: CGImage, size: CGSize)] = [:]
     private static var selections: [SelectionKey: CGImage] = [:]
 
     static func pin(isDark: Bool, isPinned: Bool, isPointed: Bool, isHighlighted: Bool, scale: CGFloat) -> CGImage? {
         let s = max(1, Int(scale.rounded()))
         let key = PinKey(isDark: isDark, isPinned: isPinned, isPointed: isPointed, isHighlighted: isHighlighted, scale: s)
         if let cached = pins[key] { return cached }
-        let image = render(side: 34, scale: CGFloat(s), isDark: isDark) { context, bounds in
+        let image = render(size: CGSize(width: 34, height: 34), scale: CGFloat(s), isDark: isDark) { context, bounds in
             let badge: CGFloat = 22
             let circle = NSRect(x: bounds.midX - badge / 2, y: bounds.midY - badge / 2, width: badge, height: badge)
             context.saveGState()
@@ -190,11 +198,32 @@ enum BadgeImages {
         return image
     }
 
+    static func format(_ text: String, isDark: Bool, scale: CGFloat) -> (image: CGImage, size: CGSize)? {
+        let s = max(1, Int(scale.rounded()))
+        let key = FormatKey(text: text, isDark: isDark, scale: s)
+        if let cached = formats[key] { return cached }
+        let textSize = (text as NSString).size(withAttributes: [.font: formatFont])
+        let size = CGSize(width: ceil(textSize.width) + 12, height: 18)
+        let image = render(size: size, scale: CGFloat(s), isDark: isDark) { _, bounds in
+            Palette.badgeColor.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+            Palette.rimColor.setStroke()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 4.5, yRadius: 4.5).stroke()
+            (text as NSString).draw(
+                at: NSPoint(x: (bounds.width - textSize.width) / 2, y: (bounds.height - textSize.height) / 2),
+                withAttributes: [.font: formatFont, .foregroundColor: Palette.bodyColor]
+            )
+        }
+        guard let image else { return nil }
+        formats[key] = (image, size)
+        return (image, size)
+    }
+
     static func selection(isDark: Bool, scale: CGFloat) -> CGImage? {
         let s = max(1, Int(scale.rounded()))
         let key = SelectionKey(isDark: isDark, scale: s)
         if let cached = selections[key] { return cached }
-        let image = render(side: 34, scale: CGFloat(s), isDark: isDark) { context, bounds in
+        let image = render(size: CGSize(width: 34, height: 34), scale: CGFloat(s), isDark: isDark) { context, bounds in
             let badge: CGFloat = 22
             let circle = NSRect(x: bounds.midX - badge / 2, y: bounds.midY - badge / 2, width: badge, height: badge)
             context.saveGState()
@@ -226,13 +255,12 @@ enum BadgeImages {
     }
 
     private static func render(
-        side: CGFloat, scale: CGFloat, isDark: Bool, draw: (CGContext, NSRect) -> Void
+        size: CGSize, scale: CGFloat, isDark: Bool, draw: (CGContext, NSRect) -> Void
     ) -> CGImage? {
-        let px = Int((side * scale).rounded())
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
         let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         guard let ctx = CGContext(
-            data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0,
+            data: nil, width: Int((size.width * scale).rounded()), height: Int((size.height * scale).rounded()), bitsPerComponent: 8, bytesPerRow: 0,
             space: colorSpace, bitmapInfo: bitmapInfo
         ) else { return nil }
         ctx.scaleBy(x: scale, y: scale)
@@ -240,7 +268,7 @@ enum BadgeImages {
         appearance.performAsCurrentDrawingAppearance {
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-            draw(ctx, NSRect(x: 0, y: 0, width: side, height: side))
+            draw(ctx, NSRect(origin: .zero, size: size))
             NSGraphicsContext.restoreGraphicsState()
         }
         return ctx.makeImage()

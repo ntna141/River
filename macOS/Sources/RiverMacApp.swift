@@ -59,6 +59,7 @@ struct RiverMacApp: App {
                 .environment(appDelegate.chrome)
                 .environment(appDelegate.commandLine)
                 .environment(appDelegate.updates)
+                .environment(\.importQueue, appDelegate.imports)
         }
     }
 }
@@ -84,6 +85,7 @@ private struct MainHost: View {
         .environment(appDelegate.chrome)
         .environment(appDelegate.commandLine)
         .environment(appDelegate.updates)
+        .environment(\.importQueue, appDelegate.imports)
         .background(WindowBinder { window in
             appDelegate.registerMainWindow(window)
         })

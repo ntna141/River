@@ -216,6 +216,20 @@ enum Files {
         return previews
     }
 
+    static func originalNames(_ db: Database, of items: [Item.ID]) throws -> [Item.ID: String] {
+        let statement = try db.makeStatement(
+            literal: """
+                SELECT item_id, name FROM files
+                WHERE item_id IN \(items.map(\.rawValue)) AND name != \(FileImport.coverName) ORDER BY rowid
+                """
+        )
+        var names: [Item.ID: String] = [:]
+        for row in try Row.fetchAll(statement) where names[Item.ID(rawValue: row["item_id"])] == nil {
+            names[Item.ID(rawValue: row["item_id"])] = row["name"]
+        }
+        return names
+    }
+
     static func parts(_ db: Database, of item: Item.ID) throws -> [Part] {
         let statement = try db.cachedStatement(
             sql: """

@@ -405,4 +405,28 @@ import Testing
         #expect(try await library.items().count == 1)
         #expect(try await library.downloads().isEmpty)
     }
+
+    @Test(arguments: [("article", ImportQueue.Outcome.saved), ("oversize", .failed)]) func aTypedLinkSaysHowItWent(
+        path: String, expected: ImportQueue.Outcome
+    ) async throws {
+        let server = try CaptureServer()
+        let url = try await server.start().appending(path: path)
+        defer { server.stop() }
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try Library(directory: root)
+        let queue = ImportQueue(library: library)
+        let id = try await queue.enqueue(url, tags: ["reading"])
+        #expect(try await queue.outcome(of: id) == expected)
+        #expect(try await library.items().map(\.tags) == (expected == .saved ? [["reading"]] : []))
+        #expect(try await queue.jobs().count == (expected == .saved ? 0 : 1))
+    }
+
+    @Test func aCancelledLinkIsNotReportedAsSaved() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try Library(directory: root)
+        let queue = ImportQueue(library: library)
+        let id = try await queue.enqueue(URL(string: "https://example.invalid/page")!, tags: [])
+        try await queue.cancel(id)
+        #expect(try await queue.outcome(of: id) == .cancelled)
+    }
 }

@@ -33,10 +33,15 @@ public actor ImportQueue {
         }
     }
 
+    public enum Outcome: Sendable {
+        case saved, failed, cancelled
+    }
+
     package let library: Library
     package let links: any LinkProcessing
     private let processImage: @Sendable (ImportJob, Library) async throws -> Bool
     private let onSaved: @Sendable () async -> Void
+    private var cancelled: Set<UUID> = []
     private var image: (id: UUID, task: Task<Bool, Error>)?
     private let log = Logger(subsystem: "River", category: "Imports")
 
@@ -64,6 +69,27 @@ public actor ImportQueue {
         return try await enqueueImages([file]) == 1
     }
 
+    public func enqueue(_ url: URL, tags: [String]) async throws -> UUID {
+        let job = ImportJob(url: url, page: nil, notes: "", tags: tags)
+        try await library.enqueueDownload(job)
+        await links.start(job)
+        return job.id
+    }
+
+    public func outcome(of id: UUID) async throws -> Outcome {
+        for await _ in await library.updates() {
+            guard let job = try await jobs().first(where: { $0.id == id }) else {
+                return cancelled.contains(id) ? .cancelled : .saved
+            }
+            if job.failed { return .failed }
+        }
+        return .cancelled
+    }
+
+    public func updates() async -> AsyncStream<Void> {
+        await library.updates()
+    }
+
     public func jobs() async throws -> [Job] {
         try await library.downloads().map(Job.init)
     }
@@ -87,6 +113,7 @@ public actor ImportQueue {
 
     public func cancel(_ id: UUID) async throws {
         guard let job = try await library.downloads().first(where: { $0.id == id }) else { return }
+        cancelled.insert(id)
         try await library.cancelDownload(id)
         if !job.isImage { await links.cancel(job) }
         if image?.id == id { image?.task.cancel() }

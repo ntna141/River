@@ -707,11 +707,11 @@ public actor Library {
     }
 
     public nonisolated func items(
-        before: Item? = nil, limit: Int = 50, tagged tag: String? = nil, kind: Item.Kind? = nil, origin: String? = nil,
+        before: Item? = nil, limit: Int = 50, tagged tag: String? = nil, kinds: [Item.Kind] = [], origin: String? = nil,
         previewOnly: Bool = false
     ) async throws -> [Item] {
         try await items(
-            before: before, limit: limit, filter: ItemFilter(tag: tag, kind: kind, origin: origin), previewOnly: previewOnly
+            before: before, limit: limit, filter: ItemFilter(tag: tag, kinds: kinds, origin: origin), previewOnly: previewOnly
         )
     }
 
@@ -746,9 +746,9 @@ public actor Library {
     }
 
     public func search(
-        _ query: String, limit: Int = 30, tagged tag: String? = nil, kind: Item.Kind? = nil, origin: String? = nil
+        _ query: String, limit: Int = 30, tagged tag: String? = nil, kinds: [Item.Kind] = [], origin: String? = nil
     ) async throws -> [SearchHit] {
-        try await search(query, limit: limit, filter: ItemFilter(tag: tag, kind: kind, origin: origin))
+        try await search(query, limit: limit, filter: ItemFilter(tag: tag, kinds: kinds, origin: origin))
     }
 
     package func search(_ query: String, limit: Int, filter: ItemFilter) async throws -> [SearchHit] {
@@ -765,17 +765,17 @@ public actor Library {
     }
 
     public nonisolated func searchText(
-        _ query: String, limit: Int = 30, tagged tag: String? = nil, kind: Item.Kind? = nil, origin: String? = nil
+        _ query: String, limit: Int = 30, tagged tag: String? = nil, kinds: [Item.Kind] = [], origin: String? = nil
     ) async throws -> [SearchHit] {
         try await searchDatabase(
-            query, limit: limit, filter: ItemFilter(tag: tag, kind: kind, origin: origin), embedder: nil, meaning: nil
+            query, limit: limit, filter: ItemFilter(tag: tag, kinds: kinds, origin: origin), embedder: nil, meaning: nil
         )
     }
 
     public func searchMeaning(
-        _ query: String, limit: Int = 30, tagged tag: String? = nil, kind: Item.Kind? = nil, origin: String? = nil
+        _ query: String, limit: Int = 30, tagged tag: String? = nil, kinds: [Item.Kind] = [], origin: String? = nil
     ) async throws -> [SearchHit] {
-        let filter = ItemFilter(tag: tag, kind: kind, origin: origin)
+        let filter = ItemFilter(tag: tag, kinds: kinds, origin: origin)
         let limit = max(limit, 0)
         guard limit > 0, !query.allSatisfy(\.isWhitespace), let embedder = indexer?.embedder else { return [] }
         let meaning: [Float]
@@ -1023,6 +1023,11 @@ public actor Library {
     package nonisolated func capturedPreviews(of items: [Item.ID]) async throws -> [Item.ID: String] {
         guard !items.isEmpty else { return [:] }
         return try await database.read { try Files.capturedPreviews($0, of: items) }
+    }
+
+    package nonisolated func fileNames(of items: [Item.ID]) async throws -> [Item.ID: String] {
+        guard !items.isEmpty else { return [:] }
+        return try await database.read { try Files.originalNames($0, of: items) }
     }
 
     package nonisolated func capturedText(of item: Item.ID, preferred: FileID?) async throws -> (file: FileID, text: String)? {
@@ -1356,7 +1361,7 @@ public actor Library {
     nonisolated func nearest(
         to query: [Float], model: String, limit: Int = 30, tagged tag: String? = nil
     ) async throws -> [VectorMatch] {
-        let filter = ItemFilter(tag: tag, kind: nil, origin: nil)
+        let filter = ItemFilter(tag: tag, kinds: [], origin: nil)
         return try await database.read { try Vectors.nearest($0, to: query, model: model, filter: filter, limit: limit) }
     }
 

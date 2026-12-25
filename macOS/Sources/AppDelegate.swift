@@ -6,10 +6,12 @@ import RiverImages
 import RiverLibrary
 import RiverMacCapture
 import RiverUI
+import RiverWeb
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let river = Result { try River() }
+    lazy var imports = (try? river.get()).map { ImportQueue(library: $0.library) }
     let progress = CatchProgress()
     let settings = SettingsRequest()
     let request = LibraryRequest()
@@ -72,6 +74,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Task {
             await river.prepareModel()
+        }
+        Task {
+            await imports?.resume()
         }
         Task {
             await pages.forgetDeleted()
