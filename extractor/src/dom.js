@@ -55,12 +55,42 @@ export function posterOf(video, page) {
   return poster;
 }
 
-export function shownPart(element) {
+function barAt(x, y, elements, narrowest) {
+  for (const hit of document.elementsFromPoint(x, y)) {
+    for (let bar = hit; bar && !elements.some((element) => bar.contains(element) || element.contains(bar)); bar = bar.parentElement) {
+      if (!/^(?:fixed|sticky)$/.test(getComputedStyle(bar).position)) continue;
+      const box = bar.getBoundingClientRect();
+      if (box.width >= narrowest) return box;
+    }
+  }
+  return undefined;
+}
+
+export function uncovered(elements) {
+  const box = elements[0].getBoundingClientRect();
+  const x = (Math.max(box.left, 0) + Math.min(box.right, innerWidth)) / 2;
+  const deepest = innerHeight / 3;
+  let top = 0;
+  let bottom = innerHeight;
+  for (let more = true; more; ) {
+    const bar = barAt(x, top, elements, box.width / 2);
+    more = bar !== undefined && bar.bottom > top && bar.bottom <= deepest;
+    if (more) top = bar.bottom;
+  }
+  for (let more = true; more; ) {
+    const bar = barAt(x, bottom - 1, elements, box.width / 2);
+    more = bar !== undefined && bar.top < bottom && bar.top >= innerHeight - deepest;
+    if (more) bottom = bar.top;
+  }
+  return { top, bottom };
+}
+
+export function shownPart(element, { top, bottom } = { top: 0, bottom: innerHeight }) {
   const box = element.getBoundingClientRect();
   const x = Math.max(box.left, 0);
-  const y = Math.max(box.top, 0);
+  const y = Math.max(box.top, top);
   const width = Math.max(0, Math.min(box.right, innerWidth) - x);
-  const height = Math.max(0, Math.min(box.bottom, innerHeight) - y);
+  const height = Math.max(0, Math.min(box.bottom, bottom) - y);
   const whole = box.width * box.height;
   return { x, y, width, height, share: whole > 0 ? (width * height) / whole : 0 };
 }

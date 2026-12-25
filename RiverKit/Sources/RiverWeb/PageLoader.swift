@@ -128,8 +128,12 @@ final class PageLoader: NSObject, WKNavigationDelegate {
         finish(page)
     }
 
+    static var extractorURL: URL? {
+        Bundle.module.url(forResource: "extractor", withExtension: "js")
+    }
+
     private static func script() throws -> String {
-        guard let url = Bundle.module.url(forResource: "extractor", withExtension: "js") else {
+        guard let url = extractorURL else {
             throw CocoaError(.fileNoSuchFile)
         }
         return try String(contentsOf: url, encoding: .utf8) + "\nJSON.stringify(RiverExtractor.extractForShare())"
