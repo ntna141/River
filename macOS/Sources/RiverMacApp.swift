@@ -37,6 +37,13 @@ struct RiverMacApp: App {
                 }
                 .disabled(!appDelegate.updates.canCheck)
             }
+            CommandGroup(after: .newItem) {
+                Button("Import Files…") {
+                    appDelegate.importFiles()
+                }
+                .keyboardShortcut("i", modifiers: [.command, .shift])
+                .disabled(catchStage.isOpen)
+            }
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") {
                     appDelegate.openSettings()

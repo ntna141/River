@@ -68,7 +68,7 @@ public struct CLICommand: Sendable {
           --tag <tag>          Has this tag. Repeat it to require several.
           --not-tag <tag>      Does not have this tag. Can be repeated.
           --untagged           Has no tags.
-          --kind <kind>        note, doc, link or picture. Repeat it to allow several.
+          --kind <kind>        note, doc, file, link or picture. Repeat it to allow several.
           --source <source>    Came from this site or app, such as x.com or its subdomains.
           --since <date>       Added on or after this date.
           --until <date>       Added on or before this date.

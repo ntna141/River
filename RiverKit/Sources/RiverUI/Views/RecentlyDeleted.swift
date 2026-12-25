@@ -123,7 +123,7 @@ private struct DeletedItemRow: View {
                         .resizable()
                         .scaledToFill()
                 } else {
-                    Image(systemName: entry.kind == .link ? "link" : entry.kind == .screen ? "photo" : "doc.text")
+                    Image(systemName: entry.kind == .link ? "link" : entry.kind == .file ? "doc" : entry.kind == .screen ? "photo" : "doc.text")
                         .font(.system(size: 14))
                         .foregroundStyle(Palette.gray)
                 }

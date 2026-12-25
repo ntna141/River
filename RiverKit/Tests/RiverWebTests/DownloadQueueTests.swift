@@ -54,10 +54,10 @@ import Testing
         let items = try await library.items()
         #expect(items.count == 1)
         let item = try #require(items.first)
-        #expect(item.kind == .link && item.source == .link(url))
+        #expect(item.kind == (path == "paper" ? .file : .link) && item.source == .link(url))
         #expect(Titled(item.text).body == "Read again")
         let files = try await library.files(of: item.id)
-        let preview = try #require(files.primaryImage(for: .link))
+        let preview = try #require(files.primaryImage(for: item.kind))
         if path == "paper" { #expect(files.map(\.name).contains("document.pdf")) }
         if path == "article" {
             let text = try await library.text(of: preview.id)

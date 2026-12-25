@@ -7,11 +7,13 @@ import SwiftUI
 struct SettingsView: View {
     let river: River
     let importer: PhotoImporter
+    let importFiles: ([URL]) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.importQueue) private var queue
     @State private var jobs: [ImportQueue.Job] = []
     @State private var importError: String?
     @State private var picked: [PhotosPickerItem] = []
+    @State private var isPickingFiles = false
     @State private var isShowingTips = false
     @State private var isShowingActionButton = false
     @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
@@ -46,6 +48,10 @@ struct SettingsView: View {
                                 }
                                 .buttonStyle(.raised)
                             }
+                        }
+                        SettingsRow("Files", symbol: "doc") {
+                            Button("Import", systemImage: "square.and.arrow.down") { isPickingFiles = true }
+                                .buttonStyle(.raised)
                         }
                         RecentlyDeletedRow(library: river.library)
                     }
@@ -111,6 +117,12 @@ struct SettingsView: View {
             importer.reset()
         }
         .onDisappear(perform: importer.reset)
+        .fileImporter(isPresented: $isPickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { found in
+            switch found {
+            case .success(let files): importFiles(files)
+            case .failure(let error): importError = error.localizedDescription
+            }
+        }
         .sheet(isPresented: $isShowingTips) { SharingTips() }
         .sheet(isPresented: $isShowingActionButton) { ActionButtonSetup() }
         .onChange(of: picked) {

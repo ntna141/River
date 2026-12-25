@@ -73,6 +73,7 @@ public final class LibraryModel {
         let snippet: String
         let picture: LibraryEntry.Picture?
         let captured: String?
+        let page: Int?
     }
 
     private var pictures: [Item.ID: LibraryEntry.Picture] = [:]
@@ -225,6 +226,7 @@ public final class LibraryModel {
         case nil: return "Library"
         case .note: return "Notes"
         case .doc: return "Docs"
+        case .file: return "Files"
         case .picture: return "Screens"
         case .link: return "Links"
         }
@@ -715,10 +717,12 @@ public final class LibraryModel {
 
     private func load(_ request: Request, limit: Int) async -> [(Item, String)]? {
         do {
-            let found = request.isSearch
+            let hits = request.isSearch
                 ? try await library.searchText(
                     request.query, limit: limit, tagged: request.tag, kind: request.kind, origin: request.origin
-                ).map { ($0.item, $0.snippet) }
+                ) : []
+            let found = request.isSearch
+                ? hits.map { ($0.item, $0.snippet) }
                 : try await library.items(
                     limit: limit, tagged: request.tag, kind: request.kind, origin: request.origin, previewOnly: true
                 ).map { ($0, "") }
@@ -726,7 +730,7 @@ public final class LibraryModel {
             let infos = try await library.tagInfos()
             guard !Task.isCancelled else { return nil }
             pictures.apply(fresh)
-            let nextEntries = await buildEntries(found)
+            let nextEntries = await buildEntries(found, pages: Self.pages(of: hits))
             guard !Task.isCancelled else { return nil }
             let made = infos.map(\.name)
             let nextInfos = Dictionary(uniqueKeysWithValues: infos.map { ($0.name, $0) })
@@ -804,7 +808,7 @@ public final class LibraryModel {
             let fresh = await pictures.refreshed(for: extra.map(\.0), in: library)
             guard !Task.isCancelled else { return }
             pictures.apply(fresh)
-            similar = await buildEntries(extra)
+            similar = await buildEntries(extra, pages: Self.pages(of: hits))
         } catch {
             log.error("could not search by meaning: \(String(describing: error), privacy: .public)")
         }
@@ -827,13 +831,17 @@ public final class LibraryModel {
         return (try? await library.capturedPreviews(of: ids)) ?? [:]
     }
 
-    private func buildEntries(_ found: [(Item, String)]) async -> [LibraryEntry] {
+    private static func pages(of hits: [SearchHit]) -> [Item.ID: Int] {
+        Dictionary(hits.compactMap { hit in hit.page.map { (hit.id, $0) } }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func buildEntries(_ found: [(Item, String)], pages: [Item.ID: Int] = [:]) async -> [LibraryEntry] {
         let previews = await Self.capturedPreviews(for: found, pictures: pictures, in: library)
         var result = Array<LibraryEntry?>(repeating: nil, count: found.count)
         var missing: [(Int, EntryKey)] = []
         for (index, pair) in found.enumerated() {
             let (item, snippet) = pair
-            let key = EntryKey(item: item, snippet: snippet, picture: pictures[item.id], captured: previews[item.id])
+            let key = EntryKey(item: item, snippet: snippet, picture: pictures[item.id], captured: previews[item.id], page: pages[item.id])
             if let cached = entryCache[item.id], cached.key == key {
                 result[index] = cached.entry
             } else {
@@ -853,7 +861,7 @@ public final class LibraryModel {
     @concurrent
     private static func makeEntries(_ items: [(Int, EntryKey)]) async -> [(Int, EntryKey, LibraryEntry)] {
         items.map { index, key in
-            (index, key, LibraryEntry(item: key.item, snippet: key.snippet, picture: key.picture, captured: key.captured))
+            (index, key, LibraryEntry(item: key.item, snippet: key.snippet, picture: key.picture, captured: key.captured, page: key.page))
         }
     }
 

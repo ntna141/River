@@ -119,7 +119,7 @@ final class NotchService {
                 let entry = LibraryEntry(item: item, snippet: "", picture: picture)
                 async let stateTask = try? await library.state(of: id)
                 async let picturesTask = EditorPicture.pictures(of: id, in: library)
-                let capturedText: String = if entry.kind.isCapture {
+                let capturedText: String = if entry.kind.isCapture, entry.kind != .file {
                     await PreparedCapture.capturedText(for: entry, library: library)
                 } else {
                     ""

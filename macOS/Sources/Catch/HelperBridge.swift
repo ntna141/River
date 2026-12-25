@@ -11,6 +11,7 @@ final class LibraryRequest {
         case search(String)
         case startSearch
         case newNote
+        case importFiles
         case reopenLast
     }
 

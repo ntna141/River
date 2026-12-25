@@ -27,6 +27,7 @@ struct CaptureSheet: View {
     private let captured: [NoteBlock]
     private let files: [String: FileInfo]
     private let capturedText: String
+    private let opened: OpenedFile?
     @State private var draft: Draft
     @State private var showsText = false
     @State private var isLeaving = false
@@ -47,6 +48,7 @@ struct CaptureSheet: View {
         captured = prepared.captured
         files = prepared.files
         capturedText = prepared.capturedText
+        opened = prepared.opened
         self.tag = tag
         self.close = close
         self.pick = pick
@@ -58,10 +60,14 @@ struct CaptureSheet: View {
         hasStage = prepared.entry.kind != .link || prepared.image != nil || !prepared.captured.isEmpty
         if hasStage {
             let margin = Self.margin(hasToggle: prepared.image != nil && !prepared.captured.isEmpty)
-            _size = State(initialValue: Self.fitting(prepared.entry.picture?.aspect ?? 1.5, margin: margin))
+            _size = State(initialValue: Self.fitting(prepared.entry.picture?.aspect ?? Self.usualAspect(of: prepared.entry), margin: margin))
         } else {
             _size = State(initialValue: CGSize(width: Self.side, height: 520))
         }
+    }
+
+    private static func usualAspect(of entry: LibraryEntry) -> Double {
+        entry.kind == .file ? 0.77 : 1.5
     }
 
     private static func margin(hasToggle: Bool) -> CGFloat {
@@ -125,7 +131,10 @@ struct CaptureSheet: View {
     }
 
     @ViewBuilder private var stage: some View {
-        if showsText || (image == nil && !captured.isEmpty) {
+        if let opened {
+            FileView(file: opened, page: entry.page)
+                .framed()
+        } else if showsText || (image == nil && !captured.isEmpty) {
             capturedPage
         } else if let image {
             if isLong {
@@ -142,7 +151,9 @@ struct CaptureSheet: View {
                     .framed()
             }
         } else {
-            ContentUnavailableView("Picture unavailable", systemImage: "photo")
+            ContentUnavailableView(
+                entry.kind == .file ? "File unavailable" : "Picture unavailable", systemImage: entry.kind == .file ? "doc" : "photo"
+            )
         }
     }
 
@@ -210,12 +221,19 @@ struct CaptureSheet: View {
             }
             facts
             notes
-            Button("Open in editor", systemImage: "arrow.up.left.and.arrow.down.right", action: leaveForEditor)
-                .buttonStyle(.soft)
-                .disabled(!canEdit)
-                .help("Write these notes in the full editor")
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.top, 16)
+            HStack(spacing: 8) {
+                if let opened {
+                    Button("Open file", systemImage: "arrow.up.forward.app") { NSWorkspace.shared.open(opened.url) }
+                        .buttonStyle(.soft)
+                        .help("Open a copy in its own app")
+                }
+                Button("Open in editor", systemImage: "arrow.up.left.and.arrow.down.right", action: leaveForEditor)
+                    .buttonStyle(.soft)
+                    .disabled(!canEdit)
+                    .help("Write these notes in the full editor")
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.top, 16)
         }
         .padding([.top, .horizontal], Self.inset)
         .padding(.bottom, canToggle ? Self.gap : Self.inset)

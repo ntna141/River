@@ -35,6 +35,8 @@ struct LibraryView: View {
     @State private var stage = EditorStage()
     @State private var selection = ItemSelection(allowsEmpty: true)
     @State private var isSearchOpen = false
+    @State private var isImporting = false
+    @State private var isDropping = false
     @State private var barWidth: CGFloat?
     @State private var searchClicks = ClickAway()
     private var panes = PaneModel<BesideNote>()
@@ -101,6 +103,11 @@ struct LibraryView: View {
             content(of: shown)
                 .background(OutsideClick { pages.closeSheet() })
                 .presentationSizing(.fitted)
+        }
+        .fileImporter(isPresented: $isImporting, allowedContentTypes: [.item], allowsMultipleSelection: true) { picked in
+            if case .success(let files) = picked {
+                actions.importFiles(files)
+            }
         }
         .focusedSceneValue(settings)
         .onChange(of: pages.forward?.id) { _, next in
@@ -243,7 +250,22 @@ struct LibraryView: View {
             .overlay {
                 filterSwipeIndicator
             }
+            .overlay {
+                if isDropping {
+                    RoundedRectangle(cornerRadius: 12)
+                        .strokeBorder(Palette.ink.opacity(0.35), style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
+                        .padding(10)
+                        .allowsHitTesting(false)
+                }
+            }
             .background(Palette.window.ignoresSafeArea())
+            .dropDestination(for: URL.self) { dropped, _ in
+                let files = dropped.filter(\.isFileURL)
+                actions.importFiles(files)
+                return !files.isEmpty
+            } isTargeted: {
+                isDropping = $0
+            }
             .allowsHitTesting(pages.page == nil)
             .accessibilityHidden(pages.page != nil)
             if let page = pages.page ?? (swipe.isForwarding ? pages.forwardPage : nil) {
@@ -1085,6 +1107,8 @@ struct LibraryView: View {
             startSearch()
         case .newNote:
             startNewNote()
+        case .importFiles:
+            isImporting = true
         case .reopenLast:
             if pages.forward != nil {
                 goForward()

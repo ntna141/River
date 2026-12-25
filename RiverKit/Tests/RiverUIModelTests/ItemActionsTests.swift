@@ -141,8 +141,8 @@ import Testing
     }
 
     @Test func everyKindHasItsTab() {
-        #expect(LibraryTab.allCases.map(\.rawValue) == ["Library", "Notes", "Docs", "Screens", "Links"])
-        #expect(LibraryTab.allCases.map(\.kind) == [nil, .note, .doc, .picture, .link])
+        #expect(LibraryTab.allCases.map(\.rawValue) == ["Library", "Notes", "Docs", "Files", "Screens", "Links"])
+        #expect(LibraryTab.allCases.map(\.kind) == [nil, .note, .doc, .file, .picture, .link])
         for tab in LibraryTab.allCases {
             #expect(LibraryTab(kind: tab.kind) == tab)
         }

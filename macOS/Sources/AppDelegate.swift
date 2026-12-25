@@ -222,6 +222,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func importFiles() {
+        request.ask(.importFiles)
+        showWindow()
+    }
+
     private var isLibraryInFront: Bool {
         guard NSApp.isActive, !isOnboardingOpen, case .success = river, let mainWindow else { return false }
         return mainWindow.isVisible && !mainWindow.isMiniaturized && mainWindow.isOnActiveSpace

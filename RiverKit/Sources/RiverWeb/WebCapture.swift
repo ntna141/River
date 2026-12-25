@@ -157,8 +157,8 @@ public final class WebCapture: Sendable {
     private static func directFile(_ page: ExtractedPage, downloader: ImageDownloader, note: inout Titled) async throws -> [Attachment] {
         guard let file = try? await downloader.file(page.url, limit: 32 * 1024 * 1024) else { return [] }
         try Task.checkCancellation()
-        if page.mimeType == "application/pdf", let pdf = PDFDocument(url: file) {
-            return try document(pdf, file: file, note: &note)
+        if page.mimeType == "application/pdf", PDFDocument(url: file) != nil {
+            return [Attachment(name: FileImport.pdfName(page.url), type: UTType.pdf.identifier, contents: file)]
         }
         guard let image = DownloadedImage(file) else { return [] }
         let attachment = image.attachment("preview")
@@ -198,38 +198,6 @@ public final class WebCapture: Sendable {
             guard let name = names[String(match.2)] else { return String(match.0) }
             return "\(match.1)\(NotePicture.address(of: name)))"
         }
-    }
-
-    private static func document(_ pdf: PDFDocument, file: URL, note: inout Titled) throws -> [Attachment] {
-        var attachments: [Attachment] = []
-        attachments.append(Attachment(name: "document.pdf", type: UTType.pdf.identifier, contents: file))
-        if let name = pdf.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String, !name.isEmpty {
-            note.title = name
-        }
-        if let first = pdf.page(at: 0), let preview = Self.pdfPreview(first, in: file.deletingLastPathComponent()) {
-            attachments.append(preview)
-        }
-        var pages = [String]()
-        var length = 0
-        for index in 0..<min(pdf.pageCount, 200) {
-            try Task.checkCancellation()
-            guard let text = pdf.page(at: index)?.string, !text.isEmpty else { continue }
-            pages.append(text)
-            length += text.utf8.count
-            if length >= 500_000 { break }
-        }
-        note.body = pages.joined(separator: "\n\n")
-        return attachments
-    }
-
-    private static func pdfPreview(_ page: PDFPage, in directory: URL) -> Attachment? {
-        let image = page.thumbnail(of: CGSize(width: 720, height: 960), for: .cropBox)
-        #if os(iOS)
-        guard let cgImage = image.cgImage else { return nil }
-        #else
-        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-        #endif
-        return preview(cgImage, in: directory)
     }
 
     private static func preview(_ image: CGImage, in directory: URL) -> Attachment? {

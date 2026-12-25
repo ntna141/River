@@ -144,6 +144,14 @@ public actor Library {
         return (added.item, added.files[0])
     }
 
+    package func addFile(
+        note: String, source: Item.Source?, tags: Set<String>, at date: Date, attaching attachments: [Attachment], completing job: ImportJob?
+    ) throws -> Item.ID {
+        try add(note: note, source: source, tags: tags, kind: .file, at: date, attaching: attachments) { db, _, _ in
+            try job?.finish(db)
+        }.item
+    }
+
     @discardableResult
     public func note(from file: FileID) throws -> Item.ID {
         typealias Found = (item: Item, file: FileInfo, files: [FileInfo], text: String)
@@ -156,7 +164,7 @@ public actor Library {
         }
         guard let found else { throw LibraryError.unknownFile(file) }
         let note: String
-        if found.item.kind == .link {
+        if found.item.kind == .link || found.item.kind == .file {
             let title = Titled(found.item.text).title
             note = Titled(title: title, body: Titled(found.text).body).text
         } else {
@@ -183,8 +191,10 @@ public actor Library {
         let doc = try ItemDoc(Item.ID(), author: author)
         try doc.fill(text: note, source: source, sources: sources, kind: kind, asset: asset, cloudAsset: cloudAsset, at: date)
         let files = attachments.map { _ in FileID() }
-        for (file, attachment) in zip(files, attachments) where !attachment.text.isEmpty {
-            try doc.setFileText(attachment.text, of: file, page: 0)
+        for (file, attachment) in zip(files, attachments) {
+            for (page, text) in attachment.pages {
+                try doc.setFileText(text, of: file, page: page)
+            }
         }
         do {
             try write { db in

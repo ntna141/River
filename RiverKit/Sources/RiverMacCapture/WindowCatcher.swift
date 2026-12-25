@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import OSLog
+import PDFKit
 import RiverLibrary
 import UniformTypeIdentifiers
 
@@ -84,6 +85,9 @@ public struct WindowCatcher: Sendable {
     }
 
     func catchPage(_ page: ChromePage, in target: CatchTarget, since start: ContinuousClock.Instant) async throws -> Outcome {
+        if let pdf = page.pdf, let added = try await addPDF(pdf, from: page.page, in: target) {
+            return .caught(added)
+        }
         let encoded = try await CatchEncoder.encode(data: page.picture)
         defer { try? FileManager.default.removeItem(at: encoded.file) }
         let onePost = page.posts.count == 1 ? page.posts[0].url : nil
@@ -144,6 +148,10 @@ public struct WindowCatcher: Sendable {
 
     func save(_ caught: CaughtText, from target: CatchTarget, picture: EncodedCatch) async throws -> (outcome: Outcome, cleaned: Declutter.Cleaned?) {
         let record = CatchRecord(target: target, url: caught.url, type: picture.type)
+        if let file = caught.url, file.isFileURL, file.pathExtension.lowercased() == "pdf",
+           let added = try await addPDF(file, named: file.lastPathComponent, title: "", record: record) {
+            return (.caught(added), nil)
+        }
         var cleaned: Declutter.Cleaned?
         if let page = caught.page {
             guard let embedder = await library.embedder else { return (.modelNotReady, nil) }
@@ -161,6 +169,31 @@ public struct WindowCatcher: Sendable {
             )
         }
         return (.caught(added.item), cleaned)
+    }
+
+    private func addPDF(_ file: URL, named name: String, title: String, record: CatchRecord) async throws -> Item.ID? {
+        do {
+            let added = try await FileImport.store(file, named: name, title: title, in: library, source: record.source)
+            logger.notice("Caught a PDF")
+            return added
+        } catch let error as CancellationError {
+            throw error
+        } catch {
+            logger.error("Could not keep the PDF in the window: \(String(describing: error), privacy: .private)")
+            return nil
+        }
+    }
+
+    private func addPDF(_ data: Data, from page: CaughtPage, in target: CatchTarget) async throws -> Item.ID? {
+        guard PDFDocument(data: data) != nil else { return nil }
+        return try await temporaryFolder { folder in
+            let file = folder.appendingPathComponent("document.pdf")
+            try data.write(to: file)
+            return try await addPDF(
+                file, named: FileImport.pdfName(page.url), title: page.title,
+                record: CatchRecord(target: target, url: page.url, window: page.title)
+            )
+        }
     }
 
     private func store(

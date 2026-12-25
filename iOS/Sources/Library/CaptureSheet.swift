@@ -1,3 +1,4 @@
+import QuickLook
 import RiverDesign
 import RiverLibrary
 import RiverUI
@@ -16,6 +17,7 @@ struct CaptureSheet: View {
     private let captured: [NoteBlock]
     private let files: [String: FileInfo]
     private let capturedText: String
+    private let opened: OpenedFile?
     private let linkPreview: AttributedString?
 
     @Environment(\.dismiss) private var dismiss
@@ -24,6 +26,7 @@ struct CaptureSheet: View {
     @State private var isAddingTag = false
     @State private var isLeaving = false
     @State private var isZoomed = false
+    @State private var previewed: URL?
     @State private var failure: String?
 
     init(
@@ -41,6 +44,7 @@ struct CaptureSheet: View {
         captured = prepared.captured
         files = prepared.files
         capturedText = prepared.capturedText
+        opened = prepared.opened
         linkPreview = prepared.linkPreview
         self.activeTag = activeTag
         self.pick = pick
@@ -87,6 +91,7 @@ struct CaptureSheet: View {
                 ZoomableImageViewer(image: image)
             }
         }
+        .quickLookPreview($previewed)
         .task {
             await draft.follow()
         }
@@ -134,10 +139,16 @@ struct CaptureSheet: View {
                     .clipShape(.rect(cornerRadius: 8))
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.edge))
                     .onTapGesture {
-                        isZoomed = true
+                        if let opened {
+                            previewed = opened.url
+                        } else {
+                            isZoomed = true
+                        }
                     }
             } else {
-                ContentUnavailableView("Picture unavailable", systemImage: "photo")
+                ContentUnavailableView(
+                    entry.kind == .file ? entry.title : "Picture unavailable", systemImage: entry.kind == .file ? "doc" : "photo"
+                )
                     .frame(height: 220)
             }
         }
@@ -275,6 +286,9 @@ struct CaptureSheet: View {
                 Button("Create note", systemImage: "square.and.pencil", action: makeNote)
                     .disabled(isLeaving)
             } else {
+                if let opened {
+                    Button("Open file", systemImage: "doc") { previewed = opened.url }
+                }
                 Button("Open in editor", systemImage: "arrow.up.left.and.arrow.down.right", action: leaveForEditor)
                     .disabled(!canEdit)
             }

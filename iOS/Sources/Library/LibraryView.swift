@@ -719,7 +719,10 @@ struct LibraryView: View {
                 actions.toggleTag(ids, tag: tag, add: add)
             }
         case .settings:
-            SettingsView(river: river, importer: importer)
+            SettingsView(river: river, importer: importer) { files in
+                sheet = nil
+                actions.importFiles(files)
+            }
                 .presentationDetents([.medium])
         case .actionButton:
             ActionButtonSetup()

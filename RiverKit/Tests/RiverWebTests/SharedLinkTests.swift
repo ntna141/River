@@ -134,7 +134,7 @@ struct SharedLinkTests {
         #expect(capture.initial?.text == "# Article")
     }
 
-    @Test func aPDFLinkKeepsBothTheFileAndThePreview() async throws {
+    @Test func aPDFLinkIsSavedAsAFile() async throws {
         let server = try CaptureServer()
         let url = try await server.start().appending(path: "paper")
         defer { server.stop() }
@@ -146,10 +146,11 @@ struct SharedLinkTests {
         defer { document.removeTemporaryFiles() }
         let id = try await document.save(in: library, notes: "Review")
         let files = try await library.files(of: id)
-        #expect(files.map(\.name) == ["preview.jpg", "document.pdf"])
-        let preview = try #require(files.first?.id)
-        #expect(try await library.text(of: preview) == [0: document.markdown])
-        #expect(Titled(try await library.item(id).text).body == "Review")
+        #expect(files.map(\.name) == ["cover.jpg", "document.pdf"])
+        let item = try await library.item(id)
+        #expect(item.kind == .file)
+        #expect(item.source == .link(url))
+        #expect(item.text == "# PDF\n\nReview")
     }
 
     @Test func aFailedDownloadCannotBeSavedAsJustTheURL() async throws {

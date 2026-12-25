@@ -12,6 +12,10 @@ public struct SearchHit: Identifiable, Equatable, Sendable {
     }
 
     public var id: Item.ID { item.id }
+
+    public var page: Int? {
+        if case .captured(_, let page, _)? = place { page } else { nil }
+    }
 }
 
 enum Ranking {

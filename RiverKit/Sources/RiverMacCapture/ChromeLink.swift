@@ -18,6 +18,7 @@ public struct ChromePage: Sendable {
     public let posts: [SourceLink]
     public let crop: Crop?
     public let picture: Data
+    public let pdf: Data?
     public let images: AsyncStream<Image>
 }
 
@@ -41,6 +42,7 @@ public actor ChromeLink {
         let watchdog: Task<Void, Never>
         var page: (CaughtPage, markdown: String, words: Int, offScreenWords: Int, posts: [SourceLink], crop: Crop?)?
         var picture: Data?
+        var pdf: Data?
         var isAnswered = false
     }
 
@@ -149,6 +151,8 @@ public actor ChromeLink {
             asked.arriving.yield(image)
         case let .picture(picture):
             asked.picture = picture
+        case let .pdf(pdf):
+            asked.pdf = pdf
         case .done:
             return end(message.id, Failure.refused("the answer was incomplete"))
         case let .failed(reason):
@@ -159,7 +163,7 @@ public actor ChromeLink {
             asked.answer.resume(
                 returning: ChromePage(
                     page: page, markdown: markdown, words: words, offScreenWords: offScreenWords, posts: posts, crop: crop,
-                    picture: picture, images: asked.images
+                    picture: picture, pdf: asked.pdf, images: asked.images
                 )
             )
         }
@@ -200,6 +204,7 @@ struct ChromeMessage: Decodable {
         case page(CaughtPage, markdown: String, words: Int, offScreenWords: Int, posts: [SourceLink], crop: Crop?)
         case image(ChromePage.Image)
         case picture(Data)
+        case pdf(Data)
         case done
         case failed(String)
     }
@@ -275,6 +280,8 @@ struct ChromeMessage: Decodable {
             ))
         case "picture":
             body = .picture(try values.decode(Data.self, forKey: .data))
+        case "pdf":
+            body = .pdf(try values.decode(Data.self, forKey: .data))
         case "done":
             body = .done
         case "failed":

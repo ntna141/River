@@ -2,6 +2,7 @@ import UniformTypeIdentifiers
 
 extension Array {
     package func primaryImageIndex(for kind: Item.Kind?, _ metadata: (Element) -> (name: String, type: String)) -> Int? {
+        if kind == .file { return firstIndex { metadata($0).name == FileImport.coverName } }
         var first: Int?
         var named: Int?
         for (index, element) in enumerated() {

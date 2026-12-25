@@ -193,6 +193,23 @@ enum Schema {
                 CREATE INDEX undoable_edits_by_item ON undoable_edits(item_id, row);
                 """)
         }
+        migrator.registerMigration("20261225120000_restore_file_kind") { db in
+            let candidates = try String.fetchAll(db, sql: "SELECT id FROM items WHERE kind IS NULL")
+            let restore = try db.makeStatement(sql: "UPDATE items SET kind = 'file' WHERE id = ?")
+            for rawID in candidates {
+                let id = Item.ID(rawValue: rawID)
+                do {
+                    guard try Docs.load(db, id, author: 0).doc.item.kind == .file else { continue }
+                } catch LibraryError.corrupt {
+                    continue
+                }
+                let previous = try Files.picture(db, of: id)?.file
+                try restore.execute(arguments: [rawID])
+                if try Files.picture(db, of: id)?.file != previous {
+                    try Items.setEmbedded(db, id, model: nil)
+                }
+            }
+        }
         return migrator
     }
 

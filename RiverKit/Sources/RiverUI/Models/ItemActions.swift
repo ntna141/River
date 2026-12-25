@@ -1,3 +1,4 @@
+import Foundation
 import RiverDesign
 import RiverLibrary
 
@@ -71,6 +72,31 @@ public struct ItemActions {
                 toast.show(ids.count == 1 ? "Restored" : "Restored \(ids.count) items", symbol: "arrow.uturn.backward")
             } else {
                 toast.show("Could not restore", symbol: Self.failed)
+            }
+        }
+    }
+
+    public func importFiles(_ files: [URL]) {
+        guard !files.isEmpty else { return }
+        let library = model.library
+        toast.show(files.count == 1 ? "Adding \(files[0].lastPathComponent)" : "Adding \(files.count) files", symbol: "square.and.arrow.down")
+        Task {
+            var added = 0
+            var failure: String?
+            for file in files {
+                let isScoped = file.startAccessingSecurityScopedResource()
+                defer { if isScoped { file.stopAccessingSecurityScopedResource() } }
+                do {
+                    try await FileImport.bring(file, into: library)
+                    added += 1
+                } catch {
+                    failure = (error as? FileImport.Failure)?.errorDescription ?? "Could not add \(file.lastPathComponent)"
+                }
+            }
+            if let failure {
+                toast.show(added == 0 ? failure : "Added \(added) of \(files.count). \(failure)", symbol: Self.failed)
+            } else {
+                toast.show(added == 1 ? "Added" : "Added \(added) files")
             }
         }
     }

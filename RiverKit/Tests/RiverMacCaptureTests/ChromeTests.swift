@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import Foundation
 import os
 import RiverLibrary
@@ -486,6 +487,89 @@ final class FakeChrome: Sendable {
                 return
             }
             #expect(await asked.texts.isEmpty)
+        }
+    }
+
+    private static func pdf(title: String?, pages: [String]) -> Data {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let info = title.map { [kCGPDFContextTitle: $0] as CFDictionary }
+        let context = CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, info)!
+        for page in pages {
+            context.beginPDFPage(nil)
+            context.textPosition = CGPoint(x: 72, y: 600)
+            let font = CTFontCreateWithName("Helvetica" as CFString, 18, nil)
+            let text = NSAttributedString(string: page, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
+            CTLineDraw(CTLineCreateWithAttributedString(text), context)
+            context.endPDFPage()
+        }
+        context.closePDF()
+        return data as Data
+    }
+
+    private static func showing(_ pdf: Data) -> @Sendable (String) -> [[String: any Sendable]] {
+        { id in
+            [
+                ["type": "pdf", "id": id, "data": pdf.base64EncodedString()],
+                FakeChrome.page("arxiv", id: id, markdown: "", words: 0, offScreenWords: 0),
+                ["type": "picture", "id": id, "data": ChromeLinkTests.pixels.base64EncodedString()],
+                ["type": "done", "id": id],
+            ]
+        }
+    }
+
+    @Test func aPDFOpenInChromeIsSavedAsAFile() async throws {
+        let fixture = try Fixture("arxiv")
+        let paper = Self.pdf(title: "A Study of Rivers", pages: ["Sediment moves downstream", "Deltas form slowly"])
+        try await withCatcher(fixture, answering: Self.showing(paper)) { catcher, library, _, _ in
+            guard case .caught(let id) = try await catcher.catchWindow(chrome) else {
+                Issue.record("not caught")
+                return
+            }
+            let item = try await library.item(id)
+            #expect(item.kind == .file)
+            #expect(item.text == "# A Study of Rivers")
+            #expect(item.source == .app(name: "Google Chrome", bundleID: "com.google.Chrome", window: fixture.page.title, url: fixture.page.url))
+            let files = try await library.files(of: id)
+            #expect(files.map(\.type) == ["public.jpeg", "com.adobe.pdf"])
+            let original = try #require(files.original)
+            #expect(try contents(original) == paper)
+            #expect(try await library.text(of: original.id).keys.sorted() == [0, 1])
+        }
+    }
+
+    @Test func aPDFOnThisMacIsReadFromDiskWhenTheExtensionMayNotSeeIt() async throws {
+        let fixture = try Fixture("arxiv")
+        let paper = Self.pdf(title: nil, pages: ["Sediment moves downstream"])
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("river-pdf-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("My Paper.PDF")
+        try paper.write(to: file)
+        try await withCatcher(fixture, answering: { _ in [] }) { catcher, library, _, _ in
+            let picture = try await CatchEncoder.encode(data: ChromeLinkTests.pixels)
+            defer { try? FileManager.default.removeItem(at: picture.file) }
+            let caught = CaughtText(text: "viewer buttons", url: file, method: .walk, page: fixture.asRead)
+            guard case .caught(let id) = try await catcher.save(caught, from: chrome, picture: picture).outcome else {
+                Issue.record("not caught")
+                return
+            }
+            #expect(try await library.item(id).text == "# My Paper")
+            let original = try #require(try await library.files(of: id).original)
+            #expect(original.name == "My Paper.PDF")
+            #expect(try contents(original) == paper)
+        }
+    }
+
+    @Test func aBrokenPDFIsCaughtLikeAnyOtherPage() async throws {
+        let fixture = try Fixture("arxiv")
+        try await withCatcher(fixture, answering: Self.showing(Data("not a pdf".utf8))) { catcher, library, _, _ in
+            guard case .caught(let id) = try await catcher.catchWindow(chrome) else {
+                Issue.record("not caught")
+                return
+            }
+            #expect(try await library.item(id).kind == .picture)
+            #expect(try await library.files(of: id).map(\.name) == ["Google Chrome.png"])
         }
     }
 

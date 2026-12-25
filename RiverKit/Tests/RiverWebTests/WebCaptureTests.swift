@@ -101,7 +101,7 @@ extension WebCaptureTests {
         #expect(image.markdown.contains("![](preview.png)"))
         let pdf = try await capture.capture(base.appending(path: "paper"))
         defer { pdf.removeTemporaryFiles() }
-        #expect(pdf.attachments.map(\.name) == ["document.pdf", "preview.jpg"])
+        #expect(pdf.attachments.map(\.name) == ["document.pdf"])
         let text = try await capture.capture(base.appending(path: "text"))
         defer { text.removeTemporaryFiles() }
         #expect(text.markdown.contains("Text without any image"))

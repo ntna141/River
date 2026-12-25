@@ -3,9 +3,9 @@ import RiverLibrary
 
 public struct LibraryEntry: Identifiable, Equatable, Sendable {
     public enum Kind: String, Sendable {
-        case text, screen, link
+        case text, screen, link, file
 
-        public var isCapture: Bool { self == .screen || self == .link }
+        public var isCapture: Bool { self == .screen || self == .link || self == .file }
     }
 
     public struct Picture: Equatable, Sendable {
@@ -32,6 +32,7 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
     public let isSnippet: Bool
     public let topics: [String]
     public let isPinned: Bool
+    public private(set) var page: Int?
 
     public var hasPreview: Bool { kind.isCapture && picture != nil }
     public var isTall: Bool { hasPreview && (picture?.aspect ?? 1.5) < 0.8 }
@@ -68,8 +69,9 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
         self.isPinned = isPinned
     }
 
-    public init(item: Item, snippet: String, picture: Picture?, captured: String? = nil) {
+    public init(item: Item, snippet: String, picture: Picture?, captured: String? = nil, page: Int? = nil) {
         id = item.id
+        self.page = page
         link = item.link
         isPinned = item.isPinned
         let day = item.createdAt.formatted(
@@ -89,6 +91,7 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
         kind = switch item.kind {
         case .note, .doc: .text
         case .link: .link
+        case .file: .file
         case .picture where picture != nil: .screen
         default: note.body.isEmpty && picture != nil ? .screen : .text
         }
