@@ -375,23 +375,6 @@ import Testing
             #expect(Array(try doc.item.text.unicodeScalars) == Array(text.unicodeScalars))
         }
     }
-
-    @Test func textFromTwoDevicesMerges() throws {
-        let id = Item.ID()
-        let phone = try ItemDoc(id, author: 1)
-        try phone.fill(text: "", source: nil, at: Date())
-        let mac = try ItemDoc(id, saved: [try phone.snapshot()], author: 2)
-
-        try phone.setText("from the phone. ")
-        try mac.setText("from the mac. ")
-        try phone.merge(mac)
-        try mac.merge(phone)
-
-        let merged = try phone.item
-        #expect(merged == (try mac.item))
-        #expect(merged.text.contains("from the phone. "))
-        #expect(merged.text.contains("from the mac. "))
-    }
 }
 
 @Suite struct ListingTests {

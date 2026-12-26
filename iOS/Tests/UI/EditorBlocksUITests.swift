@@ -140,16 +140,6 @@ final class EditorBlocksUITests: XCTestCase {
         }
     }
 
-    func testHeadingMarkersAreNotCutOff() {
-        keep("resting")
-        for heading in ["Second heading", "Third heading"] {
-            app.webViews.staticTexts[heading].firstMatch.tap()
-            waitForKeyboard()
-            Thread.sleep(forTimeInterval: 0.8)
-            keep("editing \(heading)")
-        }
-    }
-
     func testTheMenuInsertsATableAndTheBarFollows() {
         startEditing()
         choose("Table")

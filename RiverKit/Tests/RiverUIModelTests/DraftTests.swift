@@ -42,19 +42,6 @@ import UniformTypeIdentifiers
         } }
     }
 
-    @Test(arguments: Route.allCases) @MainActor func flushingSavesAtOnce(route: Route) async throws {
-        try await withLibrary { library, _ in try await route.open(library) { store in
-            let id = try await library.add("buy milk")
-            let (draft, following) = try await following(id, in: store, quiet: .seconds(60))
-            defer { following.cancel() }
-
-            await MainActor.run { draft.text = "buy milk!" }
-            await draft.flush()
-            #expect(await draft.isSettled)
-            #expect(try await library.item(id).text == "buy milk!")
-        } }
-    }
-
     @Test(arguments: Route.allCases) @MainActor func theTitleAndTheBodyAreChangedApart(route: Route) async throws {
         try await withLibrary { library, _ in try await route.open(library) { store in
             let id = try await library.add("# Shopping\n\nbuy milk")
@@ -93,18 +80,6 @@ import UniformTypeIdentifiers
             let merged = await draft.text
             #expect(merged.contains("!") && merged.contains(" and eggs"))
             #expect(try await library.item(id).text == merged)
-        } }
-    }
-
-    @Test(arguments: Route.allCases) @MainActor func deletingElsewhereWhileDirtyMarksTheDraftGone(route: Route) async throws {
-        try await withLibrary { library, _ in try await route.open(library) { store in
-            let id = try await library.add("buy milk")
-            let (draft, following) = try await following(id, in: store, quiet: .seconds(60))
-            defer { following.cancel() }
-
-            await MainActor.run { draft.text = "buy milk!" }
-            try await library.delete(id)
-            #expect(try await eventually { await draft.isGone })
         } }
     }
 

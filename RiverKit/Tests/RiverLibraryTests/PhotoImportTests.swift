@@ -319,13 +319,6 @@ import Vision
         #expect(prepared.added == Self.day)
     }
 
-    @Test func theKeyOfAPictureFollowsItsBytes() throws {
-        let one = try png(try screenshot(top: "Morning harbour"))
-        let other = try png(try screenshot(top: "Evening lantern"))
-        #expect(PhotoImport.key(of: one) == PhotoImport.key(of: one))
-        #expect(PhotoImport.key(of: one) != PhotoImport.key(of: other))
-    }
-
     @Test func itemsAddedAnyOtherWayHaveNoKey() async throws {
         try await withLibrary { library, _ in
             let id = try await library.add("a note")

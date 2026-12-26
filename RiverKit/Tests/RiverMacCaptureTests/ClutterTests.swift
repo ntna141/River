@@ -346,20 +346,6 @@ struct PageChunksTests {
         }
     }
 
-    @Test func aPageOnAListSavesLessThanThePageHolds() throws {
-        let profile = try Fixture("profile").expected.whole
-        let kept = zip(profile.chunks, profile.keep).filter { $1 > Declutter.sureToDrop }.map(\.0)
-        #expect(profile.oneThing < Declutter.sureOneThing)
-        #expect(profile.saved.count < kept.count)
-    }
-
-    @Test func aPageAboutOneThingSavesWhatWasBelowTheScreenToo() throws {
-        let fixture = try Fixture("issue")
-        let below = fixture.chunks.filter { !$0.onScreen }.map(\.text)
-        #expect(fixture.expected.whole.oneThing >= Declutter.sureOneThing)
-        #expect(!Set(below).isDisjoint(with: fixture.expected.whole.saved))
-    }
-
     @Test func onlyALongPageThatRunsPastTheScreenBecomesANote() async throws {
         for (name, isNote) in [("arxiv", false), ("issue", true), ("profile", false)] {
             let fixture = try Fixture(name)

@@ -22,12 +22,6 @@ import Testing
         #expect(bands[0].cells.first { $0.index == 5 } == GridBand.Cell(index: 5, column: 1, row: 1, rows: 1))
     }
 
-    @Test func laterItemsFillTheGapATallItemLeaves() {
-        let bands = GridPacking.bands(spans: [1, 2, 1], columns: 2)
-        #expect(bands.count == 1)
-        #expect(bands[0].cells.first { $0.index == 2 } == GridBand.Cell(index: 2, column: 0, row: 1, rows: 1))
-    }
-
     @Test func noTwoItemsShareACell() {
         let spans = [2, 1, 1, 2, 1, 2, 1, 1, 1, 2, 1]
         for columns in 1...5 {

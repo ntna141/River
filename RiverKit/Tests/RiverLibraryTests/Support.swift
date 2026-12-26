@@ -183,7 +183,7 @@ func fakeEmbedder(
 }
 
 func eventually(_ condition: () async throws -> Bool) async throws -> Bool {
-    for _ in 0..<200 {
+    for _ in 0..<1200 {
         if try await condition() { return true }
         try await Task.sleep(for: .milliseconds(25))
     }

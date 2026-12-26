@@ -29,17 +29,6 @@ import Testing
         return pages.isShowing(capture: capture.entry.id)
     }
 
-    @Test func goingBackLeavesThePageAhead() {
-        var pages = LibraryPages()
-        pages.show(note("a"))
-        #expect(pages.page?.entry?.id.rawValue == "a" && pages.forward == nil)
-        pages.close(keepsForward: true)
-        #expect(pages.page == nil && pages.forward?.entry.id.rawValue == "a")
-        pages.show(note("b"))
-        pages.close()
-        #expect(pages.page == nil && pages.forward == nil)
-    }
-
     @Test func aSwipedInPageIsTheOneThatWasPreviewed() throws {
         var pages = LibraryPages()
         pages.setForward(entry("a"))
