@@ -27,7 +27,18 @@ public enum CLIRelay {
             typed = (try? input.readToEnd() ?? Data()).flatMap { String(data: $0, encoding: .utf8) }
             guard typed != nil else { return CLIReply(error: "River could not read standard input as text.\n", status: 1) }
         }
-        guard let request = try? JSONEncoder().encode(CLIRequest(arguments: arguments, input: typed)),
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("river-add-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var files: [CLIFile]?
+        do {
+            let paths = CLICommand.paths(arguments)
+            if !paths.isEmpty { files = try CLIFile.copies(of: paths, in: folder) }
+        } catch CLIFailure.failed(let reason) {
+            return CLIReply(error: "\(reason)\n", status: 1)
+        } catch {
+            return CLIReply(error: "River could not copy the files: \(error.localizedDescription)\n", status: 1)
+        }
+        guard let request = try? JSONEncoder().encode(CLIRequest(arguments: arguments, input: typed, files: files)),
               request.count <= CLIServer.maxRequestBytes
         else { return CLIReply(error: "That is too much text for one command.\n", status: 1) }
         var link = UnixSocket.connect(to: socket)

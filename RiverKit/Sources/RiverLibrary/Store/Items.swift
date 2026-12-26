@@ -165,7 +165,12 @@ enum Items {
     }
 
     static func containsAsset(_ db: Database, _ asset: String) throws -> Bool {
-        try Int.fetchOne(db, sql: "SELECT 1 FROM items WHERE asset = ? AND trashed IS NULL LIMIT 1", arguments: [asset]) != nil
+        try id(ofAsset: asset, db) != nil
+    }
+
+    static func id(ofAsset asset: String, _ db: Database) throws -> Item.ID? {
+        try String.fetchOne(db, sql: "SELECT id FROM items WHERE asset = ? AND trashed IS NULL LIMIT 1", arguments: [asset])
+            .map(Item.ID.init(rawValue:))
     }
 
     static func assets(_ db: Database) throws -> Set<String> {

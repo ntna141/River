@@ -29,18 +29,40 @@ public enum FileImport {
     @concurrent
     package static func process(_ job: ImportJob, in library: Library) async throws -> Bool {
         guard case .file(let asset, let name) = job.source else { throw Failure.unreadable }
-        let file = library.downloadsDirectory.appending(path: job.originalPath)
+        return try await bring(
+            library.downloadsDirectory.appending(path: job.originalPath), named: name, asset: asset, into: library,
+            notes: job.notes, tags: Set(job.tags), completing: job
+        )
+    }
+
+    @concurrent
+    package static func add(
+        _ file: URL, named name: String, in library: Library, notes: String = "", tags: Set<String> = []
+    ) async throws -> (item: Item.ID, isNew: Bool) {
+        try check(ImportQueue.Original(file: file, name: name))
+        let asset = try PhotoImport.key(of: file)
+        let isNew = try await bring(file, named: name, asset: asset, into: library, notes: notes, tags: tags)
+        guard let item = try await library.read({ try Items.id(ofAsset: asset, $0) }) else { throw Failure.unreadable }
+        return (item, isNew)
+    }
+
+    private static func bring(
+        _ file: URL, named name: String?, asset: String, into library: Library, notes: String, tags: Set<String>,
+        completing job: ImportJob? = nil
+    ) async throws -> Bool {
         if try name == nil || type(of: file, named: name).conforms(to: .image) {
             let picture = try Data(contentsOf: file, options: .mappedIfSafe)
             if name == nil || isPicture(picture) {
-                return try await PhotoImport.bring(picture, asset: asset, into: library, completing: job)
+                return try await PhotoImport.bring(picture, asset: asset, into: library, notes: notes, tags: tags, completing: job)
             }
         }
         do {
-            try await store(file, named: name, in: library, notes: job.notes, tags: Set(job.tags), at: job.created, completing: job)
+            try await store(
+                file, named: name, in: library, notes: notes, tags: tags, at: job?.created ?? Date(), completing: job, skipDuplicate: true
+            )
             return true
         } catch is DuplicateImport {
-            try await library.finishImport(job)
+            if let job { try await library.finishImport(job) }
             return false
         }
     }
@@ -49,7 +71,8 @@ public enum FileImport {
     @discardableResult
     package static func store(
         _ file: URL, named name: String? = nil, title: String? = nil, in library: Library, source: Item.Source? = nil,
-        notes: String = "", tags: Set<String> = [], at date: Date = Date(), completing job: ImportJob? = nil
+        notes: String = "", tags: Set<String> = [], at date: Date = Date(), completing job: ImportJob? = nil,
+        skipDuplicate: Bool = false
     ) async throws -> Item.ID {
         let name = safeName(name ?? file.lastPathComponent)
         let type = try type(of: file, named: name)
@@ -66,7 +89,7 @@ public enum FileImport {
         return try await library.addFile(
             note: Titled(title: title, body: notes).text, source: source, tags: tags, asset: asset, at: date,
             attaching: (cover.map { [$0] } ?? []) + [Attachment(name: name, type: type.identifier, contents: file)],
-            completing: job
+            completing: job, skipDuplicate: skipDuplicate
         )
     }
 
@@ -79,7 +102,7 @@ public enum FileImport {
         CGImageSourceCreateWithData(data as CFData, nil).map { CGImageSourceGetCount($0) > 0 } == true
     }
 
-    static func check(_ original: ImportQueue.Original) throws {
+    package static func check(_ original: ImportQueue.Original) throws {
         if try original.name != nil && !type(of: original.file, named: original.name).conforms(to: .image) {
             try checkSize(of: original.file)
         }
@@ -139,6 +162,10 @@ struct DuplicateImport: Error {}
 
 extension Array where Element == FileInfo {
     public var original: FileInfo? {
-        first { $0.name != FileImport.coverName }
+        originals.first
+    }
+
+    package var originals: [FileInfo] {
+        filter { $0.name != FileImport.coverName }
     }
 }

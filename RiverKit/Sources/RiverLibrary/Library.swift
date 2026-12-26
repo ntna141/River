@@ -147,10 +147,10 @@ public actor Library {
 
     package func addFile(
         note: String, source: Item.Source?, tags: Set<String>, asset: String, at date: Date, attaching attachments: [Attachment],
-        completing job: ImportJob?
+        completing job: ImportJob?, skipDuplicate: Bool
     ) throws -> Item.ID {
         try add(
-            note: note, source: source, tags: tags, kind: .file, asset: asset, at: date, attaching: attachments, skipDuplicate: job?.isFile == true
+            note: note, source: source, tags: tags, kind: .file, asset: asset, at: date, attaching: attachments, skipDuplicate: skipDuplicate
         ) { db, _, _ in
             try job?.finish(db)
         }.item

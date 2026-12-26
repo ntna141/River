@@ -75,7 +75,7 @@ struct SettingsView: View {
                             .toggleStyle(.switch)
                             .labelsHidden()
                     }
-                    .help("Lets AI agents search, read and edit your library with the river command")
+                    .help("Lets AI agents search, read, edit and add to your library with the river command")
                 }
                 SettingsRow("Updates", status: updateStatus, symbol: "arrow.down.circle") {
                     if updates.availableVersion != nil {

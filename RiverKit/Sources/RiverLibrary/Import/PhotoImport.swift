@@ -87,7 +87,8 @@ public enum PhotoImport {
 
     @concurrent
     static func bring(
-        _ original: Data, asset: String, into library: Library, tags: Set<String> = [], completing job: ImportJob? = nil
+        _ original: Data, asset: String, into library: Library, notes: String = "", tags: Set<String> = [],
+        completing job: ImportJob? = nil
     ) async throws -> Bool {
         try Task.checkCancellation()
         if try await library.read({ try Items.containsAsset($0, asset) }) {
@@ -98,7 +99,7 @@ public enum PhotoImport {
             original, added: job?.created ?? Date(), asset: asset, recognize: CatchEncoder.recognizeText(in:)
         )
         do {
-            _ = try await store(prepared, in: library, tags: tags, completing: job, skipDuplicate: true)
+            _ = try await store(prepared, in: library, notes: notes, tags: tags, completing: job, skipDuplicate: true)
             return true
         } catch is DuplicateImport {
             if let job { try await library.finishImport(job) }
@@ -107,13 +108,14 @@ public enum PhotoImport {
     }
 
     private static func store(
-        _ prepared: PreparedImport, in library: Library, tags: Set<String> = [], completing job: ImportJob?, skipDuplicate: Bool
+        _ prepared: PreparedImport, in library: Library, notes: String = "", tags: Set<String> = [], completing job: ImportJob?,
+        skipDuplicate: Bool
     ) async throws -> (item: Item.ID, file: FileID) {
         defer { try? FileManager.default.removeItem(at: prepared.picture.file) }
         try Task.checkCancellation()
         return try await library.add(
-            .unembedded(prepared.record.note(prepared.text)), kind: .picture, title: prepared.record.title(), notes: job?.notes ?? "",
-            source: prepared.record.source, tags: tags.union(job?.tags ?? []), asset: prepared.asset, at: prepared.added,
+            .unembedded(prepared.record.note(prepared.text)), kind: .picture, title: prepared.record.title(), notes: notes,
+            source: prepared.record.source, tags: tags, asset: prepared.asset, at: prepared.added,
             attaching: prepared.record.attachment(prepared.picture), additionalAttachments: [], completing: job, skipDuplicate: skipDuplicate
         )
     }

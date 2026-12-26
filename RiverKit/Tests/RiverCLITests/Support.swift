@@ -43,7 +43,7 @@ func withDesk(_ body: (Desk) async throws -> Void) async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("river-cli-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: directory) }
     let library = try Library(directory: directory)
-    let command = CLICommand(library: library, pictures: directory.appendingPathComponent("pictures"))
+    let command = CLICommand(library: library, saved: directory.appendingPathComponent("pictures"))
     try await body(Desk(library: library, directory: directory, command: command))
 }
 #endif

@@ -179,7 +179,7 @@ import UniformTypeIdentifiers
     @Test(arguments: [
         ["dance"], ["search"], ["search", " "], ["search", "a", "--limit"], ["search", "a", "--limit", "0"], ["search", "a", "--limit", "ten"],
         ["search", "a", "--kind", "song"], ["search", "a", "--colour", "red"], ["list", "extra"], ["show"], ["show", ""],
-        ["show", "a", "b"], ["show", "a", "--from", "-1"], ["find"], ["find", "a"], ["find", "a", " "], ["find", "a", "b", "--limit", "0"], ["picture"], ["tags", "extra"],
+        ["show", "a", "b"], ["show", "a", "--from", "-1"], ["find"], ["find", "a"], ["find", "a", " "], ["find", "a", "b", "--limit", "0"], ["picture"], ["file"], ["file", "a", "b", "c"], ["tags", "extra"],
         ["new"], ["new", " "], ["new", "-"], ["new", "a", "--tag", "#"], ["edit", "a"], ["edit", "a", "--old", "b"], ["edit", "a", "--new", "b"],
         ["edit", "a", "--old", "", "--new", "b"], ["append"], ["append", "a"], ["append", "a", "-"], ["tag", "a"], ["tag", "a", ""], ["untag", "a"],
         ["trash"], ["restore"], ["list", "--trashed", "--limit", "3"],
@@ -203,7 +203,7 @@ import UniformTypeIdentifiers
         try await withDesk { desk in
             let reply = await desk.command.reply(to: CLIRequest(arguments: arguments))
             #expect(reply.status == 0)
-            for name in ["search", "list", "show", "find", "picture", "tags", "new", "edit", "append", "tag", "untag", "trash", "restore", "undo", "sources"] {
+            for name in ["search", "list", "show", "find", "picture", "file", "tags", "new", "add", "edit", "append", "tag", "untag", "trash", "restore", "undo", "sources"] {
                 #expect(reply.output.contains("river \(name)"))
             }
         }
