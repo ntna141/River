@@ -111,6 +111,27 @@ import Testing
         #expect(stage.problem() == nil)
     }
 
+    @Test(arguments: [0, 3]) func theHeaderStopsLoadingWhenSimilarResultsArrive(matches: Int) async throws {
+        let stage = GridStage()
+        defer { stage.close() }
+        stage.content.entries = Sample.cards(0..<matches)
+        stage.content.query = "river"
+        stage.content.isSimilarLoading = true
+        stage.show()
+        try await stage.settle(comparingPictures: false)
+        let place = IndexPath(item: max(matches, 1), section: 0)
+        func header() throws -> SimilarHeader {
+            try #require((stage.list.item(at: place) as? SimilarHeaderGridItem)?.hosting?.rootView)
+        }
+        #expect(try header().isLoading)
+
+        stage.content.similar = Sample.cards(50..<56, prefix: "similar")
+        stage.content.isSimilarLoading = false
+        stage.show()
+        #expect(try !header().isLoading)
+        #expect(try header().count == 6)
+    }
+
     @Test func theLayoutFindsEveryCellInARectangle() async throws {
         let stage = GridStage()
         defer { stage.close() }

@@ -182,7 +182,7 @@ struct SimilarHeader: View {
 final class SimilarHeaderGridItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("SimilarHeaderGridItem")
 
-    private var hosting: NSHostingView<SimilarHeader>?
+    private(set) var hosting: NSHostingView<SimilarHeader>?
 
     override func loadView() {
         view = StillView()

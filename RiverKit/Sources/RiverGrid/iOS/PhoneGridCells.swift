@@ -266,7 +266,7 @@ final class SimilarHeaderCell: UICollectionViewCell {
 
     private let titleLabel = UILabel()
     private let detailLabel = UILabel()
-    private let spinner = UIActivityIndicatorView(style: .medium)
+    let spinner = UIActivityIndicatorView(style: .medium)
     let toggleButton = UIButton(type: .system)
     private var onToggle: () -> Void = {}
 

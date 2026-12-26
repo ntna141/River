@@ -51,6 +51,28 @@ import Testing
         }
     }
 
+    @Test func theFirstSearchFinishesWhileTheLibraryKeepsChanging() async throws {
+        try await withLibrary { library, _ in
+            let ship = try await library.add("a ship")
+            await library.startEmbedding(with: embedder)
+            await library.flushEmbedding()
+            let changing = Task {
+                var index = 0
+                while !Task.isCancelled {
+                    try await library.add("unrelated \(index)")
+                    index += 1
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+            }
+            defer { changing.cancel() }
+            let model = LibraryModel(library: library)
+            model.search("boat")
+            let watching = Task { await model.watch(model.request) }
+            defer { watching.cancel() }
+            #expect(try await eventually { model.similar.map(\.id) == [ship] && !model.isSearchingMeaning })
+        }
+    }
+
     @Test func anotherSearchStartsEmpty() async throws {
         try await withLibrary { library, _ in
             let ship = try await library.add("a ship")

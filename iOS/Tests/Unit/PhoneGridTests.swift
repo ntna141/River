@@ -443,6 +443,23 @@ import UIKit
         #expect(stage.list.contentOffset.y == stage.top)
     }
 
+    @Test func theHeaderStopsLoadingWhenSimilarResultsArrive() async throws {
+        let stage = try PhoneGridStage()
+        defer { stage.close() }
+        stage.content.entries = (0..<3).map { Sample.note("\($0)") }
+        stage.content.query = "title"
+        stage.content.isSimilarLoading = true
+        stage.show()
+        try await stage.settle()
+        let header = try #require(stage.list.cellForItem(at: IndexPath(item: 3, section: 0)) as? SimilarHeaderCell)
+        #expect(header.spinner.isAnimating)
+
+        stage.content.similar = [Sample.note("similar")]
+        stage.content.isSimilarLoading = false
+        stage.show()
+        #expect(!header.spinner.isAnimating)
+    }
+
     @Test func theHeaderTogglesTheMatches() async throws {
         let stage = try PhoneGridStage()
         defer { stage.close() }

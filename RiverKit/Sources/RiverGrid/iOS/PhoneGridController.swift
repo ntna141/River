@@ -309,9 +309,7 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
             collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
         }
 
-        if !pureAppend {
-            reconfigureVisibleItems(selectionDeltaOnly: false, previousSelected: selected)
-        }
+        reconfigureVisibleItems(selectionDeltaOnly: false, previousSelected: selected)
 
         if cellsChanged || layoutChanged {
             schedulePrefetch()
