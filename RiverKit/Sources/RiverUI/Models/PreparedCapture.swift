@@ -19,16 +19,16 @@ public struct PreparedCapture: Sendable {
     public let opened: OpenedFile?
 
     public static func prepare(
-        entry: LibraryEntry, scale: CGFloat, library: Library
+        entry: LibraryEntry, scale: CGFloat, library: any NoteStore
     ) async -> PreparedCapture {
         async let image = loadImage(entry.picture, scale: scale, library: library)
         async let parsed = parse(entry, library: library)
-        async let loadedState = try? await library.state(of: entry.id)
+        async let loadedState = state(of: entry.id, library: library)
         async let original = OpenedFile.original(of: entry, library: library)
         let (text, state) = await (parsed, loadedState)
         return await PreparedCapture(
             entry: entry, file: text.file, image: image, captured: text.captured, files: text.files,
-            capturedText: text.plain, initial: state, isGone: state == nil, opened: original
+            capturedText: text.plain, initial: state.found, isGone: state.isGone, opened: original
         )
     }
 
@@ -46,19 +46,30 @@ public struct PreparedCapture: Sendable {
         return text.isEmpty ? nil : NoteBlockView.inline(text)
     }
 
-    private static func loadImage(_ picture: LibraryEntry.Picture?, scale: CGFloat, library: Library) async -> CGImage? {
+    private static func state(
+        of id: Item.ID, library: any NoteStore
+    ) async -> (found: (text: String, version: Data)?, isGone: Bool) {
+        do {
+            let found = try await library.state(of: id)
+            return (found, found == nil)
+        } catch {
+            return (nil, false)
+        }
+    }
+
+    private static func loadImage(_ picture: LibraryEntry.Picture?, scale: CGFloat, library: any NoteStore) async -> CGImage? {
         guard let picture else { return nil }
         let side = pixels(showing: picture.aspect, scale: scale)
         return try? await library.thumbnail(of: picture.file, maxSide: side)
     }
 
-    public static func capturedText(for entry: LibraryEntry, library: Library) async -> String {
+    public static func capturedText(for entry: LibraryEntry, library: any NoteStore) async -> String {
         await parse(entry, library: library).plain
     }
 
     @concurrent
     private static func parse(
-        _ entry: LibraryEntry, library: Library
+        _ entry: LibraryEntry, library: any NoteStore
     ) async -> (file: FileID?, captured: [NoteBlock], files: [String: FileInfo], plain: String) {
         let attached = (try? await library.files(of: entry.id)) ?? []
         let files = Dictionary(attached.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })

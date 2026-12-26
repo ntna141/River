@@ -122,9 +122,7 @@ struct CaptureSheet: View {
                     .framed()
             }
         } else {
-            ContentUnavailableView(
-                entry.kind == .file ? "File unavailable" : "Picture unavailable", systemImage: entry.kind == .file ? "doc" : "photo"
-            )
+            CaptureMissing(prepared)
         }
     }
 

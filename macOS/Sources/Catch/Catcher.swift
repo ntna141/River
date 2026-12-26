@@ -1,4 +1,5 @@
 import AppKit
+import os
 import OSLog
 import RiverHelperLink
 import RiverLibrary
@@ -44,8 +45,24 @@ final class Catcher {
     }
 
     private func catchSelectedRegion() async throws {
-        guard try await catcher.catchRegion(try WindowCapture.regionTarget()) != nil else { return }
-        helper.showPopup(over: .zero, .caught)
+        guard CGPreflightScreenCaptureAccess() else { throw WindowCapture.Failure.notAllowed }
+        let target = try WindowCapture.regionTarget()
+        let selected = OSAllocatedUnfairLock(initialState: CGRect.zero)
+        let item = try await catcher.catchRegion(target) { [helper] in
+            try await RegionCapture.picture {
+                switch await helper.selectRegion() {
+                case .selected(let rect, let helperPID):
+                    selected.withLock { $0 = rect }
+                    return .region(rect, excludingPID: helperPID)
+                case .cancelled:
+                    return .cancelled
+                case .unavailable:
+                    return .fallback
+                }
+            }
+        }
+        guard item != nil else { return }
+        helper.showPopup(over: selected.withLock { $0 }, .caught)
     }
 
     private func catchFrontWindow() async throws {

@@ -4,23 +4,29 @@ import OSLog
 import RiverHelperLink
 import RiverLibrary
 import RiverUI
-import UniformTypeIdentifiers
 
 @MainActor
 final class NotchService {
     private let river: River
     private let helper: HelperBridge
     private let store: LibraryModel
+    private let notes: NoteHost
+    private let imports: ImportQueue?
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "River", category: "NotchService")
     private var pictures: [Item.ID: LibraryEntry.Picture] = [:]
     private var searchTask: Task<Void, Never>?
     private var updatesTask: Task<Void, Never>?
     private var modelTask: Task<Void, Never>?
 
-    init(river: River, helper: HelperBridge) {
+    init(river: River, helper: HelperBridge, imports: ImportQueue?) {
         self.river = river
         self.helper = helper
+        self.imports = imports
         store = LibraryModel(library: river.library)
+        notes = NoteHost(library: river.library)
+        helper.onHelperConnect = { [weak self] in
+            Task { await self?.notes.endAllEditing() }
+        }
         startObserving()
     }
 
@@ -75,103 +81,15 @@ final class NotchService {
     }
 
     func thumbnail(requestID: UUID, fileID: String, maxSide: Int) {
-        let library = river.library
-        let file = FileID(rawValue: fileID)
-        Task { [weak self] in
-            let encoded = try? await library.thumbnailData(of: file, maxSide: maxSide)
-            self?.helper.sendNotchThumbnailResult(requestID: requestID, fileID: fileID, maxSide: maxSide, data: encoded?.data)
+        Task {
+            let data = await notes.thumbnail(of: FileID(rawValue: fileID), maxSide: maxSide)
+            helper.sendNotchThumbnailResult(requestID: requestID, fileID: fileID, maxSide: maxSide, data: data)
         }
     }
 
-    func createNote(requestID: UUID, text: String) {
-        let library = river.library
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                let id = try await library.add(text, kind: .note)
-                let item = try await library.item(id)
-                let state = try await library.state(of: id)
-                let entry = LibraryEntry(item: item, snippet: "", picture: nil).helperEntry
-                let detail = HelperItemDetail(
-                    entry: entry,
-                    text: state?.text ?? text,
-                    version: state?.version,
-                    pictures: [],
-                    capturedText: "",
-                    isGone: state == nil
-                )
-                self.helper.sendNotchItemDetail(requestID: requestID, detail: detail)
-            } catch {
-                self.logger.error("Notch create note failed: \(String(describing: error), privacy: .public)")
-                self.helper.sendNotchItemDetail(requestID: requestID, detail: nil)
-            }
-        }
-    }
-
-    func loadItem(requestID: UUID, itemID: String) {
-        let library = river.library
-        let id = Item.ID(rawValue: itemID)
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                let item = try await library.item(id)
-                let fresh = await LibraryModel.pictures(of: [id], in: library)
-                let picture = fresh[id] ?? nil
-                self.pictures[id] = picture
-                let entry = LibraryEntry(item: item, snippet: "", picture: picture)
-                async let stateTask = try? await library.state(of: id)
-                async let picturesTask = EditorPicture.pictures(of: id, in: library)
-                let capturedText: String = if entry.kind.isCapture, entry.kind != .file {
-                    await PreparedCapture.capturedText(for: entry, library: library)
-                } else {
-                    ""
-                }
-                let (state, loadedPictures) = await (stateTask, picturesTask)
-                let detail = HelperItemDetail(
-                    entry: entry.helperEntry,
-                    text: state?.text ?? item.text,
-                    version: state?.version,
-                    pictures: loadedPictures.values.map(\.helperPicture),
-                    capturedText: capturedText,
-                    isGone: state == nil
-                )
-                self.helper.sendNotchItemDetail(requestID: requestID, detail: detail)
-            } catch {
-                self.logger.error("Notch load item failed: \(String(describing: error), privacy: .public)")
-                self.helper.sendNotchItemDetail(requestID: requestID, detail: nil)
-            }
-        }
-    }
-
-    func saveNote(requestID: UUID, itemID: String, text: String, version: Data) {
-        let library = river.library
-        let id = Item.ID(rawValue: itemID)
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                let saved = try await library.save(text, of: id, basedOn: version)
-                self.helper.sendNotchNoteSaved(requestID: requestID, itemID: itemID, text: saved.text, version: saved.version)
-            } catch {
-                self.logger.error("Notch save note failed: \(String(describing: error), privacy: .public)")
-                self.helper.sendNotchNoteSaved(requestID: requestID, itemID: itemID, text: nil, version: nil)
-            }
-        }
-    }
-
-    func addPicture(requestID: UUID, itemID: String, path: String, type: String) {
-        let library = river.library
-        let id = Item.ID(rawValue: itemID)
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                let encoded = EncodedCatch(file: URL(fileURLWithPath: path), type: UTType(type) ?? .heic)
-                let name = try await library.addPicture(encoded, to: id)
-                let picture = await EditorPicture.pictures(of: id, in: library)[name]
-                self.helper.sendNotchPictureAdded(requestID: requestID, picture: picture?.helperPicture)
-            } catch {
-                self.logger.error("Notch add picture failed: \(String(describing: error), privacy: .public)")
-                self.helper.sendNotchPictureAdded(requestID: requestID, picture: nil)
-            }
+    func note(requestID: UUID, _ request: HelperNoteRequest) {
+        Task {
+            helper.sendNotchNoteReply(requestID: requestID, await notes.answer(request))
         }
     }
 
@@ -206,6 +124,8 @@ final class NotchService {
             return await store.copyText(of: LibraryEntry(item: item, snippet: "", picture: found[id]))
         case .copyImage(let file):
             return await store.copyImage(FileID(rawValue: file))
+        case .saveLink(let link, let tags):
+            return (try? await imports?.save(link, tags: tags)) == .saved
         }
     }
 

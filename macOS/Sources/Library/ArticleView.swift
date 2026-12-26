@@ -353,7 +353,7 @@ struct ArticleView: View {
     private var tools: some View {
         HStack(spacing: Toolbar.gap) {
             FormattingToolbar(controller: controller)
-            ToolButton(symbol: "square.on.square", help: "Copy text") { copy(draft.text, saying: "Text copied") }
+            ToolButton(symbol: "square.on.square", help: "Copy text") { toast.copyText(draft.text) }
                 .toolbarGroup()
         }
         .confirming(toast)
@@ -378,10 +378,5 @@ struct ArticleView: View {
             pictures = found
         }
         arePicturesLoaded = true
-    }
-
-    private func copy(_ string: String, saying message: String) {
-        Clipboard.copy(string)
-        toast.show(message)
     }
 }

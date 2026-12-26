@@ -86,6 +86,22 @@ public struct CaptureNotes: View {
     }
 }
 
+public struct CaptureMissing: View {
+    private let prepared: PreparedCapture
+
+    public init(_ prepared: PreparedCapture) {
+        self.prepared = prepared
+    }
+
+    public var body: some View {
+        if prepared.entry.kind == .file {
+            ContentUnavailableView(prepared.opened == nil ? "File unavailable" : "No preview", systemImage: "doc")
+        } else {
+            ContentUnavailableView("Picture unavailable", systemImage: "photo")
+        }
+    }
+}
+
 public struct CapturedPage<Footer: View>: View {
     private let session: CaptureSession
     private let margin: CGFloat

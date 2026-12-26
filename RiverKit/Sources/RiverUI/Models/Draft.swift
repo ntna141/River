@@ -59,7 +59,7 @@ public final class Draft {
     public private(set) var isSettled = true
     public private(set) var hasText = false
 
-    private let library: Library
+    private let library: any NoteStore
     private let quiet: Duration
     private let onCreated: ((LibraryEntry) -> Void)?
     private var version: Data?
@@ -73,7 +73,7 @@ public final class Draft {
     @ObservationIgnored private var isUpdatingParts = false
 
     public init(
-        library: Library, id: Item.ID, initial: (text: String, version: Data)? = nil, isGone: Bool = false,
+        library: any NoteStore, id: Item.ID, initial: (text: String, version: Data)? = nil, isGone: Bool = false,
         quiet: Duration = .milliseconds(600)
     ) {
         self.library = library
@@ -95,7 +95,7 @@ public final class Draft {
     }
 
     public init(
-        library: Library, initialTags: [String] = [], quiet: Duration = .milliseconds(600),
+        library: any NoteStore, initialTags: [String] = [], quiet: Duration = .milliseconds(600),
         onCreated: ((LibraryEntry) -> Void)? = nil
     ) {
         self.library = library
@@ -109,20 +109,21 @@ public final class Draft {
     public func follow() async {
         guard !isGone else { return }
         isFollowing = true
-        if let id {
-            await library.beginEditing(id)
+        if let id, !isEditing {
             isEditing = true
+            await library.beginEditing(id)
         }
         let updates = await library.updates()
         if id != nil {
             await serialize { await self.pull() }
         }
-        isLoaded = true
+        markLoaded()
         if !isGone {
             for await _ in updates {
                 if Task.isCancelled { break }
                 if id != nil {
                     await serialize { await self.pull() }
+                    markLoaded()
                 }
                 if isGone { break }
             }
@@ -133,6 +134,12 @@ public final class Draft {
             isFollowing = false
             await stopEditing()
         }.value
+    }
+
+    private func markLoaded() {
+        if !isLoaded, isGone || version != nil {
+            isLoaded = true
+        }
     }
 
     private func stopEditing() async {
@@ -157,6 +164,9 @@ public final class Draft {
     public func flush() async {
         timer?.cancel()
         await serialize { await self.save() }
+        if !isFollowing {
+            await stopEditing()
+        }
     }
 
     private func schedule() {
@@ -178,16 +188,22 @@ public final class Draft {
             }
             let tags = Set(pendingTags)
             do {
-                let (item, savedVersion) = try await library.addDraft(typed, tags: tags)
-                id = item.id
-                version = savedVersion
+                let note = try await library.addNote(typed, tags: tags)
+                let wanted = Set(pendingTags)
+                id = note.entry.id
+                version = note.version
                 pendingTags.removeAll()
                 isEditing = true
-                let entry = LibraryEntry(item: item, snippet: "", picture: nil)
-                createdEntry = entry
-                onCreated?(entry)
+                createdEntry = note.entry
+                onCreated?(note.entry)
+                for tag in wanted.subtracting(tags) {
+                    try? await library.addTag(tag, to: note.entry.id)
+                }
+                for tag in tags.subtracting(wanted) {
+                    try? await library.removeTag(tag, from: note.entry.id)
+                }
                 if text == typed {
-                    show(item.text)
+                    show(note.text)
                     isSettled = true
                     return
                 }

@@ -60,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         guard case .success(let river) = river else { return }
-        notchService = NotchService(river: river, helper: helper)
+        notchService = NotchService(river: river, helper: helper, imports: imports)
         commandLine.start(river.library)
         let pages = CaughtPages(
             directory: URL.applicationSupportDirectory.appendingPathComponent("River/caught"), library: river.library
@@ -229,7 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func importFiles() {
-        request.ask(.importFiles)
+        request.ask(.importFiles(nil))
         showWindow()
     }
 
@@ -256,10 +256,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 request.ask(.search(query, LibraryModel.Filter(tag: tag, origin: origin)))
             }
             showWindow()
+        case .importFiles(let tag, let origin):
+            if !isOnboardingOpen {
+                request.ask(.importFiles(LibraryModel.Filter(tag: tag, origin: origin)))
+            }
+            showWindow()
         case .catchWindow:
             catcher?.catchNow()
         case .catchRegion:
             catcher?.catchRegion()
+        case .regionSelected(let requestID, let rect):
+            helper.handleRegionSelected(requestID: requestID, rect: rect)
         case .openSettings:
             openSettings()
         case .quitRiver:
@@ -271,15 +278,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             notchService?.search(requestID: requestID, query: query, tag: tag, origin: origin, limit: limit)
         case .notchThumbnail(let requestID, let fileID, let maxSide):
             notchService?.thumbnail(requestID: requestID, fileID: fileID, maxSide: maxSide)
-        case .notchCreateNote(let requestID, let text):
-            trial.wrote()
-            notchService?.createNote(requestID: requestID, text: text)
-        case .notchLoadItem(let requestID, let itemID):
-            notchService?.loadItem(requestID: requestID, itemID: itemID)
-        case .notchSaveNote(let requestID, let itemID, let text, let version):
-            notchService?.saveNote(requestID: requestID, itemID: itemID, text: text, version: version)
-        case .notchAddPicture(let requestID, let itemID, let path, let type):
-            notchService?.addPicture(requestID: requestID, itemID: itemID, path: path, type: type)
+        case .notchNote(let requestID, let request):
+            if case .create = request {
+                trial.wrote()
+            }
+            if let notchService {
+                notchService.note(requestID: requestID, request)
+            } else {
+                helper.sendNotchNoteReply(requestID: requestID, .failed)
+            }
         case .notchChange(let requestID, let change):
             if let notchService {
                 notchService.change(requestID: requestID, change)

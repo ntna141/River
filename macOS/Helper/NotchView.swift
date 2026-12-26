@@ -13,7 +13,7 @@ struct NotchGeometry: Equatable {
     let notchWidth: CGFloat
     let notchHeight: CGFloat
 
-    private static let sheetWidth: CGFloat = 504
+    private static let sheetWidth: CGFloat = 560
 
     var sheetTop: CGFloat { notchHeight + Toolbar.gap }
     var expandedWidth: CGFloat { min(Self.sheetWidth, screenFrame.width - 80) }
@@ -44,13 +44,12 @@ struct NotchGeometry: Equatable {
 @MainActor @Observable
 final class NotchNoteSession {
     let id = UUID()
+    let note: OpenNote
     let isNew: Bool
     let openedDirectly: Bool
-    let draft: NotchDraft
     let controller = MarkdownEditor.Controller(canPickImages: false)
     let preparedEditor: PreparedEditor?
     var isEditorShown: Bool
-    var tags: [String]
     var isAddingTag = false
     var place: MarkdownEditor.Controller.Place?
     var isFindOpen = false
@@ -60,59 +59,20 @@ final class NotchNoteSession {
         controller.endFind()
     }
 
-    init(bridge: NotchBridge, openedDirectly: Bool, tag: String? = nil, prepared: PreparedEditor? = nil) {
-        isNew = true
+    init(note: OpenNote, isNew: Bool, openedDirectly: Bool, prepared: PreparedEditor?, toast: Toast) {
+        self.note = note
+        self.isNew = isNew
         self.openedDirectly = openedDirectly
-        draft = NotchDraft(bridge: bridge)
         preparedEditor = prepared
         isEditorShown = prepared != nil
-        tags = tag.map { [$0] } ?? []
-        draft.pendingTags = tags
-    }
-
-    init(
-        bridge: NotchBridge, entry: LibraryEntry, draft: NotchDraft? = nil,
-        openedDirectly: Bool = false, prepared: PreparedEditor? = nil
-    ) {
-        isNew = false
-        self.openedDirectly = openedDirectly
-        self.draft = draft ?? NotchDraft(bridge: bridge, entry: entry)
-        preparedEditor = prepared
-        isEditorShown = prepared != nil
-        tags = entry.topics
-    }
-}
-
-@MainActor @Observable
-final class NotchCaptureSession {
-    let id = UUID()
-    let entry: LibraryEntry
-    let draft: NotchDraft
-    var image: CGImage?
-    var isImageLoaded = false
-    var showsText = false
-    var tags: [String]
-    var isAddingTag = false
-
-    var capturedText: String {
-        draft.capturedText
-    }
-
-    var isLoaded: Bool {
-        isImageLoaded && draft.isLoaded
-    }
-
-    init(bridge: NotchBridge, entry: LibraryEntry) {
-        self.entry = entry
-        draft = NotchDraft(bridge: bridge, entry: entry)
-        tags = entry.topics
+        note.tags.reportFailures(to: toast)
     }
 }
 
 enum NotchMode: NotchContent {
     case search
     case note(NotchNoteSession)
-    case capture(NotchCaptureSession)
+    case capture(CaptureSession)
 
     var isSearch: Bool {
         if case .search = self { true } else { false }
@@ -130,11 +90,11 @@ enum NotchMode: NotchContent {
         if case .capture = self { true } else { false }
     }
 
-    var draft: NotchDraft? {
+    @MainActor var note: OpenNote? {
         switch self {
         case .search: nil
-        case .note(let session): session.draft
-        case .capture(let session): session.draft
+        case .note(let session): session.note
+        case .capture(let session): session.note
         }
     }
 
@@ -179,6 +139,7 @@ struct NotchRootView: View {
 
     @State private var isDragging = false
     @State private var isTaggingCard = false
+    @State private var isAdding = false
     @State private var tagTarget: TagTarget?
 
     private enum Shelves {
@@ -201,6 +162,13 @@ struct NotchRootView: View {
         static let header: CGFloat = 22
         static let untitled: CGFloat = 10
         static let shelfBottom: CGFloat = 8
+    }
+
+    private enum Corner {
+        static let top: CGFloat = 10
+        static let height = Height.bar - top
+        static let inset: CGFloat = 22
+        static let room = inset + OpenInRiverButton.size + 8
     }
 
     private struct Shelf {
@@ -245,7 +213,13 @@ struct NotchRootView: View {
 
             Color.clear
                 .contentShape(.rect)
-                .onTapGesture(perform: onDismiss)
+                .onTapGesture {
+                    if isAdding {
+                        isAdding = false
+                    } else {
+                        onDismiss()
+                    }
+                }
 
             VStack(spacing: Toolbar.gap) {
                 sheet
@@ -282,6 +256,11 @@ struct NotchRootView: View {
                 .disabled(!state.isExpanded || !state.mode.isSearch)
                 .opacity(0)
                 .accessibilityHidden(true)
+            Button("Import File", action: importFiles)
+                .keyboardShortcut("i", modifiers: [.command, .shift])
+                .disabled(!state.isExpanded || !state.mode.isSearch)
+                .opacity(0)
+                .accessibilityHidden(true)
             Button("Find", action: find)
                 .keyboardShortcut("f", modifiers: .command)
                 .disabled(!state.isExpanded)
@@ -290,9 +269,19 @@ struct NotchRootView: View {
         }
         .animation(.spring(response: 0.36, dampingFraction: 0.76), value: state.isExpanded)
         .onChange(of: state.isExpanded) { _, isExpanded in
-            if !isExpanded { closeTagPicker() }
+            if !isExpanded {
+                closeTagPicker()
+                isAdding = false
+            }
         }
-        .onChange(of: state.mode.kind) { isTaggingCard = false }
+        .onChange(of: state.mode.kind) {
+            isTaggingCard = false
+            isAdding = false
+        }
+        .onChange(of: bridge.search.query) { isAdding = false }
+        .onChange(of: isAdding) { _, isOpen in
+            if !isOpen, state.isExpanded, state.mode.isSearch { focusSearch() }
+        }
         .onChange(of: isTaggingCard) { _, isTagging in
             if isTagging {
                 bridge.holdUpdates()
@@ -314,6 +303,18 @@ struct NotchRootView: View {
                     content
                 }
                 .frame(width: state.geometry.expandedWidth, height: Height.sheet, alignment: .top)
+                .overlay {
+                    if isAdding {
+                        Color.clear
+                            .contentShape(.rect)
+                            .onTapGesture { isAdding = false }
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    OpenInRiverButton(icon: bridge.riverAppIcon, action: onOpenInRiver)
+                        .frame(height: Corner.height)
+                        .padding(EdgeInsets(top: Corner.top, leading: 0, bottom: 0, trailing: Corner.inset))
+                }
                 .transition(.opacity)
             }
         }
@@ -329,35 +330,15 @@ struct NotchRootView: View {
             EmptyView()
         case .note(let session):
             header(
-                entry: session.draft.entry.flatMap { $0.app != nil || !session.isNew ? $0 : nil },
-                tags: session.tags, isAddingTag: Bindable(session).isAddingTag, inset: 20,
-                origin: {
-                    await session.draft.flush()
-                    return session.draft.entry
-                },
-                add: { tag in
-                    guard !session.tags.contains(tag) else { return }
-                    session.tags.insert(tag, at: 0)
-                    if let id = session.draft.itemID {
-                        bridge.setTag(tag, on: id, add: true)
-                    } else {
-                        session.draft.pendingTags.append(tag)
-                    }
-                },
-                remove: { tag in
-                    session.tags.removeAll { $0 == tag }
-                    if let id = session.draft.itemID {
-                        bridge.setTag(tag, on: id, add: false)
-                    } else {
-                        session.draft.pendingTags.removeAll { $0 == tag }
-                    }
-                }
+                note: session.note,
+                entry: session.note.entry.flatMap { $0.app != nil || !session.isNew ? $0 : nil },
+                isAddingTag: Bindable(session).isAddingTag, inset: 20
             )
-            .opacity(session.draft.isGone ? 0 : 1)
-            .allowsHitTesting(!session.draft.isGone)
-            if session.isFindOpen, !session.draft.isGone {
+            .opacity(session.note.draft.isGone ? 0 : 1)
+            .allowsHitTesting(!session.note.draft.isGone)
+            if session.isFindOpen, !session.note.draft.isGone {
                 NoteFindBar(
-                    controller: session.controller, text: session.draft.text, close: session.closeFind
+                    controller: session.controller, text: session.note.draft.text, close: session.closeFind
                 )
                 .id(session.id)
                 .padding(.horizontal, 20)
@@ -365,28 +346,13 @@ struct NotchRootView: View {
             }
         case .capture(let session):
             header(
-                entry: session.entry, tags: session.tags, isAddingTag: Bindable(session).isAddingTag, inset: 24,
-                origin: {
-                    await session.draft.flush()
-                    return session.entry
-                },
-                add: { tag in
-                    guard !session.tags.contains(tag) else { return }
-                    session.tags.insert(tag, at: 0)
-                    bridge.setTag(tag, on: session.entry.id, add: true)
-                },
-                remove: { tag in
-                    session.tags.removeAll { $0 == tag }
-                    bridge.setTag(tag, on: session.entry.id, add: false)
-                }
+                note: session.note, entry: session.entry, isAddingTag: Bindable(session).isAddingTag, inset: 24
             )
         }
     }
 
     private func header(
-        entry: LibraryEntry?, tags: [String], isAddingTag: Binding<Bool>, inset: CGFloat,
-        origin: @escaping () async -> LibraryEntry?,
-        add: @escaping (String) -> Void, remove: @escaping (String) -> Void
+        note: OpenNote, entry: LibraryEntry?, isAddingTag: Binding<Bool>, inset: CGFloat
     ) -> some View {
         HStack(spacing: 8) {
             BackChip(help: "Back to search (⌘[)", action: onBackToSearch)
@@ -401,23 +367,24 @@ struct NotchRootView: View {
                 .lineLimit(1)
             }
             TagList(
-                names: tags, available: bridge.userTags, picked: nil, isAdding: isAddingTag, isInline: true,
+                names: note.tags.names, available: note.tags.available, picked: nil, isAdding: isAddingTag, isInline: true,
                 pick: { tag in
                     Task {
-                        bridge.pick(tag, from: await origin())
+                        await note.draft.flush()
+                        bridge.pick(tag, from: note.entry)
                         onBackToSearch()
                     }
                 },
-                add: add, remove: remove
+                add: note.tags.add, remove: note.tags.remove
             )
             if case .note(let session) = state.mode {
                 Button(session.isFindOpen ? "Close Find" : "Find in note", systemImage: "magnifyingglass", action: find)
                     .buttonStyle(.icon(isFilled: session.isFindOpen, size: 24))
                     .help(session.isFindOpen ? "Close Find (⌘F)" : "Find in note (⌘F)")
-                    .disabled(!session.isEditorShown || session.draft.isGone)
+                    .disabled(!session.isEditorShown || session.note.draft.isGone)
             }
         }
-        .padding(EdgeInsets(top: 10, leading: inset, bottom: 0, trailing: inset))
+        .padding(EdgeInsets(top: Corner.top, leading: inset, bottom: 0, trailing: Corner.room))
         .frame(height: Height.bar)
     }
 
@@ -429,8 +396,8 @@ struct NotchRootView: View {
             NotchNoteContent(bridge: bridge, session: session, toast: state.toast)
                 .id(session.id)
         case .capture(let session):
-            NotchCaptureContent(bridge: bridge, session: session)
-                .id(session.id)
+            NotchCaptureContent(session: session)
+                .id(ObjectIdentifier(session))
         }
     }
 
@@ -518,7 +485,8 @@ struct NotchRootView: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, rowMetrics.edgeInset)
+        .padding(.leading, rowMetrics.edgeInset)
+        .padding(.trailing, Corner.room)
     }
 
     @ViewBuilder private func shelfRow(_ shelf: Shelf, at place: Shelves) -> some View {
@@ -661,12 +629,37 @@ struct NotchRootView: View {
                 MorphingBar(state.mode.kind) {
                     sideTool
                 }
+                .overlay(alignment: .bottomTrailing) { addPanel }
                 .transition(.bar(from: .top))
             }
-            openButton
         }
         .confirming(state.toast)
         .animation(.bar, value: state.mode.kind)
+    }
+
+    private var addPanel: some View {
+        ZStack(alignment: .bottomTrailing) {
+            if isAdding {
+                AddPanel(
+                    importFiles: importFiles,
+                    saveLink: { link in
+                        isAdding = false
+                        actions.saveLink(link, tags: bridge.search.request.tag.map { [$0] } ?? [], with: bridge)
+                    },
+                    newNote: onStartNewNote,
+                    close: { isAdding = false }
+                )
+                .transition(.bar(from: .bottomTrailing))
+            }
+        }
+        .fixedSize()
+        .padding(.bottom, Toolbar.badgeSize + Toolbar.gap)
+        .animation(.bar, value: isAdding)
+    }
+
+    private func importFiles() {
+        bridge.importFilesInApp()
+        onDismiss()
     }
 
     @ViewBuilder private var mainTools: some View {
@@ -690,10 +683,10 @@ struct NotchRootView: View {
             FormattingToolbar(controller: session.controller)
         case .capture(let session):
             HStack(spacing: Toolbar.itemSpacing) {
-                if !session.capturedText.isEmpty {
+                if !session.prepared.captured.isEmpty {
                     ToolButton(
-                        symbol: session.showsText ? (session.image == nil ? "note.text" : "photo") : "text.alignleft",
-                        help: session.showsText ? (session.image == nil ? "Show notes" : "Show preview") : "Show captured text",
+                        symbol: session.showsText ? (session.prepared.image == nil ? "note.text" : "photo") : "text.alignleft",
+                        help: session.showsText ? (session.prepared.image == nil ? "Show notes" : "Show preview") : "Show captured text",
                         isActive: session.showsText
                     ) {
                         session.showsText.toggle()
@@ -703,11 +696,13 @@ struct NotchRootView: View {
                 if session.entry.picture != nil {
                     ToolButton(symbol: "photo", help: "Copy image") { actions.copyImage(session.entry) }
                 }
-                if !session.capturedText.isEmpty {
+                if !session.prepared.capturedText.isEmpty {
                     ToolButton(symbol: "square.on.square", help: "Copy text") {
-                        Clipboard.copy(session.capturedText)
-                        state.toast.show("Text copied")
+                        state.toast.copyText(session.prepared.capturedText)
                     }
+                }
+                if let opened = session.prepared.opened {
+                    ToolButton(symbol: "arrow.up.forward.app", help: "Open file") { NSWorkspace.shared.open(opened.url) }
                 }
             }
             .toolbarGroup()
@@ -717,24 +712,16 @@ struct NotchRootView: View {
     @ViewBuilder private var sideTool: some View {
         switch state.mode {
         case .search:
-            ToolButton(symbol: "square.and.pencil", help: "New note") {
-                onStartNewNote()
-            }
-            .toolbarGroup()
+            ToolButton(symbol: "plus", help: "Add", isActive: isAdding) { isAdding.toggle() }
+                .toolbarGroup()
         case .note(let session):
             ToolButton(symbol: "square.on.square", help: "Copy text") {
-                Clipboard.copy(session.draft.text)
-                state.toast.show("Text copied")
+                state.toast.copyText(session.note.draft.text)
             }
             .toolbarGroup()
         case .capture:
             EmptyView()
         }
-    }
-
-    private var openButton: some View {
-        OpenInRiverButton(icon: bridge.riverAppIcon, action: onOpenInRiver)
-            .toolbarGroup()
     }
 
     private var searchReadiness: SearchReadiness {
@@ -753,7 +740,7 @@ struct NotchRootView: View {
     private func find() {
         switch state.mode {
         case .note(let session):
-            guard session.isEditorShown, !session.draft.isGone else { return }
+            guard session.isEditorShown, !session.note.draft.isGone else { return }
             if session.isFindOpen {
                 session.closeFind()
             } else {
@@ -775,7 +762,9 @@ struct NotchRootView: View {
     private func handleEscape() {
         switch state.mode {
         case .search:
-            if bridge.search.canGoBack {
+            if isAdding {
+                isAdding = false
+            } else if bridge.search.canGoBack {
                 goBack()
             } else {
                 onDismiss()
@@ -926,16 +915,16 @@ struct NotchNoteContent: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            if session.draft.isGone {
+            if session.note.draft.isGone {
                 ContentUnavailableView("This note is gone", systemImage: "trash")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 MarkdownEditor(
-                    text: Bindable(session.draft).body,
-                    title: Bindable(session.draft).title,
-                    isLoaded: session.draft.isLoaded,
-                    arePicturesLoaded: session.draft.isLoaded,
-                    pictures: session.draft.pictures,
+                    text: Bindable(session.note.draft).body,
+                    title: Bindable(session.note.draft).title,
+                    isLoaded: session.note.draft.isLoaded,
+                    arePicturesLoaded: session.note.arePicturesLoaded,
+                    pictures: session.note.pictures,
                     bottomInset: Self.bottomInset,
                     library: nil,
                     loadThumbnail: { [weak bridge] file, maxSide in
@@ -943,7 +932,7 @@ struct NotchNoteContent: View {
                         return (data, "image/png")
                     },
                     addPicture: { data in
-                        let name = await session.draft.addPicture(data)
+                        let name = await session.note.addPicture(data)
                         if name == nil {
                             toast.show("Could not add image", symbol: "exclamationmark.triangle")
                         }
@@ -968,11 +957,6 @@ struct NotchNoteContent: View {
                 }
             }
         }
-        .task {
-            if !session.isNew {
-                await session.draft.loadExisting()
-            }
-        }
     }
 
     private func focusEditor() {
@@ -987,255 +971,91 @@ struct NotchNoteContent: View {
 }
 
 private struct NotchCaptureContent: View {
-    let bridge: NotchBridge
-    let session: NotchCaptureSession
+    let session: CaptureSession
 
-    private static let stageHeight: CGFloat = 332
+    private static let margin: CGFloat = 24
+    private static let pictureHeight: CGFloat = 320
+
+    @FocusState private var focus: CaptureField?
+
+    private var prepared: PreparedCapture { session.prepared }
+
+    private var isReading: Bool {
+        session.showsText && !prepared.captured.isEmpty
+    }
 
     var body: some View {
         Group {
-            if !session.isLoaded {
-                ProgressView()
-                    .controlSize(.small)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if session.showsText && !session.capturedText.isEmpty {
-                ScrollView {
-                    Text(session.capturedText)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Palette.body)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 26)
-                        .padding(.vertical, 16)
+            if isReading {
+                CapturedPage(session, margin: 20) {
+                    HStack(spacing: 8) {
+                        CreateNoteButton(session)
+                    }
+                    .padding(EdgeInsets(top: 4, leading: 20, bottom: 12, trailing: 14))
                 }
+                .padding(EdgeInsets(top: 8, leading: 16, bottom: 16, trailing: 16))
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        if session.image != nil || session.entry.kind != .link { stage }
-                        if !session.draft.isGone {
-                            notes
+                        if prepared.image != nil || session.entry.kind != .link {
+                            stage
                         }
+                        details
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .scrollIndicators(.automatic)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task {
-            guard !session.isLoaded else { return }
-            async let draftTask: Void = session.draft.loadExisting()
-            let image: CGImage? = if let picture = session.entry.picture {
-                await bridge.fetchThumbnail(file: picture.file, maxSide: 1600)
-            } else {
-                nil
-            }
-            await draftTask
-            session.image = image
-            session.isImageLoaded = true
+        .background {
+            Color.clear
+                .focusable()
+                .focusEffectDisabled()
+                .focused($focus, equals: .sheet)
         }
+        .defaultFocus($focus, .sheet)
     }
 
     @ViewBuilder private var stage: some View {
-        if let image = session.image {
-            let isLong = PreparedCapture.isLong(session.entry.picture?.aspect ?? 1.5)
-            if isLong {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .clipShape(.rect(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.edge))
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 24)
-                    .padding(.top, 14)
-                    .padding(.bottom, 18)
-            } else {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .clipShape(.rect(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.edge))
-                    .padding(.horizontal, 24)
-                    .padding(.top, 14)
-                    .padding(.bottom, 12)
-                    .frame(maxWidth: .infinity, minHeight: Self.stageHeight, maxHeight: Self.stageHeight)
-            }
+        if let image = prepared.image {
+            Image(decorative: image, scale: 1)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .clipShape(.rect(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.edge))
+                .frame(maxWidth: .infinity, maxHeight: PreparedCapture.isLong(session.entry.picture?.aspect ?? 1.5) ? nil : Self.pictureHeight)
+                .padding(EdgeInsets(top: 14, leading: Self.margin, bottom: 0, trailing: Self.margin))
         } else {
-            ContentUnavailableView("Picture unavailable", systemImage: "photo")
+            CaptureMissing(prepared)
                 .frame(maxWidth: .infinity)
-                .frame(height: 220)
+                .frame(height: 200)
         }
     }
 
-    private var notes: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Rectangle()
-                .fill(Palette.line)
-                .frame(height: 1)
-                .padding(.bottom, 8)
-            Text("Notes")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Palette.gray)
-            NotchNoteEditor(text: Bindable(session.draft).body, placeholder: "Add a note")
-        }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 22)
-    }
-}
-
-private struct NotchNoteEditor: NSViewRepresentable {
-    private static let minHeight: CGFloat = 160
-
-    @Binding var text: String
-    let placeholder: String
-
-    final class Coordinator: NSObject, NSTextViewDelegate {
-        var text: Binding<String>
-        var isUpdating = false
-
-        init(text: Binding<String>) {
-            self.text = text
-        }
-
-        func textDidChange(_ notification: Notification) {
-            guard !isUpdating, let view = notification.object as? NoteTextView else { return }
-            let current = view.string
-            if text.wrappedValue != current {
-                text.wrappedValue = current
-            }
-            view.updatePlaceholderVisibility()
-            view.invalidateIntrinsicContentSize()
-        }
-    }
-
-    final class NoteTextView: NSTextView {
-        private let placeholderField = NSTextField(labelWithString: "")
-
-        init(placeholder: String) {
-            let storage = NSTextStorage()
-            let layout = NSLayoutManager()
-            storage.addLayoutManager(layout)
-            let container = NSTextContainer(size: NSSize(width: 200, height: CGFloat.greatestFiniteMagnitude))
-            container.widthTracksTextView = true
-            container.heightTracksTextView = false
-            container.lineFragmentPadding = 0
-            layout.addTextContainer(container)
-            super.init(frame: .zero, textContainer: container)
-
-            isEditable = true
-            isSelectable = true
-            isRichText = false
-            importsGraphics = false
-            drawsBackground = false
-            isVerticallyResizable = false
-            isHorizontallyResizable = false
-            allowsUndo = true
-            isAutomaticSpellingCorrectionEnabled = true
-            isAutomaticQuoteSubstitutionEnabled = false
-            isAutomaticDashSubstitutionEnabled = false
-            textContainerInset = .zero
-
-            placeholderField.stringValue = placeholder
-            placeholderField.font = .systemFont(ofSize: 14)
-            placeholderField.isBezeled = false
-            placeholderField.isBordered = false
-            placeholderField.drawsBackground = false
-            placeholderField.isEditable = false
-            placeholderField.isSelectable = false
-            placeholderField.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(placeholderField)
-            NSLayoutConstraint.activate([
-                placeholderField.leadingAnchor.constraint(equalTo: leadingAnchor),
-                placeholderField.topAnchor.constraint(equalTo: topAnchor),
-            ])
-
-            applyAppearance()
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) {
-            nil
-        }
-
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-            true
-        }
-
-        override func viewDidChangeEffectiveAppearance() {
-            super.viewDidChangeEffectiveAppearance()
-            applyAppearance()
-        }
-
-        func applyAppearance() {
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.lineSpacing = 5
-            defaultParagraphStyle = paragraph
-            font = .systemFont(ofSize: 14)
-            effectiveAppearance.performAsCurrentDrawingAppearance {
-                textColor = Palette.bodyColor
-                insertionPointColor = Palette.inkColor
-                placeholderField.textColor = Palette.grayColor.withAlphaComponent(0.6)
-                typingAttributes = [
-                    .font: NSFont.systemFont(ofSize: 14),
-                    .foregroundColor: Palette.bodyColor,
-                    .paragraphStyle: paragraph,
-                ]
-                if let storage = textStorage, storage.length > 0 {
-                    storage.addAttributes(typingAttributes, range: NSRange(location: 0, length: storage.length))
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            CaptureTitle(session, focus: $focus)
+            ItemLinks(library: session.library, entry: session.entry, gap: 0)
+                .padding(.top, 6)
+            if let linkPreview = prepared.linkPreview {
+                CapturedTextPreview(text: linkPreview) {
+                    session.showsText = true
                 }
+                .padding(.top, 14)
+            }
+            if !session.draft.isGone {
+                CaptureNotes(session, focus: $focus)
+                    .frame(minHeight: 140)
+                    .padding(.top, 18)
             }
         }
-
-        func updatePlaceholderVisibility() {
-            placeholderField.isHidden = !string.isEmpty
-        }
-
-        func measuredHeight(for width: CGFloat) -> CGFloat {
-            guard let container = textContainer, let layout = layoutManager else {
-                return NotchNoteEditor.minHeight
-            }
-            if abs(container.containerSize.width - width) > 0.5 {
-                container.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
-            }
-            layout.ensureLayout(for: container)
-            let used = layout.usedRect(for: container).height
-            return ceil(used) + 12
-        }
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text)
-    }
-
-    func makeNSView(context: Context) -> NoteTextView {
-        let view = NoteTextView(placeholder: placeholder)
-        view.delegate = context.coordinator
-        view.string = text
-        view.applyAppearance()
-        view.updatePlaceholderVisibility()
-        return view
-    }
-
-    func updateNSView(_ view: NoteTextView, context: Context) {
-        context.coordinator.text = $text
-        if view.string != text {
-            context.coordinator.isUpdating = true
-            view.string = text
-            view.applyAppearance()
-            view.updatePlaceholderVisibility()
-            context.coordinator.isUpdating = false
-            view.invalidateIntrinsicContentSize()
-        }
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NoteTextView, context: Context) -> CGSize? {
-        let width = proposal.width ?? nsView.bounds.width
-        guard width > 0 else { return CGSize(width: 200, height: Self.minHeight) }
-        return CGSize(width: width, height: max(Self.minHeight, nsView.measuredHeight(for: width)))
+        .padding(EdgeInsets(top: 16, leading: Self.margin, bottom: 22, trailing: Self.margin))
     }
 }
 
 private struct OpenInRiverButton: View {
+    nonisolated static let size: CGFloat = 24
+
     let icon: NSImage?
     let action: () -> Void
 
@@ -1244,12 +1064,12 @@ private struct OpenInRiverButton: View {
             if let icon {
                 Image(nsImage: icon)
                     .resizable()
-                    .frame(width: 22, height: 22)
+                    .frame(width: 20, height: 20)
             } else {
                 Image(systemName: "arrow.up.right")
             }
         }
-        .buttonStyle(.icon(isFilled: false, size: Toolbar.buttonSize, font: Toolbar.symbol, corner: Toolbar.buttonCorner))
+        .buttonStyle(.icon(isFilled: false, size: Self.size))
         .help("Open in River")
         .accessibilityLabel("Open in River")
     }

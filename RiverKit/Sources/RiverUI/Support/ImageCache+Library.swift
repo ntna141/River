@@ -7,7 +7,7 @@ extension ImageCache {
         image(for: file.rawValue, maxSide: maxSide)
     }
 
-    public static func load(file: FileID, maxSide: Int, from library: Library) async -> CGImage? {
+    public static func load(file: FileID, maxSide: Int, from library: any NoteStore) async -> CGImage? {
         await load(file.rawValue, maxSide: maxSide) {
             try? await library.thumbnail(of: file, maxSide: maxSide)
         }

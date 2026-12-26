@@ -19,6 +19,7 @@ enum RiverHelperLaunch {
 final class HelperAppDelegate: NSObject, NSApplicationDelegate {
     private let frame = CatchFrame()
     private let popup = CatchPopup()
+    private let region = RegionOverlay()
     private var hotKeys = Dictionary(uniqueKeysWithValues: ShortcutAction.allCases.map { ($0, HotKey.load(for: $0)) })
     private var shortcut: WindowShortcut?
     private var statusItem: StatusItem?
@@ -155,7 +156,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
     private func send(_ event: HelperEvent) {
         guard let client else { return }
         switch event {
-        case .openRiver, .openItem, .openSearch, .openSettings:
+        case .openRiver, .openItem, .openSearch, .importFiles, .openSettings:
             if let river {
                 NSApp.yieldActivation(to: river)
                 river.activate(from: .current, options: [])
@@ -176,6 +177,14 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
             frame.finish()
         case .showPopup(let rect, let message):
             popup.show(over: rect.cgRect, message)
+        case .selectRegion(let requestID):
+            notch?.dismiss("region capture")
+            send(.interruptCatch)
+            region.select { [weak self] rect in
+                self?.send(.regionSelected(requestID: requestID, rect: rect.map(HelperRect.init)))
+            }
+        case .cancelRegionSelection:
+            region.cancel()
         case .setHotKey(let action, let hotKey):
             hotKeys[action] = hotKey
             shortcut?.update(action, to: hotKey)
@@ -188,7 +197,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
         case .press(let action):
             pressed(action)
         case .setModelStatus, .setUserTags, .notchSearchResults, .notchSimilarResults, .notchThumbnailResult,
-             .notchItemDetail, .notchNoteSaved, .notchPictureAdded, .notchChanged, .libraryUpdated:
+             .notchNoteReply, .notchChanged, .libraryUpdated:
             bridge?.handle(command)
         }
     }

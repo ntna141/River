@@ -251,6 +251,35 @@ private func eventually(_ condition: () async throws -> Bool) async throws -> Bo
         #expect(page.markdown == "# Reconnected")
     }
 
+    @Test func pageInfoAcceptsLightweightInfoResponse() async throws {
+        let answer: @Sendable (String) -> [[String: any Sendable]] = { id in
+            [
+                [
+                    "type": "info", "id": id,
+                    "url": "https://example.com/article", "title": "Rivers",
+                    "posts": [["url": Self.jane.url.absoluteString, "title": Self.jane.title]],
+                ],
+                ["type": "done", "id": id],
+            ]
+        }
+        try await withLink(answering: answer) { link in
+            let info = try await link.pageInfo(timeout: .seconds(5))
+            #expect(info == ChromePageInfo(url: URL(string: "https://example.com/article"), title: "Rivers", posts: [Self.jane]))
+        }
+    }
+
+    @Test func pageInfoResolvesFromOldPageMessageWithoutWaitingForPicture() async throws {
+        let answer: @Sendable (String) -> [[String: any Sendable]] = { id in
+            [FakeChrome.page("arxiv", id: id, markdown: "# Attention")]
+        }
+        try await withLink(answering: answer) { link in
+            let fixture = try Fixture("arxiv")
+            let info = try await link.pageInfo(timeout: .milliseconds(400))
+            #expect(info.url == fixture.page.url)
+            #expect(info.title == fixture.page.title)
+        }
+    }
+
     @Test func cancellingPageRequestReturnsImmediately() async throws {
         try await withLink(answering: { _ in [] }) { link in
             let request = Task { try await link.page(timeout: .seconds(15)) }
@@ -610,10 +639,46 @@ private func eventually(_ condition: () async throws -> Bool) async throws -> Bo
             #expect(files.count == 1)
             let file = try #require(files.first)
             #expect(file.crop == nil)
+            #expect(try await eventually {
+                (try await library.text(of: file.id)[0] ?? "").contains("Only this harbour")
+            })
             let text = try #require(try await library.text(of: file.id)[0])
-            #expect(text.contains("Only this harbour"))
             #expect(!text.contains("sequence transduction"))
             #expect(!FileManager.default.fileExists(atPath: kept.appendingPathComponent(id.rawValue + ".json").path))
+        }
+    }
+
+    @Test func aRegionUsesLightweightChromeInfoAndDoesNotWaitOnSlowChrome() async throws {
+        let fixture = try Fixture("arxiv")
+        let infoAnswer: @Sendable (String) -> [[String: any Sendable]] = { id in
+            [
+                [
+                    "type": "info", "id": id,
+                    "url": "https://x.com/home", "title": "Home",
+                    "posts": [["url": ChromeLinkTests.jane.url.absoluteString, "title": ChromeLinkTests.jane.title]],
+                ],
+                ["type": "done", "id": id],
+            ]
+        }
+        try await withCatcher(fixture, answering: infoAnswer) { catcher, library, _, _ in
+            let id = try #require(try await catcher.catchRegion(chrome) { Self.picture(saying: "Harbour light") })
+            let item = try await library.item(id)
+            #expect(item.source == .app(
+                name: "Google Chrome", bundleID: "com.google.Chrome", window: "Home", url: ChromeLinkTests.jane.url
+            ))
+        }
+
+        try await withCatcher(fixture, answering: { _ in [] }) { catcher, library, _, _ in
+            let clock = ContinuousClock()
+            let start = clock.now
+            let id = try #require(try await catcher.catchRegion(chrome) { Self.picture(saying: "Quick crop") })
+            let elapsed = clock.now - start
+            #expect(elapsed < .seconds(2))
+            guard case .app(_, _, _, let url)? = try await library.item(id).source else {
+                Issue.record("no source")
+                return
+            }
+            #expect(url == nil)
         }
     }
 

@@ -2,7 +2,28 @@ import Foundation
 import RiverDesign
 import RiverLibrary
 
-private let failed = "exclamationmark.triangle"
+let failed = "exclamationmark.triangle"
+
+extension Toast {
+    public func copyText(_ text: String) {
+        guard !text.allSatisfy(\.isWhitespace) else {
+            show("No text to copy", symbol: failed)
+            return
+        }
+        Clipboard.copy(text)
+        show("Text copied")
+    }
+}
+
+public protocol LinkImports: Sendable {
+    func save(_ link: URL, tags: [String]) async throws -> ImportQueue.Outcome
+}
+
+extension ImportQueue: LinkImports {
+    public func save(_ link: URL, tags: [String]) async throws -> Outcome {
+        try await outcome(of: enqueue(link, tags: tags))
+    }
+}
 
 @MainActor
 public struct ItemActions<Store: ItemStore> {
@@ -94,6 +115,22 @@ public struct ItemActions<Store: ItemStore> {
         Clipboard.copy(link.absoluteString)
         toast.show("Link copied")
     }
+
+    public func saveLink(_ url: URL, tags: [String], with imports: some LinkImports) {
+        let name = url.host() ?? url.absoluteString
+        toast.show("Saving \(name)", symbol: "link", spelledOut: true)
+        Task {
+            do {
+                switch try await imports.save(url, tags: tags) {
+                case .saved: toast.show("Saved \(name)", spelledOut: true)
+                case .failed: toast.show("Could not save \(name). Try again in Settings.", symbol: failed, spelledOut: true)
+                case .cancelled: break
+                }
+            } catch {
+                toast.show("Could not save \(name)", symbol: failed, spelledOut: true)
+            }
+        }
+    }
 }
 
 extension ItemActions where Store == LibraryModel {
@@ -126,19 +163,6 @@ extension ItemActions where Store == LibraryModel {
     }
 
     public func saveLink(_ url: URL, with queue: ImportQueue) {
-        let tags = store.request.tag.map { [$0] } ?? []
-        let name = url.host() ?? url.absoluteString
-        toast.show("Saving \(name)", symbol: "link", spelledOut: true)
-        Task {
-            do {
-                switch try await queue.outcome(of: queue.enqueue(url, tags: tags)) {
-                case .saved: toast.show("Saved \(name)", spelledOut: true)
-                case .failed: toast.show("Could not save \(name). Try again in Settings.", symbol: failed, spelledOut: true)
-                case .cancelled: break
-                }
-            } catch {
-                toast.show("Could not save \(name)", symbol: failed, spelledOut: true)
-            }
-        }
+        saveLink(url, tags: store.request.tag.map { [$0] } ?? [], with: queue)
     }
 }

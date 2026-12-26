@@ -122,9 +122,7 @@ struct CaptureSheet: View {
                         }
                     }
             } else {
-                ContentUnavailableView(
-                    entry.kind == .file ? entry.title : "Picture unavailable", systemImage: entry.kind == .file ? "doc" : "photo"
-                )
+                CaptureMissing(prepared)
                     .frame(height: 220)
             }
         }

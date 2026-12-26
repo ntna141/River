@@ -1172,7 +1172,11 @@ struct LibraryView: View {
             startSearch()
         case .newNote:
             startNewNote()
-        case .importFiles:
+        case .importFiles(let filter):
+            if let filter {
+                returnToGrid()
+                model.navigate(to: filter)
+            }
             isImporting = true
         case .reopenLast:
             if pages.forward != nil {

@@ -12,7 +12,7 @@ final class LibraryRequest {
         case search(String, LibraryModel.Filter)
         case startSearch
         case newNote
-        case importFiles
+        case importFiles(LibraryModel.Filter?)
         case reopenLast
     }
 
@@ -72,15 +72,24 @@ final class ShortcutStore {
     }
 }
 
+enum RegionSelection: Sendable {
+    case selected(CGRect, helperPID: pid_t?)
+    case cancelled
+    case unavailable
+}
+
 @MainActor
 final class HelperBridge {
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "River", category: "HelperBridge")
+    var onHelperConnect: @MainActor () -> Void = {}
     private let socketURL: URL
     private var server: HelperServer?
     private var process: Process?
     private var lifecycleTask: Task<Void, Never>?
     private var isStopping = false
+    private var isConnected = false
     private var restarts = 0
+    private var regionSelection: (id: UUID, continuation: CheckedContinuation<RegionSelection, Never>)?
     private var hotKeys = Dictionary(uniqueKeysWithValues: ShortcutAction.allCases.map { ($0, HotKey.load(for: $0)) })
     private var isShortcutPaused = false
     private var appearance = Appearance.saved.rawValue
@@ -99,7 +108,15 @@ final class HelperBridge {
             socket: socketURL,
             onConnect: { [weak self] in
                 await MainActor.run {
+                    self?.isConnected = true
                     self?.syncState()
+                    self?.onHelperConnect()
+                }
+            },
+            onDisconnect: { [weak self] in
+                await MainActor.run {
+                    self?.isConnected = false
+                    self?.finishRegionSelection(.unavailable)
                 }
             },
             onEvent: { event in
@@ -128,6 +145,8 @@ final class HelperBridge {
 
     func stop() {
         isStopping = true
+        isConnected = false
+        finishRegionSelection(.unavailable)
         if let process, process.isRunning {
             process.terminate()
         }
@@ -151,6 +170,43 @@ final class HelperBridge {
 
     func showPopup(over rect: CGRect, _ message: HelperPopupMessage = .caught) {
         send(.showPopup(HelperRect(rect), message))
+    }
+
+    func selectRegion() async -> RegionSelection {
+        guard isConnected, server != nil else { return .unavailable }
+        finishRegionSelection(.cancelled)
+        let requestID = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(returning: .cancelled)
+                    return
+                }
+                regionSelection = (requestID, continuation)
+                send(.selectRegion(requestID: requestID))
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self, self.regionSelection?.id == requestID else { return }
+                self.send(.cancelRegionSelection)
+                self.finishRegionSelection(.cancelled)
+            }
+        }
+    }
+
+    func handleRegionSelected(requestID: UUID, rect: HelperRect?) {
+        guard regionSelection?.id == requestID else { return }
+        if let rect {
+            finishRegionSelection(.selected(rect.cgRect, helperPID: process?.processIdentifier))
+        } else {
+            finishRegionSelection(.cancelled)
+        }
+    }
+
+    private func finishRegionSelection(_ result: RegionSelection) {
+        guard let pending = regionSelection else { return }
+        regionSelection = nil
+        pending.continuation.resume(returning: result)
     }
 
     func setHotKey(_ action: ShortcutAction, _ hotKey: HotKey) {
@@ -202,16 +258,8 @@ final class HelperBridge {
         send(.notchThumbnailResult(requestID: requestID, fileID: fileID, maxSide: maxSide, data: data))
     }
 
-    func sendNotchItemDetail(requestID: UUID, detail: HelperItemDetail?) {
-        send(.notchItemDetail(requestID: requestID, detail: detail))
-    }
-
-    func sendNotchNoteSaved(requestID: UUID, itemID: String, text: String?, version: Data?) {
-        send(.notchNoteSaved(requestID: requestID, itemID: itemID, text: text, version: version))
-    }
-
-    func sendNotchPictureAdded(requestID: UUID, picture: HelperPicture?) {
-        send(.notchPictureAdded(requestID: requestID, picture: picture))
+    func sendNotchNoteReply(requestID: UUID, _ reply: HelperNoteReply) {
+        send(.notchNoteReply(requestID: requestID, reply))
     }
 
     func sendNotchChanged(requestID: UUID, succeeded: Bool) {

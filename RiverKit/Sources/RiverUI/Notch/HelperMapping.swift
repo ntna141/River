@@ -1,11 +1,11 @@
+#if os(macOS)
 import CoreGraphics
 import Foundation
 import RiverHelperLink
 import RiverLibrary
-import RiverUI
 
 extension LibraryEntry {
-    var helperEntry: HelperEntry {
+    public var helperEntry: HelperEntry {
         HelperEntry(
             id: id.rawValue,
             link: link,
@@ -25,7 +25,7 @@ extension LibraryEntry {
         )
     }
 
-    init(helper: HelperEntry) {
+    public init(helper: HelperEntry) {
         self.init(
             id: Item.ID(rawValue: helper.id),
             link: helper.link,
@@ -45,48 +45,43 @@ extension LibraryEntry {
     }
 }
 
-extension EditorPicture {
-    var helperPicture: HelperPicture {
-        let localPath: String? = if case .local(let url, _) = file.contents { url.path } else { nil }
-        return HelperPicture(
-            name: file.name,
-            fileID: file.id.rawValue,
-            type: file.type,
-            localPath: localPath,
-            width: size.map { Double($0.width) },
-            height: size.map { Double($0.height) },
-            cropX: file.crop?.x,
-            cropY: file.crop?.y,
-            cropWidth: file.crop?.width,
-            cropHeight: file.crop?.height
+extension FileInfo {
+    var helperFile: HelperFile {
+        let local: (path: String, size: Int64)? = if case .local(let url, let size) = contents { (url.path, size) } else { nil }
+        return HelperFile(
+            id: id.rawValue,
+            name: name,
+            type: type,
+            crop: crop.map { HelperCrop(x: $0.x, y: $0.y, width: $0.width, height: $0.height) },
+            path: local?.path,
+            size: local?.size ?? 0
         )
     }
 
-    init(helper: HelperPicture, itemID: Item.ID) {
-        let crop: Crop? = if let x = helper.cropX, let y = helper.cropY, let w = helper.cropWidth, let h = helper.cropHeight {
-            Crop(x: x, y: y, width: w, height: h)
-        } else {
-            nil
-        }
-        let contents: FileInfo.Contents = if let localPath = helper.localPath {
-            .local(URL(fileURLWithPath: localPath), size: 0)
-        } else {
-            .previewOnly
-        }
-        let info = FileInfo(
-            id: FileID(rawValue: helper.fileID),
-            item: itemID,
+    init(helper: HelperFile, item: Item.ID) {
+        self.init(
+            id: FileID(rawValue: helper.id),
+            item: item,
             name: helper.name,
             type: helper.type,
-            preview: nil,
-            crop: crop,
-            contents: contents
+            crop: helper.crop.flatMap { Crop(x: $0.x, y: $0.y, width: $0.width, height: $0.height) },
+            contents: helper.path.map { .local(URL(fileURLWithPath: $0), size: helper.size) } ?? .previewOnly
         )
+    }
+}
+
+extension EditorPicture {
+    var helperPicture: HelperPicture {
+        HelperPicture(file: file.helperFile, width: size.map { Double($0.width) }, height: size.map { Double($0.height) })
+    }
+
+    init(helper: HelperPicture, itemID: Item.ID) {
         let size: CGSize? = if let width = helper.width, let height = helper.height {
             CGSize(width: width, height: height)
         } else {
             nil
         }
-        self.init(file: info, size: size)
+        self.init(file: FileInfo(helper: helper.file, item: itemID), size: size)
     }
 }
+#endif

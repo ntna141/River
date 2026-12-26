@@ -249,8 +249,7 @@ private struct KeyboardActionButton: View {
                 ToolButton(symbol: "keyboard.chevron.compact.down", help: "Hide keyboard", action: controller.endEditing)
             } else {
                 ToolButton(symbol: "square.on.square", help: "Copy text") {
-                    Clipboard.copy(draft.text)
-                    toast.show("Text copied")
+                    toast.copyText(draft.text)
                 }
             }
         }

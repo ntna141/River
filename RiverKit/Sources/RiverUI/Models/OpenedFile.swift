@@ -7,7 +7,7 @@ public struct OpenedFile: Equatable, Sendable {
     public let isPDF: Bool
 
     @concurrent
-    static func original(of entry: LibraryEntry, library: Library) async -> OpenedFile? {
+    static func original(of entry: LibraryEntry, library: any NoteStore) async -> OpenedFile? {
         guard entry.kind == .file, let file = try? await library.files(of: entry.id).original else { return nil }
         return try? open(file)
     }

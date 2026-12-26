@@ -4,9 +4,9 @@ import SwiftUI
 
 @MainActor @Observable
 public final class CaptureSession {
-    public let library: Library
+    public let library: any NoteStore
     public let prepared: PreparedCapture
-    public let draft: Draft
+    public let note: OpenNote
     public var showsText = false
     public var isAddingTag = false
     public private(set) var isLeaving = false
@@ -15,17 +15,21 @@ public final class CaptureSession {
     @ObservationIgnored private let openEditor: @MainActor () async -> Void
 
     public init(
-        library: Library, prepared: PreparedCapture, createNote: @escaping @MainActor (FileID) async throws -> Void,
-        openEditor: @escaping @MainActor () async -> Void
+        library: any NoteStore, prepared: PreparedCapture,
+        createNote: @escaping @MainActor (FileID) async throws -> Void,
+        openEditor: @escaping @MainActor () async -> Void = {}
     ) {
         self.library = library
         self.prepared = prepared
         self.createNote = createNote
         self.openEditor = openEditor
-        draft = Draft(library: library, id: prepared.entry.id, initial: prepared.initial, isGone: prepared.isGone)
+        note = prepared.initial != nil || prepared.isGone
+            ? OpenNote(store: library, loaded: LoadedNote(entry: prepared.entry, initial: prepared.initial))
+            : OpenNote(store: library, entry: prepared.entry)
     }
 
     public var entry: LibraryEntry { prepared.entry }
+    public var draft: Draft { note.draft }
     public var canEdit: Bool { draft.isLoaded && !isLeaving }
     public var canMakeNote: Bool { prepared.file != nil && !isLeaving }
 

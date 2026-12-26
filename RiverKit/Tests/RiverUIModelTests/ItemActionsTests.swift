@@ -176,6 +176,35 @@ import Testing
         }
     }
 
+    private actor FakeImports: LinkImports {
+        let result: Result<ImportQueue.Outcome, any Error>
+        private(set) var asked: [String] = []
+
+        init(_ result: Result<ImportQueue.Outcome, any Error>) {
+            self.result = result
+        }
+
+        func save(_ link: URL, tags: [String]) throws -> ImportQueue.Outcome {
+            asked.append("\(link.absoluteString) \(tags)")
+            return try result.get()
+        }
+    }
+
+    @Test func savingALinkSaysHowItWent() async throws {
+        try await withLibrary { library, _ in
+            let actions = ItemActions(store: LibraryModel(library: library), toast: toast)
+            let link = try #require(URL(string: "https://example.org/story"))
+            let saved = FakeImports(.success(.saved))
+            actions.saveLink(link, tags: ["harbour"], with: saved)
+            #expect(try await shows("Saved example.org", "checkmark", after: 1))
+            #expect(await saved.asked == ["https://example.org/story [\"harbour\"]"])
+            actions.saveLink(link, tags: [], with: FakeImports(.success(.failed)))
+            #expect(try await shows("Could not save example.org. Try again in Settings.", "exclamationmark.triangle", after: 3))
+            actions.saveLink(link, tags: [], with: FakeImports(.failure(CancellationError())))
+            #expect(try await shows("Could not save example.org", "exclamationmark.triangle", after: 5))
+        }
+    }
+
     @Test func everyKindHasItsTab() {
         #expect(LibraryTab.allCases.map(\.rawValue) == ["Library", "Notes", "Docs", "Screens", "Links"])
         #expect(LibraryTab.allCases.map(\.kind) == [nil, .note, .doc, .picture, .link])

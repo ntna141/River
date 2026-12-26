@@ -6,14 +6,15 @@ import RiverLibrary
 import SwiftUI
 
 public struct ItemFacts: View {
-    public let library: Library
+    public let library: any NoteStore
     public let entry: LibraryEntry
     public let picked: String?
     @Binding public var isAddingTag: Bool
     public let pick: (String) -> Void
-    @State private var sources: [SourceLink] = []
 
-    public init(library: Library, entry: LibraryEntry, picked: String?, isAddingTag: Binding<Bool>, pick: @escaping (String) -> Void) {
+    public init(
+        library: any NoteStore, entry: LibraryEntry, picked: String?, isAddingTag: Binding<Bool>, pick: @escaping (String) -> Void
+    ) {
         self.library = library
         self.entry = entry
         self.picked = picked
@@ -23,15 +24,36 @@ public struct ItemFacts: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if sources.count > 1 {
-                SourcesRow(sources: sources)
-            } else if let link = entry.link, let site = entry.site {
-                FactRow(label: "Link") {
-                    LinkValue(link: link, site: site)
+            ItemLinks(library: library, entry: entry, gap: 12)
+            TagStrip(library: library, entry: entry, picked: picked, isAdding: $isAddingTag, pick: pick)
+        }
+    }
+}
+
+public struct ItemLinks: View {
+    private let library: any NoteStore
+    private let entry: LibraryEntry
+    private let gap: CGFloat
+    @State private var sources: [SourceLink] = []
+
+    public init(library: any NoteStore, entry: LibraryEntry, gap: CGFloat) {
+        self.library = library
+        self.entry = entry
+        self.gap = gap
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Group {
+                if sources.count > 1 {
+                    SourcesRow(sources: sources)
+                } else if let link = entry.link, let site = entry.site {
+                    FactRow(label: "Link") {
+                        LinkValue(link: link, site: site)
+                    }
                 }
             }
-            TagStrip(library: library, entry: entry, picked: picked, isAdding: $isAddingTag, pick: pick)
-                .padding(.top, entry.site == nil && sources.count < 2 ? 0 : 12)
+            .padding(.bottom, gap)
         }
         .task(id: entry.id) {
             sources = (try? await library.sources(of: entry.id)) ?? []
@@ -168,7 +190,9 @@ public struct TagStrip: View {
     public let pick: (String) -> Void
     @State private var tags: EntryTags
 
-    public init(library: Library, entry: LibraryEntry, picked: String?, isAdding: Binding<Bool>, pick: @escaping (String) -> Void) {
+    public init(
+        library: any NoteStore, entry: LibraryEntry, picked: String?, isAdding: Binding<Bool>, pick: @escaping (String) -> Void
+    ) {
         self.picked = picked
         _isAdding = isAdding
         self.pick = pick

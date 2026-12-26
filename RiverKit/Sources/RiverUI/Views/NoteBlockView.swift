@@ -11,11 +11,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 public struct NoteBlockList: View {
-    public let library: Library
+    public let library: any NoteStore
     public let blocks: [NoteBlock]
     public let files: [String: FileInfo]
 
-    public init(library: Library, blocks: [NoteBlock], files: [String: FileInfo]) {
+    public init(library: any NoteStore, blocks: [NoteBlock], files: [String: FileInfo]) {
         self.library = library
         self.blocks = blocks
         self.files = files
@@ -29,11 +29,11 @@ public struct NoteBlockList: View {
 }
 
 public struct NoteBlockView: View {
-    public let library: Library
+    public let library: any NoteStore
     public let block: NoteBlock
     public let files: [String: FileInfo]
 
-    public init(library: Library, block: NoteBlock, files: [String: FileInfo]) {
+    public init(library: any NoteStore, block: NoteBlock, files: [String: FileInfo]) {
         self.library = library
         self.block = block
         self.files = files
@@ -207,11 +207,11 @@ public struct CapturedTextPreview: View {
 public struct CapturedNote: View {
     public static let column: CGFloat = 560
 
-    public let library: Library
+    public let library: any NoteStore
     public let blocks: [NoteBlock]
     public let files: [String: FileInfo]
 
-    public init(library: Library, blocks: [NoteBlock], files: [String: FileInfo]) {
+    public init(library: any NoteStore, blocks: [NoteBlock], files: [String: FileInfo]) {
         self.library = library
         self.blocks = blocks
         self.files = files
@@ -293,7 +293,7 @@ private struct NoteTableView: View {
 private struct NoteImage: View {
     private static let maxSide = 1600
 
-    let library: Library
+    let library: any NoteStore
     let file: FileInfo
     @State private var image: CGImage?
 

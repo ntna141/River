@@ -21,7 +21,7 @@ final class NotchPanelController: NSObject {
     private enum Left {
         case search
         case note(NotchNoteSession)
-        case capture(LibraryEntry, tags: [String])
+        case capture(LibraryEntry)
     }
 
     init(bridge: NotchBridge, isPinned: Bool = false, isHidden: Bool = false) {
@@ -97,22 +97,20 @@ final class NotchPanelController: NSObject {
         switch left {
         case .search:
             openSearch()
-        case .capture(let entry, let tags):
+        case .capture(let entry):
             open()
             state.window.load { [weak self] in
                 await self?.saving?.value
                 guard let self, !Task.isCancelled else { return }
-                let session = NotchCaptureSession(bridge: bridge, entry: entry)
-                session.tags = tags
-                show(.capture(session))
+                await showCapture(entry)
             }
         case .note(let last):
             open()
             state.window.load { [weak self] in
                 await self?.saving?.value
-                await last.draft.flush()
+                await last.note.draft.flush()
                 guard let self, !Task.isCancelled else { return }
-                if let entry = last.draft.entry, !last.draft.isGone {
+                if let entry = last.note.entry, !last.note.draft.isGone {
                     await showNote(entry, resuming: last)
                 } else {
                     await showNewNote(openedDirectly: true)
@@ -145,6 +143,17 @@ final class NotchPanelController: NSObject {
         }
     }
 
+    func startReading() {
+        Task {
+            while !state.mode.isCapture {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            if case .capture(let session) = state.mode {
+                session.showsText = true
+            }
+        }
+    }
+
     func delete(_ entry: LibraryEntry) {
         ItemActions(store: bridge, toast: state.toast).delete([entry.id]) {}
     }
@@ -157,7 +166,7 @@ final class NotchPanelController: NSObject {
             left = switch state.mode {
             case .search: .search
             case .note(let session): .note(session)
-            case .capture(let session): .capture(session.entry, tags: session.tags)
+            case .capture(let session): .capture(session.entry)
             }
         }
         state.window.startClosing()
@@ -167,7 +176,7 @@ final class NotchPanelController: NSObject {
             if case .note(let session) = mode {
                 session.place = await session.controller.place()
             }
-            await mode.draft?.flush()
+            await mode.note?.close()
         }
         self.saving = saving
         state.window.move { [weak self] in
@@ -197,10 +206,13 @@ final class NotchPanelController: NSObject {
 
     private func show(_ mode: NotchMode) {
         let isAppearing = state.window.isPreparing
-        let leaving = state.mode.draft
+        let leaving = state.mode.note
         state.window.show(mode)
+        if state.window.isActive {
+            mode.note?.open()
+        }
         if let leaving {
-            Task { await leaving.flush() }
+            Task { await leaving.close() }
         }
         if isAppearing {
             presentPanel()
@@ -298,49 +310,80 @@ final class NotchPanelController: NSObject {
     }
 
     private func showNewNote(openedDirectly: Bool, tag: String? = nil) async {
-        await state.mode.draft?.flush()
+        await state.mode.note?.draft.flush()
         guard !Task.isCancelled else { return }
         let editor = await prepareNewNote()
         guard !Task.isCancelled else {
             editor?.discard()
             return
         }
-        show(.note(NotchNoteSession(bridge: bridge, openedDirectly: openedDirectly, tag: tag, prepared: editor)))
+        let note = OpenNote(store: bridge.notes, initialTags: tag.map { [$0] } ?? [])
+        show(.note(NotchNoteSession(
+            note: note, isNew: true, openedDirectly: openedDirectly, prepared: editor, toast: state.toast
+        )))
         bridge.opened(note: true)
     }
 
     private func openEntry(_ entry: LibraryEntry) {
-        if entry.kind.isCapture {
-            show(.capture(NotchCaptureSession(bridge: bridge, entry: entry)))
-            return
-        }
         state.window.load { [weak self] in
-            await self?.showNote(entry)
+            if entry.kind.isCapture {
+                await self?.showCapture(entry)
+            } else {
+                await self?.showNote(entry)
+            }
         }
     }
 
+    private func showCapture(_ entry: LibraryEntry) async {
+        let scale = Self.activeScreen().backingScaleFactor
+        let prepared = await PreparedCapture.prepare(entry: entry, scale: scale, library: bridge.notes)
+        guard !Task.isCancelled else { return }
+        let session = CaptureSession(library: bridge.notes, prepared: prepared, createNote: { [weak self] file in
+            try await self?.makeNote(from: file, of: entry)
+        })
+        session.note.tags.reportFailures(to: state.toast)
+        show(.capture(session))
+    }
+
+    private func makeNote(from file: FileID, of entry: LibraryEntry) async throws {
+        let made = try await bridge.notes.makeNote(from: file)
+        state.toast.show("Note created", symbol: "doc.text")
+        guard state.window.isActive, case .capture(let session) = state.mode, session.entry.id == entry.id else { return }
+        openEntry(made)
+    }
+
     private func showNote(_ entry: LibraryEntry, resuming last: NotchNoteSession? = nil) async {
-        let draft = NotchDraft(bridge: bridge, entry: entry)
-        let editor = await prepareExistingNote(draft: draft)
+        guard let (note, editor) = await prepareExistingNote(entry) else { return }
         guard !Task.isCancelled else {
             editor?.discard()
             return
         }
         let session = NotchNoteSession(
-            bridge: bridge, entry: entry, draft: draft, openedDirectly: last != nil, prepared: editor
+            note: note, isNew: false, openedDirectly: last != nil, prepared: editor, toast: state.toast
         )
-        if let last {
-            session.tags = last.tags
-            session.place = last.place
-        }
+        session.place = last?.place
         show(.note(session))
     }
 
-    private func prepareExistingNote(draft: NotchDraft) async -> PreparedEditor? {
-        await state.stage.prepare {
-            await draft.loadExisting()
-            guard !draft.isGone else { return nil }
-            return editorNote(title: draft.title, text: draft.body, pictures: draft.pictures)
+    private func prepareExistingNote(_ entry: LibraryEntry) async -> (OpenNote, PreparedEditor?)? {
+        var note: OpenNote?
+        let editor = await state.stage.prepare {
+            let opened = await loadNote(entry)
+            note = opened
+            guard opened.draft.isLoaded, !opened.draft.isGone else { return nil }
+            return editorNote(title: opened.draft.title, text: opened.draft.body, pictures: opened.pictures)
+        }
+        return note.map { ($0, editor) }
+    }
+
+    private func loadNote(_ entry: LibraryEntry) async -> OpenNote {
+        do {
+            guard let loaded = try await bridge.notes.load(entry.id) else {
+                return OpenNote(store: bridge.notes, loaded: LoadedNote(entry: entry, initial: nil))
+            }
+            return OpenNote(store: bridge.notes, loaded: loaded)
+        } catch {
+            return OpenNote(store: bridge.notes, entry: entry)
         }
     }
 
@@ -363,7 +406,7 @@ final class NotchPanelController: NSObject {
 
     private func switchToSearch() {
         state.window.load { [weak self] in
-            await self?.state.mode.draft?.flush()
+            await self?.state.mode.note?.draft.flush()
             guard !Task.isCancelled else { return }
             self?.showSearch()
         }
@@ -379,9 +422,9 @@ final class NotchPanelController: NSObject {
     private func openInRiver() {
         let mode = state.mode
         Task { [weak self] in
-            await mode.draft?.flush()
+            await mode.note?.draft.flush()
             self?.dismiss("open in River")
-            self?.bridge.openInApp(mode.draft?.itemID)
+            self?.bridge.openInApp(mode.note?.draft.id)
         }
     }
 

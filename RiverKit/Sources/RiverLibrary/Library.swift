@@ -1052,7 +1052,7 @@ public actor Library {
         return try await database.read { try Files.originalNames($0, of: items) }
     }
 
-    package nonisolated func capturedText(of item: Item.ID, preferred: FileID?) async throws -> (file: FileID, text: String)? {
+    public nonisolated func capturedText(of item: Item.ID, preferred: FileID?) async throws -> (file: FileID, text: String)? {
         try await database.read { db in
             let parts = try Files.parts(db, of: item)
             let match = parts.first { $0.filePage?.file == preferred } ?? parts.first

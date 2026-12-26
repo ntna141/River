@@ -662,8 +662,7 @@ public final class LibraryModel: ItemStore {
 
     public func note(from file: FileID, of entry: LibraryEntry) async throws -> LibraryEntry {
         do {
-            let added = try await library.note(from: file)
-            return LibraryEntry(item: try await library.item(added), snippet: "", picture: nil)
+            return try await library.makeNote(from: file)
         } catch {
             log.error("could not make a note from \(entry.id.rawValue, privacy: .public): \(String(describing: error), privacy: .public)")
             throw error
