@@ -39,28 +39,41 @@ enum TextIndex {
         guard limit > 0, !terms.isEmpty else { return [] }
         let pattern = everyWord ? terms.joined(separator: " AND ") : atLeastHalf(of: Array(terms.prefix(8)))
         let index = inFiles ? "file_search" : "search"
-        let snippetColumn = inFiles ? "-1" : "CASE WHEN items.ocr IS NULL THEN -1 ELSE 0 END"
         let rows = inFiles
             ? """
                 file_search JOIN file_text ON file_text.row = file_search.rowid
                 JOIN files ON files.id = file_text.file_id JOIN items ON items.id = files.item_id
                 """
             : "search JOIN items ON items.row = search.rowid"
-        var arguments: [String: (any DatabaseValueConvertible)?] = ["pattern": pattern, "limit": limit]
+        let details = inFiles
+            ? "-1 AS shown, file_text.file_id AS file, file_text.page AS page"
+            : "CASE WHEN items.ocr IS NULL THEN -1 ELSE 0 END AS shown"
+        let long = terms.filter { inFiles && $0.count { $0.isLetter || $0.isNumber } > 3 }
+        let all = Set(terms).sorted().joined(separator: " OR ")
+        var arguments: [String: (any DatabaseValueConvertible)?] = [
+            "pattern": pattern, "limit": limit, "all": all, "long": long.isEmpty ? all : Set(long).sorted().joined(separator: " OR "),
+        ]
         let conditions = ["\(index) MATCH :pattern", "items.trashed IS NULL"] + filter.conditions(&arguments)
+        let snippet = { (words: String) in
+            "(SELECT snippet(\(index), found.shown, '', '', '…', 16) FROM \(index) WHERE \(index) MATCH :\(words) AND rowid = found.place)"
+        }
         let statement = try db.cachedStatement(
             sql: """
-                SELECT items.id AS id, snippet(\(index), \(snippetColumn), '', '', '…', 16) AS snippet\(inFiles ? ", file_text.file_id AS file, file_text.page AS page" : "")
-                FROM \(rows)
-                WHERE \(conditions.joined(separator: " AND ")) ORDER BY \(index).rank, items.created DESC LIMIT :limit
+                WITH matched AS MATERIALIZED (
+                    SELECT items.id AS id, items.created AS created, \(index).rowid AS place, \(index).rank AS score, \(details)
+                    FROM \(rows)
+                    WHERE \(conditions.joined(separator: " AND "))
+                ), found AS MATERIALIZED (
+                    SELECT *, min(score) AS best FROM matched GROUP BY id ORDER BY best, created DESC LIMIT :limit
+                )
+                SELECT *, coalesce(\(snippet("long")), \(snippet("all")), '') AS snippet
+                FROM found ORDER BY best, created DESC
                 """
         )
-        var seen: Set<Item.ID> = []
         return try Row.fetchAll(statement, arguments: StatementArguments(arguments))
             .map { row in
                 let page = inFiles ? FilePage(file: FileID(rawValue: row["file"]), page: row["page"]) : nil
                 return (Item.ID(rawValue: row["id"]), row["snippet"], page)
             }
-            .filter { seen.insert($0.0).inserted }
     }
 }

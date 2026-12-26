@@ -759,16 +759,16 @@ import Testing
             let plain = try await library.add("plain thoughts", at: Self.start.addingTimeInterval(3))
 
             #expect(try await library.items().map(\.id) == [plain, picture, doc, note])
-            #expect(try await library.items(kind: .note).map(\.id) == [note])
-            #expect(try await library.items(kind: .doc).map(\.id) == [doc])
-            #expect(try await library.items(kind: .picture).map(\.id) == [picture])
-            #expect(try await library.items(tagged: "a", kind: .doc).map(\.id) == [doc])
-            #expect(try await library.items(limit: 1, kind: .note).map(\.id) == [note])
+            #expect(try await library.items(kinds: [.note]).map(\.id) == [note])
+            #expect(try await library.items(kinds: [.doc]).map(\.id) == [doc])
+            #expect(try await library.items(kinds: [.picture]).map(\.id) == [picture])
+            #expect(try await library.items(tagged: "a", kinds: [.doc]).map(\.id) == [doc])
+            #expect(try await library.items(limit: 1, kinds: [.note]).map(\.id) == [note])
 
             #expect(Set(try await library.searchText("thoughts").map(\.item.id)) == [note, doc, plain])
-            #expect(try await library.searchText("thoughts", kind: .doc).map(\.item.id) == [doc])
-            #expect(try await library.searchText("thoughts", tagged: "a", kind: .note).map(\.item.id) == [note])
-            #expect(try await library.searchText("thoughts", kind: .picture).isEmpty)
+            #expect(try await library.searchText("thoughts", kinds: [.doc]).map(\.item.id) == [doc])
+            #expect(try await library.searchText("thoughts", tagged: "a", kinds: [.note]).map(\.item.id) == [note])
+            #expect(try await library.searchText("thoughts", kinds: [.picture]).isEmpty)
         }
     }
 
@@ -779,7 +779,7 @@ import Testing
             let short = try await library.add("short", at: Self.start)
             let id = try await library.add(long, tags: ["a"], kind: .doc, at: Self.start.addingTimeInterval(1))
 
-            let listed = try await library.items(tagged: "a", kind: .doc, previewOnly: true)
+            let listed = try await library.items(tagged: "a", kinds: [.doc], previewOnly: true)
             #expect(listed.map(\.id) == [id])
             #expect(listed[0].text == start)
             #expect(listed[0].tags == ["a"])
@@ -845,9 +845,9 @@ import Testing
             #expect(after.kind == .doc)
             #expect(after == (try await saved(library, id)))
             #expect((after.text, after.tags, after.source, after.createdAt) == (before.text, before.tags, before.source, before.createdAt))
-            #expect(try await library.items(kind: .doc).map(\.id) == [id])
-            #expect(try await library.items(kind: .note).isEmpty)
-            #expect(try await library.searchText("thoughts", kind: .doc).map(\.item.id) == [id])
+            #expect(try await library.items(kinds: [.doc]).map(\.id) == [id])
+            #expect(try await library.items(kinds: [.note]).isEmpty)
+            #expect(try await library.searchText("thoughts", kinds: [.doc]).map(\.item.id) == [id])
         }
     }
 

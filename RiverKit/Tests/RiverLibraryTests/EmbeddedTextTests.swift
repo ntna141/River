@@ -65,9 +65,9 @@ import Testing
                 source: .link(URL(string: "https://example.org")!), attaching: preview
             )
             await library.flushEmbedding()
-            #expect(try await library.searchMeaning("flower soil", kind: .link).map(\.id) == [added.item])
-            #expect(try await library.searchMeaning("flight", kind: .link).map(\.id) == [added.item])
-            #expect(try await library.searchMeaning("flower soil", kind: .picture).isEmpty)
+            #expect(try await library.searchMeaning("flower soil", kinds: [.link]).map(\.id) == [added.item])
+            #expect(try await library.searchMeaning("flight", kinds: [.link]).map(\.id) == [added.item])
+            #expect(try await library.searchMeaning("flower soil", kinds: [.picture]).isEmpty)
         }
     }
 

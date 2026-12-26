@@ -10,6 +10,7 @@ final class StatusItem: NSObject, NSMenuDelegate {
     private let onNewNoteNotch: @MainActor () -> Void
     private let onOpen: @MainActor () -> Void
     private let onCatch: @MainActor () -> Void
+    private let onCatchRegion: @MainActor () -> Void
     private let onSettings: @MainActor () -> Void
     private let onQuit: @MainActor () -> Void
     private let hotKey: @MainActor (ShortcutAction) -> HotKey
@@ -21,6 +22,7 @@ final class StatusItem: NSObject, NSMenuDelegate {
         onNewNoteNotch: @escaping @MainActor () -> Void,
         onOpen: @escaping @MainActor () -> Void,
         onCatch: @escaping @MainActor () -> Void,
+        onCatchRegion: @escaping @MainActor () -> Void,
         onSettings: @escaping @MainActor () -> Void,
         onQuit: @escaping @MainActor () -> Void
     ) {
@@ -30,6 +32,7 @@ final class StatusItem: NSObject, NSMenuDelegate {
         self.onNewNoteNotch = onNewNoteNotch
         self.onOpen = onOpen
         self.onCatch = onCatch
+        self.onCatchRegion = onCatchRegion
         self.onSettings = onSettings
         self.onQuit = onQuit
         items = [
@@ -37,6 +40,7 @@ final class StatusItem: NSObject, NSMenuDelegate {
             .search: NSMenuItem(title: "Search in Notch", action: #selector(searchNotch), keyEquivalent: ""),
             .note: NSMenuItem(title: "New Note in Notch", action: #selector(newNoteNotch), keyEquivalent: ""),
             .capture: NSMenuItem(title: "Capture Window", action: #selector(catchWindow), keyEquivalent: ""),
+            .region: NSMenuItem(title: "Capture Region", action: #selector(catchRegion), keyEquivalent: ""),
         ]
         super.init()
 
@@ -49,7 +53,7 @@ final class StatusItem: NSObject, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
 
-        for action in [ShortcutAction.notch, .search, .note, .capture] {
+        for action in [ShortcutAction.notch, .search, .note, .capture, .region] {
             if action == .capture {
                 menu.addItem(.separator())
                 let openItem = NSMenuItem(title: "Open River", action: #selector(openRiver), keyEquivalent: "")
@@ -108,6 +112,10 @@ final class StatusItem: NSObject, NSMenuDelegate {
 
     @objc private func catchWindow() {
         onCatch()
+    }
+
+    @objc private func catchRegion() {
+        onCatchRegion()
     }
 
     @objc private func openSettings() {

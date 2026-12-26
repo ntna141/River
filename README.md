@@ -37,7 +37,7 @@ For TestFlight, the app needs an App Store Connect record and the production Clo
 
 ## Command line
 
-On the Mac, turn on **Settings → Command Line** to let AI agents search, read and edit your library. River adds a `river` command to `~/.local/bin`, which must be on your `PATH`, and an [agent skill](https://agentskills.io) to `~/.agents/skills`, the folder that Codex, Gemini CLI, Cursor and other agents share. Claude Code only reads `~/.claude/skills`, so River links the skill there if you use it.
+On the Mac, turn on **Settings → Command Line** to let AI agents search, read, edit and add to your library. River adds a `river` command to `~/.local/bin`, which must be on your `PATH`, and an [agent skill](https://agentskills.io) to `~/.agents/skills`, the folder that Codex, Gemini CLI, Cursor and other agents share. Claude Code only reads `~/.claude/skills`, so River links the skill there if you use it.
 
 ```sh
 river search leek soup --tag food
@@ -47,10 +47,13 @@ river list --source x.com --untagged
 river show 1f0c2b7e
 river find 1f0c2b7e "cache rate"
 river picture 1f0c2b7e
+river file 1f0c2b7e
 river tags
 river new "Buy leeks" --tag food
+river add ~/Downloads/recipes.pdf --tag food
 river edit 1f0c2b7e --old "two leeks" --new "three leeks"
 river append 1f0c2b7e "Add cream at the end"
+river append 1f0c2b7e '![](~/Desktop/soup.jpg)'
 river undo 1f0c2b7e
 river tag 1f0c2b7e dinner
 river untag 1f0c2b7e dinner
@@ -73,6 +76,7 @@ It stops if the tests or benchmarks have changed, so a change cannot pass by wea
 | Shortcut | Action |
 |---|---|
 | `⌃⌘` | Capture current window |
+| `⌘⌃⌃` | Capture a region (hold `⌘`, tap `⌃` twice) |
 | `⌥F` | Search |
 | `⌥N` | New note |
 | `⌥⌘` | Open notch / continue where you left off |

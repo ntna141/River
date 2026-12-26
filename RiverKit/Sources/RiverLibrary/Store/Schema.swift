@@ -193,6 +193,43 @@ enum Schema {
                 CREATE INDEX undoable_edits_by_item ON undoable_edits(item_id, row);
                 """)
         }
+        migrator.registerMigration("20261225120000_restore_file_kind") { db in
+            let candidates = try String.fetchAll(db, sql: "SELECT id FROM items WHERE kind IS NULL")
+            let restore = try db.makeStatement(sql: "UPDATE items SET kind = 'file' WHERE id = ?")
+            for rawID in candidates {
+                let id = Item.ID(rawValue: rawID)
+                do {
+                    guard try Docs.load(db, id, author: 0).doc.item.kind == .file else { continue }
+                } catch LibraryError.corrupt {
+                    continue
+                }
+                let previous = try Files.picture(db, of: id)?.file
+                try restore.execute(arguments: [rawID])
+                if try Files.picture(db, of: id)?.file != previous {
+                    try Items.setEmbedded(db, id, model: nil)
+                }
+            }
+        }
+        migrator.registerMigration("20261225132000_file_reading") { db in
+            try db.execute(sql: """
+                CREATE TABLE file_reading (
+                    file_id    TEXT NOT NULL PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+                    next       INTEGER NOT NULL,
+                    recognized INTEGER NOT NULL,
+                    finished   INTEGER NOT NULL
+                ) WITHOUT ROWID
+                """)
+        }
+        migrator.registerMigration("20261225150000_file_imports") { db in
+            try db.execute(sql: "ALTER TABLE link_downloads ADD COLUMN file_name TEXT")
+        }
+        migrator.registerMigration("20261225170000_whole_files") { db in
+            try db.execute(sql: """
+                DELETE FROM file_reading WHERE file_id IN (
+                    SELECT file_id FROM file_text GROUP BY file_id HAVING sum(length(CAST(text AS BLOB))) >= 500000
+                )
+                """)
+        }
         return migrator
     }
 

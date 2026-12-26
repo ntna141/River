@@ -3,9 +3,9 @@ import RiverLibrary
 
 public struct LibraryEntry: Identifiable, Equatable, Sendable {
     public enum Kind: String, Sendable {
-        case text, screen, link
+        case text, screen, link, file
 
-        public var isCapture: Bool { self == .screen || self == .link }
+        public var isCapture: Bool { self == .screen || self == .link || self == .file }
     }
 
     public struct Picture: Equatable, Sendable {
@@ -32,6 +32,8 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
     public let isSnippet: Bool
     public let topics: [String]
     public let isPinned: Bool
+    public private(set) var match: FileMatch?
+    public private(set) var format: String?
 
     public var hasPreview: Bool { kind.isCapture && picture != nil }
     public var isTall: Bool { hasPreview && (picture?.aspect ?? 1.5) < 0.8 }
@@ -68,8 +70,10 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
         self.isPinned = isPinned
     }
 
-    public init(item: Item, snippet: String, picture: Picture?, captured: String? = nil) {
+    public init(item: Item, snippet: String, picture: Picture?, captured: String? = nil, match: FileMatch? = nil, fileName: String? = nil) {
         id = item.id
+        self.match = match
+        format = fileName.flatMap(Self.format(of:))
         link = item.link
         isPinned = item.isPinned
         let day = item.createdAt.formatted(
@@ -89,6 +93,7 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
         kind = switch item.kind {
         case .note, .doc: .text
         case .link: .link
+        case .file: .file
         case .picture where picture != nil: .screen
         default: note.body.isEmpty && picture != nil ? .screen : .text
         }
@@ -117,6 +122,9 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
         if needsText, preview.isEmpty, let site = link.flatMap(Self.site(of:)), site != title {
             preview = site
         }
+        if kind == .file, picture == nil, preview.isEmpty, let format {
+            preview = format
+        }
         excerpt = String(preview.prefix(400))
 
         topics = item.tags.filter { $0 != item.origin }.sorted()
@@ -125,6 +133,11 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
 
     public var site: String? {
         link.flatMap(Self.site(of:))
+    }
+
+    private static func format(of name: String) -> String? {
+        let ending = (name as NSString).pathExtension
+        return (1...5).contains(ending.count) ? ending.uppercased() : nil
     }
 
     private static func site(of url: URL) -> String? {

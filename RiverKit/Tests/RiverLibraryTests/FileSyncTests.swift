@@ -57,7 +57,7 @@ import UniformTypeIdentifiers
         #expect(remote.source == .link(url))
         #expect(remote.text == "# Story\n\nMy notes")
         #expect(try await contents(b, added.item) == [page])
-        #expect(try await b.library.search("Captured", kind: .link).map(\.id) == [added.item])
+        #expect(try await b.library.search("Captured", kinds: [.link]).map(\.id) == [added.item])
         try await b.library.setText("# Story\n\nEdited", of: added.item)
         try await settle([a, b])
         #expect(try await a.library.item(added.item).text == "# Story\n\nEdited")

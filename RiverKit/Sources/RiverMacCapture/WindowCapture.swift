@@ -17,6 +17,7 @@ public enum WindowCapture {
     public enum Failure: Error {
         case notAllowed
         case noWindow
+        case unreadable
     }
 
     @MainActor
@@ -26,6 +27,23 @@ public enum WindowCapture {
               let target = target(of: app)
         else { throw Failure.noWindow }
         return target
+    }
+
+    @MainActor
+    public static func regionTarget() throws -> CatchTarget {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        else { throw Failure.noWindow }
+        return target(of: app) ?? CatchTarget(
+            pid: app.processIdentifier,
+            windowID: kCGNullWindowID,
+            frame: .zero,
+            title: "",
+            appName: app.localizedName ?? "",
+            bundleID: app.bundleIdentifier,
+            bundleURL: app.bundleURL,
+            launchDate: app.launchDate
+        )
     }
 
     @MainActor

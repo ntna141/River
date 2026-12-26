@@ -1,3 +1,4 @@
+import Foundation
 import RiverDesign
 import RiverLibrary
 
@@ -71,6 +72,43 @@ public struct ItemActions {
                 toast.show(ids.count == 1 ? "Restored" : "Restored \(ids.count) items", symbol: "arrow.uturn.backward")
             } else {
                 toast.show("Could not restore", symbol: Self.failed)
+            }
+        }
+    }
+
+    public func importFiles(_ files: [URL], with queue: ImportQueue) {
+        guard !files.isEmpty else { return }
+        let tags = model.request.tag.map { [$0] } ?? []
+        toast.show(
+            files.count == 1 ? "Adding \(files[0].lastPathComponent)" : "Adding \(files.count) files", symbol: "square.and.arrow.down",
+            spelledOut: true
+        )
+        Task {
+            let added = await queue.add(files, tags: tags)
+            if let failure = added.failure {
+                let detail = files.count == 1 ? failure : "Added \(added.saved) of \(files.count). \(failure)"
+                toast.show(detail, symbol: Self.failed, spelledOut: true)
+            } else if added.saved == 0, added.duplicates > 0 {
+                toast.show("Already in River", symbol: "checkmark", spelledOut: true)
+            } else {
+                toast.show(added.saved == 1 ? "Added" : "Added \(added.saved) files", spelledOut: true)
+            }
+        }
+    }
+
+    public func saveLink(_ url: URL, with queue: ImportQueue) {
+        let tags = model.request.tag.map { [$0] } ?? []
+        let name = url.host() ?? url.absoluteString
+        toast.show("Saving \(name)", symbol: "link", spelledOut: true)
+        Task {
+            do {
+                switch try await queue.outcome(of: queue.enqueue(url, tags: tags)) {
+                case .saved: toast.show("Saved \(name)", spelledOut: true)
+                case .failed: toast.show("Could not save \(name). Try again in Settings.", symbol: Self.failed, spelledOut: true)
+                case .cancelled: break
+                }
+            } catch {
+                toast.show("Could not save \(name)", symbol: Self.failed, spelledOut: true)
             }
         }
     }

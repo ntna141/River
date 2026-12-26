@@ -1,0 +1,83 @@
+import CoreGraphics
+import Foundation
+
+actor FileReader {
+    private weak var library: Library?
+    private let recognize: @Sendable (CGImage) async throws -> String
+    private var skipped = Set<FileID>()
+    private var updates: Task<Void, Never>?
+    private var active: Task<Void, Never>?
+    private var dirty = false
+
+    init(library: Library, recognize: @escaping @Sendable (CGImage) async throws -> String) {
+        self.library = library
+        self.recognize = recognize
+    }
+
+    deinit {
+        updates?.cancel()
+        active?.cancel()
+    }
+
+    func start(listeningTo updates: AsyncStream<Void>) {
+        self.updates = Task(priority: .utility) { [weak self] in
+            for await _ in updates {
+                await self?.wakeUp()
+            }
+        }
+    }
+
+    func stop() {
+        updates?.cancel()
+        active?.cancel()
+    }
+
+    private func wakeUp() {
+        dirty = true
+        guard active == nil else { return }
+        active = Task(priority: .utility) { [weak self] in
+            await self?.loop()
+        }
+    }
+
+    private func loop() async {
+        defer { active = nil }
+        while dirty, !Task.isCancelled {
+            dirty = false
+            while !Task.isCancelled, await readNext() {}
+        }
+    }
+
+    private func readNext() async -> Bool {
+        guard let library else { return false }
+        let skipped = skipped
+        let unread: UnreadFile
+        do {
+            guard let next = try await library.read({ try UnreadFile.first($0, skipping: skipped) }) else { return false }
+            unread = next
+        } catch {
+            log.error("could not look for unread files: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+        do {
+            let read: ReadPages
+            do {
+                read = try await unread.read(at: library.location(unread.file), recognize: recognize)
+                if read.isUnsupported { self.skipped.insert(unread.file) }
+            } catch {
+                try Task.checkCancellation()
+                log.error("could not read a file: \(String(describing: error), privacy: .public)")
+                self.skipped.insert(unread.file)
+                read = ReadPages(next: unread.next, recognized: unread.recognized)
+            }
+            try Task.checkCancellation()
+            try await library.save(read, of: unread)
+        } catch is CancellationError {
+            return false
+        } catch {
+            self.skipped.insert(unread.file)
+            log.error("could not keep the text of a file: \(error.localizedDescription, privacy: .public)")
+        }
+        return true
+    }
+}

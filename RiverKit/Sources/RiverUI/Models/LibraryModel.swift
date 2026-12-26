@@ -16,6 +16,8 @@ public final class LibraryModel {
         public var kind: Item.Kind?
         public var limit = Request.page
 
+        var kinds: [Item.Kind] { LibraryTab(kind: kind).kinds }
+
         public var isSearch: Bool { !query.allSatisfy(\.isWhitespace) }
 
         public init(query: String = "", tag: String? = nil, origin: String? = nil, kind: Item.Kind? = nil, limit: Int = Request.page) {
@@ -73,6 +75,8 @@ public final class LibraryModel {
         let snippet: String
         let picture: LibraryEntry.Picture?
         let captured: String?
+        let match: FileMatch?
+        let fileName: String?
     }
 
     private var pictures: [Item.ID: LibraryEntry.Picture] = [:]
@@ -221,13 +225,7 @@ public final class LibraryModel {
         if let origin = filter.origin {
             return origin
         }
-        switch filter.kind {
-        case nil: return "Library"
-        case .note: return "Notes"
-        case .doc: return "Docs"
-        case .picture: return "Screens"
-        case .link: return "Links"
-        }
+        return LibraryTab(kind: filter.kind).rawValue
     }
 
     public func navigate(kind: Item.Kind?, tag: String?) {
@@ -715,18 +713,20 @@ public final class LibraryModel {
 
     private func load(_ request: Request, limit: Int) async -> [(Item, String)]? {
         do {
-            let found = request.isSearch
+            let hits = request.isSearch
                 ? try await library.searchText(
-                    request.query, limit: limit, tagged: request.tag, kind: request.kind, origin: request.origin
-                ).map { ($0.item, $0.snippet) }
+                    request.query, limit: limit, tagged: request.tag, kinds: request.kinds, origin: request.origin
+                ) : []
+            let found = request.isSearch
+                ? hits.map { ($0.item, $0.snippet) }
                 : try await library.items(
-                    limit: limit, tagged: request.tag, kind: request.kind, origin: request.origin, previewOnly: true
+                    limit: limit, tagged: request.tag, kinds: request.kinds, origin: request.origin, previewOnly: true
                 ).map { ($0, "") }
             let fresh = await pictures.refreshed(for: found.map(\.0), in: library)
             let infos = try await library.tagInfos()
             guard !Task.isCancelled else { return nil }
             pictures.apply(fresh)
-            let nextEntries = await buildEntries(found)
+            let nextEntries = await buildEntries(found, matches: Self.matches(of: hits, for: request.query))
             guard !Task.isCancelled else { return nil }
             let made = infos.map(\.name)
             let nextInfos = Dictionary(uniqueKeysWithValues: infos.map { ($0.name, $0) })
@@ -759,7 +759,7 @@ public final class LibraryModel {
     private func appendPage(after cursor: Item, for snapshot: Request) async {
         do {
             let more = try await library.items(
-                before: cursor, limit: Request.page, tagged: snapshot.tag, kind: snapshot.kind, origin: snapshot.origin,
+                before: cursor, limit: Request.page, tagged: snapshot.tag, kinds: snapshot.kinds, origin: snapshot.origin,
                 previewOnly: true
             ).map { ($0, "") }
             guard !Task.isCancelled, snapshot == request else { return }
@@ -793,7 +793,7 @@ public final class LibraryModel {
     private func loadSimilar(for request: Request, excluding seen: Set<Item.ID>) async {
         do {
             let hits = try await library.searchMeaning(
-                request.query, limit: request.limit, tagged: request.tag, kind: request.kind, origin: request.origin
+                request.query, limit: request.limit, tagged: request.tag, kinds: request.kinds, origin: request.origin
             )
             guard !Task.isCancelled else { return }
             let extra = hits.filter { !seen.contains($0.id) }.map { ($0.item, $0.snippet) }
@@ -804,7 +804,7 @@ public final class LibraryModel {
             let fresh = await pictures.refreshed(for: extra.map(\.0), in: library)
             guard !Task.isCancelled else { return }
             pictures.apply(fresh)
-            similar = await buildEntries(extra)
+            similar = await buildEntries(extra, matches: Self.matches(of: hits, for: request.query))
         } catch {
             log.error("could not search by meaning: \(String(describing: error), privacy: .public)")
         }
@@ -827,13 +827,23 @@ public final class LibraryModel {
         return (try? await library.capturedPreviews(of: ids)) ?? [:]
     }
 
-    private func buildEntries(_ found: [(Item, String)]) async -> [LibraryEntry] {
+    private static func matches(of hits: [SearchHit], for query: String) -> [Item.ID: FileMatch] {
+        Dictionary(
+            hits.compactMap { hit in hit.page.map { (hit.id, FileMatch(page: $0, query: query)) } }, uniquingKeysWith: { first, _ in first }
+        )
+    }
+
+    private func buildEntries(_ found: [(Item, String)], matches: [Item.ID: FileMatch] = [:]) async -> [LibraryEntry] {
         let previews = await Self.capturedPreviews(for: found, pictures: pictures, in: library)
+        let names = (try? await library.fileNames(of: found.compactMap { $0.0.kind == .file ? $0.0.id : nil })) ?? [:]
         var result = Array<LibraryEntry?>(repeating: nil, count: found.count)
         var missing: [(Int, EntryKey)] = []
         for (index, pair) in found.enumerated() {
             let (item, snippet) = pair
-            let key = EntryKey(item: item, snippet: snippet, picture: pictures[item.id], captured: previews[item.id])
+            let key = EntryKey(
+                item: item, snippet: snippet, picture: pictures[item.id], captured: previews[item.id], match: matches[item.id],
+                fileName: names[item.id]
+            )
             if let cached = entryCache[item.id], cached.key == key {
                 result[index] = cached.entry
             } else {
@@ -853,7 +863,10 @@ public final class LibraryModel {
     @concurrent
     private static func makeEntries(_ items: [(Int, EntryKey)]) async -> [(Int, EntryKey, LibraryEntry)] {
         items.map { index, key in
-            (index, key, LibraryEntry(item: key.item, snippet: key.snippet, picture: key.picture, captured: key.captured))
+            let entry = LibraryEntry(
+                item: key.item, snippet: key.snippet, picture: key.picture, captured: key.captured, match: key.match, fileName: key.fileName
+            )
+            return (index, key, entry)
         }
     }
 

@@ -315,7 +315,7 @@ public struct TagList: View {
                     create: add,
                     close: { isAdding = false }
                 )
-                .presentationBackground(Palette.raised)
+                .frostedPopover()
                 .presentationCompactAdaptation(.popover)
             }
     }

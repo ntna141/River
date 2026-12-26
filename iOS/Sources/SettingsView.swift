@@ -9,8 +9,7 @@ struct SettingsView: View {
     let importer: PhotoImporter
     @Environment(\.dismiss) private var dismiss
     @Environment(\.importQueue) private var queue
-    @State private var jobs: [ImportQueue.Job] = []
-    @State private var importError: String?
+    @State private var imports = ImportList()
     @State private var picked: [PhotosPickerItem] = []
     @State private var isShowingTips = false
     @State private var isShowingActionButton = false
@@ -57,24 +56,8 @@ struct SettingsView: View {
                             modelControl(river.pictureModel) { river.preparePictureModel() }
                         }
                     }
-                    if let queue, !jobs.isEmpty {
-                        SettingsGroup("Imports") {
-                            ForEach(jobs) { job in
-                                SettingsRow(
-                                    job.url?.host() ?? job.url?.absoluteString ?? "Shared image", status: status(of: job),
-                                    symbol: job.url == nil ? "photo" : "link"
-                                ) {
-                                    HStack {
-                                        if job.failed {
-                                            Button("Retry") { update(job, in: queue, retry: true) }
-                                                .buttonStyle(.raised)
-                                        }
-                                        Button("Cancel", systemImage: "xmark") { update(job, in: queue, retry: false) }
-                                            .buttonStyle(.icon)
-                                    }
-                                }
-                            }
-                        }
+                    if let queue, !imports.jobs.isEmpty {
+                        ImportRows(imports, queue: queue)
                     }
                     SettingsGroup {
                         SettingsRow("Tips", symbol: "lightbulb") {
@@ -88,22 +71,13 @@ struct SettingsView: View {
                             }
                         }
                     }
-                    if let importError {
-                        Text(importError).font(.footnote).foregroundStyle(.red)
-                    }
                 }
                 .padding(EdgeInsets(top: 10, leading: 16, bottom: 24, trailing: 16))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.raised.ignoresSafeArea())
-        .task {
-            guard let queue else { return }
-            for await _ in await river.library.updates() {
-                do { jobs = try await queue.jobs() }
-                catch { importError = error.localizedDescription }
-            }
-        }
+        .task { await imports.watch(queue) }
         .task(id: importer.state) {
             guard case .finished = importer.state else { return }
             try? await Task.sleep(for: .seconds(4))
@@ -124,28 +98,6 @@ struct SettingsView: View {
                 }
             })
             picked = []
-        }
-    }
-
-    private func status(of job: ImportQueue.Job) -> String {
-        switch job.status {
-        case .pending: "Waiting to import"
-        case .downloading: "Downloading…"
-        case .processing: job.url == nil ? "Importing image…" : "Saving page…"
-        case .waitingForForeground: "Waiting for River to be active"
-        case .failed: job.url == nil ? "Import failed" : "Download failed"
-        }
-    }
-
-    private func update(_ job: ImportQueue.Job, in queue: ImportQueue, retry: Bool) {
-        Task {
-            importError = nil
-            do {
-                if retry { try await queue.retry(job.id) }
-                else { try await queue.cancel(job.id) }
-            } catch {
-                importError = error.localizedDescription
-            }
         }
     }
 

@@ -7,10 +7,12 @@ import UniformTypeIdentifiers
 public struct CLIRequest: Codable, Sendable {
     public let arguments: [String]
     public let input: String?
+    public let files: [CLIFile]?
 
-    public init(arguments: [String], input: String? = nil) {
+    public init(arguments: [String], input: String? = nil, files: [CLIFile]? = nil) {
         self.arguments = arguments
         self.input = input
+        self.files = files
     }
 }
 
@@ -33,7 +35,7 @@ enum CLIFailure: Error {
 
 public struct CLICommand: Sendable {
     public static let help = """
-        Search, read and edit your River library.
+        Search, read, edit and add to your River library.
 
         Reading
 
@@ -59,6 +61,10 @@ public struct CLICommand: Sendable {
           river picture <id> [<name>]
               Save a picture as a JPEG and print its path. If the item has several, name one
               of those that river show lists.
+          river file <id> [<name>]
+              Save a copy of an item's original file, such as a PDF, and print its path. If
+              the item has several, name one. The copy is read only and temporary, so copy it
+              somewhere else to keep or change it.
           river tags
               List your tags.
           river sources
@@ -68,7 +74,7 @@ public struct CLICommand: Sendable {
           --tag <tag>          Has this tag. Repeat it to require several.
           --not-tag <tag>      Does not have this tag. Can be repeated.
           --untagged           Has no tags.
-          --kind <kind>        note, doc, link or picture. Repeat it to allow several.
+          --kind <kind>        note, doc, file, link or picture. Repeat it to allow several.
           --source <source>    Came from this site or app, such as x.com or its subdomains.
           --since <date>       Added on or after this date.
           --until <date>       Added on or before this date.
@@ -79,6 +85,11 @@ public struct CLICommand: Sendable {
         Writing
           river new <text> [--tag <tag>]...
               Add a note. Start it with "# Title" and a blank line to give it a title.
+          river add <path>... [--tag <tag>]... [--note <text>]
+              Add copies of files, each as its own item, up to \(FileImport.maxBytes / 1_000_000) MB. The note and tags go on
+              every one. Pictures become picture items. Text in PDF, Word, PowerPoint, Excel,
+              EPUB and text files can be searched soon after. A file that is already in the
+              library is not added again.
           river edit <id> --old <text> --new <text> [--all]
               Replace text in the note. The old text must appear once, unless you add --all
               to replace every match. If there is no exact match, differences in quotes,
@@ -97,13 +108,21 @@ public struct CLICommand: Sendable {
           river restore <id>...
               Bring items back from Recently Deleted.
 
-        For text with several lines or quotes, write - in place of the text for new, append
-        or --new, and pass the text on standard input. Put -- before text that starts with --.
+        For text with several lines or quotes, write - in place of the text for new, append,
+        --new or --note, and pass the text on standard input. Put -- before text that starts
+        with --.
 
           river append 1f0c2b7e - <<'EOF'
           - First line
           - Second line
           EOF
+
+        To put a picture in a note, write its path as a Markdown image in the text for new,
+        append or --new. The path can contain spaces. River stores its own copy, often as
+        HEIC, and changes the path to the name of that copy. Use PNG, JPEG, HEIC or GIF, not
+        SVG. Images with web addresses are left as links.
+
+          river append 1f0c2b7e '![](~/Desktop/chart.png)'
 
         Only the note can be edited. Text captured with an item cannot. Edits show up at once
         in River and sync to other devices. The last \(Library.undoableEdits) edits to an item can be undone for 30
@@ -122,11 +141,11 @@ public struct CLICommand: Sendable {
     private static let filters: Set<String> = ["tag", "not-tag", "kind", "source", "since", "until", "on"]
 
     private let library: Library
-    private let pictures: URL
+    private let saved: URL
 
-    public init(library: Library, pictures: URL = FileManager.default.temporaryDirectory.appendingPathComponent("River")) {
+    public init(library: Library, saved: URL = FileManager.default.temporaryDirectory.appendingPathComponent("River")) {
         self.library = library
-        self.pictures = pictures
+        self.saved = saved
     }
 
     public static func isHelp(_ arguments: [String]) -> Bool {
@@ -140,8 +159,23 @@ public struct CLICommand: Sendable {
         case "new": return parsed.values == [inputMark]
         case "append": return parsed.values.dropFirst() == [inputMark]
         case "edit": return parsed.option("new") == inputMark
+        case "add": return parsed.option("note") == inputMark
         default: return false
         }
+    }
+
+    static func files(for arguments: [String], input: String?, copiedTo folder: URL) throws -> [CLIFile] {
+        guard let parsed = try? parse(arguments) else { return [] }
+        let words: ArraySlice<String>
+        switch arguments[0] {
+        case "add": return try CLIFile.copies(of: parsed.values, in: folder)
+        case "new": words = parsed.values[...]
+        case "append": words = parsed.values.dropFirst()
+        case "edit": words = [parsed.option("new") ?? ""]
+        default: return []
+        }
+        guard let text = try? text(words, input: input) else { return [] }
+        return try CLIFile.pictures(in: text, copiedTo: folder)
     }
 
     private static func parse(_ arguments: [String]) throws -> CLIArguments {
@@ -152,15 +186,16 @@ public struct CLICommand: Sendable {
         case "show": try CLIArguments(rest, options: ["from"], flags: ["all", "raw"])
         case "find": try CLIArguments(rest, options: ["limit"])
         case "new": try CLIArguments(rest, options: ["tag"])
+        case "add": try CLIArguments(rest, options: ["tag", "note"])
         case "edit": try CLIArguments(rest, options: ["old", "new"], flags: ["all"])
-        case "picture", "tags", "sources", "append", "undo", "tag", "untag", "trash", "restore": try CLIArguments(rest)
+        case "picture", "file", "tags", "sources", "append", "undo", "tag", "untag", "trash", "restore": try CLIArguments(rest)
         default: throw CLIFailure.usage("There is no command called \(arguments[0]).")
         }
     }
 
     public func reply(to request: CLIRequest) async -> CLIReply {
         do {
-            return try await run(request.arguments, input: request.input)
+            return try await run(request.arguments, input: request.input, files: request.files ?? [])
         } catch CLIFailure.usage(let reason) {
             return CLIReply(error: "\(reason) Run river help to see the commands.\n", status: 2)
         } catch CLIFailure.failed(let reason) {
@@ -172,7 +207,7 @@ public struct CLICommand: Sendable {
         }
     }
 
-    private func run(_ arguments: [String], input: String?) async throws -> CLIReply {
+    private func run(_ arguments: [String], input: String?, files: [CLIFile]) async throws -> CLIReply {
         if Self.isHelp(arguments) { return CLIReply(output: Self.help) }
         let parsed = try Self.parse(arguments)
         switch arguments[0] {
@@ -181,9 +216,11 @@ public struct CLICommand: Sendable {
         case "show": return try await show(parsed)
         case "find": return try await find(parsed)
         case "picture": return try await picture(parsed)
-        case "new": return try await new(parsed, input: input)
-        case "edit": return try await edit(parsed, input: input)
-        case "append": return try await append(parsed, input: input)
+        case "file": return try await file(parsed)
+        case "new": return try await new(parsed, input: input, files: files)
+        case "add": return try await add(parsed, input: input, files: files)
+        case "edit": return try await edit(parsed, input: input, files: files)
+        case "append": return try await append(parsed, input: input, files: files)
         case "undo": return try await undo(parsed)
         case "tag": return try await tag(parsed)
         case "untag": return try await untag(parsed)
@@ -262,9 +299,12 @@ public struct CLICommand: Sendable {
         }
         let more = page.end < page.total
             ? "Showed characters \(start) to \(page.end) of \(page.total). For more, add --from \(page.end).\n" : ""
+        let images = Self.images(files)
+        let others = files.filter { file in !images.contains { $0.id == file.id } }
         let shortened = body.isShortened ? "Chart and picture code is shortened. Add --raw to see it.\n" : ""
         return CLIReply(
-            output: CLIOutput.heading(item, pictures: Self.images(files).map(\.name)) + "\n\(page.text)\n", error: shortened + more
+            output: CLIOutput.heading(item, pictures: images.map(\.name), files: others.map(\.name)) + "\n\(page.text)\n",
+            error: shortened + more
         )
     }
 
@@ -288,21 +328,14 @@ public struct CLICommand: Sendable {
     private func picture(_ arguments: CLIArguments) async throws -> CLIReply {
         try arguments.expect(1...2, "Give an id and, if it has several pictures, a name.")
         let item = try await find(arguments.values[0])
-        let images = Self.images(try await library.files(of: item.id))
-        let names = images.map { "  \(CLIOutput.line($0.name))\n" }.joined()
-        let wanted = arguments.values.count == 2 ? images.filter { $0.name == arguments.values[1] } : images
-        guard !images.isEmpty else { throw CLIFailure.failed("This item has no pictures.") }
-        guard !wanted.isEmpty else { throw CLIFailure.failed("No picture has that name. This item has:\n\(names)") }
-        guard let file = wanted.first, wanted.count == 1 || arguments.values.count == 2 else {
-            throw CLIFailure.failed("This item has several pictures. Name one of:\n\(names)")
-        }
+        let file = try Self.pick(from: Self.images(try await library.files(of: item.id)), arguments, called: "picture")
         guard let image = try await library.thumbnail(of: file.id, maxSide: Self.pictureSide) else {
             throw CLIFailure.failed("River could not read that picture. It may still be downloading from iCloud.")
         }
         try FileManager.default.createDirectory(
-            at: pictures, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+            at: saved, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
         )
-        let url = pictures.appendingPathComponent(file.id.rawValue + ".jpg")
+        let url = saved.appendingPathComponent(file.id.rawValue + ".jpg")
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
             throw CLIFailure.failed("River could not save the picture.")
         }
@@ -311,13 +344,107 @@ public struct CLICommand: Sendable {
         return CLIReply(output: url.path + "\n")
     }
 
-    private func new(_ arguments: CLIArguments, input: String?) async throws -> CLIReply {
-        let text = try Self.text(arguments.values[...], input: input)
-        let tags = try CLITag.names(arguments.options["tag"] ?? [])
-        return try await changed([try await library.add(text, tags: Set(tags), kind: .note)])
+    private func file(_ arguments: CLIArguments) async throws -> CLIReply {
+        try arguments.expect(1...2, "Give an id and, if it has several files, a name.")
+        let item = try await find(arguments.values[0])
+        let files = try await library.files(of: item.id)
+        let file = try Self.pick(from: item.kind == .file ? files.originals : files, arguments, called: "file")
+        guard let copy = try file.copy(in: saved) else {
+            throw CLIFailure.failed("That file is not on this Mac yet. It may still be downloading from iCloud.")
+        }
+        return CLIReply(output: copy.path + "\n")
     }
 
-    private func edit(_ arguments: CLIArguments, input: String?) async throws -> CLIReply {
+    private static func pick(from files: [FileInfo], _ arguments: CLIArguments, called kind: String) throws -> FileInfo {
+        let names = files.map { "  \(CLIOutput.line($0.name))\n" }.joined()
+        let wanted = arguments.values.count == 2 ? files.filter { $0.name == arguments.values[1] } : files
+        guard !files.isEmpty else { throw CLIFailure.failed("This item has no \(kind)s.") }
+        guard let file = wanted.first else { throw CLIFailure.failed("No \(kind) has that name. This item has:\n\(names)") }
+        guard wanted.count == 1 || arguments.values.count == 2 else {
+            throw CLIFailure.failed("This item has several \(kind)s. Name one of:\n\(names)")
+        }
+        return file
+    }
+
+    private func new(_ arguments: CLIArguments, input: String?, files: [CLIFile]) async throws -> CLIReply {
+        let text = try Self.text(arguments.values[...], input: input)
+        let tags = try CLITag.names(arguments.options["tag"] ?? [])
+        let pictures = CLIPictures(in: text)
+        let encoded = try await encode(pictures, from: files)
+        defer { Self.remove(encoded) }
+        var names: [String: String] = [:]
+        let attachments = encoded.map { path, picture in
+            let name = NotePicture.name(for: picture.type, besides: Set(names.values))
+            names[path] = name
+            return Attachment(name: name, type: picture.type.identifier, contents: picture.file)
+        }
+        let added = try await library.add(pictures.text(naming: names), tags: Set(tags), kind: .note, attaching: attachments)
+        return try await changed([added.item])
+    }
+
+    private func encode(
+        _ pictures: CLIPictures, from files: [CLIFile], known: Set<String> = []
+    ) async throws -> [(path: String, picture: EncodedCatch)] {
+        var encoded: [(path: String, picture: EncodedCatch)] = []
+        do {
+            for path in pictures.paths where !known.contains(path) {
+                guard let file = files.first(where: { $0.name == path }) else {
+                    throw CLIFailure.failed("There is no picture at \(CLIOutput.line(path)). Nothing was saved.")
+                }
+                guard let picture = try? await CatchEncoder.encode(picture: Data(contentsOf: file.copy)) else {
+                    throw CLIFailure.failed(
+                        "\(CLIOutput.line(path)) is not a picture River can show. Use a format like PNG or JPEG. Nothing was saved."
+                    )
+                }
+                encoded.append((path, picture))
+            }
+        } catch {
+            Self.remove(encoded)
+            throw error
+        }
+        return encoded
+    }
+
+    private func attach(_ text: String, from files: [CLIFile], to id: Item.ID, containing old: String) async throws -> String {
+        let pictures = CLIPictures(in: text)
+        guard !pictures.paths.isEmpty else { return text }
+        let stored = try await library.files(of: id).flatMap { [$0.name, NotePicture.address(of: $0.name)] }
+        let sent = Set(files.map(\.name))
+        let known = Set(stored).union(CLIPictures(in: old).paths.filter { !sent.contains($0) })
+        let encoded = try await encode(pictures, from: files, known: known)
+        defer { Self.remove(encoded) }
+        var names: [String: String] = [:]
+        for (path, picture) in encoded {
+            names[path] = try await library.addPicture(picture, to: id)
+        }
+        return pictures.text(naming: names)
+    }
+
+    private static func remove(_ encoded: [(path: String, picture: EncodedCatch)]) {
+        for (_, picture) in encoded { try? FileManager.default.removeItem(at: picture.file) }
+    }
+
+    private func add(_ arguments: CLIArguments, input: String?, files: [CLIFile]) async throws -> CLIReply {
+        guard !files.isEmpty else { throw CLIFailure.usage("Give the path of at least one file.") }
+        let tags = try CLITag.names(arguments.options["tag"] ?? [])
+        let given = arguments.option("note") ?? ""
+        let notes = given == Self.inputMark ? try Self.text([given], input: input) : given
+        var ids: [Item.ID] = []
+        var (known, failed) = ("", "")
+        for file in files {
+            do {
+                let added = try await FileImport.add(file.copy, named: file.name, in: library, notes: notes, tags: Set(tags))
+                if !ids.contains(added.item) { ids.append(added.item) }
+                if !added.isNew { known += "\(CLIOutput.line(file.name)) is already in your library, so nothing about it changed.\n" }
+            } catch {
+                failed += CLIFile.reason(error, for: file.name) + "\n"
+            }
+        }
+        let reply = try await changed(ids, note: known + failed)
+        return CLIReply(output: reply.output, error: reply.error, status: failed.isEmpty ? 0 : 1)
+    }
+
+    private func edit(_ arguments: CLIArguments, input: String?, files: [CLIFile]) async throws -> CLIReply {
         try arguments.expect(1...1, "Give one id to edit.")
         guard let old = arguments.option("old"), !old.isEmpty, let given = arguments.option("new") else {
             throw CLIFailure.usage("Give the text to replace with --old and its replacement with --new.")
@@ -325,7 +452,10 @@ public struct CLICommand: Sendable {
         let new = given == Self.inputMark ? try Self.text([given], input: input) : given
         let id = try await find(arguments.values[0]).id
         guard let state = try await library.state(of: id) else { throw LibraryError.unknownItem(id) }
-        let edit = try CLIEdit(state.text, replacing: old, with: new, everywhere: arguments.flags.contains("all"))
+        let isEverywhere = arguments.flags.contains("all")
+        _ = try CLIEdit(state.text, replacing: old, with: new, everywhere: isEverywhere)
+        let placed = try await attach(new, from: files, to: id, containing: state.text)
+        let edit = try CLIEdit(state.text, replacing: old, with: placed, everywhere: isEverywhere)
         try await library.edit(edit.text, of: id, basedOn: state.version)
         return try await changed(
             [id], showing: CLIOutput.change(from: state.text, to: edit.text),
@@ -333,13 +463,13 @@ public struct CLICommand: Sendable {
         )
     }
 
-    private func append(_ arguments: CLIArguments, input: String?) async throws -> CLIReply {
+    private func append(_ arguments: CLIArguments, input: String?, files: [CLIFile]) async throws -> CLIReply {
         guard let start = arguments.values.first else { throw CLIFailure.usage("Give an id and the text to add.") }
         let text = try Self.text(arguments.values.dropFirst(), input: input)
         let id = try await find(start).id
         guard let state = try await library.state(of: id) else { throw LibraryError.unknownItem(id) }
         let gap = state.text.isEmpty || state.text.hasSuffix("\n") ? "" : "\n"
-        let whole = state.text + gap + text
+        let whole = state.text + gap + (try await attach(text, from: files, to: id, containing: state.text))
         try await library.edit(whole, of: id, basedOn: state.version)
         return try await changed([id], showing: CLIOutput.change(from: state.text, to: whole))
     }

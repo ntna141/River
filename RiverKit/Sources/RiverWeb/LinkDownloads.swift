@@ -80,7 +80,7 @@ actor LinkDownloads: LinkProcessing {
         do {
             let jobs = try await library.downloads()
             let active = await activeTransfers()
-            for job in jobs where !job.isImage && processing[job.id] == nil {
+            for job in jobs where !job.isFile && processing[job.id] == nil {
                 guard !Task.isCancelled else { return }
                 switch job.state {
                 case .pending:

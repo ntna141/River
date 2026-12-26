@@ -25,6 +25,7 @@ public actor Library {
     var embedsPictures: Bool { indexer?.embedder.embedPictures != nil }
 
     private var indexer: Indexer?
+    private var reader: FileReader?
     private var queryEmbeddings: [(model: String, query: String, vector: [Float])] = []
     private var tagProfiles: [String: AutoTagger.TagProfile] = [:]
     private let tagProfileCache: TagProfileCache?
@@ -144,6 +145,17 @@ public actor Library {
         return (added.item, added.files[0])
     }
 
+    package func addFile(
+        note: String, source: Item.Source?, tags: Set<String>, asset: String, at date: Date, attaching attachments: [Attachment],
+        completing job: ImportJob?, skipDuplicate: Bool
+    ) throws -> Item.ID {
+        try add(
+            note: note, source: source, tags: tags, kind: .file, asset: asset, at: date, attaching: attachments, skipDuplicate: skipDuplicate
+        ) { db, _, _ in
+            try job?.finish(db)
+        }.item
+    }
+
     @discardableResult
     public func note(from file: FileID) throws -> Item.ID {
         typealias Found = (item: Item, file: FileInfo, files: [FileInfo], text: String)
@@ -151,14 +163,14 @@ public actor Library {
             guard let stored = try Files.file(db, file), let item = try Items.get(db, stored.item) else { return nil }
             let files = try Files.of(db, item: stored.item, location: self.location)
             guard let info = files.first(where: { $0.id == file }) else { return nil }
-            let text = try Files.text(db, of: file).sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n")
+            let text = try Files.readableText(db, of: file)
             return (item, info, [info] + files.filter { $0.id != file }, text)
         }
         guard let found else { throw LibraryError.unknownFile(file) }
         let note: String
-        if found.item.kind == .link {
+        if found.item.kind == .link || found.item.kind == .file {
             let title = Titled(found.item.text).title
-            note = Titled(title: title, body: Titled(found.text).body).text
+            note = Titled(title: title, body: found.item.kind == .file ? found.text : Titled(found.text).body).text
         } else {
             let picture = NotePicture.line(of: found.file.name)
             let isWritten = found.text.hasPrefix(picture) || Titled(found.text).body.drop(while: \.isNewline).hasPrefix(picture)
@@ -188,7 +200,7 @@ public actor Library {
         }
         do {
             try write { db in
-                if skipDuplicate, let asset, try Items.containsAsset(db, asset) { throw PhotoImport.Duplicate() }
+                if skipDuplicate, let asset, try Items.containsAsset(db, asset) { throw DuplicateImport() }
                 try Docs.save(db, doc, over: nil)
                 try CloudStore.markDirty(db, .item(doc.id))
                 try tag(db, doc.id, tags, at: date)
@@ -697,11 +709,11 @@ public actor Library {
     }
 
     public nonisolated func items(
-        before: Item? = nil, limit: Int = 50, tagged tag: String? = nil, kind: Item.Kind? = nil, origin: String? = nil,
+        before: Item? = nil, limit: Int = 50, tagged tag: String? = nil, kinds: [Item.Kind] = [], origin: String? = nil,
         previewOnly: Bool = false
     ) async throws -> [Item] {
         try await items(
-            before: before, limit: limit, filter: ItemFilter(tag: tag, kind: kind, origin: origin), previewOnly: previewOnly
+            before: before, limit: limit, filter: ItemFilter(tag: tag, kinds: kinds, origin: origin), previewOnly: previewOnly
         )
     }
 
@@ -736,9 +748,9 @@ public actor Library {
     }
 
     public func search(
-        _ query: String, limit: Int = 30, tagged tag: String? = nil, kind: Item.Kind? = nil, origin: String? = nil
+        _ query: String, limit: Int = 30, tagged tag: String? = nil, kinds: [Item.Kind] = [], origin: String? = nil
     ) async throws -> [SearchHit] {
-        try await search(query, limit: limit, filter: ItemFilter(tag: tag, kind: kind, origin: origin))
+        try await search(query, limit: limit, filter: ItemFilter(tag: tag, kinds: kinds, origin: origin))
     }
 
     package func search(_ query: String, limit: Int, filter: ItemFilter) async throws -> [SearchHit] {
@@ -755,17 +767,17 @@ public actor Library {
     }
 
     public nonisolated func searchText(
-        _ query: String, limit: Int = 30, tagged tag: String? = nil, kind: Item.Kind? = nil, origin: String? = nil
+        _ query: String, limit: Int = 30, tagged tag: String? = nil, kinds: [Item.Kind] = [], origin: String? = nil
     ) async throws -> [SearchHit] {
         try await searchDatabase(
-            query, limit: limit, filter: ItemFilter(tag: tag, kind: kind, origin: origin), embedder: nil, meaning: nil
+            query, limit: limit, filter: ItemFilter(tag: tag, kinds: kinds, origin: origin), embedder: nil, meaning: nil
         )
     }
 
     public func searchMeaning(
-        _ query: String, limit: Int = 30, tagged tag: String? = nil, kind: Item.Kind? = nil, origin: String? = nil
+        _ query: String, limit: Int = 30, tagged tag: String? = nil, kinds: [Item.Kind] = [], origin: String? = nil
     ) async throws -> [SearchHit] {
-        let filter = ItemFilter(tag: tag, kind: kind, origin: origin)
+        let filter = ItemFilter(tag: tag, kinds: kinds, origin: origin)
         let limit = max(limit, 0)
         guard limit > 0, !query.allSatisfy(\.isWhitespace), let embedder = indexer?.embedder else { return [] }
         let meaning: [Float]
@@ -855,9 +867,17 @@ public actor Library {
         embeddingModel == embedder.model && embedsPictures == (embedder.embedPictures != nil)
     }
 
+    package func startReading(recognize: @escaping @Sendable (CGImage) async throws -> String = CatchEncoder.readText(in:)) async {
+        guard reader == nil else { return }
+        let next = FileReader(library: self, recognize: recognize)
+        reader = next
+        await next.start(listeningTo: updates())
+    }
+
     public func startEmbedding(
         with embedder: TextEmbedder, quiet: Duration = .zero, whileOpen: Duration = .seconds(60)
     ) async {
+        await startReading()
         let old = indexer
         let next = Indexer(library: self, embedder: embedder, quiet: quiet, whileOpen: whileOpen)
         let reload = !canReuseTagProfiles(for: embedder)
@@ -955,14 +975,12 @@ public actor Library {
         return id
     }
 
+    private func fileNames(of item: Item.ID) throws -> Set<String> {
+        try Set(database.read { try Files.of($0, item: item, location: self.location) }.map(\.name))
+    }
+
     public func addPicture(_ picture: EncodedCatch, to item: Item.ID) async throws -> String {
-        let taken = try await Set(files(of: item).map(\.name))
-        let ending = picture.type.preferredFilenameExtension ?? "heic"
-        var number = Date().milliseconds
-        while taken.contains("image-\(number).\(ending)") {
-            number += 1
-        }
-        let name = "image-\(number).\(ending)"
+        let name = try NotePicture.name(for: picture.type, besides: fileNames(of: item))
         try addFile(to: item, name: name, type: picture.type.identifier, contents: picture.file)
         return name
     }
@@ -1006,6 +1024,20 @@ public actor Library {
         }
     }
 
+    func save(_ read: ReadPages, of unread: UnreadFile) throws {
+        try write(announcing: unread.isNew || !read.text.isEmpty) { db in
+            guard try Files.exists(db, unread.file) else { return }
+            if !read.text.isEmpty {
+                try change(db, unread.item) { doc in
+                    for (page, text) in read.text {
+                        try doc.setFileText(text, of: unread.file, page: page)
+                    }
+                }
+            }
+            try unread.save(db, read)
+        }
+    }
+
     public nonisolated func text(of file: FileID) async throws -> [Int: String] {
         try await database.read { try Files.text($0, of: file) }
     }
@@ -1015,12 +1047,17 @@ public actor Library {
         return try await database.read { try Files.capturedPreviews($0, of: items) }
     }
 
+    package nonisolated func fileNames(of items: [Item.ID]) async throws -> [Item.ID: String] {
+        guard !items.isEmpty else { return [:] }
+        return try await database.read { try Files.originalNames($0, of: items) }
+    }
+
     package nonisolated func capturedText(of item: Item.ID, preferred: FileID?) async throws -> (file: FileID, text: String)? {
         try await database.read { db in
             let parts = try Files.parts(db, of: item)
             let match = parts.first { $0.filePage?.file == preferred } ?? parts.first
             guard let file = match?.filePage?.file else { return nil }
-            return (file, parts.filter { $0.filePage?.file == file }.map(\.text).joined(separator: "\n"))
+            return (file, try Files.readableText(db, of: file))
         }
     }
 
@@ -1346,7 +1383,7 @@ public actor Library {
     nonisolated func nearest(
         to query: [Float], model: String, limit: Int = 30, tagged tag: String? = nil
     ) async throws -> [VectorMatch] {
-        let filter = ItemFilter(tag: tag, kind: nil, origin: nil)
+        let filter = ItemFilter(tag: tag, kinds: [], origin: nil)
         return try await database.read { try Vectors.nearest($0, to: query, model: model, filter: filter, limit: limit) }
     }
 

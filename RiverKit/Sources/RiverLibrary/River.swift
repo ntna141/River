@@ -49,6 +49,7 @@ public final class River {
         library = try Library(directory: directory)
         self.source = source
         self.cloudKitContainer = cloudKitContainer
+        Task { [library] in await library.startReading() }
     }
 
     public convenience init(cloudKitContainer: String? = River.defaultCloudKitContainer) throws {

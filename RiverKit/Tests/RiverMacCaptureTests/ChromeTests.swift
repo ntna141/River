@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import Foundation
 import os
 import RiverLibrary
@@ -59,6 +60,14 @@ final class FakeChrome: Sendable {
     }
 }
 
+private func eventually(_ condition: () async throws -> Bool) async throws -> Bool {
+    for _ in 0..<200 {
+        if try await condition() { return true }
+        try await Task.sleep(for: .milliseconds(25))
+    }
+    return false
+}
+
 @Suite(.enabled(if: Fixture.isAvailable), .timeLimit(.minutes(1))) struct ChromeLinkTests {
     static let pixels = Data("pixels".utf8)
     static let figure = Data("a figure".utf8)
@@ -83,14 +92,6 @@ final class FakeChrome: Sendable {
         defer { chrome.quit() }
         try #require(try await eventually { await link.isConnected })
         try await body(link)
-    }
-
-    private func eventually(_ condition: () async throws -> Bool) async throws -> Bool {
-        for _ in 0..<200 {
-            if try await condition() { return true }
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        return false
     }
 
     static let jane = SourceLink(title: "@jane: Shipping the new index", url: URL(string: "https://x.com/jane/status/111")!)
@@ -489,12 +490,150 @@ final class FakeChrome: Sendable {
         }
     }
 
+    private static func pdf(title: String?, pages: [String]) -> Data {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let info = title.map { [kCGPDFContextTitle: $0] as CFDictionary }
+        let context = CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, info)!
+        for page in pages {
+            context.beginPDFPage(nil)
+            context.textPosition = CGPoint(x: 72, y: 600)
+            let font = CTFontCreateWithName("Helvetica" as CFString, 18, nil)
+            let text = NSAttributedString(string: page, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
+            CTLineDraw(CTLineCreateWithAttributedString(text), context)
+            context.endPDFPage()
+        }
+        context.closePDF()
+        return data as Data
+    }
+
+    private static func showing(_ pdf: Data) -> @Sendable (String) -> [[String: any Sendable]] {
+        { id in
+            [
+                ["type": "pdf", "id": id, "data": pdf.base64EncodedString()],
+                FakeChrome.page("arxiv", id: id, markdown: "", words: 0, offScreenWords: 0),
+                ["type": "picture", "id": id, "data": ChromeLinkTests.pixels.base64EncodedString()],
+                ["type": "done", "id": id],
+            ]
+        }
+    }
+
+    @Test func aPDFOpenInChromeIsSavedAsAFile() async throws {
+        let fixture = try Fixture("arxiv")
+        let paper = Self.pdf(title: "A Study of Rivers", pages: ["Sediment moves downstream", "Deltas form slowly"])
+        try await withCatcher(fixture, answering: Self.showing(paper)) { catcher, library, _, _ in
+            guard case .caught(let id) = try await catcher.catchWindow(chrome) else {
+                Issue.record("not caught")
+                return
+            }
+            let item = try await library.item(id)
+            #expect(item.kind == .file)
+            #expect(item.text == "# A Study of Rivers")
+            #expect(item.source == .app(name: "Google Chrome", bundleID: "com.google.Chrome", window: fixture.page.title, url: fixture.page.url))
+            let files = try await library.files(of: id)
+            #expect(files.map(\.type) == ["public.jpeg", "com.adobe.pdf"])
+            let original = try #require(files.original)
+            #expect(try contents(original) == paper)
+            await library.startReading()
+            #expect(try await eventually { try await library.text(of: original.id).keys.sorted() == [0, 1] })
+        }
+    }
+
+    @Test func aPDFOnThisMacIsReadFromDiskWhenTheExtensionMayNotSeeIt() async throws {
+        let fixture = try Fixture("arxiv")
+        let paper = Self.pdf(title: nil, pages: ["Sediment moves downstream"])
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("river-pdf-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("My Paper.PDF")
+        try paper.write(to: file)
+        try await withCatcher(fixture, answering: { _ in [] }) { catcher, library, _, _ in
+            let picture = try await CatchEncoder.encode(data: ChromeLinkTests.pixels)
+            defer { try? FileManager.default.removeItem(at: picture.file) }
+            let caught = CaughtText(text: "viewer buttons", url: file, method: .walk, page: fixture.asRead)
+            guard case .caught(let id) = try await catcher.save(caught, from: chrome, picture: picture).outcome else {
+                Issue.record("not caught")
+                return
+            }
+            #expect(try await library.item(id).text == "# My Paper")
+            let original = try #require(try await library.files(of: id).original)
+            #expect(original.name == "My Paper.PDF")
+            #expect(try contents(original) == paper)
+        }
+    }
+
+    @Test func aBrokenPDFIsCaughtLikeAnyOtherPage() async throws {
+        let fixture = try Fixture("arxiv")
+        try await withCatcher(fixture, answering: Self.showing(Data("not a pdf".utf8))) { catcher, library, _, _ in
+            guard case .caught(let id) = try await catcher.catchWindow(chrome) else {
+                Issue.record("not caught")
+                return
+            }
+            #expect(try await library.item(id).kind == .picture)
+            #expect(try await library.files(of: id).map(\.name) == ["Google Chrome.png"])
+        }
+    }
+
     @Test func aPageChromeWillNotGiveIsReadFromTheWindowInstead() async throws {
         let fixture = try Fixture("arxiv")
         try await withCatcher(fixture, answering: { [["type": "failed", "id": $0, "reason": "Cannot access a chrome:// URL"]] }) { catcher, library, _, _ in
             await #expect(throws: WindowCapture.Failure.self) {
                 _ = try await catcher.catchWindow(chrome)
             }
+            let saved = try await library.items()
+            #expect(saved.isEmpty)
+        }
+    }
+
+    private static func picture(saying words: String) -> CGImage {
+        let context = CGContext(
+            data: nil, width: 900, height: 160, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 900, height: 160))
+        let font = CTFontCreateWithName("Helvetica" as CFString, 56, nil)
+        let text = NSAttributedString(string: words, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
+        context.textPosition = CGPoint(x: 30, y: 60)
+        CTLineDraw(CTLineCreateWithAttributedString(text), context)
+        return context.makeImage()!
+    }
+
+    @Test func aRegionKeepsOnlyItsOwnPictureAndTextWithThePageLink() async throws {
+        let fixture = try Fixture("arxiv")
+        try await withCatcher(fixture, answering: ChromeLinkTests.whole("arxiv", markdown: Self.markdown)) { catcher, library, kept, _ in
+            let id = try #require(try await catcher.catchRegion(chrome) { Self.picture(saying: "Only this harbour") })
+            let item = try await library.item(id)
+            #expect(item.kind == .picture)
+            #expect(item.source == .app(name: "Google Chrome", bundleID: "com.google.Chrome", window: fixture.page.title, url: fixture.page.url))
+            let files = try await library.files(of: id)
+            #expect(files.count == 1)
+            let file = try #require(files.first)
+            #expect(file.crop == nil)
+            let text = try #require(try await library.text(of: file.id)[0])
+            #expect(text.contains("Only this harbour"))
+            #expect(!text.contains("sequence transduction"))
+            #expect(!FileManager.default.fileExists(atPath: kept.appendingPathComponent(id.rawValue + ".json").path))
+        }
+    }
+
+    @Test func aRegionIsCaughtWithoutAPageWhenChromeWillNotGiveIt() async throws {
+        let fixture = try Fixture("arxiv")
+        try await withCatcher(fixture, answering: { [["type": "failed", "id": $0, "reason": "Cannot access a chrome:// URL"]] }) { catcher, library, _, _ in
+            let id = try #require(try await catcher.catchRegion(chrome) { Self.picture(saying: "Only this harbour") })
+            guard case .app(_, _, _, let url)? = try await library.item(id).source else {
+                Issue.record("no source")
+                return
+            }
+            #expect(url == nil)
+        }
+    }
+
+    @Test func cancellingARegionSavesNothing() async throws {
+        let fixture = try Fixture("arxiv")
+        try await withCatcher(fixture, answering: ChromeLinkTests.whole("arxiv", markdown: Self.markdown)) { catcher, library, _, _ in
+            let caught = try await catcher.catchRegion(chrome) { nil }
+            #expect(caught == nil)
             let saved = try await library.items()
             #expect(saved.isEmpty)
         }

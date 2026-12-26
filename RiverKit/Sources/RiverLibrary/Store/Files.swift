@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import UniformTypeIdentifiers
 
 struct StoredFile: Equatable {
     let id: FileID
@@ -194,6 +195,15 @@ enum Files {
         return true
     }
 
+    static func readableText(_ db: Database, of id: FileID) throws -> String {
+        let pages = try text(db, of: id).sorted { $0.key < $1.key }.map(\.value)
+        let statement = try db.cachedStatement(
+            sql: "SELECT type FROM files JOIN items ON items.id = item_id WHERE files.id = ? AND items.kind = 'file'"
+        )
+        guard let type = try String.fetchOne(statement, arguments: [id.rawValue]) else { return pages.joined(separator: "\n") }
+        return ReadableFile.text(pages, type: UTType(type) ?? .data)
+    }
+
     static func text(_ db: Database, of page: FilePage) throws -> String? {
         let statement = try db.cachedStatement(sql: "SELECT text FROM file_text WHERE file_id = ? AND page = ?")
         return try String.fetchOne(statement, arguments: [page.file.rawValue, page.page])
@@ -214,6 +224,20 @@ enum Files {
             previews[Item.ID(rawValue: row["id"])] = row["preview"]
         }
         return previews
+    }
+
+    static func originalNames(_ db: Database, of items: [Item.ID]) throws -> [Item.ID: String] {
+        let statement = try db.makeStatement(
+            literal: """
+                SELECT item_id, name FROM files
+                WHERE item_id IN \(items.map(\.rawValue)) AND name != \(FileImport.coverName) ORDER BY rowid
+                """
+        )
+        var names: [Item.ID: String] = [:]
+        for row in try Row.fetchAll(statement) where names[Item.ID(rawValue: row["item_id"])] == nil {
+            names[Item.ID(rawValue: row["item_id"])] = row["name"]
+        }
+        return names
     }
 
     static func parts(_ db: Database, of item: Item.ID) throws -> [Part] {

@@ -8,7 +8,7 @@ package struct ImportJob: Sendable {
 
     package enum Source: Sendable, Equatable {
         case link(URL)
-        case image(asset: String)
+        case file(asset: String, name: String?)
     }
 
     package let id: UUID
@@ -23,8 +23,8 @@ package struct ImportJob: Sendable {
     package var ticket: UUID
     package var sessionID: String?
 
-    package var isImage: Bool {
-        if case .image = source { return true }
+    package var isFile: Bool {
+        if case .file = source { return true }
         return false
     }
 
@@ -56,7 +56,7 @@ package struct ImportJob: Sendable {
         sessionID = row["session_id"]
         self.state = state
         if let asset: String = row["image_asset"] {
-            source = .image(asset: asset)
+            source = .file(asset: asset, name: row["file_name"])
         } else if let url = URL(string: row["url"]) {
             source = .link(url)
         } else {
@@ -99,16 +99,16 @@ package struct ImportJob: Sendable {
     }
 
     func insert(_ db: Database) throws {
-        let (address, imageAsset): (String, String?) = switch source {
-        case .link(let url): (url.absoluteString, nil)
-        case .image(let asset): (originalPath, asset)
+        let (address, asset, name): (String, String?, String?) = switch source {
+        case .link(let url): (url.absoluteString, nil, nil)
+        case .file(let asset, let name): (originalPath, asset, name)
         }
         try db.execute(sql: """
-            INSERT INTO link_downloads (id, url, page, notes, created, updated, state, attempts, ticket, session_id, image_asset, tags)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO link_downloads (id, url, page, notes, created, updated, state, attempts, ticket, session_id, image_asset, file_name, tags)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, arguments: [
                 id.uuidString, address, page, notes, created.milliseconds,
-                updated.milliseconds, state.rawValue, attempts, ticket.uuidString, sessionID, imageAsset, storedTags,
+                updated.milliseconds, state.rawValue, attempts, ticket.uuidString, sessionID, asset, name, storedTags,
             ])
     }
 }
@@ -118,25 +118,31 @@ extension Library {
         try write(syncing: false) { try job.insert($0) }
     }
 
-    func enqueueImages(_ images: [(file: URL, asset: String)], notes: String, tags: [String] = []) throws -> Int {
+    func enqueueFiles(_ files: [(original: ImportQueue.Original, asset: String)], notes: String, tags: [String] = []) throws -> [UUID] {
+        var added: [UUID] = []
         var folders: [URL] = []
+        var replaced: [String] = []
         do {
             try write(syncing: false) { db in
-                for image in images {
+                for (original, asset) in files {
                     try Task.checkCancellation()
-                    guard try !Items.containsAsset(db, image.asset),
-                          try Int.fetchOne(db, sql: "SELECT 1 FROM link_downloads WHERE image_asset = ?",
-                                           arguments: [image.asset]) == nil
+                    replaced += try String.fetchAll(
+                        db, sql: "DELETE FROM link_downloads WHERE image_asset = ? AND state = 'failed' RETURNING ticket", arguments: [asset]
+                    )
+                    guard try !Items.containsAsset(db, asset),
+                          try Int.fetchOne(db, sql: "SELECT 1 FROM link_downloads WHERE image_asset = ?", arguments: [asset]) == nil
                     else { continue }
-                    let job = ImportJob(source: .image(asset: image.asset), notes: notes, tags: tags)
+                    let job = ImportJob(source: .file(asset: asset, name: original.name), notes: notes, tags: tags)
                     let directory = downloadsDirectory.appending(path: job.ticket.uuidString)
                     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                     folders.append(directory)
-                    try FileManager.default.moveItem(at: image.file, to: downloadsDirectory.appending(path: job.originalPath))
+                    try FileManager.default.moveItem(at: original.file, to: downloadsDirectory.appending(path: job.originalPath))
                     try job.insert(db)
+                    added.append(job.id)
                 }
             }
-            return folders.count
+            for ticket in replaced { try? FileManager.default.removeItem(at: downloadsDirectory.appending(path: ticket)) }
+            return added
         } catch {
             for directory in folders { try? FileManager.default.removeItem(at: directory) }
             throw error
@@ -147,7 +153,7 @@ extension Library {
         try write(syncing: false) { try job.finish($0) }
     }
 
-    nonisolated func nextImage() async throws -> ImportJob? {
+    nonisolated func nextFile() async throws -> ImportJob? {
         try await read { db in
             try Row.fetchOne(db, sql: """
                 SELECT * FROM link_downloads WHERE image_asset IS NOT NULL AND state IN ('pending', 'processing')

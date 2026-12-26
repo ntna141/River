@@ -53,4 +53,42 @@ import Testing
         let steps: [CatchChord.Keys] = [[.control], [.control, .option], [.control, .option, .command], [.control, .command], [.command], []]
         #expect(steps.map { chords.changed(to: $0) } == [nil, nil, nil, "wide", nil, nil])
     }
+
+    private func withDouble(_ steps: [CatchChord.Keys?]) -> [String?] {
+        var chords = CatchChords(
+            ["window": [.control, .command], "notch": [.option, .command]],
+            doubles: ["region": CatchDoubleTap([.control, .command], tapping: .control)]
+        )
+        return steps.map { keys in
+            guard let keys else {
+                chords.interrupted()
+                return nil
+            }
+            return chords.changed(to: keys)
+        }
+    }
+
+    @Test func tappingControlTwiceFiresTheDoubleOnly() {
+        #expect(withDouble([.command, [.control, .command], .command, [.control, .command], .command, []]) == [nil, nil, nil, nil, "region", nil])
+        #expect(withDouble([.command, [.control, .command], .command, [.control, .command], .control, []]) == [nil, nil, nil, nil, "region", nil])
+    }
+
+    @Test func tappingOnceWaitsForCommandToBeReleased() {
+        #expect(withDouble([.command, [.control, .command], .command, .command, []]) == [nil, nil, nil, nil, "window"])
+        #expect(withDouble([.command, [.control, .command], .control, []]) == [nil, nil, "window", nil])
+        #expect(withDouble([[.control, .command], []]) == [nil, "window"])
+    }
+
+    @Test func aRepeatedEventIsNotASecondTap() {
+        #expect(withDouble([[.control, .command], [.control, .command], .command, []]) == [nil, nil, nil, "window"])
+    }
+
+    @Test func anotherKeyBetweenTapsCancelsBoth() {
+        #expect(withDouble([[.control, .command], .command, nil, []]) == [nil, nil, nil, nil])
+        #expect(withDouble([[.control, .command], .command, [.control, .command], nil, .command, []]) == [nil, nil, nil, nil, nil, nil])
+    }
+
+    @Test func anotherChordAfterOneTapFiresOnlyThatChord() {
+        #expect(withDouble([[.control, .command], .command, [.option, .command], .command]) == [nil, nil, nil, "notch"])
+    }
 }

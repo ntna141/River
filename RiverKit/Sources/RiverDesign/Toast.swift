@@ -5,13 +5,17 @@ public final class Toast {
     public private(set) var text = ""
     public private(set) var symbol = "checkmark"
     public private(set) var isShown = false
+    public private(set) var isSpelledOut = false
     public private(set) var shows = 0
     public private(set) var undo: (@MainActor () -> Void)?
     private var hiding: Task<Void, Never>?
 
     public init() {}
 
-    public func show(_ text: String, symbol: String = "checkmark", undo: (@MainActor () -> Void)? = nil) {
+    public func show(
+        _ text: String, symbol: String = "checkmark", spelledOut: Bool = false, undo: (@MainActor () -> Void)? = nil
+    ) {
+        isSpelledOut = spelledOut
         self.text = text
         self.symbol = symbol
         self.undo = undo
@@ -19,7 +23,7 @@ public final class Toast {
         shows += 1
         hiding?.cancel()
         hiding = Task {
-            try? await Task.sleep(for: .seconds(undo == nil ? 1.4 : 5))
+            try? await Task.sleep(for: .seconds(undo != nil ? 5 : spelledOut ? 3 : 1.4))
             if !Task.isCancelled {
                 isShown = false
             }
@@ -40,6 +44,10 @@ public struct ConfirmationBadge: View {
         self.toast = toast
     }
 
+    private var isIcon: Bool {
+        toast.undo == nil && !toast.isSpelledOut
+    }
+
     public var body: some View {
         Button(action: toast.performUndo) {
             HStack(spacing: 7) {
@@ -47,17 +55,22 @@ public struct ConfirmationBadge: View {
                     .font(Toolbar.badgeSymbol)
                     .contentTransition(.symbolEffect(.replace))
                     .symbolEffect(.bounce, value: toast.shows)
-                if toast.undo != nil {
+                if toast.isSpelledOut {
+                    Text(toast.text)
+                        .font(Toolbar.strong)
+                        .lineLimit(1)
+                        .fixedSize()
+                } else if toast.undo != nil {
                     Text("Undo")
                         .font(Toolbar.strong)
                         .fixedSize()
                 }
             }
             .foregroundStyle(Palette.ink)
-            .padding(.horizontal, toast.undo == nil ? 0 : 14)
-            .frame(width: toast.undo == nil ? Toolbar.badgeSize : nil, height: Toolbar.badgeSize)
+            .padding(.horizontal, isIcon ? 0 : 14)
+            .frame(width: isIcon ? Toolbar.badgeSize : nil, height: Toolbar.badgeSize)
             .contentShape(Capsule())
-            .surface(Capsule(), radius: 15, y: 10)
+            .floating(in: Capsule())
         }
         .buttonStyle(.plain)
         .scaleEffect(toast.isShown ? 1 : 0.4)
@@ -71,9 +84,10 @@ public struct ConfirmationBadge: View {
 
 extension View {
     public func confirming(_ toast: Toast) -> some View {
-        overlay(alignment: .trailing) {
+        overlay(alignment: toast.isSpelledOut ? .top : .trailing) {
             ConfirmationBadge(toast: toast)
                 .alignmentGuide(.trailing) { $0[.leading] - Toolbar.gap }
+                .alignmentGuide(.top) { $0[.bottom] + Toolbar.gap }
         }
     }
 }

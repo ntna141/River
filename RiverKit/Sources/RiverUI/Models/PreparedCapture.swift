@@ -16,6 +16,7 @@ public struct PreparedCapture: Sendable {
     public let capturedText: String
     public let initial: (text: String, version: Data)?
     public let isGone: Bool
+    public let opened: OpenedFile?
 
     public static func prepare(
         entry: LibraryEntry, scale: CGFloat, library: Library
@@ -23,11 +24,16 @@ public struct PreparedCapture: Sendable {
         async let image = loadImage(entry.picture, scale: scale, library: library)
         async let parsed = parse(entry, library: library)
         async let loadedState = try? await library.state(of: entry.id)
+        async let original = OpenedFile.original(of: entry, library: library)
         let (text, state) = await (parsed, loadedState)
         return await PreparedCapture(
             entry: entry, file: text.file, image: image, captured: text.captured, files: text.files,
-            capturedText: text.plain, initial: state, isGone: state == nil
+            capturedText: text.plain, initial: state, isGone: state == nil, opened: original
         )
+    }
+
+    public var canToggle: Bool {
+        (image != nil || opened != nil) && !captured.isEmpty
     }
 
     public var linkPreview: AttributedString? {
@@ -58,7 +64,7 @@ public struct PreparedCapture: Sendable {
         let files = Dictionary(attached.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         let text = try? await library.capturedText(of: entry.id, preferred: entry.picture?.file)
         let shown = attached.first { $0.id == entry.picture?.file }.map { NotePicture.address(of: $0.name) }
-        let captured = NoteBlock.blocks(of: Titled(text?.text ?? "").body).filter { block in
+        let captured = NoteBlock.blocks(of: entry.kind == .file ? text?.text ?? "" : Titled(text?.text ?? "").body).filter { block in
             guard case .image(let file) = block.kind else { return true }
             return file != shown
         }

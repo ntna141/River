@@ -25,6 +25,7 @@ struct LibraryView: View {
     let request: LibraryRequest
     @Environment(Updater.self) private var updates
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.importQueue) private var imports
     @State private var model: LibraryModel
     @State private var toast = Toast()
     @State private var pages = LibraryPages()
@@ -33,8 +34,11 @@ struct LibraryView: View {
     @State private var isMatchesExpanded = false
     @State private var tagEdit: TagEdit?
     @State private var stage = EditorStage()
-    @State private var selection = ItemSelection(allowsEmpty: true)
+    @State private var selection = ItemSelection(allowsEmpty: false)
     @State private var isSearchOpen = false
+    @State private var isAdding = false
+    @State private var isImporting = false
+    @State private var isDropping = false
     @State private var barWidth: CGFloat?
     @State private var searchClicks = ClickAway()
     private var panes = PaneModel<BesideNote>()
@@ -101,6 +105,11 @@ struct LibraryView: View {
             content(of: shown)
                 .background(OutsideClick { pages.closeSheet() })
                 .presentationSizing(.fitted)
+        }
+        .fileImporter(isPresented: $isImporting, allowedContentTypes: [.item], allowsMultipleSelection: true) { picked in
+            if case .success(let files) = picked {
+                importFiles(files)
+            }
         }
         .focusedSceneValue(settings)
         .onChange(of: pages.forward?.id) { _, next in
@@ -231,10 +240,13 @@ struct LibraryView: View {
                 .animation(.easeOut(duration: 0.12), value: tip?.label)
             }
             .overlay {
-                if selection.isTagPickerOpen {
+                if selection.isTagPickerOpen || isAdding {
                     Color.clear
                         .contentShape(.rect)
-                        .onTapGesture { selection.closeTagPicker() }
+                        .onTapGesture {
+                            selection.closeTagPicker()
+                            isAdding = false
+                        }
                 }
             }
             .overlay(alignment: .bottom) {
@@ -243,7 +255,22 @@ struct LibraryView: View {
             .overlay {
                 filterSwipeIndicator
             }
+            .overlay {
+                if isDropping {
+                    RoundedRectangle(cornerRadius: 12)
+                        .strokeBorder(Palette.ink.opacity(0.35), style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
+                        .padding(10)
+                        .allowsHitTesting(false)
+                }
+            }
             .background(Palette.window.ignoresSafeArea())
+            .dropDestination(for: URL.self) { dropped, _ in
+                let files = dropped.filter(\.isFileURL)
+                importFiles(files)
+                return !files.isEmpty
+            } isTargeted: {
+                isDropping = $0
+            }
             .allowsHitTesting(pages.page == nil)
             .accessibilityHidden(pages.page != nil)
             if let page = pages.page ?? (swipe.isForwarding ? pages.forwardPage : nil) {
@@ -291,6 +318,7 @@ struct LibraryView: View {
             EscapeKey(isEnabled: selection.isTagPickerOpen && !isConfirming) {
                 selection.closeTagPicker()
             }
+            EscapeKey(isEnabled: isAdding && isMainKey) { isAdding = false }
             EscapeKey(isEnabled: canUseGridShortcuts && selection.isSelecting, action: clearSelection)
             EscapeKey(isEnabled: canUseGridShortcuts && !selection.isSelecting && model.canUndoTag) {
                 model.clearTagUndo()
@@ -411,9 +439,7 @@ struct LibraryView: View {
                 HStack(spacing: 6) {
                     ForEach(LibraryTab.allCases) { tab($0.rawValue, kind: $0, tag: nil) }
                     Spacer(minLength: 8)
-                    if panes.isSplit {
-                        libraryPaneButtons
-                    }
+                    headerButtons
                 }
                 .padding(.horizontal, margin)
                 .padding(.top, 16)
@@ -421,22 +447,28 @@ struct LibraryView: View {
             } else {
                 HStack(alignment: .top, spacing: 0) {
                     tagRow
-                    if panes.isSplit {
-                        libraryPaneButtons
-                            .padding(.top, 16)
-                            .padding(.trailing, margin)
-                    }
+                    headerButtons
+                        .padding(.top, 16)
+                        .padding(.trailing, margin)
                 }
             }
         }
     }
 
-    private var libraryPaneButtons: some View {
+    private var headerButtons: some View {
         HStack(spacing: 8) {
-            PaneGrip()
-            Button("Close", systemImage: "xmark") { closePane(.home) }
-                .buttonStyle(.icon)
-                .help("Close library")
+            Button("Settings", systemImage: "gearshape") {
+                isAdding = false
+                pages.sheet = .settings
+            }
+            .buttonStyle(.icon(isFilled: false, font: .system(size: 14, weight: .medium)))
+            .help("Settings (⌘,)")
+            if panes.isSplit {
+                PaneGrip()
+                Button("Close", systemImage: "xmark") { closePane(.home) }
+                    .buttonStyle(.icon)
+                    .help("Close library")
+            }
         }
     }
 
@@ -579,7 +611,7 @@ struct LibraryView: View {
     }
 
     private var canUseGridShortcuts: Bool {
-        isMainKey && pages.page == nil && pages.sheet == nil && !isSearching && tagEdit == nil && !selection.isTagPickerOpen && !isConfirming
+        isMainKey && pages.page == nil && pages.sheet == nil && !isSearching && tagEdit == nil && !isAdding && !selection.isTagPickerOpen && !isConfirming
     }
 
     private var selectedEntries: [LibraryEntry] {
@@ -633,15 +665,12 @@ struct LibraryView: View {
                         ToolButton(symbol: "xmark", help: "Stop selecting (esc)", action: clearSelection)
                             .toolbarGroup()
                     } else {
-                        ToolButton(symbol: "checkmark.circle", help: "Select items") {
-                            changeSelection { $0.select([]) }
-                        }
-                        .toolbarGroup()
+                        ToolButton(symbol: "plus", help: "Add", isActive: isAdding) { isAdding.toggle() }
+                            .toolbarGroup()
                     }
                 }
-                if !selection.isSelecting {
-                    ToolButton(symbol: "gearshape", help: "Settings (⌘,)") { pages.sheet = .settings }
-                        .toolbarGroup()
+                .overlay(alignment: .bottomTrailing) {
+                    addPanel
                 }
                 if let version = updates.availableVersion {
                     ToolButton(symbol: "arrow.down.circle", help: "Update to River \(version)") { updates.install() }
@@ -656,6 +685,39 @@ struct LibraryView: View {
         .animation(.bar, value: selection.isSelecting)
         .animation(.bar, value: selection.isTagPickerOpen)
         .animation(.bar, value: updates.availableVersion)
+    }
+
+    private func importFiles(_ files: [URL]) {
+        if let imports {
+            actions.importFiles(files, with: imports)
+        }
+    }
+
+    private var addPanel: some View {
+        ZStack(alignment: .bottomTrailing) {
+            if isAdding {
+                AddPanel(
+                    importFiles: {
+                        isAdding = false
+                        isImporting = true
+                    },
+                    saveLink: { url in
+                        isAdding = false
+                        if let imports {
+                            actions.saveLink(url, with: imports)
+                        }
+                    },
+                    newNote: newNote,
+                    close: { isAdding = false }
+                )
+                .transition(.bar(from: .bottomTrailing))
+            }
+        }
+        .fixedSize()
+        .padding(.bottom, Toolbar.badgeSize + Toolbar.gap)
+        .animation(.bar, value: isAdding)
+        .onChange(of: selection.isSelecting) { isAdding = false }
+        .onChange(of: pages.page?.id) { isAdding = false }
     }
 
     @ViewBuilder private var searchField: some View {
@@ -700,6 +762,7 @@ struct LibraryView: View {
 
     private func startSearch() {
         let wasOpen = isSearchOpen
+        isAdding = false
         selection.dismissQuestion()
         selection.clear()
         isSearchOpen = true
@@ -994,6 +1057,7 @@ struct LibraryView: View {
     }
 
     private func newNote() {
+        isAdding = false
         clearSelection()
         let tag = model.request.tag
         pages.load {
@@ -1085,6 +1149,8 @@ struct LibraryView: View {
             startSearch()
         case .newNote:
             startNewNote()
+        case .importFiles:
+            isImporting = true
         case .reopenLast:
             if pages.forward != nil {
                 goForward()

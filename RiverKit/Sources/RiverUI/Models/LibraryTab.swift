@@ -11,7 +11,7 @@ public enum LibraryTab: String, CaseIterable, Identifiable {
         self = switch kind {
         case nil: .all
         case .note: .notes
-        case .doc: .docs
+        case .doc, .file: .docs
         case .picture: .screens
         case .link: .links
         }
@@ -20,12 +20,16 @@ public enum LibraryTab: String, CaseIterable, Identifiable {
     public var id: Self { self }
 
     public var kind: Item.Kind? {
+        kinds.first
+    }
+
+    var kinds: [Item.Kind] {
         switch self {
-        case .all: nil
-        case .notes: .note
-        case .docs: .doc
-        case .screens: .picture
-        case .links: .link
+        case .all: []
+        case .notes: [.note]
+        case .docs: [.doc, .file]
+        case .screens: [.picture]
+        case .links: [.link]
         }
     }
 }

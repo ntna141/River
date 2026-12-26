@@ -6,10 +6,12 @@ import RiverImages
 import RiverLibrary
 import RiverMacCapture
 import RiverUI
+import RiverWeb
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let river = Result { try River() }
+    lazy var imports = (try? river.get()).map { ImportQueue(library: $0.library) }
     let progress = CatchProgress()
     let settings = SettingsRequest()
     let request = LibraryRequest()
@@ -72,6 +74,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Task {
             await river.prepareModel()
+        }
+        Task {
+            await imports?.resume()
         }
         Task {
             await pages.forgetDeleted()
@@ -204,9 +209,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func pressed(_ action: ShortcutAction, inRiver: Bool) {
         guard !shortcuts.isRecording else { return }
-        if inRiver, isOnboardingOpen || action == .capture { return }
+        if inRiver, isOnboardingOpen || action.isCapture { return }
         switch action {
         case .capture: catcher?.catchNow()
+        case .region: catcher?.catchRegion()
         case .notch: pressed(action, inLibrary: .reopenLast)
         case .search: pressed(action, inLibrary: .startSearch)
         case .note: pressed(action, inLibrary: .newNote)
@@ -220,6 +226,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             helper.press(action)
         }
+    }
+
+    func importFiles() {
+        request.ask(.importFiles)
+        showWindow()
     }
 
     private var isLibraryInFront: Bool {
@@ -247,6 +258,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showWindow()
         case .catchWindow:
             catcher?.catchNow()
+        case .catchRegion:
+            catcher?.catchRegion()
         case .openSettings:
             openSettings()
         case .quitRiver:

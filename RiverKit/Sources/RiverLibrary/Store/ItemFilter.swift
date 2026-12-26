@@ -16,9 +16,9 @@ package struct ItemFilter: Sendable {
         self.excludedTags = excludedTags.map(Tags.normalised).filter { !$0.isEmpty }
     }
 
-    init(tag: String?, kind: Item.Kind?, origin: String?) {
+    init(tag: String?, kinds: [Item.Kind], origin: String?) {
         self.init(tags: tag.map { [$0] } ?? [])
-        self.kinds = kind.map { [$0] } ?? []
+        self.kinds = kinds
         self.origin = origin
     }
 

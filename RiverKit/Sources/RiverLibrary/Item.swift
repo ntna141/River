@@ -19,9 +19,9 @@ public struct Item: Identifiable, Equatable, Sendable {
     }
 
     public enum Kind: String, Equatable, Sendable {
-        case note, doc, picture, link
+        case note, doc, picture, link, file
 
-        public var isCapture: Bool { self == .picture || self == .link }
+        public var isCapture: Bool { self == .picture || self == .link || self == .file }
     }
 
     public static let previewLength = 1500

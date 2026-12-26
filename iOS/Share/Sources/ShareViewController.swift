@@ -33,14 +33,14 @@ private struct ShareForm: View {
     @State private var availableTags: [String] = []
     @State private var isPickingTags = false
     @State private var link: SharedLink?
-    @State private var images: SharedImages?
+    @State private var files: SharedFiles?
     @State private var duplicates = 0
     @State private var attempt = 0
     @State private var error: String?
     @State private var saving = false
     @FocusState private var editing: Bool
 
-    private var hasContent: Bool { link != nil || images != nil }
+    private var hasContent: Bool { link != nil || files != nil }
 
     private var isUnreadable: Bool {
         !hasContent && error != nil
@@ -105,7 +105,7 @@ private struct ShareForm: View {
 
     private var source: some View {
         HStack(spacing: 12) {
-            IconTile(symbol: isUnreadable ? "exclamationmark.triangle" : (images == nil ? "link" : "photo"), tint: isUnreadable ? .orange : .blue)
+            IconTile(symbol: isUnreadable ? "exclamationmark.triangle" : (files.map { $0.areImages ? "photo" : "doc" } ?? "link"), tint: isUnreadable ? .orange : .blue)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.system(size: 14, weight: .medium))
@@ -170,16 +170,19 @@ private struct ShareForm: View {
     }
 
     private var title: String {
-        if let images { return images.count == 1 ? "1 image" : "\(images.count) images" }
+        if let files {
+            let noun = files.areImages ? "image" : "file"
+            return files.count == 1 ? (files.areImages ? nil : files.name) ?? "1 \(noun)" : "\(files.count) \(noun)s"
+        }
         guard let link else { return isUnreadable ? "Cannot read shared content" : "Reading shared content…" }
         let title = link.page?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return title.isEmpty ? host : title
     }
 
     private var detail: String? {
-        if let images {
+        if let files {
             if duplicates > 0 { return "\(duplicates) already in River or queued." }
-            return images.count == 1 ? "River will import this image." : "Notes apply to each new image."
+            return files.count == 1 ? "River will import this \(files.areImages ? "image" : "file")." : "Notes apply to each new \(files.areImages ? "image" : "file")."
         }
         guard let link else { return error }
         let address = link.url.absoluteString.replacing(/^https?:\/\/(www\.)?/, with: "").replacing(/\/$/, with: "")
@@ -195,13 +198,13 @@ private struct ShareForm: View {
     private func readInput() async {
         error = nil
         let items = context.inputItems as? [NSExtensionItem] ?? []
-        let photos = SharedImages(items)
-        if let shared = await SharedLink.read(items, includeText: photos == nil) {
+        let found = SharedFiles(items)
+        if let shared = await SharedLink.read(items, includeText: found == nil) {
             link = shared
-        } else if let photos {
-            images = photos
+        } else if let found {
+            files = found
         } else {
-            error = "Share a web link or an image with River."
+            error = "Share a web link, an image or a file with River."
         }
     }
 
@@ -219,14 +222,14 @@ private struct ShareForm: View {
                 let queue = try await ShareImports.shared.open()
                 if let link {
                     try await queue.enqueue(link, notes: notes, tags: tags)
-                } else if let images {
-                    let added = try await images.enqueue(in: queue, notes: notes, tags: tags)
+                } else if let files {
+                    let added = try await files.enqueue(in: queue, notes: notes, tags: tags)
                     if added > 0 {
                         await ShareSync.scheduleImports()
                         await ShareSync.schedule()
                     }
-                    if added < images.count {
-                        duplicates = images.count - added
+                    if added < files.count {
+                        duplicates = files.count - added
                         saving = false
                         return
                     }

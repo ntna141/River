@@ -69,8 +69,14 @@ enum Items {
         }
         let text: String = row["text"]
         let title = Titled.embeddingTitle(text: text, windowTitle: row["window_title"], origin: row["origin"])
-        var result = [Part(filePage: nil, text: text, title: title)] + (try Files.parts(db, of: id)).map {
-            Part(filePage: $0.filePage, text: $0.text, kind: $0.kind, title: title)
+        var result = [Part(filePage: nil, text: text, title: title)]
+        let written = try Files.parts(db, of: id)
+        let isLong = row["kind"] as String? == Item.Kind.file.rawValue && written.reduce(0) { $0 + $1.text.utf16.count } > Indexer.wholeFile
+        var left = isLong ? Indexer.fileOpening : .max
+        for part in written where left > 0 {
+            let text = String(part.text.prefix(left))
+            left -= text.count
+            result.append(Part(filePage: part.filePage, text: text, kind: part.kind, title: title))
         }
         if pictures, let picture = try Files.picture(db, of: id) {
             result.append(Part(filePage: FilePage(file: picture.file, page: 0), text: "", kind: .picture(picture.crop)))
@@ -140,6 +146,10 @@ enum Items {
         SELECT id, modified, kind, auto_tagged FROM items
         WHERE (embedded_model IS NULL OR embedded_model < :model OR embedded_model > :model)
             AND (:pictures OR kind IS NOT 'picture')
+            AND (kind IS NOT 'file' OR NOT EXISTS (
+                SELECT 1 FROM files WHERE item_id = items.id AND size IS NOT NULL AND name != '\(FileImport.coverName)'
+                    AND id NOT IN (SELECT file_id FROM file_reading)
+            ))
         ORDER BY modified DESC, row DESC
         """
 
@@ -155,7 +165,12 @@ enum Items {
     }
 
     static func containsAsset(_ db: Database, _ asset: String) throws -> Bool {
-        try Int.fetchOne(db, sql: "SELECT 1 FROM items WHERE asset = ? AND trashed IS NULL LIMIT 1", arguments: [asset]) != nil
+        try id(ofAsset: asset, db) != nil
+    }
+
+    static func id(ofAsset asset: String, _ db: Database) throws -> Item.ID? {
+        try String.fetchOne(db, sql: "SELECT id FROM items WHERE asset = ? AND trashed IS NULL LIMIT 1", arguments: [asset])
+            .map(Item.ID.init(rawValue:))
     }
 
     static func assets(_ db: Database) throws -> Set<String> {

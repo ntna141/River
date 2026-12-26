@@ -54,10 +54,10 @@ import Testing
         let items = try await library.items()
         #expect(items.count == 1)
         let item = try #require(items.first)
-        #expect(item.kind == .link && item.source == .link(url))
+        #expect(item.kind == (path == "paper" ? .file : .link) && item.source == .link(url))
         #expect(Titled(item.text).body == "Read again")
         let files = try await library.files(of: item.id)
-        let preview = try #require(files.primaryImage(for: .link))
+        let preview = try #require(files.primaryImage(for: item.kind))
         if path == "paper" { #expect(files.map(\.name).contains("document.pdf")) }
         if path == "article" {
             let text = try await library.text(of: preview.id)
@@ -404,5 +404,29 @@ import Testing
         }
         #expect(try await library.items().count == 1)
         #expect(try await library.downloads().isEmpty)
+    }
+
+    @Test(arguments: [("article", ImportQueue.Outcome.saved), ("oversize", .failed)]) func aTypedLinkSaysHowItWent(
+        path: String, expected: ImportQueue.Outcome
+    ) async throws {
+        let server = try CaptureServer()
+        let url = try await server.start().appending(path: path)
+        defer { server.stop() }
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try Library(directory: root)
+        let queue = ImportQueue(library: library)
+        let id = try await queue.enqueue(url, tags: ["reading"])
+        #expect(try await queue.outcome(of: id) == expected)
+        #expect(try await library.items().map(\.tags) == (expected == .saved ? [["reading"]] : []))
+        #expect(try await queue.jobs().count == (expected == .saved ? 0 : 1))
+    }
+
+    @Test func aCancelledLinkIsNotReportedAsSaved() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try Library(directory: root)
+        let queue = ImportQueue(library: library)
+        let id = try await queue.enqueue(URL(string: "https://example.invalid/page")!, tags: [])
+        try await queue.cancel(id)
+        #expect(try await queue.outcome(of: id) == .cancelled)
     }
 }

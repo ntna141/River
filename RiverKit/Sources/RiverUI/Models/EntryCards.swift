@@ -5,7 +5,8 @@ extension LibraryEntry {
     public var card: GridCard {
         GridCard(
             id: id.rawValue, title: title, excerpt: excerpt, image: hasPreview ? picture?.file.rawValue : nil, isTall: isTall,
-            tags: tags, topics: topics, appID: appID, hasLink: link != nil, isSnippet: isSnippet, isPinned: isPinned
+            tags: tags, topics: topics, appID: appID, hasLink: link != nil, isSnippet: isSnippet, isPinned: isPinned,
+            format: hasPreview ? format : nil
         )
     }
 }

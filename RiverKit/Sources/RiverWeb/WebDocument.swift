@@ -1,5 +1,6 @@
 import Foundation
 import RiverLibrary
+import UniformTypeIdentifiers
 
 public struct WebDocument: Sendable {
     public let url: URL
@@ -14,6 +15,12 @@ public struct WebDocument: Sendable {
     }
 
     func save(in library: Library, notes: String, tags: [String] = [], completing job: ImportJob?) async throws -> Item.ID {
+        if let pdf = attachments.first(where: { $0.type == UTType.pdf.identifier }), let contents = pdf.contents {
+            return try await FileImport.store(
+                contents, named: pdf.name, title: Titled(markdown).title, in: library, source: .link(url), notes: notes, tags: Set(tags),
+                at: job?.created ?? Date(), completing: job
+            )
+        }
         var files = attachments
         var temporary: URL?
         defer { if let temporary { try? FileManager.default.removeItem(at: temporary) } }

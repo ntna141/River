@@ -4,6 +4,8 @@ import Foundation
 actor Indexer {
     static let batch = 64
     static let chunkTokens = 500
+    static let wholeFile = 60_000
+    static let fileOpening = 6_000
     static let pictureSide = 1600
     static let pictureBatch = 8
 
@@ -40,7 +42,7 @@ actor Indexer {
 
     init(
         library: Library, embedder: TextEmbedder, quiet: Duration, whileOpen: Duration = .seconds(60),
-        recognize: @escaping @Sendable (CGImage) async throws -> String = LinkPreviewOCR.recognize
+        recognize: @escaping @Sendable (CGImage) async throws -> String = CatchEncoder.readText(in:)
     ) {
         self.recognize = recognize
         self.library = library
@@ -138,7 +140,7 @@ actor Indexer {
             if preview.file == nil {
                 results.append((preview, ""))
             } else if let image, let text = try? await recognize(image) {
-                results.append((preview, TextLines.clean(text)))
+                results.append((preview, text))
             } else {
                 failedPreviews.insert(preview.item)
             }

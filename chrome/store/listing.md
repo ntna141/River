@@ -25,9 +25,10 @@ River is a Mac app that keeps what you capture on your screen. This extension is
 When you choose Capture Window in River while a Chrome tab is in front, River asks this extension for the page. The extension reads the page's text and structure, pulls out the article as Markdown with its images, takes a picture of the visible tab, and hands all of it to River on the same Mac.
 
 - Articles are saved in River as notes with their headings, links and images.
+- PDFs open in the tab are saved as notes with their text and the original file.
 - Other pages are saved as a picture with the text that was on screen.
 - The extension has no button and no window of its own. It does nothing until River asks.
-- The extension passes captured content only to the River app on your Mac. It fetches article images from their source URLs when you capture a page; it does not upload captured content.
+- The extension passes captured content only to the River app on your Mac. It fetches article images, or the PDF you are viewing, from their source URLs when you capture a page; it does not upload captured content.
 
 The River app must be installed and running. Without it the extension stays idle.
 
@@ -58,7 +59,7 @@ Hands the page in the active tab (its text, images and a picture of the tab) to 
 - `nativeMessaging`: The extension's only job is to talk to the River app installed on the same computer. River asks for the page over this channel and the extension answers over it. There is no other way for the two to exchange the page.
 - `scripting`: When River asks for the page, the extension runs its bundled page reader in the active tab to read the text and structure and to extract the article. It runs only in response to a request from River.
 - `alarms`: Used to retry the connection to River every 30 seconds when River is not running, so the extension is ready once River starts. No other use.
-- Host permission `<all_urls>`: The user can capture any page they are looking at, so the page reader must be able to run on any site. The capture is started from River's menu, outside Chrome, so there is no click on the extension that would grant `activeTab`. The same permission is needed to take the picture of the visible tab and to download the images that belong to the article.
+- Host permission `<all_urls>`: The user can capture any page they are looking at, so the page reader must be able to run on any site. The capture is started from River's menu, outside Chrome, so there is no click on the extension that would grant `activeTab`. The same permission is needed to take the picture of the visible tab and to download the images that belong to the article, or the PDF file the tab is showing.
 
 **Remote code**
 
@@ -68,7 +69,7 @@ No, I am not using remote code. All code is in the package. The page reader bund
 
 What the extension handles, only when the user captures a page:
 
-- Website content: the text, images and a picture of the page being captured.
+- Website content: the text, images and a picture of the page being captured, and the PDF file when the tab is showing one.
 - Web history, in the narrow sense that the address and title of the captured page are included.
 
 Where it goes: only to the River app on the same Mac, through Chrome's native messaging. It is not sent to any server.

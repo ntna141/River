@@ -37,6 +37,13 @@ struct RiverMacApp: App {
                 }
                 .disabled(!appDelegate.updates.canCheck)
             }
+            CommandGroup(after: .newItem) {
+                Button("Import Files…") {
+                    appDelegate.importFiles()
+                }
+                .keyboardShortcut("i", modifiers: [.command, .shift])
+                .disabled(catchStage.isOpen)
+            }
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") {
                     appDelegate.openSettings()
@@ -52,6 +59,7 @@ struct RiverMacApp: App {
                 .environment(appDelegate.chrome)
                 .environment(appDelegate.commandLine)
                 .environment(appDelegate.updates)
+                .environment(\.importQueue, appDelegate.imports)
         }
     }
 }
@@ -77,6 +85,7 @@ private struct MainHost: View {
         .environment(appDelegate.chrome)
         .environment(appDelegate.commandLine)
         .environment(appDelegate.updates)
+        .environment(\.importQueue, appDelegate.imports)
         .background(WindowBinder { window in
             appDelegate.registerMainWindow(window)
         })

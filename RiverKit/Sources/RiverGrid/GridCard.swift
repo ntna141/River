@@ -12,12 +12,13 @@ public struct GridCard: Identifiable, Equatable, Sendable {
     public let hasLink: Bool
     public let isSnippet: Bool
     public let isPinned: Bool
+    public let format: String?
 
     public var hasPreview: Bool { image != nil }
 
     public init(
         id: ID, title: String, excerpt: String, image: String?, isTall: Bool, tags: [String], topics: [String],
-        appID: String?, hasLink: Bool, isSnippet: Bool, isPinned: Bool
+        appID: String?, hasLink: Bool, isSnippet: Bool, isPinned: Bool, format: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -30,6 +31,7 @@ public struct GridCard: Identifiable, Equatable, Sendable {
         self.hasLink = hasLink
         self.isSnippet = isSnippet
         self.isPinned = isPinned
+        self.format = format
     }
 
     public static func ordered(_ tags: [String], picked: String?, keepingLeading: Bool = false) -> [String] {

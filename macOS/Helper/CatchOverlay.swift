@@ -19,7 +19,7 @@ enum CatchOverlay {
         panel.canHide = false
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        let hosting = NSHostingView(rootView: content)
+        let hosting = NSHostingView(rootView: content.environment(\.isFloatingSolid, true))
         hosting.sizingOptions = []
         hosting.frame = NSRect(origin: .zero, size: frame.size)
         panel.contentView = hosting

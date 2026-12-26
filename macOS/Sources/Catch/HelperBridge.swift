@@ -11,6 +11,7 @@ final class LibraryRequest {
         case search(String)
         case startSearch
         case newNote
+        case importFiles
         case reopenLast
     }
 
@@ -51,9 +52,13 @@ final class ShortcutStore {
         hotKeys[action] ?? action.fallback
     }
 
+    func isTaken(_ hotKey: HotKey, besides action: ShortcutAction) -> Bool {
+        hotKeys.contains { $0.key != action && $0.value == hotKey }
+    }
+
     @discardableResult
     func update(_ action: ShortcutAction, to hotKey: HotKey) -> Bool {
-        guard hotKey.isValid, !hotKeys.contains(where: { $0.key != action && $0.value == hotKey }) else { return false }
+        guard hotKey.isValid, !isTaken(hotKey, besides: action) else { return false }
         hotKeys[action] = hotKey
         hotKey.save(forKey: action.preferenceKey)
         onChange(action, hotKey)
@@ -153,7 +158,7 @@ final class HelperBridge {
     }
 
     func press(_ action: ShortcutAction) {
-        if NSApp.isActive, action != .capture, let pid = process?.processIdentifier,
+        if NSApp.isActive, !action.isCapture, let pid = process?.processIdentifier,
            let helper = NSRunningApplication(processIdentifier: pid) {
             NSApp.yieldActivation(to: helper)
         }

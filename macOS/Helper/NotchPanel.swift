@@ -277,7 +277,7 @@ final class NotchPanelController: NSObject {
                 self?.dismiss("escape or click beside the sheet")
             }
         )
-        let hosting = NSHostingView(rootView: root)
+        let hosting = NSHostingView(rootView: root.environment(\.isFloatingSolid, true))
         hosting.sizingOptions = []
         hosting.frame = NSRect(origin: .zero, size: geometry.panelRect.size)
         hosting.autoresizingMask = [.width, .height]

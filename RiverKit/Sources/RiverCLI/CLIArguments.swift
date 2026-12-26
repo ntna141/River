@@ -50,7 +50,7 @@ struct CLIArguments {
         var filter = ItemFilter(tags: try tagNames("tag"), excludedTags: try tagNames("not-tag"))
         filter.isUntagged = flags.contains("untagged")
         filter.kinds = try (options["kind"] ?? []).map {
-            guard let kind = Item.Kind(rawValue: $0) else { throw CLIFailure.usage("--kind is note, doc, link or picture.") }
+            guard let kind = Item.Kind(rawValue: $0) else { throw CLIFailure.usage("--kind is note, doc, file, link or picture.") }
             return kind
         }
         filter.site = try option("source").map(Self.site)

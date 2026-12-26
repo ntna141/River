@@ -142,6 +142,7 @@ targets:
               NSExtensionActivationSupportsWebPageWithMaxCount: 1
               NSExtensionActivationSupportsWebURLWithMaxCount: 1
               NSExtensionActivationSupportsImageWithMaxCount: 100
+              NSExtensionActivationSupportsFileWithMaxCount: 100
               NSExtensionActivationSupportsText: true
     entitlements:
       path: iOS/Share/RiverShare.entitlements
@@ -221,6 +222,8 @@ targets:
         product: RiverDesign
       - package: RiverKit
         product: RiverMacCapture
+      - package: RiverKit
+        product: RiverWeb
       - package: RiverKit
         product: RiverCLI
       - package: RiverKit

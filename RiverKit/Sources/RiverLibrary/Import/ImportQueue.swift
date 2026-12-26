@@ -17,14 +17,18 @@ public actor ImportQueue {
 
         public let id: UUID
         public let url: URL?
+        public let name: String?
         public let status: Status
         public var failed: Bool { status == .failed }
 
         init(_ job: ImportJob) {
             id = job.id
-            url = if case .link(let url) = job.source { url } else { nil }
+            (url, name) = switch job.source {
+            case .link(let url): (url, nil)
+            case .file(_, let name): (nil, name)
+            }
             status = switch job.state {
-            case .pending: job.isImage ? .pending : .downloading
+            case .pending: job.isFile ? .pending : .downloading
             case .downloading: .downloading
             case .processing: .processing
             case .waitingForForeground: .waitingForForeground
@@ -33,35 +37,122 @@ public actor ImportQueue {
         }
     }
 
+    public enum Outcome: Sendable {
+        case saved, failed, cancelled
+    }
+
+    public struct Original: Sendable {
+        let file: URL
+        let name: String?
+
+        package init(file: URL, name: String? = nil) {
+            self.file = file
+            self.name = name
+        }
+    }
+
+    public struct Added: Equatable, Sendable {
+        public var saved = 0
+        public var duplicates = 0
+        public var failure: String?
+
+        package init(saved: Int = 0, duplicates: Int = 0, failure: String? = nil) {
+            self.saved = saved
+            self.duplicates = duplicates
+            self.failure = failure
+        }
+    }
+
     package let library: Library
     package let links: any LinkProcessing
-    private let processImage: @Sendable (ImportJob, Library) async throws -> Bool
+    private let processFile: @Sendable (ImportJob, Library) async throws -> Bool
     private let onSaved: @Sendable () async -> Void
-    private var image: (id: UUID, task: Task<Bool, Error>)?
+    private var cancelled: Set<UUID> = []
+    private var file: (id: UUID, task: Task<Bool, Error>)?
     private let log = Logger(subsystem: "River", category: "Imports")
 
     package init(
         library: Library, links: any LinkProcessing,
-        processImage: @escaping @Sendable (ImportJob, Library) async throws -> Bool = PhotoImport.process,
+        processFile: @escaping @Sendable (ImportJob, Library) async throws -> Bool = FileImport.process,
         onSaved: @escaping @Sendable () async -> Void = {}
     ) {
-        self.processImage = processImage
+        self.processFile = processFile
         self.library = library
         self.links = links
         self.onSaved = onSaved
     }
 
     @discardableResult
-    package func enqueueImages(_ files: [URL], notes: String = "", tags: [String] = []) async throws -> Int {
-        let images = try files.map { (file: $0, asset: try PhotoImport.key(of: $0)) }
-        return try await library.enqueueImages(images, notes: notes, tags: tags)
+    package func enqueueFiles(_ originals: [Original], notes: String = "", tags: [String] = []) async throws -> [UUID] {
+        let files = try originals.map { original in
+            try FileImport.check(original)
+            return (original: original, asset: try PhotoImport.key(of: original.file))
+        }
+        return try await library.enqueueFiles(files, notes: notes, tags: tags)
     }
 
     public func enqueueImage(_ image: Data) async throws -> Bool {
         let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
         try image.write(to: file)
-        return try await enqueueImages([file]) == 1
+        return try await !enqueueFiles([Original(file: file)]).isEmpty
+    }
+
+    public func add(_ files: [URL], tags: [String]) async -> Added {
+        var added = Added()
+        var jobs: [(id: UUID, name: String)] = []
+        for file in files {
+            let name = file.lastPathComponent
+            do {
+                if let id = try await stage(file, tags: tags) {
+                    jobs.append((id, name))
+                } else {
+                    added.duplicates += 1
+                }
+            } catch {
+                added.failure = (error as? FileImport.Failure)?.errorDescription ?? "Could not add \(name)"
+            }
+        }
+        await resumeFiles()
+        for job in jobs {
+            switch try? await outcome(of: job.id) {
+            case .saved: added.saved += 1
+            case .cancelled: break
+            case .failed, nil: added.failure = "Could not add \(job.name). Try again in Settings."
+            }
+        }
+        return added
+    }
+
+    private func stage(_ file: URL, tags: [String]) async throws -> UUID? {
+        let isScoped = file.startAccessingSecurityScopedResource()
+        defer { if isScoped { file.stopAccessingSecurityScopedResource() } }
+        try FileImport.check(Original(file: file, name: file.lastPathComponent))
+        let copy = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: copy) }
+        try FileManager.default.copyItem(at: file, to: copy)
+        return try await enqueueFiles([Original(file: copy, name: file.lastPathComponent)], tags: tags).first
+    }
+
+    public func enqueue(_ url: URL, tags: [String]) async throws -> UUID {
+        let job = ImportJob(url: url, page: nil, notes: "", tags: tags)
+        try await library.enqueueDownload(job)
+        await links.start(job)
+        return job.id
+    }
+
+    public func outcome(of id: UUID) async throws -> Outcome {
+        for await _ in await library.updates() {
+            guard let job = try await jobs().first(where: { $0.id == id }) else {
+                return cancelled.contains(id) ? .cancelled : .saved
+            }
+            if job.failed { return .failed }
+        }
+        return .cancelled
+    }
+
+    public func updates() async -> AsyncStream<Void> {
+        await library.updates()
     }
 
     public func jobs() async throws -> [Job] {
@@ -75,10 +166,10 @@ public actor ImportQueue {
         job.sessionID = nil
         job.state = .pending
         job.updated = Date()
-        if !job.isImage { job.ticket = UUID() }
+        if !job.isFile { job.ticket = UUID() }
         try await library.updateDownload(job, replacing: old)
-        if job.isImage {
-            await resumeImages()
+        if job.isFile {
+            await resumeFiles()
         } else {
             removeFiles(old)
             await links.start(job)
@@ -87,9 +178,10 @@ public actor ImportQueue {
 
     public func cancel(_ id: UUID) async throws {
         guard let job = try await library.downloads().first(where: { $0.id == id }) else { return }
+        cancelled.insert(id)
         try await library.cancelDownload(id)
-        if !job.isImage { await links.cancel(job) }
-        if image?.id == id { image?.task.cancel() }
+        if !job.isFile { await links.cancel(job) }
+        if file?.id == id { file?.task.cancel() }
         removeFiles(job)
     }
 
@@ -99,33 +191,33 @@ public actor ImportQueue {
 
     public func resume() async {
         async let downloads: Void = links.resume()
-        await resumeImages()
+        await resumeFiles()
         await downloads
     }
 
-    private func resumeImages() async {
+    private func resumeFiles() async {
         do {
-            if try await processImages() > 0 { await onSaved() }
+            if try await processFiles() > 0 { await onSaved() }
         } catch is CancellationError {
         } catch {
-            log.error("Cannot resume image imports: \(error.localizedDescription)")
+            log.error("Cannot resume file imports: \(error.localizedDescription)")
         }
     }
 
-    public func processImages(limit: Int = .max) async throws -> Int {
+    public func processFiles(limit: Int = .max) async throws -> Int {
         guard limit > 0 else { return 0 }
         var saved = 0
         for _ in 0..<limit {
             try Task.checkCancellation()
-            guard let job = try await library.nextImage() else { break }
-            if let image {
-                _ = await image.task.result
+            guard let job = try await library.nextFile() else { break }
+            if let file {
+                _ = await file.task.result
                 continue
             }
             try Task.checkCancellation()
             let task = Task { try await self.process(job) }
-            image = (job.id, task)
-            defer { image = nil }
+            file = (job.id, task)
+            defer { file = nil }
             do {
                 if try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() }) {
                     saved += 1
@@ -144,7 +236,7 @@ public actor ImportQueue {
         try await library.updateDownload(active, replacing: job)
         do {
             try Task.checkCancellation()
-            let saved = try await processImage(active, library)
+            let saved = try await processFile(active, library)
             removeFiles(job)
             return saved
         } catch is CancellationError {
@@ -158,7 +250,7 @@ public actor ImportQueue {
             failed.state = .failed
             failed.updated = Date()
             try await library.updateDownload(failed, replacing: active)
-            log.error("Cannot import image: \(error.localizedDescription)")
+            log.error("Cannot import a file: \(error.localizedDescription)")
             return false
         }
     }

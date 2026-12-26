@@ -144,10 +144,6 @@ private struct FuzzEditorRoot: View {
 }
 #endif
 
-extension EnvironmentValues {
-    @Entry var importQueue: ImportQueue? = nil
-}
-
 final class AppDelegate: NSObject, UIApplicationDelegate {
     let river = Result { try River() }
     lazy var imports = try? river.map { river in
@@ -187,7 +183,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             let processing = task is BGProcessingTask
             var success = false
             do {
-                _ = try await imports?.processImages(limit: processing ? .max : 1)
+                _ = try await imports?.processFiles(limit: processing ? .max : 1)
                 try Task.checkCancellation()
                 await river.embedInBackground()
                 try Task.checkCancellation()
