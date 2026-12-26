@@ -59,6 +59,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         RiverAppGroup: $(RIVER_APP_GROUP)
         RiverCloudContainer: $(RIVER_CLOUD_CONTAINER)
+        NSPhotoLibraryAddUsageDescription: River saves pictures you share to your photo library.
         BGTaskSchedulerPermittedIdentifiers: [$(RIVER_BUNDLE_PREFIX).river.share-sync, $(RIVER_BUNDLE_PREFIX).river.image-import]
         UIBackgroundModes: [remote-notification, fetch, processing]
         UILaunchScreen: {}

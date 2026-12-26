@@ -40,7 +40,6 @@ extension MarkdownEditor {
             self.canPickImages = canPickImages
         }
 
-        #if os(macOS)
         public struct FindQuery: Equatable {
             public var text = ""
             public var matchCase = false
@@ -63,11 +62,16 @@ extension MarkdownEditor {
         }
 
         public func endFind() {
+            #if os(macOS)
             guard let view else { return }
             view.window?.makeFirstResponder(view)
             view.call("river.endFind()")
+            #else
+            find(FindQuery(), step: 0, refresh: false) { _, _ in }
+            #endif
         }
-        #else
+
+        #if !os(macOS)
         public func endEditing() {
             view?.endEditing(true)
         }

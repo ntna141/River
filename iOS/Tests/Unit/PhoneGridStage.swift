@@ -139,7 +139,7 @@ final class StagedPan: UIPanGestureRecognizer {
         actions.pick = { [weak self] in self?.calls.append("pick \($0)") }
         actions.pin = { [weak self] in self?.calls.append("pin \($0)") }
         actions.delete = { [weak self] in self?.calls.append("delete \($0)") }
-        actions.toggleTag = { [weak self] in self?.calls.append("tag \($0) \($1) \($2)") }
+        actions.toggleTag = { [weak self] in self?.calls.append("tag \($0.sorted().joined(separator: " ")) \($1) \($2)") }
         actions.newTag = { [weak self] in self?.calls.append("new tag \($0)") }
         actions.copyText = { [weak self] in self?.calls.append("text \($0)") }
         actions.copyImage = { [weak self] in self?.calls.append("image \($0)") }

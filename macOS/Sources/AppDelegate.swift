@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import RiverDesign
 import RiverEditor
 import RiverHelperLink
 import RiverImages
@@ -229,7 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func importFiles() {
-        request.ask(.importFiles(nil))
+        request.ask(.importFiles)
         showWindow()
     }
 
@@ -254,11 +255,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .openSearch(let query, let tag, let origin):
             if !isOnboardingOpen {
                 request.ask(.search(query, LibraryModel.Filter(tag: tag, origin: origin)))
-            }
-            showWindow()
-        case .importFiles(let tag, let origin):
-            if !isOnboardingOpen {
-                request.ask(.importFiles(LibraryModel.Filter(tag: tag, origin: origin)))
             }
             showWindow()
         case .catchWindow:
@@ -292,6 +288,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 notchService.change(requestID: requestID, change)
             } else {
                 helper.sendNotchChanged(requestID: requestID, succeeded: false)
+            }
+        case .notchImport(let requestID, let paths, let tags):
+            if let notchService {
+                notchService.importFiles(requestID: requestID, paths: paths, tags: tags)
+            } else {
+                helper.sendNotchImported(requestID: requestID, HelperImport(saved: 0, duplicates: 0, failure: "River is not ready"))
             }
         case .retryModel:
             notchService?.retryModel()

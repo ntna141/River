@@ -4,10 +4,13 @@ import RiverUI
 import SwiftUI
 
 struct CaptureSheet: View {
+    private static let footerBottom: CGFloat = 16
+
     let activeTag: String?
     let pick: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(Toast.self) private var toast
     @State private var session: CaptureSession
     @State private var isZoomed = false
     @State private var isFileOpen = false
@@ -19,7 +22,7 @@ struct CaptureSheet: View {
         activeTag: String?,
         pick: @escaping (String) -> Void,
         createNote: @escaping @MainActor (FileID) async throws -> Void,
-        openEditor: @escaping @MainActor () async -> Void
+        openEditor: @escaping @MainActor () async -> Bool
     ) {
         self.activeTag = activeTag
         self.pick = pick
@@ -58,6 +61,14 @@ struct CaptureSheet: View {
             footer
         }
         .background((isReading ? Palette.well : Palette.raised).ignoresSafeArea())
+        .overlay { ShareDismissArea(session) }
+        .overlay(alignment: .bottomLeading) {
+            SharePanel(session, toast: toast, edge: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .confirming(toast)
+                .padding(.horizontal, 20)
+                .padding(.bottom, Self.footerBottom + Control.height)
+        }
         .fullScreenCover(isPresented: $isZoomed) {
             if let image = prepared.image {
                 ZoomableImageViewer(image: image)
@@ -69,7 +80,7 @@ struct CaptureSheet: View {
             }
         }
         .task {
-            await session.draft.follow()
+            await session.note.follow()
         }
     }
 
@@ -140,18 +151,13 @@ struct CaptureSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             CaptureTitle(session, focus: $focus)
 
-            HStack(spacing: 8) {
-                if let app = entry.app {
-                    SourceApp(name: app, link: entry.link)
-                }
-                Text(entry.day)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Palette.gray)
-                    .lineLimit(1)
-            }
-            .padding(.top, 8)
+            EntryTrail(entry, showsLink: false)
+                .padding(.top, 8)
 
-            ItemFacts(library: session.library, entry: entry, picked: activeTag, isAddingTag: $session.isAddingTag, pick: pick)
+            ItemFacts(
+                library: session.library, entry: entry, tags: session.note.tags, picked: activeTag,
+                isAddingTag: $session.isAddingTag, pick: pick
+            )
                 .padding(.top, 14)
 
             if let linkPreview = prepared.linkPreview {
@@ -179,14 +185,14 @@ struct CaptureSheet: View {
 
     private var capturedPage: some View {
         CapturedPage(session, margin: 20) {
-            CopyButton(text: prepared.capturedText, help: "Copy text")
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(EdgeInsets(top: 4, leading: 20, bottom: 14, trailing: 16))
+            Color.clear
+                .frame(height: 14)
         }
     }
 
     private var footer: some View {
         HStack(spacing: 8) {
+            ShareButton(session, in: .sheet)
             if isReading {
                 CreateNoteButton(session)
             } else {
@@ -199,7 +205,7 @@ struct CaptureSheet: View {
             }
         }
         .buttonStyle(.soft)
-        .padding(EdgeInsets(top: 12, leading: 20, bottom: 16, trailing: 20))
+        .padding(EdgeInsets(top: 12, leading: 20, bottom: Self.footerBottom, trailing: 20))
     }
 }
 
@@ -217,8 +223,10 @@ private struct FileViewer: View {
                     .foregroundStyle(Palette.ink)
                     .lineLimit(1)
                 Spacer(minLength: 12)
-                ShareFileButton(file)
-                    .buttonStyle(.icon(isFilled: false, size: 44))
+                ShareLink(item: file.url) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.icon(isFilled: false, size: 44))
                 Button("Close", systemImage: "xmark") { dismiss() }
                     .buttonStyle(.icon(isFilled: false, size: 44))
             }

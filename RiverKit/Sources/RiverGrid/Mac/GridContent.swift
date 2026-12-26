@@ -1,7 +1,7 @@
 #if os(macOS)
 import CoreGraphics
 
-public struct GridContent: Equatable {
+public struct GridContent: CardContent, Equatable {
     public var entries: [GridCard] = []
     public var similar: [GridCard] = []
     public var isSimilarLoading = false
@@ -19,7 +19,7 @@ public struct GridContent: Equatable {
 }
 
 @MainActor
-public struct GridActions {
+public struct GridActions: CardActions {
     public var open: (GridCard.ID) -> Void = { _ in }
     public var openBeside: ((GridCard.ID) -> Void)?
     public var toggleSelect: (GridCard.ID) -> Void = { _ in }

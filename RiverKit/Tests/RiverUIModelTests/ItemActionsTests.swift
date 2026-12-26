@@ -169,14 +169,13 @@ import Testing
             model.request.tag = "harbour"
             ItemActions(store: model, toast: toast).importFiles([file], with: ImportQueue(library: library))
             #expect(try await shows("Added", "checkmark", after: 1))
-            #expect(toast.isSpelledOut)
             #expect(try await library.items().first?.tags == ["harbour"])
             ItemActions(store: model, toast: toast).importFiles([file], with: ImportQueue(library: library))
             #expect(try await shows("Already in River", "checkmark", after: 3))
         }
     }
 
-    private actor FakeImports: LinkImports {
+    private actor FakeImports: Imports {
         let result: Result<ImportQueue.Outcome, any Error>
         private(set) var asked: [String] = []
 
@@ -187,6 +186,10 @@ import Testing
         func save(_ link: URL, tags: [String]) throws -> ImportQueue.Outcome {
             asked.append("\(link.absoluteString) \(tags)")
             return try result.get()
+        }
+
+        func add(_ files: [URL], tags: [String]) -> ImportQueue.Added {
+            ImportQueue.Added(saved: files.count)
         }
     }
 

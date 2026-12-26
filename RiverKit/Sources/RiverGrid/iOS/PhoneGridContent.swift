@@ -1,7 +1,7 @@
 #if os(iOS)
 import CoreGraphics
 
-public struct PhoneGridContent {
+public struct PhoneGridContent: CardContent {
     public var columns = 2
     public var entries: [GridCard] = []
     public var similar: [GridCard] = []
@@ -21,13 +21,13 @@ public struct PhoneGridContent {
 }
 
 @MainActor
-public struct PhoneGridActions {
+public struct PhoneGridActions: CardActions {
     public var open: (GridCard.ID) -> Void = { _ in }
     public var toggleSelect: (GridCard.ID) -> Void = { _ in }
     public var pick: (String) -> Void = { _ in }
     public var pin: (GridCard.ID) -> Void = { _ in }
     public var delete: (GridCard.ID) -> Void = { _ in }
-    public var toggleTag: (GridCard.ID, String, Bool) -> Void = { _, _, _ in }
+    public var toggleTag: (Set<GridCard.ID>, String, Bool) -> Void = { _, _, _ in }
     public var newTag: (GridCard.ID) -> Void = { _ in }
     public var copyText: (GridCard.ID) -> Void = { _ in }
     public var copyImage: (GridCard.ID) -> Void = { _ in }

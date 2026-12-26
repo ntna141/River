@@ -620,25 +620,29 @@ public actor Library {
     }
 
     @discardableResult
-    public func save(_ text: String, of id: Item.ID, basedOn version: Data) throws -> (text: String, version: Data) {
+    public func save(
+        _ text: String, of id: Item.ID, basedOn version: Data
+    ) throws -> (text: String, version: Data, typedVersion: Data) {
         try write { try save($0, text, of: id, basedOn: version) }
     }
 
     private func save(
         _ db: Database, _ text: String, of id: Item.ID, basedOn version: Data
-    ) throws -> (text: String, version: Data) {
+    ) throws -> (text: String, version: Data, typedVersion: Data) {
         let (doc, stored) = try Docs.load(db, id, author: author)
+        let typedVersion: Data
         if version != stored.version, let fork = doc.fork(at: version) {
             try fork.setText(text)
-            try doc.merge(fork)
+            typedVersion = try doc.merge(fork) ? fork.version : doc.version
         } else {
             try doc.setText(text)
+            typedVersion = doc.version
         }
         if doc.version != stored.version {
             try Docs.save(db, doc, over: stored)
             try CloudStore.markDirty(db, .item(id))
         }
-        return (try doc.item.text, doc.version)
+        return (try doc.item.text, doc.version, typedVersion)
     }
 
     package func edit(_ text: String, of id: Item.ID, basedOn version: Data, at date: Date = Date()) throws {

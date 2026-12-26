@@ -68,9 +68,11 @@ public final class RemoteNotes: NoteStore {
         }
     }
 
-    public func save(_ text: String, of id: Item.ID, basedOn version: Data) async throws -> (text: String, version: Data) {
+    public func save(
+        _ text: String, of id: Item.ID, basedOn version: Data
+    ) async throws -> (text: String, version: Data, typedVersion: Data) {
         switch await ask(.save(itemID: id.rawValue, text: text, version: version)) {
-        case .text(let text, let version): return (text, version)
+        case .saved(let text, let version, let typedVersion): return (text, version, typedVersion)
         case .gone: throw LibraryError.unknownItem(id)
         default: throw Failure()
         }

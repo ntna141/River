@@ -8,12 +8,14 @@ struct CaptureSheet: View {
     private static let side: CGFloat = 320
     private static let inset: CGFloat = 28
     private static let gap: CGFloat = 14
+    private static let room = side - inset * 2
     private static let footerHeight = Control.height + gap * 2
 
     let tag: String?
     let close: () -> Void
     let pick: (String) -> Void
     private let hasStage: Bool
+    @Environment(Toast.self) private var toast
     @State private var session: CaptureSession
     @State private var size: CGSize
     @FocusState private var focus: CaptureField?
@@ -21,7 +23,7 @@ struct CaptureSheet: View {
     init(
         library: Library, prepared: PreparedCapture, tag: String?, close: @escaping () -> Void,
         pick: @escaping (String) -> Void, createNote: @escaping @MainActor (FileID) async throws -> Void,
-        openEditor: @escaping @MainActor () async -> Void
+        openEditor: @escaping @MainActor () async -> Bool
     ) {
         self.tag = tag
         self.close = close
@@ -79,6 +81,14 @@ struct CaptureSheet: View {
                 .background(Palette.raised)
         }
         .frame(width: size.width, height: size.height)
+        .overlay { ShareDismissArea(session) }
+        .overlay(alignment: .bottomTrailing) {
+            SharePanel(session, toast: toast, edge: .leading)
+                .frame(width: Self.room, alignment: .leading)
+                .confirming(toast)
+                .padding(.bottom, bottomPadding + Control.height)
+                .padding(.trailing, Self.inset)
+        }
         .background {
             Color.clear
                 .focusable()
@@ -91,9 +101,15 @@ struct CaptureSheet: View {
                 focus = nil
             }
         }
-        .background(EscapeKey(isEnabled: !session.isAddingTag, action: close))
+        .background(EscapeKey(isEnabled: !session.isAddingTag) {
+            if session.isSharing {
+                session.closeSharing()
+            } else {
+                close()
+            }
+        })
         .task {
-            await session.draft.follow()
+            await session.note.follow()
         }
     }
 
@@ -133,11 +149,6 @@ struct CaptureSheet: View {
             }
             .padding(EdgeInsets(top: 4, leading: 28, bottom: 14, trailing: 20))
         }
-        .overlay(alignment: .topTrailing) {
-            CopyButton(text: prepared.capturedText, help: "Copy text")
-                .background(Palette.card, in: Control.chip)
-                .padding(12)
-        }
         .frame(maxWidth: CapturedNote.column + 56)
     }
 
@@ -146,22 +157,17 @@ struct CaptureSheet: View {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     CaptureTitle(session, focus: $focus)
-                    HStack(spacing: 8) {
-                        if let app = entry.app {
-                            SourceApp(name: app, bundleID: entry.appID, link: entry.link)
-                        }
-                        Text(entry.day)
-                            .font(.system(size: 12))
-                            .foregroundStyle(Palette.gray)
-                            .lineLimit(1)
-                    }
-                    .padding(.top, 4)
+                    EntryTrail(entry, showsLink: false)
+                        .padding(.top, 4)
                 }
                 Spacer(minLength: 0)
-                CloseButton(action: close, isEscapeOn: !session.isAddingTag, isFilled: false)
+                CloseButton(action: close, isEscapeOn: !session.isAddingTag && !session.isSharing, isFilled: false)
                     .offset(y: -3)
             }
-            ItemFacts(library: session.library, entry: entry, picked: tag, isAddingTag: $session.isAddingTag, pick: pick)
+            ItemFacts(
+                library: session.library, entry: entry, tags: session.note.tags, picked: tag,
+                isAddingTag: $session.isAddingTag, pick: pick
+            )
                 .padding(.top, 14)
             Rectangle()
                 .fill(Palette.line)
@@ -170,9 +176,8 @@ struct CaptureSheet: View {
             CaptureNotes(session, focus: $focus)
                 .frame(maxHeight: .infinity)
             HStack(spacing: 8) {
+                ShareButton(session, in: .sheet)
                 if let opened = prepared.opened {
-                    ShareFileButton(opened)
-                        .buttonStyle(.icon)
                     Button("Open file", systemImage: "arrow.up.forward.app") { NSWorkspace.shared.open(opened.url) }
                         .buttonStyle(.icon)
                         .help("Open a copy in its own app")
@@ -183,7 +188,11 @@ struct CaptureSheet: View {
             .padding(.top, 16)
         }
         .padding([.top, .horizontal], Self.inset)
-        .padding(.bottom, prepared.canToggle ? Self.gap : Self.inset)
+        .padding(.bottom, bottomPadding)
+    }
+
+    private var bottomPadding: CGFloat {
+        prepared.canToggle ? Self.gap : Self.inset
     }
 
     private static func fitting(_ aspect: Double, margin: CGFloat) -> CGSize {

@@ -56,7 +56,7 @@ public actor ImportQueue {
         public var duplicates = 0
         public var failure: String?
 
-        package init(saved: Int = 0, duplicates: Int = 0, failure: String? = nil) {
+        public init(saved: Int = 0, duplicates: Int = 0, failure: String? = nil) {
             self.saved = saved
             self.duplicates = duplicates
             self.failure = failure

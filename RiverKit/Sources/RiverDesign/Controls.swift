@@ -162,11 +162,25 @@ public struct ToolButton: View {
 }
 
 public struct SearchGroup<Field: View, Status: View>: View {
+    #if os(macOS)
+    private static var widest: CGFloat { 238 * Toolbar.scale }
+    #else
+    private static var widest: CGFloat { .infinity }
+    #endif
+    private let isEmpty: Bool
+    private let height: CGFloat
+    private let clear: () -> Void
     private let focus: () -> Void
     private let field: Field
     private let status: Status
 
-    public init(focus: @escaping () -> Void, @ViewBuilder field: () -> Field, @ViewBuilder status: () -> Status) {
+    public init(
+        isEmpty: Bool, height: CGFloat = Toolbar.barHeight, clear: @escaping () -> Void, focus: @escaping () -> Void,
+        @ViewBuilder field: () -> Field, @ViewBuilder status: () -> Status
+    ) {
+        self.isEmpty = isEmpty
+        self.height = height
+        self.clear = clear
         self.focus = focus
         self.field = field()
         self.status = status()
@@ -178,16 +192,30 @@ public struct SearchGroup<Field: View, Status: View>: View {
                 .font(Toolbar.symbol)
                 .foregroundStyle(Palette.gray)
                 .frame(width: Toolbar.buttonSize, height: Toolbar.buttonSize)
-                .contentShape(.rect)
-                .onTapGesture(perform: focus)
-            field
-                .frame(minWidth: 130, idealWidth: 238 * Toolbar.scale, maxWidth: 238 * Toolbar.scale)
-                .frame(height: Toolbar.buttonSize)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            HStack(spacing: 7) {
+                field
+                    .frame(maxWidth: .infinity)
+                if !isEmpty {
+                    Button("Clear search", systemImage: "xmark", action: clear)
+                        .buttonStyle(.icon(isFilled: true, size: 22, font: .system(size: 10, weight: .bold), corner: 11))
+                }
+            }
+            .frame(minWidth: 130, idealWidth: 238 * Toolbar.scale, maxWidth: Self.widest)
+            .frame(height: height - Toolbar.padding * 2)
             status
                 .font(Toolbar.status)
                 .foregroundStyle(Palette.gray)
                 .lineLimit(1)
+                .padding(.leading, isEmpty ? 0 : 5)
                 .padding(.trailing, 11 * Toolbar.scale)
+        }
+        .background {
+            Color.clear
+                .contentShape(.rect)
+                .onTapGesture(perform: focus)
+                .accessibilityHidden(true)
         }
         .toolbarGroup()
     }
@@ -218,12 +246,14 @@ public struct SearchStatus: View {
                 Text("\(count)")
                     .monospacedDigit()
                     .fixedSize()
+                    .allowsHitTesting(false)
             }
         case .preparing:
             ViewThatFits(in: .horizontal) {
                 Text("Preparing search")
                 Text("Preparing")
             }
+            .allowsHitTesting(false)
         case .downloading(let fraction):
             let percent = Int(fraction * 100)
             ViewThatFits(in: .horizontal) {

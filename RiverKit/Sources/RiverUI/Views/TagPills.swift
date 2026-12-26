@@ -80,6 +80,132 @@ public struct PillIconButton: View {
     }
 }
 
+public struct TagName: View {
+    private let tag: String
+
+    public init(_ tag: String) {
+        self.tag = tag
+    }
+
+    public var body: some View {
+        Text("#\(tag)")
+            .font(Control.strong)
+            .foregroundStyle(Palette.ink)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.leading, 11)
+            .padding(.trailing, 4)
+            .frame(height: Control.height)
+            .contentShape(.rect)
+    }
+}
+
+public struct SelectedTagPill<Name: View>: View {
+    private let isWorking: Bool
+    private let canRefresh: Bool
+    private let undo: LibraryModel.TagUndo?
+    private let isModelReady: Bool
+    private let isLifted: Bool
+    private let showsTooltips: Bool
+    private let autoTag: () -> Void
+    private let rename: () -> Void
+    private let refresh: () -> Void
+    private let performUndo: () -> Void
+    private let hoverUndo: ((Bool) -> Void)?
+    private let name: Name
+
+    public init(
+        isWorking: Bool,
+        canRefresh: Bool,
+        undo: LibraryModel.TagUndo?,
+        isModelReady: Bool,
+        isLifted: Bool = false,
+        showsTooltips: Bool = false,
+        autoTag: @escaping () -> Void,
+        rename: @escaping () -> Void,
+        refresh: @escaping () -> Void,
+        performUndo: @escaping () -> Void,
+        hoverUndo: ((Bool) -> Void)? = nil,
+        @ViewBuilder name: () -> Name
+    ) {
+        self.isWorking = isWorking
+        self.canRefresh = canRefresh
+        self.undo = undo
+        self.isModelReady = isModelReady
+        self.isLifted = isLifted
+        self.showsTooltips = showsTooltips
+        self.autoTag = autoTag
+        self.rename = rename
+        self.refresh = refresh
+        self.performUndo = performUndo
+        self.hoverUndo = hoverUndo
+        self.name = name()
+    }
+
+    public var body: some View {
+        HStack(spacing: 4) {
+            name
+
+            Rectangle()
+                .fill(Palette.faint)
+                .frame(width: 1, height: 12)
+
+            HStack(spacing: 2) {
+                if isWorking {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.72)
+                        .frame(width: 22, height: 20)
+                } else {
+                    PillIconButton(
+                        symbol: "bolt",
+                        label: isModelReady ? "Auto-tag" : "Preparing model…",
+                        isEnabled: isModelReady,
+                        showTooltip: showsTooltips,
+                        action: autoTag
+                    )
+                }
+                PillIconButton(symbol: "pencil", label: "Rename", showTooltip: showsTooltips, action: rename)
+                if canRefresh, !isWorking {
+                    PillIconButton(
+                        symbol: "arrow.clockwise",
+                        label: isModelReady ? "Refresh auto-tags" : "Preparing model…",
+                        isActive: true,
+                        isEnabled: isModelReady,
+                        showTooltip: showsTooltips,
+                        action: refresh
+                    )
+                }
+                if let undo, !isWorking {
+                    PillIconButton(
+                        symbol: "arrow.uturn.backward",
+                        label: undo.label,
+                        isActive: true,
+                        showTooltip: showsTooltips,
+                        onHoverChange: hoverUndo,
+                        action: performUndo
+                    )
+                }
+            }
+            .padding(.trailing, 4)
+        }
+        .frame(height: Control.height)
+        .background {
+            if isLifted {
+                Control.shape
+                    .fill(Palette.raised)
+                    .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
+            }
+            Control.shape
+                .fill(Palette.chip)
+            if isLifted {
+                Control.shape
+                    .strokeBorder(Palette.edge)
+            }
+        }
+    }
+}
+
 public struct TagDraftPill: View {
     public let initial: String
     public var minWidth: CGFloat = 24

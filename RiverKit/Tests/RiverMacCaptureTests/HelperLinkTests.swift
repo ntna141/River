@@ -98,6 +98,11 @@ import Testing
         let decoded = try JSONDecoder().decode(HelperCommand.self, from: payload)
         #expect(decoded == command)
 
+        let imported = HelperCommand.notchImported(requestID: requestID, HelperImport(saved: 1, duplicates: 2, failure: "Could not add plan.pdf"))
+        var importBuffer = try HelperFrame.encode(imported)
+        let importPayload = try #require(HelperFrame.take(from: &importBuffer))
+        #expect(try JSONDecoder().decode(HelperCommand.self, from: importPayload) == imported)
+
         let changes: [HelperChange] = [
             .pin(itemID: "a", isPinned: false), .movePin(itemID: "a", afterID: nil, beforeID: "b"), .tag(itemIDs: ["a", "b"], tag: "work"),
             .untag(itemIDs: ["a"], tag: "work"), .delete(itemIDs: ["a"]), .restore(itemIDs: ["a"]), .copyText(itemID: "a"),
@@ -106,6 +111,7 @@ import Testing
         let events: [HelperEvent] = [
             .notchSearch(requestID: requestID, query: "notch", tag: "work", origin: nil, limit: 30),
             .openSearch(query: "", tag: nil, origin: "example.com"), .press(.note),
+            .notchImport(requestID: requestID, paths: ["/tmp/plan.pdf"], tags: ["work"]),
         ]
         for event in events + changes.map({ .notchChange(requestID: requestID, $0) }) {
             var eventBuffer = try HelperFrame.encode(event)

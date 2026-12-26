@@ -41,31 +41,24 @@ struct NotchGeometry: Equatable {
     }
 }
 
-@MainActor @Observable
+@MainActor
 final class NotchNoteSession {
-    let id = UUID()
-    let note: OpenNote
+    let editing: NoteSession
     let isNew: Bool
     let openedDirectly: Bool
-    let controller = MarkdownEditor.Controller(canPickImages: false)
-    let preparedEditor: PreparedEditor?
-    var isEditorShown: Bool
-    var isAddingTag = false
     var place: MarkdownEditor.Controller.Place?
-    var isFindOpen = false
 
-    func closeFind() {
-        withAnimation(.bar) { isFindOpen = false }
-        controller.endFind()
-    }
+    var note: OpenNote { editing.note }
 
-    init(note: OpenNote, isNew: Bool, openedDirectly: Bool, prepared: PreparedEditor?, toast: Toast) {
-        self.note = note
+    init(
+        note: OpenNote, isNew: Bool, openedDirectly: Bool, prepared: PreparedEditor?,
+        place: MarkdownEditor.Controller.Place? = nil, toast: Toast
+    ) {
+        editing = NoteSession(note, prepared: prepared, canPickImages: false)
         self.isNew = isNew
         self.openedDirectly = openedDirectly
-        preparedEditor = prepared
-        isEditorShown = prepared != nil
-        note.tags.reportFailures(to: toast)
+        self.place = place
+        note.reportFailures(to: toast)
     }
 }
 
@@ -88,6 +81,14 @@ enum NotchMode: NotchContent {
 
     var isCapture: Bool {
         if case .capture = self { true } else { false }
+    }
+
+    @MainActor var shared: (any Shareable)? {
+        switch self {
+        case .search: nil
+        case .note(let session): session.editing
+        case .capture(let session): session
+        }
     }
 
     @MainActor var note: OpenNote? {
@@ -135,11 +136,11 @@ struct NotchRootView: View {
     let onOpenEntry: (LibraryEntry) -> Void
     let onBackToSearch: () -> Void
     let onOpenInRiver: () -> Void
+    let onImport: () -> Void
     let onDismiss: () -> Void
 
     @State private var isDragging = false
-    @State private var isTaggingCard = false
-    @State private var isAdding = false
+    @State private var screen = LibraryScreen()
     @State private var tagTarget: TagTarget?
 
     private enum Shelves {
@@ -189,8 +190,8 @@ struct NotchRootView: View {
 
     private var isAddingTag: Bool {
         switch state.mode {
-        case .search: isTaggingCard
-        case .note(let session): session.isAddingTag
+        case .search: screen.panel == .cardTags
+        case .note(let session): session.editing.isAddingTag
         case .capture(let session): session.isAddingTag
         }
     }
@@ -214,8 +215,10 @@ struct NotchRootView: View {
             Color.clear
                 .contentShape(.rect)
                 .onTapGesture {
-                    if isAdding {
-                        isAdding = false
+                    if screen.panel == .add {
+                        screen.close(.add)
+                    } else if let shared = state.mode.shared, shared.isSharing {
+                        shared.closeSharing()
                     } else {
                         onDismiss()
                     }
@@ -256,7 +259,7 @@ struct NotchRootView: View {
                 .disabled(!state.isExpanded || !state.mode.isSearch)
                 .opacity(0)
                 .accessibilityHidden(true)
-            Button("Import File", action: importFiles)
+            Button("Import File", action: onImport)
                 .keyboardShortcut("i", modifiers: [.command, .shift])
                 .disabled(!state.isExpanded || !state.mode.isSearch)
                 .opacity(0)
@@ -271,21 +274,18 @@ struct NotchRootView: View {
         .onChange(of: state.isExpanded) { _, isExpanded in
             if !isExpanded {
                 closeTagPicker()
-                isAdding = false
+                state.mode.shared?.closeSharing()
             }
         }
-        .onChange(of: state.mode.kind) {
-            isTaggingCard = false
-            isAdding = false
-        }
-        .onChange(of: bridge.search.query) { isAdding = false }
-        .onChange(of: isAdding) { _, isOpen in
-            if !isOpen, state.isExpanded, state.mode.isSearch { focusSearch() }
-        }
-        .onChange(of: isTaggingCard) { _, isTagging in
-            if isTagging {
+        .onChange(of: state.mode.kind) { screen.closePanel() }
+        .onChange(of: bridge.search.query) { screen.close(.add) }
+        .onChange(of: screen.panel) { shown, next in
+            if shown == .add, next == nil, state.isExpanded, state.mode.isSearch {
+                focusSearch()
+            }
+            if next == .cardTags {
                 bridge.holdUpdates()
-            } else {
+            } else if shown == .cardTags {
                 bridge.releaseUpdates()
             }
         }
@@ -304,10 +304,12 @@ struct NotchRootView: View {
                 }
                 .frame(width: state.geometry.expandedWidth, height: Height.sheet, alignment: .top)
                 .overlay {
-                    if isAdding {
+                    if screen.panel == .add {
                         Color.clear
                             .contentShape(.rect)
-                            .onTapGesture { isAdding = false }
+                            .onTapGesture { screen.close(.add) }
+                    } else if let shared = state.mode.shared {
+                        ShareDismissArea(shared)
                     }
                 }
                 .overlay(alignment: .topTrailing) {
@@ -332,15 +334,15 @@ struct NotchRootView: View {
             header(
                 note: session.note,
                 entry: session.note.entry.flatMap { $0.app != nil || !session.isNew ? $0 : nil },
-                isAddingTag: Bindable(session).isAddingTag, inset: 20
+                isAddingTag: Bindable(session.editing).isAddingTag, inset: 20
             )
             .opacity(session.note.draft.isGone ? 0 : 1)
             .allowsHitTesting(!session.note.draft.isGone)
-            if session.isFindOpen, !session.note.draft.isGone {
+            if session.editing.isFinding, !session.note.draft.isGone {
                 NoteFindBar(
-                    controller: session.controller, text: session.note.draft.text, close: session.closeFind
+                    controller: session.editing.controller, text: session.note.draft.text, close: session.editing.closeFind
                 )
-                .id(session.id)
+                .id(ObjectIdentifier(session))
                 .padding(.horizontal, 20)
                 .transition(.bar(from: .top))
             }
@@ -358,7 +360,7 @@ struct NotchRootView: View {
             BackChip(help: "Back to search (⌘[)", action: onBackToSearch)
             if let entry {
                 ViewThatFits(in: .horizontal) {
-                    EntryTrail(entry: entry, showsLink: false)
+                    EntryTrail(entry, showsLink: false)
                         .fixedSize()
                     Text(entry.day)
                 }
@@ -366,22 +368,19 @@ struct NotchRootView: View {
                 .foregroundStyle(Palette.gray)
                 .lineLimit(1)
             }
-            TagList(
-                names: note.tags.names, available: note.tags.available, picked: nil, isAdding: isAddingTag, isInline: true,
-                pick: { tag in
-                    Task {
-                        await note.draft.flush()
-                        bridge.pick(tag, from: note.entry)
-                        onBackToSearch()
-                    }
-                },
-                add: note.tags.add, remove: note.tags.remove
-            )
+            TagList(note.tags, picked: nil, isAdding: isAddingTag, isInline: true) { tag in
+                Task {
+                    await note.draft.flush()
+                    bridge.pick(tag, from: note.entry)
+                    onBackToSearch()
+                }
+            }
             if case .note(let session) = state.mode {
-                Button(session.isFindOpen ? "Close Find" : "Find in note", systemImage: "magnifyingglass", action: find)
-                    .buttonStyle(.icon(isFilled: session.isFindOpen, size: 24))
-                    .help(session.isFindOpen ? "Close Find (⌘F)" : "Find in note (⌘F)")
-                    .disabled(!session.isEditorShown || session.note.draft.isGone)
+                let isFinding = session.editing.isFinding
+                Button(isFinding ? "Close Find" : "Find in note", systemImage: "magnifyingglass", action: find)
+                    .buttonStyle(.icon(isFilled: isFinding, size: 24))
+                    .help(isFinding ? "Close Find (⌘F)" : "Find in note (⌘F)")
+                    .disabled(!session.editing.canFind)
             }
         }
         .padding(EdgeInsets(top: Corner.top, leading: inset, bottom: 0, trailing: Corner.room))
@@ -393,8 +392,8 @@ struct NotchRootView: View {
         case .search:
             searchContent
         case .note(let session):
-            NotchNoteContent(bridge: bridge, session: session, toast: state.toast)
-                .id(session.id)
+            NotchNoteContent(bridge: bridge, session: session)
+                .id(ObjectIdentifier(session))
         case .capture(let session):
             NotchCaptureContent(session: session)
                 .id(ObjectIdentifier(session))
@@ -442,7 +441,7 @@ struct NotchRootView: View {
 
     @ViewBuilder private var searchContent: some View {
         if bridge.isEmpty && !bridge.search.isNarrowed {
-            Text("No items in your library yet")
+            Text(bridge.search.request.emptyMessage)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Palette.gray)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -499,7 +498,7 @@ struct NotchRootView: View {
                 .frame(height: rowMetrics.height)
                 .clipped()
         } else if place == .first, bridge.isEmpty, bridge.search.picked != nil {
-            Text(bridge.search.request.tag == nil ? "Nothing from here yet" : "No items with this tag yet")
+            Text(bridge.search.request.emptyMessage)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Palette.gray)
                 .frame(maxWidth: .infinity)
@@ -513,18 +512,16 @@ struct NotchRootView: View {
     private func row(_ shelf: Shelf, at place: Shelves) -> some View {
         LibraryGrid(
             presentation: .row(rowMetrics),
-            entries: Array(shelf.entries.prefix(Self.shelfLimit)),
+            list: EntryList(
+                Array(shelf.entries.prefix(Self.shelfLimit)), query: bridge.search.query, tag: bridge.search.picked,
+                userTags: bridge.userTags
+            ),
+            actions: EntryActions(actions, open: onOpenEntry, pick: bridge.toggle) { actions.delete([$0.id]) {} },
             fetchImage: { [weak bridge] file, maxSide in
                 await bridge?.fetchThumbnail(file: file, maxSide: maxSide)
             },
-            query: bridge.search.query,
-            tag: bridge.search.picked,
-            userTags: bridge.userTags,
             allowsSelection: false,
             allowsPinDrag: shelf.allowsPinDrag,
-            open: onOpenEntry,
-            pick: bridge.toggle,
-            pin: actions.togglePin,
             move: actions.movePin,
             dragging: { active in
                 isDragging = active
@@ -534,25 +531,18 @@ struct NotchRootView: View {
                     bridge.releaseUpdates()
                 }
             },
-            delete: { entry in
-                actions.delete([entry.id]) {}
-            },
-            toggleTag: actions.toggleTag,
             newTag: { ids, card in
                 guard let entry = shelf.entries.first(where: { ids.contains($0.id) }) else { return }
                 tagTarget = TagTarget(entry: entry, shelf: place, card: card, tags: entry.topics)
-                isTaggingCard = true
+                screen.open(.cardTags)
             },
-            copyText: actions.copyText,
-            copyImage: actions.copyImage,
-            copyLink: actions.copyLink,
             moreTitle: shelf.entries.count > Self.shelfLimit && shelf.openMore != nil ? "More in River" : nil,
             openMore: shelf.openMore ?? {}
         )
         .popover(
             isPresented: Binding(
-                get: { isTaggingCard && tagTarget?.shelf == place },
-                set: { if !$0 { isTaggingCard = false } }
+                get: { screen.panel == .cardTags && tagTarget?.shelf == place },
+                set: { if !$0 { screen.close(.cardTags) } }
             ),
             attachmentAnchor: .rect(.rect(tagTarget?.card ?? .zero)), arrowEdge: .trailing
         ) {
@@ -563,7 +553,7 @@ struct NotchRootView: View {
                     startsWithNewTag: true,
                     toggle: tagCard,
                     create: { tagCard($0, add: true) },
-                    close: { isTaggingCard = false }
+                    close: { screen.close(.cardTags) }
                 )
                 .frostedPopover()
             }
@@ -581,10 +571,10 @@ struct NotchRootView: View {
     }
 
     private func closeTagPicker() {
-        isTaggingCard = false
+        screen.closePanel()
         switch state.mode {
         case .search: break
-        case .note(let session): session.isAddingTag = false
+        case .note(let session): session.editing.isAddingTag = false
         case .capture(let session): session.isAddingTag = false
         }
     }
@@ -622,50 +612,59 @@ struct NotchRootView: View {
 
     private var floatingBottomBar: some View {
         HStack(spacing: Toolbar.gap) {
-            MorphingBar(state.mode.kind) {
-                mainTools
-            }
-            if !state.mode.isCapture {
+            if hasMainTools {
                 MorphingBar(state.mode.kind) {
-                    sideTool
+                    mainTools
                 }
-                .overlay(alignment: .bottomTrailing) { addPanel }
                 .transition(.bar(from: .top))
             }
+            MorphingBar(state.mode.kind) {
+                sideTool
+            }
+            .overlay(alignment: .bottomTrailing) { addPanel }
+            .overlay(alignment: .bottomTrailing) { sharePanel }
         }
         .confirming(state.toast)
         .animation(.bar, value: state.mode.kind)
     }
 
+    private var hasMainTools: Bool {
+        guard case .capture(let session) = state.mode else { return true }
+        return !session.prepared.captured.isEmpty || session.prepared.opened != nil
+    }
+
     private var addPanel: some View {
         ZStack(alignment: .bottomTrailing) {
-            if isAdding {
+            if screen.panel == .add {
                 AddPanel(
-                    importFiles: importFiles,
+                    importFiles: onImport,
                     saveLink: { link in
-                        isAdding = false
+                        screen.close(.add)
                         actions.saveLink(link, tags: bridge.search.request.tag.map { [$0] } ?? [], with: bridge)
                     },
                     newNote: onStartNewNote,
-                    close: { isAdding = false }
+                    close: { screen.close(.add) }
                 )
                 .transition(.bar(from: .bottomTrailing))
             }
         }
         .fixedSize()
-        .padding(.bottom, Toolbar.badgeSize + Toolbar.gap)
-        .animation(.bar, value: isAdding)
+        .padding(.bottom, Toolbar.barHeight + Toolbar.gap)
+        .animation(.bar, value: screen.panel == .add)
     }
 
-    private func importFiles() {
-        bridge.importFilesInApp()
-        onDismiss()
+    @ViewBuilder private var sharePanel: some View {
+        if let shared = state.mode.shared {
+            SharePanel(shared, toast: state.toast)
+                .fixedSize()
+                .padding(.bottom, Toolbar.barHeight)
+        }
     }
 
     @ViewBuilder private var mainTools: some View {
         switch state.mode {
         case .search:
-            SearchGroup(focus: focusSearch) {
+            SearchGroup(isEmpty: bridge.search.query.isEmpty, clear: { bridge.search.query = "" }, focus: focusSearch) {
                 SearchTextField(
                     text: Bindable(bridge).search.query,
                     placeholder: "Search",
@@ -675,12 +674,13 @@ struct NotchRootView: View {
                 )
             } status: {
                 SearchStatus(
-                    readiness: searchReadiness, count: bridge.search.request.isSearch ? bridge.matches.count + bridge.similar.count : nil,
+                    readiness: SearchReadiness(bridge.modelStatus),
+                    count: bridge.search.request.isSearch ? bridge.matches.count + bridge.similar.count : nil,
                     retry: bridge.retryModel
                 )
             }
         case .note(let session):
-            FormattingToolbar(controller: session.controller)
+            FormattingToolbar(controller: session.editing.controller)
         case .capture(let session):
             HStack(spacing: Toolbar.itemSpacing) {
                 if !session.prepared.captured.isEmpty {
@@ -690,15 +690,6 @@ struct NotchRootView: View {
                         isActive: session.showsText
                     ) {
                         session.showsText.toggle()
-                    }
-                    BarDivider()
-                }
-                if session.entry.picture != nil {
-                    ToolButton(symbol: "photo", help: "Copy image") { actions.copyImage(session.entry) }
-                }
-                if !session.prepared.capturedText.isEmpty {
-                    ToolButton(symbol: "square.on.square", help: "Copy text") {
-                        state.toast.copyText(session.prepared.capturedText)
                     }
                 }
                 if let opened = session.prepared.opened {
@@ -712,24 +703,14 @@ struct NotchRootView: View {
     @ViewBuilder private var sideTool: some View {
         switch state.mode {
         case .search:
-            ToolButton(symbol: "plus", help: "Add", isActive: isAdding) { isAdding.toggle() }
+            ToolButton(symbol: "plus", help: "Add", isActive: screen.panel == .add) { screen.toggle(.add) }
                 .toolbarGroup()
         case .note(let session):
-            ToolButton(symbol: "square.on.square", help: "Copy text") {
-                state.toast.copyText(session.note.draft.text)
-            }
-            .toolbarGroup()
-        case .capture:
-            EmptyView()
-        }
-    }
-
-    private var searchReadiness: SearchReadiness {
-        switch bridge.modelStatus {
-        case .ready: .ready
-        case .preparing: .preparing
-        case .downloading(let fraction): .downloading(fraction)
-        case .failed: .failed
+            ShareButton(session.editing)
+                .toolbarGroup()
+        case .capture(let session):
+            ShareButton(session)
+                .toolbarGroup()
         }
     }
 
@@ -740,13 +721,7 @@ struct NotchRootView: View {
     private func find() {
         switch state.mode {
         case .note(let session):
-            guard session.isEditorShown, !session.note.draft.isGone else { return }
-            if session.isFindOpen {
-                session.closeFind()
-            } else {
-                session.isAddingTag = false
-                withAnimation(.bar) { session.isFindOpen = true }
-            }
+            session.editing.toggleFind()
         case .search:
             focusSearch()
         case .capture:
@@ -756,29 +731,35 @@ struct NotchRootView: View {
 
     private var isBlockMenuOpen: Bool {
         guard case .note(let session) = state.mode else { return false }
-        return session.controller.isMenuOpen
+        return session.editing.controller.isMenuOpen
     }
 
     private func handleEscape() {
         switch state.mode {
         case .search:
-            if isAdding {
-                isAdding = false
+            if screen.panel == .add {
+                screen.close(.add)
             } else if bridge.search.canGoBack {
                 goBack()
             } else {
                 onDismiss()
             }
         case .note(let session):
-            if session.isFindOpen {
-                session.closeFind()
+            if session.editing.isFinding {
+                session.editing.closeFind()
+            } else if session.editing.isSharing {
+                session.editing.closeSharing()
             } else if session.openedDirectly {
                 onDismiss()
             } else {
                 onBackToSearch()
             }
-        case .capture:
-            onBackToSearch()
+        case .capture(let session):
+            if session.isSharing {
+                session.closeSharing()
+            } else {
+                onBackToSearch()
+            }
         }
     }
 }
@@ -911,47 +892,24 @@ struct NotchNoteContent: View {
 
     let bridge: NotchBridge
     let session: NotchNoteSession
-    let toast: Toast
 
     var body: some View {
-        ZStack(alignment: .top) {
+        Group {
             if session.note.draft.isGone {
                 ContentUnavailableView("This note is gone", systemImage: "trash")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                MarkdownEditor(
-                    text: Bindable(session.note.draft).body,
-                    title: Bindable(session.note.draft).title,
-                    isLoaded: session.note.draft.isLoaded,
-                    arePicturesLoaded: session.note.arePicturesLoaded,
-                    pictures: session.note.pictures,
-                    bottomInset: Self.bottomInset,
-                    library: nil,
+                NotePage(
+                    session.editing, bottomInset: Self.bottomInset,
                     loadThumbnail: { [weak bridge] file, maxSide in
                         guard let data = await bridge?.fetchThumbnailData(file: file, maxSide: maxSide) else { return nil }
                         return (data, "image/png")
-                    },
-                    addPicture: { data in
-                        let name = await session.note.addPicture(data)
-                        if name == nil {
-                            toast.show("Could not add image", symbol: "exclamationmark.triangle")
-                        }
-                        return name
-                    },
-                    controller: session.controller,
-                    prepared: session.preparedEditor
-                ) {
-                    session.isEditorShown = true
-                    focusEditor()
-                }
-                if !session.isEditorShown {
-                    Palette.page
-                }
+                    }
+                ) { _ in focusEditor() }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
-            if session.preparedEditor != nil, !session.isNew {
+            if session.editing.preparedEditor != nil, !session.isNew {
                 Task { @MainActor in
                     focusEditor()
                 }
@@ -960,12 +918,13 @@ struct NotchNoteContent: View {
     }
 
     private func focusEditor() {
+        let controller = session.editing.controller
         if session.isNew {
-            session.controller.focusTitle()
+            controller.focusTitle()
         } else if let place = session.place {
-            session.controller.focus(at: place)
+            controller.focus(at: place)
         } else if session.openedDirectly {
-            session.controller.focusEnd()
+            controller.focusEnd()
         }
     }
 }

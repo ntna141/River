@@ -101,6 +101,8 @@ final class NotchPreview {
             return [.notchThumbnailResult(requestID: requestID, fileID: fileID, maxSide: maxSide, data: Self.picture(named: fileID))]
         case .notchChange(let requestID, _):
             return [.notchChanged(requestID: requestID, succeeded: true)]
+        case .notchImport(let requestID, let paths, _):
+            return [.notchImported(requestID: requestID, HelperImport(saved: paths.count, duplicates: 0, failure: nil))]
         case .notchNote(let requestID, let request):
             return [.notchNoteReply(requestID: requestID, answer(request))]
         default:
@@ -124,7 +126,7 @@ final class NotchPreview {
             return .created(entry, text: text, version: version)
         case .save(let id, let text, _):
             notes[id] = text
-            return .text(text, version: version)
+            return .saved(text, version: version, typedVersion: version)
         case .addPicture(let id, let path, let type):
             let kept = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try? FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: kept)

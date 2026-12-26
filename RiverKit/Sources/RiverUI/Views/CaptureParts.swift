@@ -171,18 +171,3 @@ public struct EditorButton: View {
             .help("Write these notes in the full editor")
     }
 }
-
-public struct ShareFileButton: View {
-    private let file: OpenedFile
-
-    public init(_ file: OpenedFile) {
-        self.file = file
-    }
-
-    public var body: some View {
-        ShareLink(item: file.url) {
-            Label("Share", systemImage: "square.and.arrow.up")
-        }
-        .help("Share this file")
-    }
-}

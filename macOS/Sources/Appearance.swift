@@ -1,24 +1,12 @@
 import AppKit
-import RiverMacCapture
+import RiverDesign
 
-enum Appearance: String, CaseIterable, Identifiable {
-    case system, light, dark
-
-    var id: Self { self }
-
-    var title: String {
-        switch self {
-        case .system: "System"
-        case .light: "Light"
-        case .dark: "Dark"
-        }
-    }
-
+extension Appearance {
     @MainActor
     static var onApply: @MainActor (Appearance) -> Void = { _ in }
 
     static var saved: Appearance {
-        UserDefaults.standard.string(forKey: PreferenceKey.appearance).flatMap(Appearance.init) ?? .system
+        UserDefaults.standard.string(forKey: storageKey).flatMap(Appearance.init) ?? .system
     }
 
     @MainActor

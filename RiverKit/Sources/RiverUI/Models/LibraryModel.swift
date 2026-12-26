@@ -69,6 +69,7 @@ public final class LibraryModel: ItemStore {
     private var created: Set<String> = []
     public private(set) var failure: String?
     public private(set) var isLoaded = false
+    public var isEmpty: Bool { isLoaded && failure == nil && !request.isSearch && entries.isEmpty }
     public private(set) var isSearchingMeaning = false
     private struct EntryKey: Equatable, Sendable {
         let item: Item

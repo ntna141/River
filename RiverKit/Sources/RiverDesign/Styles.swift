@@ -93,13 +93,12 @@ public enum Toolbar {
     public static let gap: CGFloat = 9 * scale
     public static let itemSpacing: CGFloat = 2 * scale
     public static let dividerHeight: CGFloat = 17 * scale
-    public static let badgeSize: CGFloat = buttonSize + padding * 2
+    public static let barHeight: CGFloat = buttonSize + padding * 2
     public static let labelSize: CGFloat = 14 * scale
     public static let label = Font.system(size: labelSize)
     public static let strong = Font.system(size: labelSize, weight: .semibold)
     public static let symbol = Font.system(size: labelSize, weight: .medium)
     public static let status = Font.system(size: 13 * scale)
-    public static let badgeSymbol = Font.system(size: 15 * scale, weight: .semibold)
     public static let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
 }
 

@@ -8,15 +8,18 @@ import SwiftUI
 public struct ItemFacts: View {
     public let library: any NoteStore
     public let entry: LibraryEntry
+    public let tags: EntryTags
     public let picked: String?
     @Binding public var isAddingTag: Bool
     public let pick: (String) -> Void
 
     public init(
-        library: any NoteStore, entry: LibraryEntry, picked: String?, isAddingTag: Binding<Bool>, pick: @escaping (String) -> Void
+        library: any NoteStore, entry: LibraryEntry, tags: EntryTags, picked: String?, isAddingTag: Binding<Bool>,
+        pick: @escaping (String) -> Void
     ) {
         self.library = library
         self.entry = entry
+        self.tags = tags
         self.picked = picked
         _isAddingTag = isAddingTag
         self.pick = pick
@@ -25,7 +28,7 @@ public struct ItemFacts: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ItemLinks(library: library, entry: entry, gap: 12)
-            TagStrip(library: library, entry: entry, picked: picked, isAdding: $isAddingTag, pick: pick)
+            TagList(tags, picked: picked, isAdding: $isAddingTag, pick: pick)
         }
     }
 }
@@ -184,47 +187,6 @@ public struct SourcesValue: View {
     }
 }
 
-public struct TagStrip: View {
-    public let picked: String?
-    @Binding public var isAdding: Bool
-    public let pick: (String) -> Void
-    @State private var tags: EntryTags
-
-    public init(
-        library: any NoteStore, entry: LibraryEntry, picked: String?, isAdding: Binding<Bool>, pick: @escaping (String) -> Void
-    ) {
-        self.picked = picked
-        _isAdding = isAdding
-        self.pick = pick
-        _tags = State(initialValue: EntryTags(library: library, entry: entry))
-    }
-
-    public init(
-        library: Library, draft: Draft, initialTags: [String], picked: String?, isAdding: Binding<Bool>,
-        pick: @escaping (String) -> Void
-    ) {
-        self.picked = picked
-        _isAdding = isAdding
-        self.pick = pick
-        _tags = State(initialValue: EntryTags(library: library, draft: draft, initialTags: initialTags))
-    }
-
-    public var body: some View {
-        TagList(
-            names: tags.names,
-            available: tags.available,
-            picked: picked,
-            isAdding: $isAdding,
-            pick: pick,
-            add: tags.add,
-            remove: tags.remove
-        )
-        .task {
-            await tags.follow()
-        }
-    }
-}
-
 public struct TagList: View {
     public let names: [String]
     public let available: [String]
@@ -253,6 +215,15 @@ public struct TagList: View {
         self.pick = pick
         self.add = add
         self.remove = remove
+    }
+
+    public init(
+        _ tags: EntryTags, picked: String?, isAdding: Binding<Bool>, isInline: Bool = false, pick: @escaping (String) -> Void
+    ) {
+        self.init(
+            names: tags.names, available: tags.available, picked: picked, isAdding: isAdding, isInline: isInline,
+            pick: pick, add: tags.add, remove: tags.remove
+        )
     }
 
     private var availableTags: [String] {

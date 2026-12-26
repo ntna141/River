@@ -100,6 +100,17 @@ final class NotchService {
         }
     }
 
+    func importFiles(requestID: UUID, paths: [String], tags: [String]) {
+        Task { [weak self] in
+            guard let self else { return }
+            let added = await imports?.add(paths.map { URL(fileURLWithPath: $0) }, tags: tags)
+                ?? ImportQueue.Added(failure: "River could not import files")
+            helper.sendNotchImported(
+                requestID: requestID, HelperImport(saved: added.saved, duplicates: added.duplicates, failure: added.failure)
+            )
+        }
+    }
+
     private func perform(_ change: HelperChange) async -> Bool {
         func items(_ ids: [String]) -> Set<Item.ID> { Set(ids.map(Item.ID.init(rawValue:))) }
         switch change {
@@ -159,13 +170,13 @@ final class NotchService {
     }
 
     private func observeModelState() {
-        helper.setModelStatus(Self.status(from: river.model))
+        helper.setModelStatus(HelperModelStatus(river.model))
         modelTask?.cancel()
         modelTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
                 let current = self.river.model
-                self.helper.setModelStatus(Self.status(from: current))
+                self.helper.setModelStatus(HelperModelStatus(current))
                 await withCheckedContinuation { continuation in
                     withObservationTracking {
                         _ = self.river.model
@@ -174,15 +185,6 @@ final class NotchService {
                     }
                 }
             }
-        }
-    }
-
-    private static func status(from state: River.ModelState) -> HelperModelStatus {
-        switch state {
-        case .ready: .ready
-        case .idle, .loading: .preparing
-        case .downloading(let fraction): .downloading(fraction)
-        case .failed: .failed
         }
     }
 }

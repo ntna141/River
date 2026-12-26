@@ -2,24 +2,36 @@ import Foundation
 import RiverDesign
 import RiverLibrary
 
-let failed = "exclamationmark.triangle"
-
 extension Toast {
     public func copyText(_ text: String) {
         guard !text.allSatisfy(\.isWhitespace) else {
-            show("No text to copy", symbol: failed)
+            fail("No text to copy")
             return
         }
         Clipboard.copy(text)
         show("Text copied")
     }
+
+    func copyLink(_ link: URL) {
+        Clipboard.copy(link.absoluteString)
+        show("Link copied")
+    }
+
+    func copied(_ hasImage: Bool) {
+        if hasImage {
+            show("Image copied")
+        } else {
+            fail("Could not copy image")
+        }
+    }
 }
 
-public protocol LinkImports: Sendable {
+public protocol Imports: Sendable {
     func save(_ link: URL, tags: [String]) async throws -> ImportQueue.Outcome
+    func add(_ files: [URL], tags: [String]) async -> ImportQueue.Added
 }
 
-extension ImportQueue: LinkImports {
+extension ImportQueue: Imports {
     public func save(_ link: URL, tags: [String]) async throws -> Outcome {
         try await outcome(of: enqueue(link, tags: tags))
     }
@@ -40,7 +52,7 @@ public struct ItemActions<Store: ItemStore> {
             if await store.setPinned(!entry.isPinned, entry.id) {
                 toast.show(entry.isPinned ? "Unpinned" : "Pinned", symbol: entry.isPinned ? "pin.slash" : "pin")
             } else {
-                toast.show(entry.isPinned ? "Could not unpin" : "Could not pin", symbol: failed)
+                toast.fail(entry.isPinned ? "Could not unpin" : "Could not pin")
             }
         }
     }
@@ -48,7 +60,7 @@ public struct ItemActions<Store: ItemStore> {
     public func movePin(_ entry: LibraryEntry, after previous: LibraryEntry?, before next: LibraryEntry?) {
         Task {
             if await !store.movePin(entry.id, after: previous?.id, before: next?.id) {
-                toast.show("Could not move", symbol: failed)
+                toast.fail("Could not move")
             }
         }
     }
@@ -59,7 +71,7 @@ public struct ItemActions<Store: ItemStore> {
             if ok {
                 toast.show(add ? "Tagged #\(tag)" : "Removed #\(tag)", symbol: "number")
             } else {
-                toast.show("Could not update tag", symbol: failed)
+                toast.fail("Could not update tag")
             }
         }
     }
@@ -74,7 +86,7 @@ public struct ItemActions<Store: ItemStore> {
                     ItemActions(store: store, toast: toast).restore(ids)
                 }
             } else {
-                toast.show("Could not delete", symbol: failed)
+                toast.fail("Could not delete")
             }
         }
     }
@@ -84,7 +96,7 @@ public struct ItemActions<Store: ItemStore> {
             if await store.restore(ids) {
                 toast.show(ids.count == 1 ? "Restored" : "Restored \(ids.count) items", symbol: "arrow.uturn.backward")
             } else {
-                toast.show("Could not restore", symbol: failed)
+                toast.fail("Could not restore")
             }
         }
     }
@@ -94,40 +106,52 @@ public struct ItemActions<Store: ItemStore> {
             if await store.copyText(of: entry) {
                 toast.show("Text copied")
             } else {
-                toast.show("No text to copy", symbol: failed)
+                toast.fail("No text to copy")
             }
         }
     }
 
     public func copyImage(_ entry: LibraryEntry) {
         guard let picture = entry.picture else { return }
+        Task { toast.copied(await store.copyImage(picture.file)) }
+    }
+
+    public func copyLink(_ entry: LibraryEntry) {
+        if let link = entry.link {
+            toast.copyLink(link)
+        }
+    }
+
+    public func saveLink(_ url: URL, tags: [String], with imports: some Imports) {
+        let name = url.host() ?? url.absoluteString
+        toast.show("Saving \(name)", symbol: "link")
         Task {
-            if await store.copyImage(picture.file) {
-                toast.show("Image copied")
-            } else {
-                toast.show("Could not copy image", symbol: failed)
+            do {
+                switch try await imports.save(url, tags: tags) {
+                case .saved: toast.show("Saved \(name)")
+                case .failed: toast.fail("Could not save \(name). Try again in Settings.")
+                case .cancelled: break
+                }
+            } catch {
+                toast.fail("Could not save \(name)")
             }
         }
     }
 
-    public func copyLink(_ entry: LibraryEntry) {
-        guard let link = entry.link else { return }
-        Clipboard.copy(link.absoluteString)
-        toast.show("Link copied")
-    }
-
-    public func saveLink(_ url: URL, tags: [String], with imports: some LinkImports) {
-        let name = url.host() ?? url.absoluteString
-        toast.show("Saving \(name)", symbol: "link", spelledOut: true)
+    public func importFiles(_ files: [URL], tags: [String], with imports: some Imports) {
+        guard !files.isEmpty else { return }
+        toast.show(
+            files.count == 1 ? "Adding \(files[0].lastPathComponent)" : "Adding \(files.count) files", symbol: "square.and.arrow.down"
+        )
         Task {
-            do {
-                switch try await imports.save(url, tags: tags) {
-                case .saved: toast.show("Saved \(name)", spelledOut: true)
-                case .failed: toast.show("Could not save \(name). Try again in Settings.", symbol: failed, spelledOut: true)
-                case .cancelled: break
-                }
-            } catch {
-                toast.show("Could not save \(name)", symbol: failed, spelledOut: true)
+            let added = await imports.add(files, tags: tags)
+            if let failure = added.failure {
+                let detail = files.count == 1 ? failure : "Added \(added.saved) of \(files.count). \(failure)"
+                toast.fail(detail)
+            } else if added.saved == 0, added.duplicates > 0 {
+                toast.show("Already in River", symbol: "checkmark")
+            } else {
+                toast.show(added.saved == 1 ? "Added" : "Added \(added.saved) files")
             }
         }
     }
@@ -137,29 +161,13 @@ extension ItemActions where Store == LibraryModel {
     public func moveTag(_ tag: String, after previous: String?, before next: String?) {
         Task {
             if await !store.moveTag(tag, after: previous, before: next) {
-                toast.show("Could not move", symbol: failed)
+                toast.fail("Could not move")
             }
         }
     }
 
     public func importFiles(_ files: [URL], with queue: ImportQueue) {
-        guard !files.isEmpty else { return }
-        let tags = store.request.tag.map { [$0] } ?? []
-        toast.show(
-            files.count == 1 ? "Adding \(files[0].lastPathComponent)" : "Adding \(files.count) files", symbol: "square.and.arrow.down",
-            spelledOut: true
-        )
-        Task {
-            let added = await queue.add(files, tags: tags)
-            if let failure = added.failure {
-                let detail = files.count == 1 ? failure : "Added \(added.saved) of \(files.count). \(failure)"
-                toast.show(detail, symbol: failed, spelledOut: true)
-            } else if added.saved == 0, added.duplicates > 0 {
-                toast.show("Already in River", symbol: "checkmark", spelledOut: true)
-            } else {
-                toast.show(added.saved == 1 ? "Added" : "Added \(added.saved) files", spelledOut: true)
-            }
-        }
+        importFiles(files, tags: store.request.tag.map { [$0] } ?? [], with: queue)
     }
 
     public func saveLink(_ url: URL, with queue: ImportQueue) {

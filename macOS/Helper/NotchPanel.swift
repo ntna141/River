@@ -16,6 +16,7 @@ final class NotchPanelController: NSObject {
     private var panel: NotchWindow?
     private var globalClickMonitor: Any?
     private var saving: Task<Void, Never>?
+    private var filePicker: NSOpenPanel?
     private var left = Left.search
 
     private enum Left {
@@ -139,7 +140,7 @@ final class NotchPanelController: NSObject {
     #if DEBUG
     func startTagging() {
         if case .note(let session) = state.mode {
-            session.isAddingTag = true
+            session.editing.isAddingTag = true
         }
     }
 
@@ -174,7 +175,7 @@ final class NotchPanelController: NSObject {
         let mode = state.mode
         let saving = Task {
             if case .note(let session) = mode {
-                session.place = await session.controller.place()
+                session.place = await session.editing.controller.place()
             }
             await mode.note?.close()
         }
@@ -289,6 +290,9 @@ final class NotchPanelController: NSObject {
             onOpenInRiver: { [weak self] in
                 self?.openInRiver()
             },
+            onImport: { [weak self] in
+                self?.importFiles()
+            },
             onDismiss: { [weak self] in
                 self?.dismiss("escape or click beside the sheet")
             }
@@ -341,7 +345,7 @@ final class NotchPanelController: NSObject {
         let session = CaptureSession(library: bridge.notes, prepared: prepared, createNote: { [weak self] file in
             try await self?.makeNote(from: file, of: entry)
         })
-        session.note.tags.reportFailures(to: state.toast)
+        session.note.reportFailures(to: state.toast)
         show(.capture(session))
     }
 
@@ -358,11 +362,9 @@ final class NotchPanelController: NSObject {
             editor?.discard()
             return
         }
-        let session = NotchNoteSession(
-            note: note, isNew: false, openedDirectly: last != nil, prepared: editor, toast: state.toast
-        )
-        session.place = last?.place
-        show(.note(session))
+        show(.note(NotchNoteSession(
+            note: note, isNew: false, openedDirectly: last != nil, prepared: editor, place: last?.place, toast: state.toast
+        )))
     }
 
     private func prepareExistingNote(_ entry: LibraryEntry) async -> (OpenNote, PreparedEditor?)? {
@@ -417,6 +419,30 @@ final class NotchPanelController: NSObject {
         bridge.opened(note: false)
         bridge.runSearch()
         state.searchFocusToken += 1
+    }
+
+    private func importFiles() {
+        if let filePicker {
+            filePicker.makeKeyAndOrderFront(nil)
+            return
+        }
+        let tags = bridge.search.request.tag.map { [$0] } ?? []
+        dismiss("import")
+        let picker = NSOpenPanel()
+        picker.allowsMultipleSelection = true
+        picker.canChooseDirectories = false
+        filePicker = picker
+        NSApp.activate(ignoringOtherApps: true)
+        picker.begin { [weak self] answer in
+            guard let self else { return }
+            filePicker = nil
+            if !state.window.isActive {
+                openSearch()
+            }
+            if answer == .OK {
+                ItemActions(store: bridge, toast: state.toast).importFiles(picker.urls, tags: tags, with: bridge)
+            }
+        }
     }
 
     private func openInRiver() {

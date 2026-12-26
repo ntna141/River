@@ -520,7 +520,7 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
         case .openBeside: break
         case .select: actions.toggleSelect(id)
         case .newTag: actions.newTag(id)
-        case .tag(let name, let add): actions.toggleTag(id, name, add)
+        case .tag(let name, let add): actions.toggleTag([id], name, add)
         case .copyImage: actions.copyImage(id)
         case .copyText: actions.copyText(id)
         case .copyLink: actions.copyLink(id)

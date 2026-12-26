@@ -34,7 +34,7 @@ struct SettingsView: View {
     @Environment(Updater.self) private var updates
     @Environment(\.importQueue) private var queue
     @State private var imports = ImportList()
-    @AppStorage(PreferenceKey.appearance) private var appearance = Appearance.system
+    @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
     @AppStorage(PreferenceKey.librarySide) private var librarySide = PaneEdge.trailing
     @State private var permissions = Permissions()
 
@@ -55,7 +55,7 @@ struct SettingsView: View {
 
     private var rows: some View {
         VStack(alignment: .leading, spacing: 22) {
-            SettingsGroup {
+            SettingsGroup(note: river?.searchModelFailure) {
                 SettingsRow("Appearance", symbol: "circle.lefthalf.filled") {
                     Segments(options: Appearance.allCases.map { ($0, $0.title) }, selection: $appearance)
                         .frame(width: 204)
@@ -70,6 +70,7 @@ struct SettingsView: View {
                         SyncControl(river: river)
                     }
                     .help("Keeps your library in sync across devices")
+                    SearchModelsRow(river: river)
                     RecentlyDeletedRow(library: river.library)
                     SettingsRow("Command Line", status: commandLine.failure, symbol: "terminal") {
                         Toggle("Command Line", isOn: Binding(get: { commandLine.isOn }, set: { commandLine.turn(on: $0) }))

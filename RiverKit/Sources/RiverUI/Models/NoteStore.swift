@@ -5,7 +5,9 @@ import RiverLibrary
 public protocol NoteStore: AnyObject, Sendable {
     func state(of id: Item.ID) async throws -> (text: String, version: Data)?
     func version(of id: Item.ID) async throws -> Data?
-    func save(_ text: String, of id: Item.ID, basedOn version: Data) async throws -> (text: String, version: Data)
+    func save(
+        _ text: String, of id: Item.ID, basedOn version: Data
+    ) async throws -> (text: String, version: Data, typedVersion: Data)
     func addNote(_ text: String, tags: Set<String>) async throws -> (entry: LibraryEntry, text: String, version: Data)
     func addPicture(_ picture: EncodedCatch, to item: Item.ID) async throws -> String
     func pictures(of id: Item.ID) async throws -> [String: EditorPicture]

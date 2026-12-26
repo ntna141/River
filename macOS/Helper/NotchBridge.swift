@@ -7,7 +7,7 @@ import RiverLibrary
 import RiverUI
 
 @MainActor @Observable
-final class NotchBridge: ItemStore, LinkImports {
+final class NotchBridge: ItemStore, Imports {
     private static let searchLimit = 30
 
     var search = NotchSearch(limit: searchLimit) {
@@ -101,12 +101,43 @@ final class NotchBridge: ItemStore, LinkImports {
         sendEvent(.openSearch(query: search.query, tag: search.request.tag, origin: search.request.origin))
     }
 
-    func importFilesInApp() {
-        sendEvent(.importFiles(tag: search.request.tag, origin: search.request.origin))
-    }
-
     func save(_ link: URL, tags: [String]) async -> ImportQueue.Outcome {
         await change(.saveLink(link, tags: tags)) ? .saved : .failed
+    }
+
+    func add(_ files: [URL], tags: [String]) async -> ImportQueue.Added {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (paths, unreadable) = await Self.copy(files, into: folder)
+        var added = ImportQueue.Added(failure: unreadable.map { "Could not read \($0)" })
+        guard !paths.isEmpty else { return added }
+        let reply: HelperImport? = await request(isCancellable: false) { .notchImport(requestID: $0, paths: paths, tags: tags) }
+        guard let reply else {
+            added.failure = "Could not reach River"
+            return added
+        }
+        added.saved = reply.saved
+        added.duplicates = reply.duplicates
+        added.failure = added.failure ?? reply.failure
+        return added
+    }
+
+    @concurrent
+    private nonisolated static func copy(_ files: [URL], into folder: URL) async -> (paths: [String], unreadable: String?) {
+        var paths: [String] = []
+        var unreadable: String?
+        for (index, file) in files.enumerated() {
+            let place = folder.appendingPathComponent("\(index)")
+            let copy = place.appendingPathComponent(file.lastPathComponent)
+            do {
+                try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: file, to: copy)
+                paths.append(copy.path)
+            } catch {
+                unreadable = file.lastPathComponent
+            }
+        }
+        return (paths, unreadable)
     }
 
     func holdUpdates() {
@@ -229,6 +260,8 @@ final class NotchBridge: ItemStore, LinkImports {
             answer(requestID, with: reply)
         case .notchChanged(let requestID, let succeeded):
             answer(requestID, with: succeeded)
+        case .notchImported(let requestID, let added):
+            answer(requestID, with: added)
         case .libraryUpdated:
             notes.changed()
             if isHoldingUpdates {

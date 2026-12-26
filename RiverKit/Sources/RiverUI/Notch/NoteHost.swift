@@ -65,7 +65,7 @@ public final class NoteHost {
             return .created(created.entry.helperEntry, text: created.text, version: created.version)
         case .save(let id, let text, let version):
             let saved = try await library.save(text, of: Item.ID(rawValue: id), basedOn: version)
-            return .text(saved.text, version: saved.version)
+            return .saved(saved.text, version: saved.version, typedVersion: saved.typedVersion)
         case .addPicture(let id, let path, let type):
             let picture = EncodedCatch(file: URL(fileURLWithPath: path), type: UTType(type) ?? .heic)
             return .addedPicture(name: try await library.addPicture(picture, to: Item.ID(rawValue: id)))

@@ -173,6 +173,18 @@ public enum HelperChange: Codable, Equatable, Sendable {
     case saveLink(URL, tags: [String])
 }
 
+public struct HelperImport: Codable, Equatable, Sendable {
+    public let saved: Int
+    public let duplicates: Int
+    public let failure: String?
+
+    public init(saved: Int, duplicates: Int, failure: String?) {
+        self.saved = saved
+        self.duplicates = duplicates
+        self.failure = failure
+    }
+}
+
 public enum HelperNoteRequest: Codable, Equatable, Sendable {
     case load(itemID: String)
     case state(itemID: String)
@@ -195,6 +207,7 @@ public enum HelperNoteRequest: Codable, Equatable, Sendable {
 public enum HelperNoteReply: Codable, Equatable, Sendable {
     case loaded(HelperItemDetail)
     case text(String, version: Data)
+    case saved(String, version: Data, typedVersion: Data)
     case version(Data)
     case created(HelperEntry, text: String, version: Data)
     case addedPicture(name: String)
@@ -228,6 +241,7 @@ public enum HelperCommand: Codable, Equatable, Sendable {
     case notchThumbnailResult(requestID: UUID, fileID: String, maxSide: Int, data: Data?)
     case notchNoteReply(requestID: UUID, HelperNoteReply)
     case notchChanged(requestID: UUID, succeeded: Bool)
+    case notchImported(requestID: UUID, HelperImport)
     case libraryUpdated
 }
 
@@ -238,7 +252,6 @@ public enum HelperEvent: Codable, Equatable, Sendable {
     case openRiver
     case openItem(String)
     case openSearch(query: String, tag: String?, origin: String?)
-    case importFiles(tag: String?, origin: String?)
     case catchWindow
     case catchRegion
     case regionSelected(requestID: UUID, rect: HelperRect?)
@@ -249,6 +262,7 @@ public enum HelperEvent: Codable, Equatable, Sendable {
     case notchThumbnail(requestID: UUID, fileID: String, maxSide: Int)
     case notchNote(requestID: UUID, HelperNoteRequest)
     case notchChange(requestID: UUID, HelperChange)
+    case notchImport(requestID: UUID, paths: [String], tags: [String])
     case retryModel
 }
 

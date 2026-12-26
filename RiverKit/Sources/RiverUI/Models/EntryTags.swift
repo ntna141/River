@@ -80,7 +80,7 @@ public final class EntryTags {
                 if isNew {
                     names.removeAll { $0 == name }
                 }
-                toast?.show("Could not update tag", symbol: failed)
+                toast?.fail("Could not update tag")
             }
         }
     }
@@ -100,7 +100,7 @@ public final class EntryTags {
                 try await library.removeTag(name, from: itemID)
             } catch {
                 names.insert(name, at: min(place, names.count))
-                toast?.show("Could not update tag", symbol: failed)
+                toast?.fail("Could not update tag")
             }
         }
     }

@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import OSLog
+import RiverDesign
 import RiverHelperLink
 import RiverLibrary
 import RiverUI
@@ -12,7 +13,7 @@ final class LibraryRequest {
         case search(String, LibraryModel.Filter)
         case startSearch
         case newNote
-        case importFiles(LibraryModel.Filter?)
+        case importFiles
         case reopenLast
     }
 
@@ -264,6 +265,10 @@ final class HelperBridge {
 
     func sendNotchChanged(requestID: UUID, succeeded: Bool) {
         send(.notchChanged(requestID: requestID, succeeded: succeeded))
+    }
+
+    func sendNotchImported(requestID: UUID, _ added: HelperImport) {
+        send(.notchImported(requestID: requestID, added))
     }
 
     func notifyLibraryUpdated() {

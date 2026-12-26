@@ -12,7 +12,7 @@ import Testing
     }
 
     private func note(_ id: String) -> LibraryPage {
-        .prepared(PreparedArticle(id: UUID(), entry: entry(id), initial: nil, isGone: false, pictures: [:], editor: nil))
+        .prepared(PreparedArticle(LoadedNote(entry: entry(id), initial: nil), editor: nil))
     }
 
     nonisolated private func capture(_ id: String) async throws -> PreparedCapture {

@@ -294,4 +294,143 @@ import UniformTypeIdentifiers
             #expect(try await eventually { try await library.item(id).text == "buy bread" })
         } }
     }
+
+    @Test(arguments: Route.allCases) @MainActor func openingANoteLeavesNothingToSave(route: Route) async throws {
+        try await withLibrary { library, _ in try await route.open(library) { store in
+            let id = try await library.add("# Title\n\nhello")
+            let state = try #require(try await library.state(of: id))
+            let ready = Draft(library: store, id: id, initial: state, quiet: .milliseconds(20))
+            #expect(ready.isSettled && ready.hasText && ready.id == id)
+            let waiting = Draft(library: store, id: id, quiet: .milliseconds(20))
+            #expect(!waiting.isLoaded && !waiting.isGone && waiting.isSettled && waiting.id == id)
+            for draft in [ready, waiting] {
+                let following = Task { await draft.follow() }
+                #expect(try await eventually { draft.isLoaded })
+                try await Task.sleep(for: .milliseconds(80))
+                #expect(draft.isSettled && draft.text == "# Title\n\nhello")
+                following.cancel()
+                await following.value
+            }
+            let now = try await library.version(of: id)
+            #expect(now == state.version)
+        } }
+    }
+
+    @Test(arguments: Route.allCases) @MainActor func anErasedNoteKeepsItsWordsOnScreen(route: Route) async throws {
+        try await withLibrary { library, _ in try await route.open(library) { store in
+            let id = try await library.add("buy milk")
+            let (draft, following) = try await following(id, in: store, quiet: .seconds(60))
+            defer { following.cancel() }
+            draft.text = "buy milk and eggs"
+            try await library.delete(id)
+            #expect(try await eventually { draft.isGone })
+            #expect(draft.isLoaded && draft.id == id && draft.text == "buy milk and eggs")
+            draft.text = "buy milk, eggs and bread"
+            await draft.flush()
+            #expect(draft.isGone && draft.text == "buy milk, eggs and bread")
+            #expect(try await library.items(limit: 10).isEmpty)
+        } }
+    }
+
+    @Test @MainActor func aNoteThatCouldNotBeCreatedIsCreatedOnTheNextTry() async throws {
+        try await withLibrary { library, _ in
+            let wire = NoteWire(library)
+            wire.intercept = { if case .create = $0 { .failed } else { nil } }
+            let draft = Draft(library: wire.notes, initialTags: ["ideas"], quiet: .seconds(60))
+            let following = Task { await draft.follow() }
+            draft.text = "plan"
+            await draft.flush()
+            #expect(draft.id == nil && draft.isLoaded && !draft.isGone && !draft.isSettled && draft.text == "plan")
+            wire.intercept = { _ in nil }
+            following.cancel()
+            await following.value
+            let id = try #require(draft.id)
+            #expect(draft.isSettled && draft.createdEntry?.id == id)
+            #expect(try await library.item(id).text == "plan")
+            #expect(try await library.item(id).tags == ["ideas"])
+            #expect(try await library.items(limit: 10).count == 1)
+        }
+    }
+
+    @Test @MainActor func typingDuringASaveKeepsWhatThatSaveBroughtIn() async throws {
+        try await withLibrary { library, _ in
+            let id = try await library.add("milk")
+            let wire = NoteWire(library)
+            let (draft, following) = try await following(id, in: wire.notes, quiet: .seconds(60))
+            var saves = 0
+            wire.intercept = { [weak draft] request in
+                if case .save = request {
+                    saves += 1
+                    if saves == 1 {
+                        _ = try? await library.setText("bread, milk", of: id)
+                        draft?.text = "milk, eggs, tea"
+                    }
+                }
+                return nil
+            }
+            draft.text = "milk, eggs"
+            await draft.flush()
+            #expect(saves == 2 && draft.isSettled && draft.text == "bread, milk, eggs, tea")
+            #expect(try await library.item(id).text == "bread, milk, eggs, tea")
+            following.cancel()
+            await following.value
+        }
+    }
+
+    @Test(arguments: Route.allCases, 1...6) @MainActor func nothingTypedAnywhereIsLost(route: Route, round: Int) async throws {
+        try await withLibrary { library, _ in try await route.open(library) { store in
+            var random = SystemRandomNumberGenerator()
+            let startsNew = round.isMultiple(of: 2)
+            var draft: Draft
+            if startsNew {
+                draft = Draft(library: store, quiet: .milliseconds(5))
+            } else {
+                draft = Draft(library: store, id: try await library.add("start"), quiet: .milliseconds(5))
+            }
+            var following = Task { [draft] in await draft.follow() }
+            #expect(try await eventually { draft.isLoaded })
+            var words: [String] = startsNew ? [] : ["start"]
+            var steps: [String] = []
+            for step in 1...40 {
+                switch Int.random(in: 0..<10, using: &random) {
+                case 0..<5:
+                    let word = "here\(step)."
+                    draft.body += " \(word)"
+                    words.append(word)
+                    steps.append("type")
+                case 5, 6:
+                    guard let id = draft.id else { continue }
+                    let word = "away\(step)."
+                    let state = try #require(try await library.state(of: id))
+                    _ = try await library.save("\(word)\n\(state.text)", of: id, basedOn: state.version)
+                    words.append(word)
+                    steps.append("elsewhere")
+                case 7:
+                    let first = Task { [draft] in await draft.flush() }
+                    await draft.flush()
+                    await first.value
+                    steps.append("flush")
+                case 8:
+                    guard let id = draft.id else { continue }
+                    following.cancel()
+                    await following.value
+                    draft = Draft(library: store, id: id, quiet: .milliseconds(5))
+                    following = Task { [draft] in await draft.follow() }
+                    #expect(try await eventually { draft.isLoaded })
+                    steps.append("reopen")
+                default:
+                    try await Task.sleep(for: .milliseconds(Int.random(in: 1...12, using: &random)))
+                    steps.append("wait")
+                }
+            }
+            following.cancel()
+            await following.value
+            let text = try await library.item(try #require(draft.id)).text
+            for word in words {
+                #expect(text.contains(word), "\(word) after \(steps)")
+            }
+            #expect(try await library.items(limit: 10).count == 1)
+            #expect(await library.openItems().isEmpty)
+        } }
+    }
 }
