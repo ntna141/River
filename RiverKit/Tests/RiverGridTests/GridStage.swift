@@ -91,7 +91,7 @@ enum Sample {
     let window: NSWindow
     let presentation: GridPresentation
     let controller: GridController
-    let pictures: GridPictures
+    let pictures: CardPictures
     var content = GridContent()
     var calls: [String] = []
     var places: [CGRect] = []
@@ -105,7 +105,7 @@ enum Sample {
         self.presentation = presentation
         let relay = Relay()
         self.relay = relay
-        pictures = GridPictures(
+        pictures = CardPictures(
             fetchImage: { name, maxSide in
                 await relay.fetch(name)
                 return Sample.image(name, tall: maxSide == 900)
@@ -263,13 +263,12 @@ enum Sample {
     private func fresh(_ card: GridCard, size: NSSize) -> GridCardView {
         backdrop.subviews.forEach { $0.removeFromSuperview() }
         let view = GridCardView()
-        view.inset = presentation.row != nil ? presentation.grid.cardInset : presentation.grid(in: scroll.contentSize.width).cardInset
         view.frame = NSRect(origin: .zero, size: size)
         backdrop.addSubview(view)
         let ready = pictures
         view.configure(
-            entry: card,
-            pictures: GridPictures(fetchImage: ready.fetchImage, cachedIcon: { _ in Sample.icon }, loadIcon: ready.loadIcon),
+            entry: card, style: presentation.row != nil ? presentation.grid.card : presentation.grid(in: scroll.contentSize.width).card,
+            pictures: CardPictures(fetchImage: ready.fetchImage, cachedIcon: { _ in Sample.icon }, loadIcon: ready.loadIcon),
             query: content.query, tag: content.tag, isLoading: content.loading.contains(card.id),
             isSelected: content.selected.contains(card.id), hasSelection: content.isSelecting || !content.selected.isEmpty,
             actions: GridCardView.Actions()

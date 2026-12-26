@@ -79,6 +79,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             await imports?.resume()
         }
+        Task(priority: .utility) {
+            await AppIcons.share(with: river.library)
+        }
         Task {
             await pages.forgetDeleted()
         }

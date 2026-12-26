@@ -35,6 +35,7 @@ struct RiverApp: App {
         RiverRoot(appDelegate.river) { river in
             LibraryView(river: river)
                 .environment(\.importQueue, appDelegate.imports)
+                .environment(\.iconLibrary, river.library)
                 .task(id: scenePhase) {
                     if scenePhase == .active {
                         await appDelegate.imports?.resume()

@@ -42,20 +42,4 @@ public struct GridActions: CardActions {
 
     public init() {}
 }
-
-public struct GridPictures: Sendable {
-    public let fetchImage: @Sendable (_ name: String, _ maxSide: Int) async -> CGImage?
-    public let cachedIcon: @MainActor @Sendable (_ appID: String) -> CGImage?
-    public let loadIcon: @MainActor @Sendable (_ appID: String) async -> CGImage?
-
-    public init(
-        fetchImage: @escaping @Sendable (_ name: String, _ maxSide: Int) async -> CGImage?,
-        cachedIcon: @escaping @MainActor @Sendable (_ appID: String) -> CGImage?,
-        loadIcon: @escaping @MainActor @Sendable (_ appID: String) async -> CGImage?
-    ) {
-        self.fetchImage = fetchImage
-        self.cachedIcon = cachedIcon
-        self.loadIcon = loadIcon
-    }
-}
 #endif

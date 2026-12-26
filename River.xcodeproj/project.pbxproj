@@ -102,6 +102,7 @@
 		D380B34C936CCF001F598751 /* ChromeExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7175D321699E19F8F6838817 /* ChromeExtension.swift */; };
 		D4819E250C5AAE10DCA8ED2A /* RiverHelperApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C0EA7BC5901556A0042E9A6 /* RiverHelperApp.swift */; };
 		D4E419470AFE9B5B794AA031 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 63CB422B5984C744FC31FA82 /* PrivacyInfo.xcprivacy */; };
+		D5ACC87C29D034E438523C52 /* AppIconTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54383C3F4DE012A864A49CEA /* AppIconTests.swift */; };
 		DA31EAE297E515182A597C18 /* ShareSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1514D61D7C8237999ABDF6D7 /* ShareSync.swift */; };
 		DAEB3D5CEAC12D277D6550E9 /* RiverUI in Frameworks */ = {isa = PBXBuildFile; productRef = 5A7E2373BB1A6D7DC45BB057 /* RiverUI */; };
 		DCDA970FABE673F7A19896E0 /* EditorKeyboardFuzzTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0815AC9D04656620AEB5C80 /* EditorKeyboardFuzzTests.swift */; };
@@ -195,6 +196,7 @@
 		4C4E1BAAF9D901D9E6CC4F1E /* PhoneGridTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneGridTests.swift; sourceTree = "<group>"; };
 		4D3298F50333D9E463DB5054 /* NotchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchService.swift; sourceTree = "<group>"; };
 		51C9C0D0D6AA8719F1A7C2DD /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		54383C3F4DE012A864A49CEA /* AppIconTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIconTests.swift; sourceTree = "<group>"; };
 		587B6DF774278F071C9EC7DE /* Appearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Appearance.swift; sourceTree = "<group>"; };
 		63CB422B5984C744FC31FA82 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		6507A5893C4927E64F974F78 /* SaveScreenshotIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaveScreenshotIntent.swift; sourceTree = "<group>"; };
@@ -351,6 +353,7 @@
 			isa = PBXGroup;
 			children = (
 				C656312DCD97E05C62CADB8A /* ActionButtonTests.swift */,
+				54383C3F4DE012A864A49CEA /* AppIconTests.swift */,
 				F0815AC9D04656620AEB5C80 /* EditorKeyboardFuzzTests.swift */,
 				DB428186E5A6D354A81D1174 /* PhoneGridStage.swift */,
 				4C4E1BAAF9D901D9E6CC4F1E /* PhoneGridTests.swift */,
@@ -813,6 +816,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				3FF1172B6F7E3ADC1F4F86D5 /* ActionButtonTests.swift in Sources */,
+				D5ACC87C29D034E438523C52 /* AppIconTests.swift in Sources */,
 				DCDA970FABE673F7A19896E0 /* EditorKeyboardFuzzTests.swift in Sources */,
 				2098D42658B70D0310B4CEB6 /* PhoneGridStage.swift in Sources */,
 				391713330C81C4DDF0A26C29 /* PhoneGridTests.swift in Sources */,

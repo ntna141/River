@@ -86,6 +86,8 @@ private struct SourceApp: View {
     let bundleID: String?
     let link: URL?
     @Environment(\.openURL) private var openURL
+    @Environment(\.iconLibrary) private var iconLibrary
+    @State private var icon: CGImage?
 
     var body: some View {
         Group {
@@ -93,14 +95,28 @@ private struct SourceApp: View {
                 Button {
                     openURL(link)
                 } label: {
-                    SourceAppBadge(name: name, opens: true)
+                    SourceAppBadge(name: name, opens: true, icon: badgeIcon)
                 }
                 .buttonStyle(.plain)
             } else {
-                SourceAppBadge(name: name, opens: false)
+                SourceAppBadge(name: name, opens: false, icon: badgeIcon)
             }
         }
         .fixedSize()
+        .task(id: bundleID) {
+            guard let bundleID, let iconLibrary else {
+                icon = nil
+                return
+            }
+            icon = AppIcons.cachedIcon(for: bundleID)
+            if icon == nil {
+                icon = await AppIcons.loadIcon(for: bundleID, from: iconLibrary)
+            }
+        }
+    }
+
+    private var badgeIcon: Image? {
+        (icon ?? bundleID.flatMap(AppIcons.cachedIcon(for:))).map { Image(decorative: $0, scale: 1) }
     }
 }
 #endif

@@ -19,11 +19,11 @@ final class GridCardItem: NSCollectionViewItem {
     }
 
     func configure(
-        entry: GridCard, pictures: GridPictures, query: String, tag: String?, isLoading: Bool,
+        entry: GridCard, style: CardStyle, pictures: CardPictures, query: String, tag: String?, isLoading: Bool,
         isSelected: Bool, hasSelection: Bool, actions: GridCardView.Actions
     ) {
         cardView.configure(
-            entry: entry, pictures: pictures, query: query, tag: tag, isLoading: isLoading,
+            entry: entry, style: style, pictures: pictures, query: query, tag: tag, isLoading: isLoading,
             isSelected: isSelected, hasSelection: hasSelection, actions: actions
         )
     }
@@ -32,8 +32,8 @@ final class GridCardItem: NSCollectionViewItem {
         cardView.setLifted(isLifted)
     }
 
-    func setInset(_ inset: CGFloat) {
-        cardView.inset = inset
+    func restyle(_ style: CardStyle) {
+        cardView.restyle(style)
     }
 
     func hover(at localPoint: NSPoint?) {

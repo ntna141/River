@@ -15,7 +15,7 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
 
     public var actions = PhoneGridActions()
 
-    private let pictures: PhoneGridPictures
+    private let pictures: CardPictures
     private let layout = PhoneGridLayout()
     private(set) lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
     private var dataSource: UICollectionViewDiffableDataSource<Int, Cell>?
@@ -54,7 +54,7 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
         let maxSide: Int
     }
 
-    public init(pictures: PhoneGridPictures) {
+    public init(pictures: CardPictures) {
         self.pictures = pictures
         super.init(nibName: nil, bundle: nil)
     }
@@ -135,7 +135,7 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
     }
 
     public static func releaseMemory() {
-        PhoneCardView.clearCaches()
+        CardCaches.clear()
     }
 
     public func update(_ content: PhoneGridContent) {
@@ -228,6 +228,10 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
 
     private var isCompact: Bool {
         columns > 1
+    }
+
+    private var cardStyle: CardStyle {
+        isCompact ? .phoneGrid : .phoneList
     }
 
     private var collapsedCount: Int {
@@ -346,14 +350,13 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
         guard let entry = byID[id] else { return }
         cell.configure(
             entry: entry,
-            isCompact: isCompact,
+            style: cardStyle,
             pictures: pictures,
             query: query,
             activeTag: activeTag,
             isSelected: selected.contains(id),
             hasSelection: !selected.isEmpty,
             allowsSwipeDelete: !isCompact && selected.isEmpty,
-            pick: { [weak self] tag in self?.actions.pick(tag) },
             delete: { [weak self, weak cell] in
                 guard let self else { return }
                 if self.openSwipeCell === cell {
@@ -481,7 +484,7 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
         let target = cell.cardView.bodyView
         let parameters = UIPreviewParameters()
         parameters.backgroundColor = .clear
-        parameters.visiblePath = UIBezierPath(roundedRect: target.bounds, cornerRadius: PhoneCardView.cornerRadius)
+        parameters.visiblePath = UIBezierPath(roundedRect: target.bounds, cornerRadius: CardStyle.corner)
         return UITargetedPreview(view: target, parameters: parameters)
     }
 
@@ -535,7 +538,7 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
                   let entry = byID[id],
                   let image = entry.image
             else { continue }
-            startPrefetch(image, maxSide: PhoneCardView.thumbnailSize(for: entry, compact: isCompact))
+            startPrefetch(image, maxSide: cardStyle.pictureSide(of: entry))
         }
     }
 
@@ -545,7 +548,7 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
                   let entry = byID[id],
                   let image = entry.image
             else { continue }
-            let key = PrefetchKey(image: image, maxSide: PhoneCardView.thumbnailSize(for: entry, compact: isCompact))
+            let key = PrefetchKey(image: image, maxSide: cardStyle.pictureSide(of: entry))
             prefetching.removeValue(forKey: key)?.cancel()
         }
     }
@@ -639,7 +642,7 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled, let self, !self.isActivelyScrolling else { return }
             ImageCache.trimToIdle()
-            PhoneCardView.trimCaches()
+            CardCaches.trim()
         }
     }
 
@@ -712,7 +715,7 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
                   let entry = byID[id],
                   let image = entry.image
             else { continue }
-            let maxSide = PhoneCardView.thumbnailSize(for: entry, compact: isCompact)
+            let maxSide = cardStyle.pictureSide(of: entry)
             let key = PrefetchKey(image: image, maxSide: maxSide)
             guard seen.insert(key).inserted, !ImageCache.hasImage(for: image, maxSide: maxSide) else { continue }
             let distance: CGFloat

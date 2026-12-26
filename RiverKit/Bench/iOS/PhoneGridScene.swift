@@ -15,7 +15,7 @@ final class PhoneGridScene {
     init(in scene: UIWindowScene, size: CGSize = CGSize(width: 402, height: 874), isDark: Bool = false) throws {
         let wide = Self.wide
         let tall = Self.tall
-        controller = PhoneGridController(pictures: PhoneGridPictures { name, maxSide in
+        controller = PhoneGridController(pictures: CardPictures { name, maxSide in
             let index = name.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) % 8 }
             return maxSide == 900 ? tall[index] : wide[index]
         })

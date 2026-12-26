@@ -19,7 +19,7 @@ final class GridScene {
         let wide = Self.wide
         let tall = Self.tall
         let icon = Self.icon
-        let pictures = GridPictures(
+        let pictures = CardPictures(
             fetchImage: { name, maxSide in
                 let index = name.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) % 8 }
                 return maxSide == 900 ? tall[index] : wide[index]

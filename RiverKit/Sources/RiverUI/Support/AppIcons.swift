@@ -1,8 +1,10 @@
 #if os(macOS)
 public import AppKit
+public import RiverLibrary
 
 @MainActor
 public enum AppIcons {
+    private static let sharedSide = 84
     private static var urls: [String: URL] = [:]
     private static var icons: [String: NSImage] = [:]
     private static var cgIcons: [String: CGImage] = [:]
@@ -83,6 +85,51 @@ public enum AppIcons {
         }
         inflightCG[key] = wrapped
         return await wrapped.value
+    }
+
+    public static func share(with library: Library) async {
+        var skipped: Set<String> = []
+        for await _ in await library.updates() {
+            for app in (try? await library.appsWithoutIcon()) ?? [] where !skipped.contains(app) {
+                let png = await loadCGIcon(for: app, side: sharedSide).flatMap {
+                    NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:])
+                }
+                let isShared = if let png { (try? await library.setAppIcon(png, for: app)) ?? false } else { false }
+                if !isShared {
+                    skipped.insert(app)
+                }
+            }
+        }
+    }
+}
+#else
+public import CoreGraphics
+public import RiverLibrary
+public import SwiftUI
+
+extension EnvironmentValues {
+    @Entry public var iconLibrary: Library? = nil
+}
+
+@MainActor
+public enum AppIcons {
+    private static var icons: [String: CGImage] = [:]
+
+    public static func cachedIcon(for app: String) -> CGImage? {
+        icons[app]
+    }
+
+    public static func loadIcon(for app: String, from library: Library) async -> CGImage? {
+        for await _ in await library.updates() {
+            if let icon = icons[app] {
+                return icon
+            }
+            if let data = try? await library.appIcon(for: app), let icon = await UIImage(data: data)?.byPreparingForDisplay()?.cgImage {
+                icons[app] = icon
+                return icon
+            }
+        }
+        return nil
     }
 }
 #endif

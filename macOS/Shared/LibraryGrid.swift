@@ -33,9 +33,9 @@ struct LibraryGrid: NSViewControllerRepresentable {
         EntryCards()
     }
 
-    private var pictures: GridPictures {
+    private var pictures: CardPictures {
         let fetchImage = fetchImage
-        return GridPictures(
+        return CardPictures(
             fetchImage: { name, maxSide in await fetchImage(FileID(rawValue: name), maxSide) },
             cachedIcon: { AppIcons.cachedCGIcon(for: $0) },
             loadIcon: { await AppIcons.loadCGIcon(for: $0) }

@@ -26,9 +26,11 @@ struct LibraryGrid: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> PhoneGridController {
         let library = library
-        return PhoneGridController(pictures: PhoneGridPictures { name, maxSide in
-            try? await library.thumbnail(of: FileID(rawValue: name), maxSide: maxSide)
-        })
+        return PhoneGridController(pictures: CardPictures(
+            fetchImage: { name, maxSide in try? await library.thumbnail(of: FileID(rawValue: name), maxSide: maxSide) },
+            cachedIcon: { AppIcons.cachedIcon(for: $0) },
+            loadIcon: { await AppIcons.loadIcon(for: $0, from: library) }
+        ))
     }
 
     func updateUIViewController(_ controller: PhoneGridController, context: Context) {

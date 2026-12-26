@@ -16,7 +16,7 @@ public final class GridController: NSViewController, NSCollectionViewDelegate {
         case more
     }
 
-    public var pictures: GridPictures
+    public var pictures: CardPictures
     public var actions = GridActions()
     public var allowsSelection = true
     public var allowsPinDrag = true
@@ -72,7 +72,7 @@ public final class GridController: NSViewController, NSCollectionViewDelegate {
         }
     }
 
-    public init(presentation: GridPresentation, pictures: GridPictures) {
+    public init(presentation: GridPresentation, pictures: CardPictures) {
         self.presentation = presentation
         self.pictures = pictures
         self.layout = GridLayout(presentation: presentation)
@@ -351,9 +351,8 @@ public final class GridController: NSViewController, NSCollectionViewDelegate {
 
     private func configure(_ item: GridCardItem, id: GridCard.ID) {
         guard let entry = byID[id] else { return }
-        item.setInset(cardInset)
         item.configure(
-            entry: entry, pictures: pictures, query: query, tag: tag, isLoading: loading.contains(id),
+            entry: entry, style: cardStyle, pictures: pictures, query: query, tag: tag, isLoading: loading.contains(id),
             isSelected: selected.contains(id), hasSelection: isSelecting || !selected.isEmpty,
             actions: actions(for: entry)
         )
@@ -553,16 +552,16 @@ public final class GridController: NSViewController, NSCollectionViewDelegate {
         }
     }
 
-    private var cardInset: CGFloat {
+    private var cardStyle: CardStyle {
         presentation.row != nil
-            ? presentation.grid.cardInset
-            : presentation.grid(in: scrollView.contentSize.width).cardInset
+            ? presentation.grid.card
+            : presentation.grid(in: scrollView.contentSize.width).card
     }
 
     private func fitCards() {
-        let inset = cardInset
+        let style = cardStyle
         for item in collectionView.visibleItems() {
-            (item as? GridCardItem)?.setInset(inset)
+            (item as? GridCardItem)?.restyle(style)
         }
     }
 
@@ -645,7 +644,7 @@ public final class GridController: NSViewController, NSCollectionViewDelegate {
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled, let self, !self.isLiveScrolling else { return }
             ImageCache.trimToIdle()
-            GridCardView.trimCaches()
+            CardCaches.trim()
         }
     }
 
@@ -736,6 +735,7 @@ public final class GridController: NSViewController, NSCollectionViewDelegate {
             let margin = (presentation.grid.rowHeight + presentation.grid.gap) * 2
             expanded = visible.insetBy(dx: 0, dy: -margin)
         }
+        let style = cardStyle
         var candidates: [(key: String, file: String, maxSide: Int, distance: CGFloat)] = []
         var seen = Set<String>()
         for attributes in layout.layoutAttributesForElements(in: expanded) {
@@ -745,7 +745,7 @@ public final class GridController: NSViewController, NSCollectionViewDelegate {
                   let entry = byID[id],
                   let file = entry.image
             else { continue }
-            let maxSide = entry.isTall ? 900 : 600
+            let maxSide = style.pictureSide(of: entry)
             let key = "\(file)-\(maxSide)"
             guard seen.insert(key).inserted, ImageCache.image(for: file, maxSide: maxSide) == nil else { continue }
             let distance: CGFloat

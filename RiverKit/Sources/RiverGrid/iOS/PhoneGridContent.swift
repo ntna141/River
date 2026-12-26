@@ -42,12 +42,4 @@ public struct PhoneGridActions: CardActions {
 
     public init() {}
 }
-
-public struct PhoneGridPictures: Sendable {
-    public let fetchImage: @Sendable (_ name: String, _ maxSide: Int) async -> CGImage?
-
-    public init(fetchImage: @escaping @Sendable (_ name: String, _ maxSide: Int) async -> CGImage?) {
-        self.fetchImage = fetchImage
-    }
-}
 #endif

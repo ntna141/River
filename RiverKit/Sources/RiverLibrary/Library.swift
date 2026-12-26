@@ -948,6 +948,28 @@ public actor Library {
         announce()
     }
 
+    public nonisolated func appIcon(for app: String) async throws -> Data? {
+        try await database.read { try AppIconStore.icon($0, of: app) }
+    }
+
+    public nonisolated func appsWithoutIcon() async throws -> [String] {
+        try await database.read(AppIconStore.missing)
+    }
+
+    public func setAppIcon(_ icon: Data, for app: String) throws -> Bool {
+        try write { db in
+            for id in try AppIconStore.items(db, from: app) {
+                do {
+                    try change(db, id) { try $0.setAppIcon(icon) }
+                    return true
+                } catch LibraryError.corrupt {
+                    continue
+                }
+            }
+            return false
+        }
+    }
+
     public func updates() -> AsyncStream<Void> {
         let (stream, listener) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         listener.yield()

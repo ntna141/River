@@ -41,7 +41,7 @@ final class PhoneCardCell: UICollectionViewCell, UIGestureRecognizerDelegate {
             return out
         }
         config.cornerStyle = .fixed
-        config.background.cornerRadius = PhoneCardView.cornerRadius
+        config.background.cornerRadius = CardStyle.corner
         deleteButton.configuration = config
         deleteButton.layer.cornerCurve = .continuous
         deleteButton.clipsToBounds = true
@@ -86,14 +86,13 @@ final class PhoneCardCell: UICollectionViewCell, UIGestureRecognizerDelegate {
 
     func configure(
         entry: GridCard,
-        isCompact: Bool,
-        pictures: PhoneGridPictures,
+        style: CardStyle,
+        pictures: CardPictures,
         query: String,
         activeTag: String?,
         isSelected: Bool,
         hasSelection: Bool,
         allowsSwipeDelete: Bool,
-        pick: @escaping (String) -> Void,
         delete: @escaping () -> Void,
         onSwipeOpened: @escaping (PhoneCardCell) -> Void,
         onSwipeClosed: @escaping (PhoneCardCell) -> Void
@@ -107,13 +106,12 @@ final class PhoneCardCell: UICollectionViewCell, UIGestureRecognizerDelegate {
         }
         cardView.configure(
             entry: entry,
-            isCompact: isCompact,
+            style: style,
             pictures: pictures,
             query: query,
             activeTag: activeTag,
             isSelected: isSelected,
-            hasSelection: hasSelection,
-            pick: pick
+            hasSelection: hasSelection
         )
     }
 
@@ -224,7 +222,7 @@ final class NoMatchesCell: UICollectionViewCell {
         backgroundColor = .clear
         contentView.backgroundColor = .clear
 
-        box.layer.cornerRadius = PhoneCardView.cornerRadius
+        box.layer.cornerRadius = CardStyle.corner
         box.layer.cornerCurve = .continuous
         box.layer.borderWidth = 1
         contentView.addSubview(box)

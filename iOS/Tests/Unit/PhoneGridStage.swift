@@ -97,20 +97,24 @@ final class StagedPan: UIPanGestureRecognizer {
 
     let window: UIWindow
     let controller: PhoneGridController
-    let pictures: PhoneGridPictures
+    let pictures: CardPictures
     var content = PhoneGridContent()
     var calls: [String] = []
     private let backdrop = UIView(frame: CGRect(x: 0, y: -4000, width: 800, height: 2000))
 
-    init(delay: @escaping @Sendable (String) -> Duration = { _ in .zero }) throws {
-        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { throw NoScene() }
-        ImageCache.clear()
-        PhoneGridController.releaseMemory()
-        pictures = PhoneGridPictures { name, maxSide in
+    convenience init(delay: @escaping @Sendable (String) -> Duration = { _ in .zero }) throws {
+        try self.init(pictures: CardPictures { name, maxSide in
             let delay = delay(name)
             if delay > .zero { await Task.detached { try? await Task.sleep(for: delay) }.value }
             return Sample.image(name, tall: maxSide == 900)
-        }
+        })
+    }
+
+    init(pictures: CardPictures) throws {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { throw NoScene() }
+        ImageCache.clear()
+        PhoneGridController.releaseMemory()
+        self.pictures = pictures
         controller = PhoneGridController(pictures: pictures)
         window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
@@ -188,8 +192,8 @@ final class StagedPan: UIPanGestureRecognizer {
             case .header: .full(height: PhoneGridPlacement.similarHeaderHeight)
             case .card(let card) where content.columns > 1: .card(rows: card.isTall ? 2 : 1)
             case .card(let card):
-                .full(height: PhoneCardView.measureListHeight(
-                    for: card, query: content.query, cardWidth: PhoneGridPlacement.inner(width), isDark: window.overrideUserInterfaceStyle == .dark
+                .full(height: CardText.height(
+                    of: card, query: content.query, style: .phoneList, width: PhoneGridPlacement.inner(width), isDark: window.overrideUserInterfaceStyle == .dark
                 ))
             }
         }
@@ -247,8 +251,8 @@ final class StagedPan: UIPanGestureRecognizer {
         view.frame = CGRect(origin: .zero, size: size)
         backdrop.addSubview(view)
         view.configure(
-            entry: card, isCompact: content.columns > 1, pictures: pictures, query: content.query, activeTag: content.tag,
-            isSelected: content.selected.contains(card.id), hasSelection: !content.selected.isEmpty, pick: { _ in }
+            entry: card, style: content.columns > 1 ? .phoneGrid : .phoneList, pictures: pictures, query: content.query, activeTag: content.tag,
+            isSelected: content.selected.contains(card.id), hasSelection: !content.selected.isEmpty
         )
         return view
     }
@@ -274,6 +278,12 @@ final class StagedPan: UIPanGestureRecognizer {
             view.layer.render(in: context)
         }
         return bytes
+    }
+
+    func showsRed(_ index: Int) -> Bool {
+        guard let cell = cell(index) else { return false }
+        let bytes = pixels(cell.cardView)
+        return stride(from: 0, to: bytes.count, by: 4).contains { bytes[$0] > 240 && bytes[$0 + 1] < 10 && bytes[$0 + 2] < 10 }
     }
 
     func cell(_ index: Int) -> PhoneCardCell? {

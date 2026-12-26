@@ -88,8 +88,8 @@ final class PhoneGridLayout: UICollectionViewLayout {
             case .entry(let entry) where columns > 1:
                 .card(rows: entry.span)
             case .entry(let entry):
-                .full(height: PhoneCardView.measureListHeight(
-                    for: entry, query: query, cardWidth: PhoneGridPlacement.inner(width), isDark: isDark
+                .full(height: CardText.height(
+                    of: entry, query: query, style: .phoneList, width: PhoneGridPlacement.inner(width), isDark: isDark
                 ))
             }
         }

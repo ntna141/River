@@ -33,16 +33,16 @@ public enum GridPresentation: Equatable, Sendable {
         public let headerTopGap: CGFloat
         public let headerBottomGap: CGFloat
         public let collapsedRows: Int
-        public let cardInset: CGFloat
+        let card: CardStyle
 
         public static let library = Grid(
             margin: 32, gap: 18, rowHeight: 228, minimumWidth: 240, topInset: 24, bottomInset: 82,
-            headerHeight: 66, headerTopGap: 14, headerBottomGap: 14, collapsedRows: 2, cardInset: 20
+            headerHeight: 66, headerTopGap: 14, headerBottomGap: 14, collapsedRows: 2, card: .wide
         )
 
         public static let compact = Grid(
             margin: 16, gap: 12, rowHeight: 192, minimumWidth: 168, topInset: 10, bottomInset: 76,
-            headerHeight: 66, headerTopGap: 14, headerBottomGap: 14, collapsedRows: 2, cardInset: 14
+            headerHeight: 66, headerTopGap: 14, headerBottomGap: 14, collapsedRows: 2, card: .snug
         )
 
         public static let compactWidth: CGFloat = 700
