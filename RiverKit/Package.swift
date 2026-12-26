@@ -46,7 +46,13 @@ let package = Package(
         .target(name: "RiverEditor"),
         .target(name: "RiverGrid", dependencies: ["RiverDesign", "RiverImages"]),
         .target(name: "RiverPanes", dependencies: ["RiverDesign"]),
-        .target(name: "RiverUI", dependencies: ["RiverLibrary", "RiverDesign", "RiverImages", "RiverEditor", "RiverGrid"]),
+        .target(
+            name: "RiverUI",
+            dependencies: [
+                "RiverLibrary", "RiverDesign", "RiverImages", "RiverEditor", "RiverGrid",
+                .target(name: "RiverHelperLink", condition: .when(platforms: [.macOS])),
+            ]
+        ),
         .target(name: "RiverHelperLink"),
         .target(name: "RiverMacCapture", dependencies: ["RiverLibrary", "RiverHelperLink"], resources: [.copy("clutter.bin")]),
         .target(name: "RiverCLI", dependencies: ["RiverLibrary", "RiverHelperLink"]),
@@ -65,7 +71,7 @@ let package = Package(
         .testTarget(name: "RiverEditorTests", dependencies: ["RiverEditor"]),
         .testTarget(name: "RiverGridTests", dependencies: ["RiverGrid", "RiverImages"]),
         .testTarget(name: "RiverPanesTests", dependencies: ["RiverPanes"]),
-        .testTarget(name: "RiverUIModelTests", dependencies: ["RiverUI", "RiverLibrary", "RiverWeb"]),
+        .testTarget(name: "RiverUIModelTests", dependencies: ["RiverUI", "RiverLibrary", "RiverWeb", "RiverHelperLink"]),
         .testTarget(name: "RiverWebTests", dependencies: ["RiverWeb", "RiverLibrary", "RiverUI"]),
         .testTarget(name: "RiverMacCaptureTests", dependencies: ["RiverMacCapture", "RiverLibrary", "RiverHelperLink"], resources: [.copy("Fixtures")]),
         .testTarget(name: "RiverCLITests", dependencies: ["RiverCLI", "RiverLibrary"]),

@@ -64,15 +64,8 @@ public struct TagPickerSheet: View {
 
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    if !name.isEmpty && !tags.contains(name) {
-                        Button {
-                            pick(name)
-                        } label: {
-                            TagPickerRow {
-                                Label("Create #\(name)", systemImage: "plus")
-                                    .foregroundStyle(Palette.body)
-                            }
-                        }
+                    if name.isEmpty {
+                        createRow("New tag") { isFinding = true }
                     }
                     ForEach(TagNames.matching(tags, for: query), id: \.self) { tag in
                         let state = mark(tag)
@@ -101,6 +94,9 @@ public struct TagPickerSheet: View {
                         .accessibilityAddTraits(state == .all ? .isSelected : [])
                         .accessibilityValue(state == .some ? "On some selected items" : "")
                     }
+                    if !name.isEmpty, !tags.contains(name) {
+                        createRow("Create #\(name)") { pick(name) }
+                    }
                 }
                 .buttonStyle(TagPickerRowStyle())
                 .padding(.horizontal, 24)
@@ -112,6 +108,15 @@ public struct TagPickerSheet: View {
         .background(Palette.raised.ignoresSafeArea())
         .task {
             if startsTyping { isFinding = true }
+        }
+    }
+
+    private func createRow(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            TagPickerRow {
+                Label(title, systemImage: "plus")
+                    .foregroundStyle(Palette.body)
+            }
         }
     }
 

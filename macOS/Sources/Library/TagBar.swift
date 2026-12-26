@@ -117,7 +117,7 @@ struct TagBar: View {
     @ViewBuilder private func pill(for tag: String, isLifted: Bool) -> some View {
         if activeTag == tag || renaming == tag {
             ActiveTagPill(
-                info: tagInfo(tag),
+                tag: tag,
                 isRenaming: renaming == tag,
                 isWorking: autoTaggingTag == tag,
                 showRefresh: refreshableTag == tag,
@@ -167,14 +167,15 @@ struct TagBar: View {
     }
 
     private func tagContextMenu(for tag: String) -> some View {
-        TagContextMenu(
-            autoCount: tagInfo(tag).autoCount,
-            isModelReady: isModelReady,
-            onAutoTag: { autoTag(tag) },
-            onRemoveAutoTags: { removeAutoTags(tag) },
-            onRename: { beginRename(tag) },
-            onDelete: { deleteTag(tag) }
-        )
+        TagContextMenu(menu: TagMenu(autoCount: tagInfo(tag).autoCount, isModelReady: isModelReady)) { action in
+            switch action {
+            case .autoTag: autoTag(tag)
+            case .removeAutoTags: removeAutoTags(tag)
+            case .rename: beginRename(tag)
+            case .reorder: break
+            case .delete: deleteTag(tag)
+            }
+        }
     }
 
     private func xOffset(for index: Int) -> CGFloat {
@@ -444,7 +445,7 @@ private struct InactiveUserTag: View {
 }
 
 private struct ActiveTagPill: View {
-    let info: TagInfo
+    let tag: String
     let isRenaming: Bool
     let isWorking: Bool
     let showRefresh: Bool
@@ -472,22 +473,26 @@ private struct ActiveTagPill: View {
     var body: some View {
         if isRenaming {
             TagDraftPill(
-                initial: info.name,
+                initial: tag,
                 accessibilityLabel: "Rename tag",
                 commit: commitRename,
                 cancel: cancelRename
             )
         } else {
-            HStack(spacing: 4) {
-                Text("#\(info.name)")
-                    .font(Control.strong)
-                    .foregroundStyle(Palette.ink)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.leading, 11)
-                    .padding(.trailing, 4)
-                    .frame(height: Control.height)
-                    .contentShape(.rect)
+            SelectedTagPill(
+                isWorking: isWorking,
+                canRefresh: showRefresh,
+                undo: undo,
+                isModelReady: isModelReady,
+                isLifted: isLifted,
+                showsTooltips: !isAnyDragging,
+                autoTag: runAutoTag,
+                rename: beginRename,
+                refresh: refreshAutoTag,
+                performUndo: performUndo,
+                hoverUndo: hoverUndo
+            ) {
+                TagName(tag)
                     .gesture(
                         DragGesture(minimumDistance: 0, coordinateSpace: .named(coordinateSpace))
                             .onChanged { value in
@@ -514,110 +519,31 @@ private struct ActiveTagPill: View {
                                 }
                             }
                     )
-
-                Rectangle()
-                    .fill(Palette.faint)
-                    .frame(width: 1, height: 12)
-
-                HStack(spacing: 2) {
-                    if isWorking {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .scaleEffect(0.72)
-                            .frame(width: 22, height: 20)
-                    } else {
-                        PillIconButton(
-                            symbol: "bolt",
-                            label: isModelReady ? "Auto-tag" : "Preparing model…",
-                            isEnabled: isModelReady,
-                            showTooltip: !isAnyDragging,
-                            action: runAutoTag
-                        )
-                    }
-                    PillIconButton(
-                        symbol: "pencil",
-                        label: "Rename",
-                        showTooltip: !isAnyDragging,
-                        action: beginRename
-                    )
-                    if showRefresh, !isWorking {
-                        PillIconButton(
-                            symbol: "arrow.clockwise",
-                            label: isModelReady ? "Refresh auto-tags" : "Preparing model…",
-                            isActive: true,
-                            isEnabled: isModelReady,
-                            showTooltip: !isAnyDragging,
-                            action: refreshAutoTag
-                        )
-                    }
-                    if let undo, !isWorking {
-                        PillIconButton(
-                            symbol: "arrow.uturn.backward",
-                            label: undo.label,
-                            isActive: true,
-                            showTooltip: !isAnyDragging,
-                            onHoverChange: hoverUndo,
-                            action: performUndo
-                        )
-                    }
-                }
-                .padding(.trailing, 4)
-            }
-            .frame(height: Control.height)
-            .background {
-                if isLifted {
-                    Control.shape
-                        .fill(Palette.raised)
-                        .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
-                    Control.shape
-                        .fill(Palette.chip)
-                    Control.shape
-                        .strokeBorder(Palette.edge)
-                } else {
-                    Control.shape
-                        .fill(Palette.chip)
-                }
             }
         }
     }
 }
 
 private struct TagContextMenu: NSViewRepresentable {
-    let autoCount: Int
-    let isModelReady: Bool
-    let onAutoTag: () -> Void
-    let onRemoveAutoTags: () -> Void
-    let onRename: () -> Void
-    let onDelete: () -> Void
+    let menu: TagMenu
+    let perform: (TagMenu.Action) -> Void
 
     func makeNSView(context: Context) -> TagContextMenuView {
         let view = TagContextMenuView()
-        update(view)
+        updateNSView(view, context: context)
         return view
     }
 
     func updateNSView(_ view: TagContextMenuView, context: Context) {
-        update(view)
-    }
-
-    private func update(_ view: TagContextMenuView) {
-        view.autoCount = autoCount
-        view.isModelReady = isModelReady
-        view.onAutoTag = onAutoTag
-        view.onRemoveAutoTags = onRemoveAutoTags
-        view.onRename = onRename
-        view.onDelete = onDelete
+        view.items = menu
+        view.perform = perform
     }
 }
 
 @MainActor
 private final class TagContextMenuView: NSView {
-    var autoCount = 0
-    var isModelReady = false
-    var onAutoTag: () -> Void = {}
-    var onRemoveAutoTags: () -> Void = {}
-    var onRename: () -> Void = {}
-    var onDelete: () -> Void = {}
+    var items: TagMenu?
+    var perform: (TagMenu.Action) -> Void = { _ in }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let event = NSApp.currentEvent else { return nil }
@@ -629,51 +555,28 @@ private final class TagContextMenuView: NSView {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
+        guard let items else { return nil }
         let menu = NSMenu()
         menu.autoenablesItems = false
-
-        let autoTagItem = NSMenuItem(title: "Run Auto-tag", action: #selector(runAutoTag), keyEquivalent: "")
-        autoTagItem.target = self
-        autoTagItem.isEnabled = isModelReady
-        autoTagItem.image = NSImage(systemSymbolName: "bolt", accessibilityDescription: nil)
-        menu.addItem(autoTagItem)
-
-        if autoCount > 0 {
-            let title = "Remove \(autoCount) Auto-\(autoCount == 1 ? "tag" : "tags")"
-            let removeItem = NSMenuItem(title: title, action: #selector(removeAutoTags), keyEquivalent: "")
-            removeItem.target = self
-            removeItem.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)
-            menu.addItem(removeItem)
+        for (index, section) in items.sections.enumerated() {
+            if index > 0 {
+                menu.addItem(.separator())
+            }
+            for item in section {
+                let entry = NSMenuItem(title: item.title, action: #selector(choose), keyEquivalent: "")
+                entry.target = self
+                entry.isEnabled = item.isEnabled
+                entry.image = NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil)
+                entry.representedObject = item.action
+                menu.addItem(entry)
+            }
         }
-
-        menu.addItem(.separator())
-
-        let renameItem = NSMenuItem(title: "Rename", action: #selector(renameTag), keyEquivalent: "")
-        renameItem.target = self
-        renameItem.image = NSImage(systemSymbolName: "pencil", accessibilityDescription: nil)
-        menu.addItem(renameItem)
-
-        let deleteItem = NSMenuItem(title: "Delete Tag", action: #selector(deleteTag), keyEquivalent: "")
-        deleteItem.target = self
-        deleteItem.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
-        menu.addItem(deleteItem)
-
         return menu
     }
 
-    @objc private func runAutoTag() {
-        onAutoTag()
-    }
-
-    @objc private func removeAutoTags() {
-        onRemoveAutoTags()
-    }
-
-    @objc private func renameTag() {
-        onRename()
-    }
-
-    @objc private func deleteTag() {
-        onDelete()
+    @objc private func choose(_ sender: NSMenuItem) {
+        if let action = sender.representedObject as? TagMenu.Action {
+            perform(action)
+        }
     }
 }

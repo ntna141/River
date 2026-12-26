@@ -29,8 +29,31 @@ async function answer(request) {
   const id = request.id;
   try {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    const picture = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
     const target = { tabId: tab.id };
+    if (request.only === "info") {
+      let url = tab.url ?? "";
+      let title = tab.title ?? "";
+      let posts = [];
+      try {
+        await chrome.scripting.executeScript({ target, files: ["dist/extractor.js"] });
+        const [{ result }] = await chrome.scripting.executeScript({
+          target,
+          func: () => {
+            const page = RiverExtractor.extract();
+            return { url: page.url, title: page.title, posts: page.posts };
+          },
+        });
+        if (result) {
+          url = result.url || url;
+          title = result.title || title;
+          posts = result.posts ?? [];
+        }
+      } catch {}
+      link.postMessage({ type: "info", id, url, title, posts });
+      link.postMessage({ type: "done", id });
+      return;
+    }
+    const picture = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
     await chrome.scripting.executeScript({ target, files: ["dist/extractor.js"] });
     const [{ result: page }] = await chrome.scripting.executeScript({
       target,

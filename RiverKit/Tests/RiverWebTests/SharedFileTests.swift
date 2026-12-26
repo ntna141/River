@@ -243,6 +243,106 @@ import UniformTypeIdentifiers
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.appending(path: "downloads").path).isEmpty)
     }
 
+    @Test func theShareSheetImportsEachFileOnceAndLeavesTheAppsWorkAlone() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try Library(directory: root)
+        let library = try Library(directory: root)
+        let queue = ImportQueue(library: library)
+        try await queue.enqueueFiles([.init(file: staged(image())), .init(file: staged(image(600))), .init(file: staged(image(900)))])
+        let job = try #require(try await app.downloads().first)
+        var taken = job
+        taken.state = .processing
+        try await app.updateDownload(taken, replacing: job)
+        try await queue.saveThenRead()
+        #expect(try await app.items().count == 2)
+        #expect(try await app.downloads().map(\.id) == [job.id])
+        #expect(try await ImportQueue(library: app).processFiles() == 1)
+        #expect(try await app.items().count == 3)
+        #expect(try await app.downloads().isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.appending(path: "downloads").path).isEmpty)
+    }
+
+    @Test func theShareSheetDoesNotFightTheAppOverAFile() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try Library(directory: root)
+        let library = try Library(directory: root)
+        let (attempts, attempted) = AsyncStream.makeStream(of: Void.self)
+        let queue = ImportQueue(library: library, links: LinkDownloads(library: library), processFile: { job, library in
+            attempted.yield()
+            _ = try await ImportQueue(library: app).processFiles()
+            return try await FileImport.process(job, in: library)
+        })
+        try await queue.enqueueFiles([.init(file: staged(image()))])
+        try await queue.saveThenRead()
+        attempted.finish()
+        #expect(await attempts.reduce(0) { count, _ in count + 1 } == 1)
+        #expect(try await app.items().count == 1)
+        #expect(try await app.downloads().isEmpty)
+    }
+
+    @Test func aSharedDocumentIsFinishedInTheShareSheet() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try Library(directory: root)
+        let (saves, saved) = AsyncStream.makeStream(of: Void.self)
+        let queue = ImportQueue(library: library) { saved.yield() }
+        try await queue.enqueueFiles([.init(file: staged(Data("Harbour budget".utf8)), name: "budget.txt")])
+        try await queue.saveThenRead()
+        try await queue.saveThenRead()
+        saved.finish()
+        #expect(await saves.reduce(0) { count, _ in count + 1 } == 1)
+        #expect(try await library.items().map(\.kind) == [.file])
+        #expect(try await queue.jobs().isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.appending(path: "downloads").path).isEmpty)
+    }
+
+    @Test func aFileThatFailsInTheShareSheetIsTriedAgainByTheApp() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try Library(directory: root)
+        let sheet = ImportQueue(library: library, links: LinkDownloads(library: library), processFile: { _, _ in throw URLError(.unknown) })
+        try await sheet.enqueueFiles([.init(file: staged(image()))])
+        try await sheet.enqueueFiles([.init(file: staged(Data("unreadable".utf8)))])
+        try await sheet.saveThenRead()
+        #expect(try await sheet.jobs().map(\.status) == [.pending, .pending])
+        let app = ImportQueue(library: library)
+        await app.resume()
+        #expect(try await library.items().count == 1)
+        #expect(try await app.jobs().map(\.status) == [.failed])
+    }
+
+    @Test func aLinkThatFailsInTheShareSheetIsTriedAgainByTheApp() async throws {
+        let server = try CaptureServer()
+        let url = try await server.start().appending(path: "oversize")
+        defer { server.stop() }
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try Library(directory: root)
+        let sheet = ImportQueue(library: library, links: LinkDownloads(library: library, isShareSheet: true))
+        let id = try await sheet.enqueue(url, tags: [])
+        try await sheet.waitForLink(id)
+        #expect(try await library.downloads().map(\.state) == [.pending])
+        let app = ImportQueue(library: library)
+        await app.resume()
+        #expect(try await app.outcome(of: id) == .failed)
+    }
+
+    @Test func waitingForALinkEndsWhenItIsSavedOrCannotFinish() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try Library(directory: root)
+        let queue = ImportQueue(library: library)
+        for state in [ImportJob.State.pending, .failed, .waitingForForeground] {
+            var job = ImportJob(url: URL(string: "https://example.invalid")!, page: nil, notes: "")
+            job.state = state
+            try await library.enqueueDownload(job)
+            try await queue.waitForLink(job.id)
+        }
+        var job = ImportJob(url: URL(string: "https://example.invalid")!, page: nil, notes: "")
+        job.state = .downloading
+        try await library.enqueueDownload(job)
+        let id = job.id
+        async let waited: Void = queue.waitForLink(id)
+        try await library.cancelDownload(id)
+        try await waited
+    }
+
     @Test func backgroundImportLeavesLinksForTheLinkProcessor() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try Library(directory: root)

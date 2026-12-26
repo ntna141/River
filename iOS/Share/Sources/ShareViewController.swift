@@ -221,12 +221,14 @@ private struct ShareForm: View {
             do {
                 let queue = try await ShareImports.shared.open()
                 if let link {
-                    try await queue.enqueue(link, notes: notes, tags: tags)
+                    let id = try await queue.enqueue(link, notes: notes, tags: tags)
+                    keepRunning { try await queue.waitForLink(id) }
                 } else if let files {
                     let added = try await files.enqueue(in: queue, notes: notes, tags: tags)
                     if added > 0 {
                         await ShareSync.scheduleImports()
                         await ShareSync.schedule()
+                        keepRunning { try await queue.saveThenRead() }
                     }
                     if added < files.count {
                         duplicates = files.count - added
@@ -240,6 +242,19 @@ private struct ShareForm: View {
                 self.error = error.localizedDescription
             }
         }
+    }
+}
+
+private func keepRunning(_ work: @escaping @Sendable () async throws -> Void) {
+    let running = DispatchGroup()
+    running.enter()
+    let task = Task {
+        defer { running.leave() }
+        try await work()
+    }
+    ProcessInfo.processInfo.performExpiringActivity(withReason: "Saving shared items") { isExpired in
+        if isExpired { task.cancel() }
+        running.wait()
     }
 }
 

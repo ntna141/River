@@ -86,6 +86,22 @@ public struct CaptureNotes: View {
     }
 }
 
+public struct CaptureMissing: View {
+    private let prepared: PreparedCapture
+
+    public init(_ prepared: PreparedCapture) {
+        self.prepared = prepared
+    }
+
+    public var body: some View {
+        if prepared.entry.kind == .file {
+            ContentUnavailableView(prepared.opened == nil ? "File unavailable" : "No preview", systemImage: "doc")
+        } else {
+            ContentUnavailableView("Picture unavailable", systemImage: "photo")
+        }
+    }
+}
+
 public struct CapturedPage<Footer: View>: View {
     private let session: CaptureSession
     private let margin: CGFloat
@@ -153,20 +169,5 @@ public struct EditorButton: View {
             .buttonStyle(.soft)
             .disabled(!session.canEdit)
             .help("Write these notes in the full editor")
-    }
-}
-
-public struct ShareFileButton: View {
-    private let file: OpenedFile
-
-    public init(_ file: OpenedFile) {
-        self.file = file
-    }
-
-    public var body: some View {
-        ShareLink(item: file.url) {
-            Label("Share", systemImage: "square.and.arrow.up")
-        }
-        .help("Share this file")
     }
 }

@@ -4,6 +4,13 @@ import RiverLibrary
 
 @MainActor @Observable
 public final class Draft {
+    private enum Phase {
+        case new
+        case loading(Item.ID)
+        case open(Item.ID, version: Data)
+        case gone(Item.ID)
+    }
+
     public var text = "" {
         didSet {
             if !isUpdatingParts {
@@ -51,18 +58,30 @@ public final class Draft {
         }
     }
 
-    public private(set) var id: Item.ID?
+    public var id: Item.ID? {
+        switch phase {
+        case .new: nil
+        case .loading(let id), .open(let id, _), .gone(let id): id
+        }
+    }
+
+    public var isLoaded: Bool {
+        if case .loading = phase { false } else { true }
+    }
+
+    public var isGone: Bool {
+        if case .gone = phase { true } else { false }
+    }
+
     public private(set) var createdEntry: LibraryEntry?
     public var pendingTags: [String] = []
-    public private(set) var isLoaded = false
-    public private(set) var isGone = false
     public private(set) var isSettled = true
     public private(set) var hasText = false
 
-    private let library: Library
+    private let library: any NoteStore
     private let quiet: Duration
     private let onCreated: ((LibraryEntry) -> Void)?
-    private var version: Data?
+    private var phase: Phase
     private var timer: Task<Void, Never>?
     private var active: Task<Void, Never>?
     private var isShowing = false
@@ -73,51 +92,40 @@ public final class Draft {
     @ObservationIgnored private var isUpdatingParts = false
 
     public init(
-        library: Library, id: Item.ID, initial: (text: String, version: Data)? = nil, isGone: Bool = false,
+        library: any NoteStore, id: Item.ID, initial: (text: String, version: Data)? = nil, isGone: Bool = false,
         quiet: Duration = .milliseconds(600)
     ) {
         self.library = library
-        self.id = id
         self.quiet = quiet
         self.onCreated = nil
+        phase = if let initial { .open(id, version: initial.version) } else if isGone { .gone(id) } else { .loading(id) }
         if let initial {
-            let parsed = Titled(initial.text)
-            parsedTitle = parsed.title
-            parsedBody = parsed.body
-            text = initial.text
-            hasText = !initial.text.isEmpty
-            version = initial.version
-            isLoaded = true
-        } else if isGone {
-            self.isGone = true
-            isLoaded = true
+            show(initial.text)
         }
     }
 
     public init(
-        library: Library, initialTags: [String] = [], quiet: Duration = .milliseconds(600),
+        library: any NoteStore, initialTags: [String] = [], quiet: Duration = .milliseconds(600),
         onCreated: ((LibraryEntry) -> Void)? = nil
     ) {
         self.library = library
-        self.id = nil
         self.quiet = quiet
-        self.pendingTags = initialTags
         self.onCreated = onCreated
-        self.isLoaded = true
+        phase = .new
+        pendingTags = initialTags
     }
 
     public func follow() async {
         guard !isGone else { return }
         isFollowing = true
-        if let id {
-            await library.beginEditing(id)
+        if let id, !isEditing {
             isEditing = true
+            await library.beginEditing(id)
         }
         let updates = await library.updates()
         if id != nil {
             await serialize { await self.pull() }
         }
-        isLoaded = true
         if !isGone {
             for await _ in updates {
                 if Task.isCancelled { break }
@@ -157,6 +165,9 @@ public final class Draft {
     public func flush() async {
         timer?.cancel()
         await serialize { await self.save() }
+        if !isFollowing {
+            await stopEditing()
+        }
     }
 
     private func schedule() {
@@ -170,7 +181,7 @@ public final class Draft {
     }
 
     private func save(evenIfEmpty: Bool = false) async {
-        if id == nil {
+        if case .new = phase {
             let typed = text
             guard evenIfEmpty || !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 isSettled = true
@@ -178,16 +189,21 @@ public final class Draft {
             }
             let tags = Set(pendingTags)
             do {
-                let (item, savedVersion) = try await library.addDraft(typed, tags: tags)
-                id = item.id
-                version = savedVersion
+                let note = try await library.addNote(typed, tags: tags)
+                let wanted = Set(pendingTags)
+                phase = .open(note.entry.id, version: note.version)
                 pendingTags.removeAll()
                 isEditing = true
-                let entry = LibraryEntry(item: item, snippet: "", picture: nil)
-                createdEntry = entry
-                onCreated?(entry)
+                createdEntry = note.entry
+                onCreated?(note.entry)
+                for tag in wanted.subtracting(tags) {
+                    try? await library.addTag(tag, to: note.entry.id)
+                }
+                for tag in tags.subtracting(wanted) {
+                    try? await library.removeTag(tag, from: note.entry.id)
+                }
                 if text == typed {
-                    show(item.text)
+                    show(note.text)
                     isSettled = true
                     return
                 }
@@ -195,14 +211,16 @@ public final class Draft {
                 return
             }
         }
-        while let id, let base = version, !isSettled {
+        while case .open(let id, let base) = phase, !isSettled {
             let typed = text
             do {
                 let saved = try await library.save(typed, of: id, basedOn: base)
-                version = saved.version
                 if text == typed {
+                    phase = .open(id, version: saved.version)
                     show(saved.text)
                     isSettled = true
+                } else {
+                    phase = .open(id, version: saved.typedVersion)
                 }
             } catch LibraryError.unknownItem {
                 return markGone()
@@ -213,22 +231,25 @@ public final class Draft {
     }
 
     private func pull() async {
-        guard let id else { return }
         do {
-            if let version {
+            switch phase {
+            case .new, .gone:
+                return
+            case .loading(let id):
+                guard let state = try await library.state(of: id) else { return markGone() }
+                phase = .open(id, version: state.version)
+                if isSettled { show(state.text) }
+            case .open(let id, let version):
                 guard let current = try await library.version(of: id) else {
                     await save()
                     return markGone()
                 }
                 guard current != version else { return }
-                if !isSettled { return await save() }
-            }
-            guard let state = try await library.state(of: id) else { return markGone() }
-            if version == nil || isSettled {
-                version = state.version
-                if isSettled { show(state.text) }
-            } else {
-                await save()
+                guard isSettled else { return await save() }
+                guard let state = try await library.state(of: id) else { return markGone() }
+                guard isSettled else { return await save() }
+                phase = .open(id, version: state.version)
+                show(state.text)
             }
         } catch {}
     }
@@ -246,8 +267,9 @@ public final class Draft {
     }
 
     private func markGone() {
-        version = nil
-        isGone = true
+        if let id {
+            phase = .gone(id)
+        }
     }
 
     private func show(_ shown: String) {

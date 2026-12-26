@@ -68,7 +68,7 @@ struct TagOrderSheet: View {
         Task {
             if await !model.moveTag(tag, after: previous, before: following) {
                 tags = model.userTags
-                toast.show("Could not move", symbol: "exclamationmark.triangle")
+                toast.fail("Could not move")
             }
         }
     }

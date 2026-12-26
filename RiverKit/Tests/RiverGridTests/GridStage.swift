@@ -91,9 +91,10 @@ enum Sample {
     let window: NSWindow
     let presentation: GridPresentation
     let controller: GridController
-    let pictures: GridPictures
+    let pictures: CardPictures
     var content = GridContent()
     var calls: [String] = []
+    var places: [CGRect] = []
     var fetched: Set<String> { relay.fetched }
     private let relay: Relay
     private let backdrop = Backdrop()
@@ -104,7 +105,7 @@ enum Sample {
         self.presentation = presentation
         let relay = Relay()
         self.relay = relay
-        pictures = GridPictures(
+        pictures = CardPictures(
             fetchImage: { name, maxSide in
                 await relay.fetch(name)
                 return Sample.image(name, tall: maxSide == 900)
@@ -154,6 +155,10 @@ enum Sample {
         actions.delete = { [weak self] in self?.calls.append("delete \($0)") }
         actions.deleteSelected = { [weak self] in self?.calls.append("delete \($0.sorted())") }
         actions.toggleTag = { [weak self] in self?.calls.append("tag \($0.sorted()) \($1) \($2)") }
+        actions.newTag = { [weak self] in
+            self?.calls.append("new tag \($0.sorted())")
+            self?.places.append($1)
+        }
         actions.copyText = { [weak self] in self?.calls.append("text \($0)") }
         actions.copyImage = { [weak self] in self?.calls.append("image \($0)") }
         actions.copyLink = { [weak self] in self?.calls.append("link \($0)") }
@@ -258,16 +263,15 @@ enum Sample {
     private func fresh(_ card: GridCard, size: NSSize) -> GridCardView {
         backdrop.subviews.forEach { $0.removeFromSuperview() }
         let view = GridCardView()
-        view.inset = presentation.row != nil ? presentation.grid.cardInset : presentation.grid(in: scroll.contentSize.width).cardInset
         view.frame = NSRect(origin: .zero, size: size)
         backdrop.addSubview(view)
         let ready = pictures
         view.configure(
-            entry: card,
-            pictures: GridPictures(fetchImage: ready.fetchImage, cachedIcon: { _ in Sample.icon }, loadIcon: ready.loadIcon),
+            entry: card, style: presentation.row != nil ? presentation.grid.card : presentation.grid(in: scroll.contentSize.width).card,
+            pictures: CardPictures(fetchImage: ready.fetchImage, cachedIcon: { _ in Sample.icon }, loadIcon: ready.loadIcon),
             query: content.query, tag: content.tag, isLoading: content.loading.contains(card.id),
             isSelected: content.selected.contains(card.id), hasSelection: content.isSelecting || !content.selected.isEmpty,
-            canSelect: true, actions: GridCardView.Actions()
+            actions: GridCardView.Actions()
         )
         return view
     }
@@ -318,6 +322,11 @@ enum Sample {
         let place = view.convert(point, to: nil)
         view.mouseDown(with: event(.leftMouseDown, at: place, flags: flags))
         view.mouseUp(with: event(.leftMouseUp, at: place, flags: flags))
+    }
+
+    func tagMenu(of view: GridCardView) -> [String] {
+        let menu = view.menu(for: event(.rightMouseDown, at: view.convert(NSPoint(x: 40, y: 40), to: nil)))
+        return menu?.item(withTitle: "Tag")?.submenu?.items.map(\.title) ?? []
     }
 
     func choose(_ title: String, in view: GridCardView) -> Bool {

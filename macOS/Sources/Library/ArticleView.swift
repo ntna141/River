@@ -19,15 +19,7 @@ struct ArticleView: View {
         )
     }
 
-    private enum InputMode {
-        case editor
-        case addingTag
-        case finding
-    }
-
     let library: Library
-    let entry: LibraryEntry?
-    let initialTags: [String]
     let tag: String?
     let chrome: Chrome
     let keepsEditor: Bool
@@ -37,24 +29,17 @@ struct ArticleView: View {
     let caret: MarkdownEditor.Controller.Place?
     let focusCount: Int
     let openCapture: (() -> Void)?
-    private let preparedEditor: PreparedEditor?
     private let fallbackDay: String
     @Environment(Toast.self) private var toast
     @AppStorage(PreferenceKey.librarySide) private var librarySide = PaneEdge.trailing
-    @State private var draft: Draft
+    @State private var session: NoteSession
     @State private var width: CGFloat = 0
-    @State private var controller = MarkdownEditor.Controller()
-    @State private var pictures: [String: EditorPicture]
-    @State private var arePicturesLoaded: Bool
-    @State private var isEditorShown: Bool
-    @State private var inputMode: InputMode = .editor
-    @State private var sources: [SourceLink] = []
 
     private static let column: CGFloat = 660
     private static let narrow: CGFloat = 600
 
     init(
-        library: Library, entry: LibraryEntry?, prepared: PreparedArticle? = nil,
+        library: Library, entry: LibraryEntry?, loaded: LoadedNote? = nil,
         preparedEditor: PreparedEditor? = nil, initialTag: String? = nil, tag: String?,
         chrome: Chrome, keepsEditor: Bool = false, isEscapeOn: Bool = true, isKey: Bool = true,
         caret: MarkdownEditor.Controller.Place? = nil, focusCount: Int = 0,
@@ -63,9 +48,6 @@ struct ArticleView: View {
         openCapture: (() -> Void)? = nil
     ) {
         self.library = library
-        self.entry = entry
-        let initialTags = entry?.topics ?? (initialTag.map { [$0] } ?? [])
-        self.initialTags = initialTags
         self.tag = tag
         self.chrome = chrome
         self.keepsEditor = keepsEditor
@@ -76,57 +58,30 @@ struct ArticleView: View {
         self.focusCount = focusCount
         self.openCapture = openCapture
         self.fallbackDay = Date().formatted(.dateTime.hour().minute())
-        if let prepared {
-            self.preparedEditor = prepared.editor
-            _draft = State(initialValue: Draft(
-                library: library, id: prepared.entry.id, initial: prepared.initial, isGone: prepared.isGone
-            ))
-            _pictures = State(initialValue: prepared.pictures)
-            _arePicturesLoaded = State(initialValue: true)
-            _isEditorShown = State(initialValue: prepared.editor != nil)
+        let note = if let loaded {
+            OpenNote(store: library, loaded: loaded)
         } else if let entry {
-            self.preparedEditor = preparedEditor
-            _draft = State(initialValue: Draft(library: library, id: entry.id))
-            _pictures = State(initialValue: [:])
-            _arePicturesLoaded = State(initialValue: false)
-            _isEditorShown = State(initialValue: false)
+            OpenNote(store: library, entry: entry)
         } else {
-            self.preparedEditor = preparedEditor
-            _draft = State(initialValue: Draft(library: library, initialTags: initialTags, onCreated: onCreated))
-            _pictures = State(initialValue: [:])
-            _arePicturesLoaded = State(initialValue: true)
-            _isEditorShown = State(initialValue: preparedEditor != nil)
+            OpenNote(store: library, initialTags: initialTag.map { [$0] } ?? [], onCreated: onCreated)
         }
+        _session = State(initialValue: NoteSession(note, prepared: preparedEditor))
     }
 
-    private var activeEntry: LibraryEntry? {
-        entry ?? draft.createdEntry
-    }
-
-    private var isAddingTagBinding: Binding<Bool> {
-        Binding(
-            get: { inputMode == .addingTag },
-            set: { adding in
-                if adding {
-                    if inputMode == .finding {
-                        controller.endFind()
-                    }
-                    inputMode = .addingTag
-                } else if inputMode == .addingTag {
-                    inputMode = .editor
-                }
-            }
-        )
-    }
+    private var note: OpenNote { session.note }
+    private var draft: Draft { session.note.draft }
+    private var controller: MarkdownEditor.Controller { session.controller }
 
     private var escapeAction: (() -> Void)? {
         guard isEscapeOn && isKey && !controller.isMenuOpen else { return nil }
-        switch inputMode {
+        switch session.input {
         case .finding:
-            return closeFind
+            return session.closeFind
+        case .sharing:
+            return session.closeSharing
         case .addingTag:
             return nil
-        case .editor:
+        case .writing:
             switch chrome {
             case .detail(let back, _, _):
                 return back
@@ -145,8 +100,8 @@ struct ArticleView: View {
             } else {
                 VStack(spacing: 0) {
                     noteHeader
-                    if inputMode == .finding {
-                        NoteFindBar(controller: controller, text: draft.text, isKey: isKey, close: closeFind)
+                    if session.isFinding {
+                        NoteFindBar(controller: controller, text: draft.text, isKey: isKey, close: session.closeFind)
                             .transition(.bar(from: .top))
                     }
                 }
@@ -167,6 +122,7 @@ struct ArticleView: View {
                 action: { escapeAction?() }
             )
         )
+        .overlay { ShareDismissArea(session) }
         .overlay(alignment: .bottom) {
             if draft.isLoaded && !draft.isGone && isKey {
                 tools
@@ -174,26 +130,14 @@ struct ArticleView: View {
             }
         }
         .animation(.bar, value: isKey)
-        .task {
-            await draft.follow()
-        }
-        .task(id: activeEntry?.id) {
-            guard let id = activeEntry?.id else {
-                sources = []
-                return
-            }
-            sources = (try? await library.sources(of: id)) ?? []
-        }
-        .task {
-            var isFirst = arePicturesLoaded
-            for await _ in await library.updates() {
-                if isFirst {
-                    isFirst = false
-                    continue
-                }
-                await loadPictures()
+        .onChange(of: isKey) {
+            if !isKey {
+                session.closeSharing()
             }
         }
+        .onAppear { note.reportFailures(to: toast) }
+        .task { await note.follow() }
+        .task { await note.loadSources() }
     }
 
     private var gutter: CGFloat {
@@ -205,17 +149,17 @@ struct ArticleView: View {
         case .detail(let back, let moveToSide, let closePane):
             DetailBar(
                 close: back,
-                isEscapeOn: isEscapeOn && isKey && inputMode == .editor,
+                isEscapeOn: isEscapeOn && isKey && session.input == .writing,
                 isBackOn: isKey,
                 horizontalPadding: gutter
             ) {
                 trail
             } actions: {
-                if let moveToSide, let activeEntry, !draft.isGone {
+                if let moveToSide, let entry = note.entry, !draft.isGone {
                     Button("Open library beside", systemImage: librarySide.panelSymbol) {
                         Task {
                             await draft.flush()
-                            moveToSide(activeEntry, await controller.place())
+                            moveToSide(entry, await controller.place())
                         }
                     }
                     .buttonStyle(.icon)
@@ -235,8 +179,8 @@ struct ArticleView: View {
     }
 
     @ViewBuilder private var trail: some View {
-        if let activeEntry {
-            EntryTrail(entry: activeEntry, sources: sources)
+        if let entry = note.entry {
+            EntryTrail(entry, sources: note.sources)
         } else {
             Text(fallbackDay)
         }
@@ -292,60 +236,32 @@ struct ArticleView: View {
 
     private var noteHeader: some View {
         HStack(spacing: 8) {
-            TagStrip(
-                library: library, draft: draft, initialTags: initialTags,
-                picked: tag, isAdding: isAddingTagBinding, pick: pick
-            )
-            Button("Find in note", systemImage: "magnifyingglass") {
-                if inputMode == .finding {
-                    closeFind()
-                } else {
-                    withAnimation(.bar) { inputMode = .finding }
-                }
-            }
-            .buttonStyle(.icon(isFilled: inputMode == .finding, size: 24))
-            .keyboardShortcut(isKey ? KeyboardShortcut("f") : nil)
-            .help(inputMode == .finding ? "Close Find (⌘F)" : "Find in note (⌘F)")
-            .disabled(!isEscapeOn || !isEditorShown)
+            TagList(note.tags, picked: tag, isAdding: $session.isAddingTag, pick: pick)
+            Button("Find in note", systemImage: "magnifyingglass", action: session.toggleFind)
+                .buttonStyle(.icon(isFilled: session.isFinding, size: 24))
+                .keyboardShortcut(isKey ? KeyboardShortcut("f") : nil)
+                .help(session.isFinding ? "Close Find (⌘F)" : "Find in note (⌘F)")
+                .disabled(!isEscapeOn || !session.canFind)
         }
     }
 
-    private func closeFind() {
-        withAnimation(.bar) { inputMode = .editor }
-        controller.endFind()
-    }
-
-    private var coverPicture: String? {
-        guard let entry = activeEntry, entry.kind.isCapture, let fileID = entry.picture?.file else { return nil }
-        return pictures.first { $0.value.file.id == fileID }?.key
-    }
-
     private var page: some View {
-        ZStack(alignment: .top) {
-            MarkdownEditor(
-                text: Bindable(draft).body, title: Bindable(draft).title, isLoaded: draft.isLoaded,
-                arePicturesLoaded: arePicturesLoaded, pictures: pictures,
-                coverPicture: coverPicture,
-                openCover: openCapture.map { open in
-                    {
-                        Task {
-                            await draft.flush()
-                            open()
-                        }
-                    }
-                },
-                library: library, addPicture: addPicture, controller: controller, prepared: preparedEditor
-            ) {
-                isEditorShown = true
-                if keepsEditor {
-                    controller.keepOpen()
-                    if let caret {
-                        controller.focus(at: caret)
+        NotePage(
+            session, library: library,
+            openCover: openCapture.map { open in
+                {
+                    Task {
+                        await draft.flush()
+                        open()
                     }
                 }
             }
-            if !isEditorShown {
-                Palette.page
+        ) { _ in
+            if keepsEditor {
+                controller.keepOpen()
+                if let caret {
+                    controller.focus(at: caret)
+                }
             }
         }
     }
@@ -353,35 +269,15 @@ struct ArticleView: View {
     private var tools: some View {
         HStack(spacing: Toolbar.gap) {
             FormattingToolbar(controller: controller)
-            ToolButton(symbol: "square.on.square", help: "Copy text") { copy(draft.text, saying: "Text copied") }
+            ShareButton(session)
                 .toolbarGroup()
+                .overlay(alignment: .bottomTrailing) {
+                    SharePanel(session, toast: toast)
+                        .fixedSize()
+                        .padding(.bottom, Toolbar.barHeight)
+                }
         }
         .confirming(toast)
         .padding(.bottom, 20)
-    }
-
-    private func addPicture(_ data: Data) async -> String? {
-        let name = await draft.addPicture(data)
-        if name == nil {
-            toast.show("Could not add image", symbol: "exclamationmark.triangle")
-        }
-        return name
-    }
-
-    private func loadPictures() async {
-        guard let id = entry?.id ?? draft.id else {
-            arePicturesLoaded = true
-            return
-        }
-        let found = await EditorPicture.pictures(of: id, in: library)
-        if found != pictures {
-            pictures = found
-        }
-        arePicturesLoaded = true
-    }
-
-    private func copy(_ string: String, saying message: String) {
-        Clipboard.copy(string)
-        toast.show(message)
     }
 }

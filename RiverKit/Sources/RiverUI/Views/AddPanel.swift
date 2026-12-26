@@ -4,14 +4,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 public struct AddPanel: View {
-    #if os(macOS)
-    private static let rowHeight: CGFloat = 36
-    private static let fontSize: CGFloat = 14
-    #else
-    private static let rowHeight: CGFloat = 48
-    private static let fontSize: CGFloat = 16
-    #endif
-
     private let importFiles: () -> Void
     private let saveLink: (URL) -> Void
     private let newNote: () -> Void
@@ -43,50 +35,24 @@ public struct AddPanel: View {
 
     private var choices: some View {
         VStack(spacing: 0) {
-            choice("Import file", symbol: "doc", hint: "⇧⌘I", action: importFiles)
-            choice("New link", symbol: "link") { isAddingLink = true }
-            choice("New note", symbol: "square.and.pencil", hint: "⌘N", action: newNote)
+            PanelRow(title: "Import file", symbol: "doc", hint: "⇧⌘I", action: importFiles)
+            PanelRow(title: "New link", symbol: "link") { isAddingLink = true }
+            PanelRow(title: "New note", symbol: "square.and.pencil", hint: "⌘N", action: newNote)
         }
-        .buttonStyle(AddRowStyle(height: Self.rowHeight))
         .padding(Toolbar.padding)
         .frame(width: 216)
-    }
-
-    private func choice(_ title: String, symbol: String, hint: String? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 11) {
-                Image(systemName: symbol)
-                    .font(.system(size: Self.fontSize, weight: .medium))
-                    .foregroundStyle(Palette.gray)
-                    .frame(width: 22)
-                Text(title)
-                    .font(.system(size: Self.fontSize, weight: .medium))
-                    .foregroundStyle(Palette.ink)
-                Spacer(minLength: 8)
-                #if os(macOS)
-                if let hint {
-                    Text(hint)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.gray)
-                }
-                #endif
-            }
-            .lineLimit(1)
-            .padding(.horizontal, 10)
-        }
-        .accessibilityLabel(title)
     }
 
     private var linkField: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "link")
-                    .font(.system(size: Self.fontSize, weight: .medium))
+                    .font(.system(size: PanelRow.fontSize, weight: .medium))
                     .foregroundStyle(Palette.gray)
                     .accessibilityHidden(true)
                 TextField("", text: $typed, prompt: Text("Paste a link").foregroundStyle(Palette.gray))
                     .plainTextInput()
-                    .font(.system(size: Self.fontSize))
+                    .font(.system(size: PanelRow.fontSize))
                     .foregroundStyle(Palette.ink)
                     .focused($isTyping)
                     .submitLabel(.done)
@@ -110,7 +76,7 @@ public struct AddPanel: View {
                         .disabled(WebAddress.url(from: typed) == nil)
                 }
             }
-            .frame(height: Self.rowHeight)
+            .frame(height: PanelRow.height)
             if isRejected {
                 Text("That isn't a web address.")
                     .font(.system(size: 12))
@@ -151,19 +117,6 @@ public struct AddPanel: View {
         Task { @MainActor in
             typed = WebAddress.url(from: text)?.absoluteString ?? text
             isTyping = true
-        }
-    }
-}
-
-private struct AddRowStyle: ButtonStyle {
-    let height: CGFloat
-
-    func makeBody(configuration: Configuration) -> some View {
-        Hovering { isHovered, _ in
-            configuration.label
-                .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
-                .background(isHovered || configuration.isPressed ? Palette.chip : .clear, in: Control.shape)
-                .contentShape(.rect)
         }
     }
 }

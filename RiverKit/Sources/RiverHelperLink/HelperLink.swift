@@ -10,6 +10,7 @@ public actor HelperServer {
     private let queue = DispatchQueue(label: "app.river.helper-server")
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "River", category: "HelperServer")
     private let onConnect: @Sendable () async -> Void
+    private let onDisconnect: @Sendable () async -> Void
     private let onEvent: @Sendable (HelperEvent) async -> Void
     private var listener: NWListener?
     private var connection: NWConnection?
@@ -18,10 +19,12 @@ public actor HelperServer {
     public init(
         socket: URL = HelperServer.socket,
         onConnect: @escaping @Sendable () async -> Void = {},
+        onDisconnect: @escaping @Sendable () async -> Void = {},
         onEvent: @escaping @Sendable (HelperEvent) async -> Void
     ) {
         self.socket = socket
         self.onConnect = onConnect
+        self.onDisconnect = onDisconnect
         self.onEvent = onEvent
     }
 
@@ -78,6 +81,8 @@ public actor HelperServer {
         case .failed, .cancelled:
             connection = nil
             buffer.removeAll()
+            let onDisconnect = self.onDisconnect
+            Task { await onDisconnect() }
         default:
             break
         }
@@ -89,6 +94,8 @@ public actor HelperServer {
             target.cancel()
             connection = nil
             buffer.removeAll()
+            let onDisconnect = self.onDisconnect
+            Task { await onDisconnect() }
         }
     }
 
@@ -113,6 +120,8 @@ public actor HelperServer {
             incoming.cancel()
             connection = nil
             buffer.removeAll()
+            let onDisconnect = self.onDisconnect
+            Task { await onDisconnect() }
             return
         }
         read(from: incoming)

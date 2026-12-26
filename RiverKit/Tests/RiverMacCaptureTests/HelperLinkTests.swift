@@ -29,12 +29,14 @@ import Testing
     @Test func serverAndClientExchangeCommandsAndEventsOverUnixSocket() async throws {
         let socket = FileManager.default.temporaryDirectory.appendingPathComponent("river-helper-\(UUID().uuidString.prefix(8)).sock")
         let (connectedStream, connected) = AsyncStream.makeStream(of: Void.self)
+        let (disconnectedStream, disconnected) = AsyncStream.makeStream(of: Void.self)
         let (eventStream, events) = AsyncStream.makeStream(of: HelperEvent.self)
         let (commandStream, commands) = AsyncStream.makeStream(of: HelperCommand.self)
 
         let server = HelperServer(
             socket: socket,
             onConnect: { connected.yield(()) },
+            onDisconnect: { disconnected.yield(()) },
             onEvent: { events.yield($0) }
         )
         try await server.start()
@@ -55,13 +57,19 @@ import Testing
         let receivedCommand = await commandIterator.next()
         #expect(receivedCommand == expectedCommand)
 
-        await client.send(.toggleRiver)
+        let requestID = UUID()
+        await server.send(.selectRegion(requestID: requestID))
+        #expect(await commandIterator.next() == .selectRegion(requestID: requestID))
+
+        await client.send(.regionSelected(requestID: requestID, rect: HelperRect(CGRect(x: 10, y: 20, width: 300, height: 200))))
 
         var eventIterator = eventStream.makeAsyncIterator()
         let receivedEvent = await eventIterator.next()
-        #expect(receivedEvent == .toggleRiver)
+        #expect(receivedEvent == .regionSelected(requestID: requestID, rect: HelperRect(CGRect(x: 10, y: 20, width: 300, height: 200))))
 
         await client.disconnect()
+        var disconnectedIterator = disconnectedStream.makeAsyncIterator()
+        _ = await disconnectedIterator.next()
         await server.stop()
     }
 
@@ -90,7 +98,22 @@ import Testing
         let decoded = try JSONDecoder().decode(HelperCommand.self, from: payload)
         #expect(decoded == command)
 
-        for event in [HelperEvent.notchSearch(requestID: requestID, query: "notch", limit: 30), .press(.note)] {
+        let imported = HelperCommand.notchImported(requestID: requestID, HelperImport(saved: 1, duplicates: 2, failure: "Could not add plan.pdf"))
+        var importBuffer = try HelperFrame.encode(imported)
+        let importPayload = try #require(HelperFrame.take(from: &importBuffer))
+        #expect(try JSONDecoder().decode(HelperCommand.self, from: importPayload) == imported)
+
+        let changes: [HelperChange] = [
+            .pin(itemID: "a", isPinned: false), .movePin(itemID: "a", afterID: nil, beforeID: "b"), .tag(itemIDs: ["a", "b"], tag: "work"),
+            .untag(itemIDs: ["a"], tag: "work"), .delete(itemIDs: ["a"]), .restore(itemIDs: ["a"]), .copyText(itemID: "a"),
+            .copyImage(fileID: "picture"),
+        ]
+        let events: [HelperEvent] = [
+            .notchSearch(requestID: requestID, query: "notch", tag: "work", origin: nil, limit: 30),
+            .openSearch(query: "", tag: nil, origin: "example.com"), .press(.note),
+            .notchImport(requestID: requestID, paths: ["/tmp/plan.pdf"], tags: ["work"]),
+        ]
+        for event in events + changes.map({ .notchChange(requestID: requestID, $0) }) {
             var eventBuffer = try HelperFrame.encode(event)
             let eventPayload = try #require(HelperFrame.take(from: &eventBuffer))
             let decodedEvent = try JSONDecoder().decode(HelperEvent.self, from: eventPayload)

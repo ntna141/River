@@ -56,7 +56,7 @@ public actor ImportQueue {
         public var duplicates = 0
         public var failure: String?
 
-        package init(saved: Int = 0, duplicates: Int = 0, failure: String? = nil) {
+        public init(saved: Int = 0, duplicates: Int = 0, failure: String? = nil) {
             self.saved = saved
             self.duplicates = duplicates
             self.failure = failure
@@ -229,6 +229,31 @@ public actor ImportQueue {
         return saved
     }
 
+    public func saveThenRead() async throws {
+        var saved = false
+        for step in [ImportJob.Step.saving, .reading] {
+            for job in try await library.downloads() where job.isFile && job.state == .pending {
+                guard step == .saving || PhotoImport.isSmall(library.downloadsDirectory.appending(path: job.originalPath)) else { continue }
+                var job = job
+                job.step = step
+                do {
+                    if try await process(job) { saved = true }
+                } catch is CancellationError {
+                    try Task.checkCancellation()
+                }
+            }
+        }
+        if saved { await onSaved() }
+    }
+
+    public func waitForLink(_ id: UUID) async throws {
+        for await _ in await library.updates() {
+            guard let job = try await library.downloads().first(where: { $0.id == id }),
+                  job.state == .downloading || job.state == .processing
+            else { return }
+        }
+    }
+
     private func process(_ job: ImportJob) async throws -> Bool {
         var active = job
         active.updated = max(Date(), job.updated.addingTimeInterval(0.001))
@@ -237,7 +262,7 @@ public actor ImportQueue {
         do {
             try Task.checkCancellation()
             let saved = try await processFile(active, library)
-            removeFiles(job)
+            if try await library.download(ticket: job.ticket) == nil { removeFiles(job) }
             return saved
         } catch is CancellationError {
             var pending = active
@@ -247,7 +272,7 @@ public actor ImportQueue {
             throw CancellationError()
         } catch {
             var failed = active
-            failed.state = .failed
+            failed.state = job.step == .everything ? .failed : .pending
             failed.updated = Date()
             try await library.updateDownload(failed, replacing: active)
             log.error("Cannot import a file: \(error.localizedDescription)")

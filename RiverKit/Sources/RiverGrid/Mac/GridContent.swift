@@ -1,7 +1,7 @@
 #if os(macOS)
 import CoreGraphics
 
-public struct GridContent: Equatable {
+public struct GridContent: CardContent, Equatable {
     public var entries: [GridCard] = []
     public var similar: [GridCard] = []
     public var isSimilarLoading = false
@@ -19,7 +19,7 @@ public struct GridContent: Equatable {
 }
 
 @MainActor
-public struct GridActions {
+public struct GridActions: CardActions {
     public var open: (GridCard.ID) -> Void = { _ in }
     public var openBeside: ((GridCard.ID) -> Void)?
     public var toggleSelect: (GridCard.ID) -> Void = { _ in }
@@ -31,6 +31,7 @@ public struct GridActions {
     public var delete: (GridCard.ID) -> Void = { _ in }
     public var deleteSelected: (Set<GridCard.ID>) -> Void = { _ in }
     public var toggleTag: (Set<GridCard.ID>, String, Bool) -> Void = { _, _, _ in }
+    public var newTag: ((_ cards: Set<GridCard.ID>, _ place: CGRect) -> Void)?
     public var copyText: (GridCard.ID) -> Void = { _ in }
     public var copyImage: (GridCard.ID) -> Void = { _ in }
     public var copyLink: (GridCard.ID) -> Void = { _ in }
@@ -40,21 +41,5 @@ public struct GridActions {
     public var create: () -> Void = {}
 
     public init() {}
-}
-
-public struct GridPictures: Sendable {
-    public let fetchImage: @Sendable (_ name: String, _ maxSide: Int) async -> CGImage?
-    public let cachedIcon: @MainActor @Sendable (_ appID: String) -> CGImage?
-    public let loadIcon: @MainActor @Sendable (_ appID: String) async -> CGImage?
-
-    public init(
-        fetchImage: @escaping @Sendable (_ name: String, _ maxSide: Int) async -> CGImage?,
-        cachedIcon: @escaping @MainActor @Sendable (_ appID: String) -> CGImage?,
-        loadIcon: @escaping @MainActor @Sendable (_ appID: String) async -> CGImage?
-    ) {
-        self.fetchImage = fetchImage
-        self.cachedIcon = cachedIcon
-        self.loadIcon = loadIcon
-    }
 }
 #endif

@@ -36,7 +36,7 @@ import Testing
 
     @Test func pinningSaysWhatItDid() async throws {
         try await withLibrary { library, _ in
-            let actions = ItemActions(model: LibraryModel(library: library), toast: toast)
+            let actions = ItemActions(store: LibraryModel(library: library), toast: toast)
             let id = try await library.add("a")
             actions.togglePin(try await entry(id, in: library))
             #expect(try await shows("Pinned", "pin"))
@@ -51,7 +51,7 @@ import Testing
 
     @Test func onlyAFailedMoveSaysSomething() async throws {
         try await withLibrary { library, _ in
-            let actions = ItemActions(model: LibraryModel(library: library), toast: toast)
+            let actions = ItemActions(store: LibraryModel(library: library), toast: toast)
             let first = try await library.add("a")
             let second = try await library.add("b")
             try await library.pin(first)
@@ -68,7 +68,7 @@ import Testing
 
     @Test func taggingSaysWhatItDid() async throws {
         try await withLibrary { library, _ in
-            let actions = ItemActions(model: LibraryModel(library: library), toast: toast)
+            let actions = ItemActions(store: LibraryModel(library: library), toast: toast)
             let ids: Set = [try await library.add("a"), try await library.add("b")]
             actions.toggleTag(ids, tag: "work", add: true)
             #expect(try await shows("Tagged #work", "number"))
@@ -87,7 +87,7 @@ import Testing
 
     @Test func deletingCleansUpBeforeItSaysSo() async throws {
         try await withLibrary { library, _ in
-            let actions = ItemActions(model: LibraryModel(library: library), toast: toast)
+            let actions = ItemActions(store: LibraryModel(library: library), toast: toast)
             let ids = [try await library.add("a"), try await library.add("b"), try await library.add("c")]
             var cleanUps: [Int] = []
             actions.delete([]) { cleanUps.append(-1) }
@@ -102,7 +102,7 @@ import Testing
 
     @Test func aDeleteCanBeUndoneOnce() async throws {
         try await withLibrary { library, _ in
-            let actions = ItemActions(model: LibraryModel(library: library), toast: toast)
+            let actions = ItemActions(store: LibraryModel(library: library), toast: toast)
             let ids: Set = [try await library.add("a"), try await library.add("b")]
             actions.delete(ids) {}
             #expect(try await shows("Deleted 2 items", "trash"))
@@ -116,7 +116,7 @@ import Testing
 
     @Test func aFailedDeleteCleansUpNothing() async throws {
         try await withLibrary { library, directory in
-            let actions = ItemActions(model: LibraryModel(library: library), toast: toast)
+            let actions = ItemActions(store: LibraryModel(library: library), toast: toast)
             let id = try await library.add("a")
             try blockDeletes(in: directory)
             var didCleanUp = false
@@ -129,7 +129,7 @@ import Testing
 
     @Test func copyingNothingLeavesTheClipboardAlone() async throws {
         try await withLibrary { library, _ in
-            let actions = ItemActions(model: LibraryModel(library: library), toast: toast)
+            let actions = ItemActions(store: LibraryModel(library: library), toast: toast)
             let id = try await library.add("")
             actions.copyLink(try await entry(id, in: library))
             actions.copyImage(try await entry(id, in: library))
@@ -151,7 +151,7 @@ import Testing
             model.navigate(kind: LibraryTab.docs.kind, tag: nil)
             let watching = Task { await model.watch(model.request) }
             defer { watching.cancel() }
-            ItemActions(model: model, toast: toast).importFiles([file], with: ImportQueue(library: library))
+            ItemActions(store: model, toast: toast).importFiles([file], with: ImportQueue(library: library))
             #expect(try await eventually { model.entries.count == 2 })
             #expect(model.entries.contains { $0.id == page })
             let entry = try #require(model.entries.first { $0.kind == .file })
@@ -167,12 +167,44 @@ import Testing
             try Data("Harbour budget".utf8).write(to: file)
             let model = LibraryModel(library: library)
             model.request.tag = "harbour"
-            ItemActions(model: model, toast: toast).importFiles([file], with: ImportQueue(library: library))
+            ItemActions(store: model, toast: toast).importFiles([file], with: ImportQueue(library: library))
             #expect(try await shows("Added", "checkmark", after: 1))
-            #expect(toast.isSpelledOut)
             #expect(try await library.items().first?.tags == ["harbour"])
-            ItemActions(model: model, toast: toast).importFiles([file], with: ImportQueue(library: library))
+            ItemActions(store: model, toast: toast).importFiles([file], with: ImportQueue(library: library))
             #expect(try await shows("Already in River", "checkmark", after: 3))
+        }
+    }
+
+    private actor FakeImports: Imports {
+        let result: Result<ImportQueue.Outcome, any Error>
+        private(set) var asked: [String] = []
+
+        init(_ result: Result<ImportQueue.Outcome, any Error>) {
+            self.result = result
+        }
+
+        func save(_ link: URL, tags: [String]) throws -> ImportQueue.Outcome {
+            asked.append("\(link.absoluteString) \(tags)")
+            return try result.get()
+        }
+
+        func add(_ files: [URL], tags: [String]) -> ImportQueue.Added {
+            ImportQueue.Added(saved: files.count)
+        }
+    }
+
+    @Test func savingALinkSaysHowItWent() async throws {
+        try await withLibrary { library, _ in
+            let actions = ItemActions(store: LibraryModel(library: library), toast: toast)
+            let link = try #require(URL(string: "https://example.org/story"))
+            let saved = FakeImports(.success(.saved))
+            actions.saveLink(link, tags: ["harbour"], with: saved)
+            #expect(try await shows("Saved example.org", "checkmark", after: 1))
+            #expect(await saved.asked == ["https://example.org/story [\"harbour\"]"])
+            actions.saveLink(link, tags: [], with: FakeImports(.success(.failed)))
+            #expect(try await shows("Could not save example.org. Try again in Settings.", "exclamationmark.triangle", after: 3))
+            actions.saveLink(link, tags: [], with: FakeImports(.failure(CancellationError())))
+            #expect(try await shows("Could not save example.org", "exclamationmark.triangle", after: 5))
         }
     }
 

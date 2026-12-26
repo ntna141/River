@@ -85,40 +85,57 @@ public struct HelperEntry: Codable, Equatable, Sendable {
     }
 }
 
-public struct HelperPicture: Codable, Equatable, Sendable {
-    public let name: String
-    public let fileID: String
-    public let type: String
-    public let localPath: String?
-    public let width: Double?
-    public let height: Double?
-    public let cropX: Double?
-    public let cropY: Double?
-    public let cropWidth: Double?
-    public let cropHeight: Double?
+public struct HelperCrop: Codable, Equatable, Sendable {
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
 
-    public init(
-        name: String,
-        fileID: String,
-        type: String,
-        localPath: String?,
-        width: Double?,
-        height: Double?,
-        cropX: Double?,
-        cropY: Double?,
-        cropWidth: Double?,
-        cropHeight: Double?
-    ) {
-        self.name = name
-        self.fileID = fileID
-        self.type = type
-        self.localPath = localPath
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
         self.width = width
         self.height = height
-        self.cropX = cropX
-        self.cropY = cropY
-        self.cropWidth = cropWidth
-        self.cropHeight = cropHeight
+    }
+}
+
+public struct HelperFile: Codable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let type: String
+    public let crop: HelperCrop?
+    public let path: String?
+    public let size: Int64
+
+    public init(id: String, name: String, type: String, crop: HelperCrop?, path: String?, size: Int64) {
+        self.id = id
+        self.name = name
+        self.type = type
+        self.crop = crop
+        self.path = path
+        self.size = size
+    }
+}
+
+public struct HelperPicture: Codable, Equatable, Sendable {
+    public let file: HelperFile
+    public let width: Double?
+    public let height: Double?
+
+    public init(file: HelperFile, width: Double?, height: Double?) {
+        self.file = file
+        self.width = width
+        self.height = height
+    }
+}
+
+public struct HelperSource: Codable, Equatable, Sendable {
+    public let title: String
+    public let url: URL
+
+    public init(title: String, url: URL) {
+        self.title = title
+        self.url = url
     }
 }
 
@@ -127,7 +144,6 @@ public struct HelperItemDetail: Codable, Equatable, Sendable {
     public let text: String
     public let version: Data?
     public let pictures: [HelperPicture]
-    public let capturedText: String
     public let isGone: Bool
 
     public init(
@@ -135,22 +151,84 @@ public struct HelperItemDetail: Codable, Equatable, Sendable {
         text: String,
         version: Data?,
         pictures: [HelperPicture],
-        capturedText: String,
         isGone: Bool
     ) {
         self.entry = entry
         self.text = text
         self.version = version
         self.pictures = pictures
-        self.capturedText = capturedText
         self.isGone = isGone
     }
+}
+
+public enum HelperChange: Codable, Equatable, Sendable {
+    case pin(itemID: String, isPinned: Bool)
+    case movePin(itemID: String, afterID: String?, beforeID: String?)
+    case tag(itemIDs: [String], tag: String)
+    case untag(itemIDs: [String], tag: String)
+    case delete(itemIDs: [String])
+    case restore(itemIDs: [String])
+    case copyText(itemID: String)
+    case copyImage(fileID: String)
+    case saveLink(URL, tags: [String])
+}
+
+public struct HelperImport: Codable, Equatable, Sendable {
+    public let saved: Int
+    public let duplicates: Int
+    public let failure: String?
+
+    public init(saved: Int, duplicates: Int, failure: String?) {
+        self.saved = saved
+        self.duplicates = duplicates
+        self.failure = failure
+    }
+}
+
+public enum HelperNoteRequest: Codable, Equatable, Sendable {
+    case load(itemID: String)
+    case state(itemID: String)
+    case version(itemID: String)
+    case create(text: String, tags: [String])
+    case save(itemID: String, text: String, version: Data)
+    case addPicture(itemID: String, path: String, type: String)
+    case pictures(itemID: String)
+    case files(itemID: String)
+    case capturedText(itemID: String, preferredFileID: String?)
+    case sources(itemID: String)
+    case makeNote(fileID: String)
+    case tags(itemID: String?)
+    case addTag(itemID: String, tag: String)
+    case removeTag(itemID: String, tag: String)
+    case beginEditing(itemID: String)
+    case endEditing(itemID: String)
+}
+
+public enum HelperNoteReply: Codable, Equatable, Sendable {
+    case loaded(HelperItemDetail)
+    case text(String, version: Data)
+    case saved(String, version: Data, typedVersion: Data)
+    case version(Data)
+    case created(HelperEntry, text: String, version: Data)
+    case addedPicture(name: String)
+    case pictures([HelperPicture])
+    case files([HelperFile])
+    case capturedText(String, fileID: String)
+    case noCapturedText
+    case sources([HelperSource])
+    case madeNote(HelperEntry)
+    case tags(available: [String], chosen: [String]?)
+    case done
+    case gone
+    case failed
 }
 
 public enum HelperCommand: Codable, Equatable, Sendable {
     case showFrame(HelperRect)
     case finishFrame
     case showPopup(HelperRect, HelperPopupMessage)
+    case selectRegion(requestID: UUID)
+    case cancelRegionSelection
     case setHotKey(ShortcutAction, HotKey)
     case setShortcutPaused(Bool)
     case setAppearance(String)
@@ -161,9 +239,9 @@ public enum HelperCommand: Codable, Equatable, Sendable {
     case notchSearchResults(requestID: UUID, matches: [HelperEntry], isSearchingMeaning: Bool)
     case notchSimilarResults(requestID: UUID, similar: [HelperEntry])
     case notchThumbnailResult(requestID: UUID, fileID: String, maxSide: Int, data: Data?)
-    case notchItemDetail(requestID: UUID, detail: HelperItemDetail?)
-    case notchNoteSaved(requestID: UUID, itemID: String, text: String?, version: Data?)
-    case notchPictureAdded(requestID: UUID, picture: HelperPicture?)
+    case notchNoteReply(requestID: UUID, HelperNoteReply)
+    case notchChanged(requestID: UUID, succeeded: Bool)
+    case notchImported(requestID: UUID, HelperImport)
     case libraryUpdated
 }
 
@@ -173,24 +251,18 @@ public enum HelperEvent: Codable, Equatable, Sendable {
     case interruptCatch
     case openRiver
     case openItem(String)
-    case openSearch(String)
+    case openSearch(query: String, tag: String?, origin: String?)
     case catchWindow
     case catchRegion
+    case regionSelected(requestID: UUID, rect: HelperRect?)
     case openSettings
     case quitRiver
     case notchOpened(note: Bool)
-    case notchSearch(requestID: UUID, query: String, limit: Int)
+    case notchSearch(requestID: UUID, query: String, tag: String?, origin: String?, limit: Int)
     case notchThumbnail(requestID: UUID, fileID: String, maxSide: Int)
-    case notchCreateNote(requestID: UUID, text: String)
-    case notchLoadItem(requestID: UUID, itemID: String)
-    case notchSaveNote(requestID: UUID, itemID: String, text: String, version: Data)
-    case notchAddPicture(requestID: UUID, itemID: String, path: String, type: String)
-    case notchTogglePin(String)
-    case notchMovePin(itemID: String, afterID: String?, beforeID: String?)
-    case notchToggleTag(itemID: String, tag: String, add: Bool)
-    case notchDeleteItem(String)
-    case notchCopyText(String)
-    case notchCopyImage(String)
+    case notchNote(requestID: UUID, HelperNoteRequest)
+    case notchChange(requestID: UUID, HelperChange)
+    case notchImport(requestID: UUID, paths: [String], tags: [String])
     case retryModel
 }
 

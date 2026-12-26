@@ -231,11 +231,14 @@ import UIKit
             (menu?.children ?? []).flatMap { child in (child as? UIMenu).map { [$0.title] + titles($0) } ?? [child.title] }
         }
         #expect(titles(stage.menu(for: 0)) == [
-            "Tag", "", "New Tag…", "#alpha", "#beta", "Copy Image", "Copy Text", "Copy Link", "Unpin", "Remove #alpha", "Select", "", "Delete",
+            "", "Select", "", "Tag", "", "New Tag…", "", "#alpha", "#beta", "Copy Image", "Copy Text", "Copy Link", "Unpin", "Remove #alpha",
+            "", "Delete",
         ])
-        #expect(titles(stage.menu(for: 1)) == ["Tag", "", "New Tag…", "#alpha", "#beta", "Copy Text", "Pin", "Select", "", "Delete"])
-        let tags = try #require(stage.menu(for: 0)?.children.first as? UIMenu).children.compactMap { $0 as? UIAction }
-        #expect(tags.map(\.state) == [.on, .off])
+        #expect(titles(stage.menu(for: 1)) == [
+            "", "Select", "", "Tag", "", "New Tag…", "", "#alpha", "#beta", "Copy Text", "Pin", "", "Delete",
+        ])
+        func state(_ title: String) -> UIMenuElement.State? { stage.menuAction(title, for: 0)?.state }
+        #expect([state("#alpha"), state("#beta")] == [.on, .off])
 
         for title in ["New Tag…", "#alpha", "#beta", "Copy Image", "Copy Text", "Copy Link", "Unpin", "Remove #alpha", "Select", "Delete"] {
             #expect(stage.choose(title, for: 0))
@@ -246,6 +249,16 @@ import UIKit
         stage.content.selected = ["a"]
         stage.show()
         #expect(titles(stage.menu(for: 0)).contains("Deselect"))
+
+        stage.content.selected = ["a", "b"]
+        stage.show()
+        #expect(titles(stage.menu(for: 0)) == [
+            "", "Deselect", "", "Tag", "", "New Tag…", "", "#alpha", "#beta", "Remove #alpha", "", "Delete 2 Items",
+        ])
+        #expect([state("#alpha"), state("#beta")] == [.mixed, .off])
+        stage.calls = []
+        #expect(stage.choose("#alpha", for: 0))
+        #expect(stage.calls == ["tag a alpha true"])
     }
 
     @Test func swipingACardRevealsDeleteAndClosesTheOthers() async throws {

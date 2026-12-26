@@ -31,10 +31,11 @@ struct SettingsView: View {
                                 .frame(width: 124)
                         }
                     }
-                    SettingsGroup("Library", note: photos.note) {
+                    SettingsGroup("Library", note: photos.note ?? river.searchModelFailure) {
                         SettingsRow("iCloud Sync", symbol: "icloud") {
                             SyncControl(river: river)
                         }
+                        SearchModelsRow(river: river)
                         SettingsRow("Photos", status: photos.status, symbol: "photo.on.rectangle") {
                             if importer.isRunning {
                                 Button("Stop", systemImage: "stop.fill") { importer.cancel() }
@@ -47,14 +48,6 @@ struct SettingsView: View {
                             }
                         }
                         RecentlyDeletedRow(library: river.library)
-                    }
-                    SettingsGroup("Search Models", note: modelError) {
-                        SettingsRow("Text", symbol: "text.alignleft") {
-                            modelControl(river.model) { Task { await river.prepareModel() } }
-                        }
-                        SettingsRow("Images", symbol: "photo") {
-                            modelControl(river.pictureModel) { river.preparePictureModel() }
-                        }
                     }
                     if let queue, !imports.jobs.isEmpty {
                         ImportRows(imports, queue: queue)
@@ -115,32 +108,6 @@ struct SettingsView: View {
                     failed > 0 ? "\(failed) could not be read." : nil,
                 ].compactMap { $0 }.joined(separator: " ")
             )
-        }
-    }
-
-    private var modelError: String? {
-        if case .failed(let reason) = river.model {
-            return "Text model setup failed. \(reason)"
-        }
-        if case .failed(let reason) = river.pictureModel {
-            return "Image model setup failed. \(reason)"
-        }
-        return nil
-    }
-
-    @ViewBuilder private func modelControl(_ state: River.ModelState, retry: @escaping () -> Void) -> some View {
-        switch state {
-        case .idle:
-            Chip(text: "Waiting")
-        case .loading:
-            Chip(text: "Preparing")
-        case .downloading(let fraction):
-            Chip(text: "\(Int(fraction * 100))%")
-        case .ready:
-            Chip(text: "Ready", symbol: "checkmark")
-        case .failed:
-            Button("Retry", systemImage: "arrow.clockwise", action: retry)
-                .buttonStyle(.raised)
         }
     }
 }

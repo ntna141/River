@@ -136,6 +136,16 @@ struct ItemDoc {
         return Date(milliseconds: date)
     }
 
+    func setAppIcon(_ icon: Data) throws {
+        guard icon != appIcon else { return }
+        try document.getMap(id: "item").insert(key: "appIcon", v: LoroValue.binary(value: icon))
+    }
+
+    var appIcon: Data? {
+        guard case let .binary(icon)? = document.getMap(id: "item").get(key: "appIcon")?.asValue() else { return nil }
+        return icon
+    }
+
     func setText(_ text: String) throws {
         let text = Item.noteText(text)
         let note = document.getText(id: "note")

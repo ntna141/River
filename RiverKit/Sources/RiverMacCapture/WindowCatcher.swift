@@ -88,29 +88,73 @@ public struct WindowCatcher: Sendable {
     public func catchRegion(
         _ target: CatchTarget, picture: @Sendable () async throws -> CGImage? = RegionCapture.picture
     ) async throws -> Item.ID? {
-        async let open = openPage(in: target)
+        let clock = ContinuousClock()
+        let open = startPageInfo(in: target)
+        defer { open?.cancel() }
         guard let image = try await picture() else { return nil }
+        let captured = clock.now
         async let encoded = CatchEncoder.encode(image)
-        let text = await CatchEncoder.recognizeText(in: image)
-        let page = await open
+        let page = await finishPageInfo(open, limit: .milliseconds(300))
         let file = try await encoded
         defer { try? FileManager.default.removeItem(at: file.file) }
-        let record = CatchRecord(target: target, url: page.flatMap(Self.link), window: page?.page.title, type: file.type)
+        let record = CatchRecord(target: target, url: page.flatMap(Self.link), window: page?.title, type: file.type)
         let added = try await store(
-            .unembedded(record.note(text)), as: .picture, record: record, title: record.title(), picture: file, page: nil
+            .unembedded(record.note("")), as: .picture, record: record, title: record.title(), picture: file, page: nil
         )
-        logger.notice("Caught a region \(image.width)x\(image.height), read \(text.count) chars, \(page == nil ? "no page" : "with its page", privacy: .public)")
+        logger.notice(
+            "Caught a region \(image.width)x\(image.height), \(page == nil ? "no page" : "with its page", privacy: .public), saved in \((clock.now - captured).milliseconds) ms"
+        )
+        Task(priority: .utility) {
+            await recognize(image, for: added.file, record: record)
+        }
         return added.item
     }
 
-    private func openPage(in target: CatchTarget) async -> ChromePage? {
-        guard target.bundleID == ChromeLink.browser, let chrome, await chrome.isConnected else { return nil }
+    private func recognize(_ image: CGImage, for file: FileID, record: CatchRecord) async {
+        let text = await CatchEncoder.recognizeText(in: image)
+        guard !text.isEmpty else { return }
         do {
-            return try await chrome.page(timeout: .seconds(5))
+            try await library.setText(record.note(text), of: file)
+            logger.notice("Read \(text.count) chars from a caught region")
+        } catch LibraryError.unknownFile {
         } catch {
-            logger.notice("Chrome's extension did not give the page of a region (\(String(describing: error), privacy: .public))")
-            return nil
+            logger.error("Could not save text of a caught region: \(String(describing: error), privacy: .public)")
         }
+    }
+
+    private func startPageInfo(in target: CatchTarget) -> Task<ChromePageInfo?, Never>? {
+        guard target.bundleID == ChromeLink.browser, let chrome else { return nil }
+        let logger = self.logger
+        return Task {
+            guard await chrome.isConnected else { return nil }
+            do {
+                return try await chrome.pageInfo(timeout: .seconds(5))
+            } catch is CancellationError {
+                return nil
+            } catch {
+                logger.notice("Chrome's extension did not give the page of a region (\(String(describing: error), privacy: .public))")
+                return nil
+            }
+        }
+    }
+
+    private func finishPageInfo(_ task: Task<ChromePageInfo?, Never>?, limit: Duration) async -> ChromePageInfo? {
+        guard let task else { return nil }
+        return await withTaskGroup(of: ChromePageInfo?.self) { group in
+            group.addTask { await task.value }
+            group.addTask {
+                try? await Task.sleep(for: limit)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            task.cancel()
+            return first
+        }
+    }
+
+    private static func link(to page: ChromePageInfo) -> URL? {
+        page.posts.count == 1 ? page.posts[0].url : page.url
     }
 
     private static func link(to page: ChromePage) -> URL? {

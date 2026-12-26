@@ -22,6 +22,18 @@ public struct ChromePage: Sendable {
     public let images: AsyncStream<Image>
 }
 
+public struct ChromePageInfo: Sendable, Equatable {
+    public let url: URL?
+    public let title: String
+    public let posts: [SourceLink]
+
+    public init(url: URL?, title: String, posts: [SourceLink]) {
+        self.url = url
+        self.title = title
+        self.posts = posts
+    }
+}
+
 public actor ChromeLink {
     public enum Failure: Error, Equatable {
         case notConnected
@@ -46,6 +58,11 @@ public actor ChromeLink {
         var isAnswered = false
     }
 
+    private struct WaitingInfo {
+        let answer: CheckedContinuation<ChromePageInfo, any Error>
+        let watchdog: Task<Void, Never>
+    }
+
     private static let maxFrameBytes = 64 << 20
 
     private let socket: URL
@@ -54,6 +71,7 @@ public actor ChromeLink {
     private var listener: NWListener?
     private var connection: NWConnection?
     private var waiting: [String: Waiting] = [:]
+    private var waitingInfo: [String: WaitingInfo] = [:]
 
     public init(socket: URL) {
         self.socket = socket
@@ -108,12 +126,39 @@ public actor ChromeLink {
         }
     }
 
+    public func pageInfo(timeout: Duration = .seconds(5)) async throws -> ChromePageInfo {
+        try Task.checkCancellation()
+        guard let connection else { throw Failure.notConnected }
+        let id = UUID().uuidString
+        let request = ChromeFrame.encode(try JSONEncoder().encode(["type": "catch", "id": id, "only": "info"]))
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { answer in
+                if Task.isCancelled {
+                    answer.resume(throwing: CancellationError())
+                    return
+                }
+                let watchdog = Task {
+                    try? await Task.sleep(for: timeout)
+                    if !Task.isCancelled {
+                        endInfo(id, Failure.timedOut)
+                    }
+                }
+                waitingInfo[id] = WaitingInfo(answer: answer, watchdog: watchdog)
+                connection.send(content: request, completion: .contentProcessed { [weak self] error in
+                    if error != nil {
+                        Task { await self?.endInfo(id, Failure.disconnected) }
+                    }
+                })
+            }
+        } onCancel: {
+            Task { await self.endInfo(id, CancellationError()) }
+        }
+    }
+
     private func accept(_ connection: NWConnection) {
         if self.connection != nil {
             self.connection?.cancel()
-            for id in Array(waiting.keys) {
-                end(id, Failure.disconnected)
-            }
+            endAll(Failure.disconnected)
         }
         self.connection = connection
         connection.start(queue: queue)
@@ -127,15 +172,23 @@ public actor ChromeLink {
             }
             if self.connection === connection {
                 self.connection = nil
-                for id in Array(waiting.keys) {
-                    end(id, Failure.disconnected)
-                }
+                endAll(Failure.disconnected)
             }
             connection.cancel()
         }
     }
 
+    private func endAll(_ failure: any Error) {
+        for id in Array(waiting.keys) {
+            end(id, failure)
+        }
+        for id in Array(waitingInfo.keys) {
+            endInfo(id, failure)
+        }
+    }
+
     private func received(_ frame: Data) {
+        guard !waiting.isEmpty || !waitingInfo.isEmpty else { return }
         let message: ChromeMessage
         do {
             message = try JSONDecoder().decode(ChromeMessage.self, from: frame)
@@ -143,10 +196,31 @@ public actor ChromeLink {
             logger.error("Ignored a message from Chrome: \(String(describing: error), privacy: .public)")
             return
         }
+        if let info = waitingInfo[message.id] {
+            switch message.body {
+            case let .info(found):
+                waitingInfo.removeValue(forKey: message.id)
+                info.watchdog.cancel()
+                info.answer.resume(returning: found)
+            case let .page(page, _, _, _, posts, _):
+                waitingInfo.removeValue(forKey: message.id)
+                info.watchdog.cancel()
+                info.answer.resume(returning: ChromePageInfo(url: page.url, title: page.title, posts: posts))
+            case .done:
+                endInfo(message.id, Failure.refused("the answer was incomplete"))
+            case let .failed(reason):
+                endInfo(message.id, Failure.refused(reason))
+            case .image, .picture, .pdf:
+                break
+            }
+            return
+        }
         guard var asked = waiting[message.id] else { return }
         switch message.body {
         case let .page(page, markdown, words, offScreenWords, posts, crop):
             asked.page = (page, markdown, words, offScreenWords, posts, crop)
+        case .info:
+            break
         case let .image(image):
             asked.arriving.yield(image)
         case let .picture(picture):
@@ -179,6 +253,12 @@ public actor ChromeLink {
         }
     }
 
+    private func endInfo(_ id: String, _ failure: any Error) {
+        guard let asked = waitingInfo.removeValue(forKey: id) else { return }
+        asked.watchdog.cancel()
+        asked.answer.resume(throwing: failure)
+    }
+
     private static func frames(from connection: NWConnection) -> AsyncThrowingStream<Data, any Error> {
         AsyncThrowingStream { stream in
             @Sendable func next() {
@@ -202,6 +282,7 @@ public actor ChromeLink {
 struct ChromeMessage: Decodable {
     enum Body {
         case page(CaughtPage, markdown: String, words: Int, offScreenWords: Int, posts: [SourceLink], crop: Crop?)
+        case info(ChromePageInfo)
         case image(ChromePage.Image)
         case picture(Data)
         case pdf(Data)
@@ -273,6 +354,14 @@ struct ChromeMessage: Decodable {
             }
             let crop = sent.count == 1 && posts.count == 1 ? sent[0].crop(in: view) : nil
             body = .page(page, markdown: markdown, words: words, offScreenWords: offScreenWords, posts: posts, crop: crop)
+        case "info":
+            let sent = try values.decodeIfPresent([Post].self, forKey: .posts) ?? []
+            let posts = sent.compactMap { post in
+                URL(string: post.url).map { SourceLink(title: post.title, url: $0) }
+            }
+            let urlString = try values.decodeIfPresent(String.self, forKey: .url) ?? ""
+            let title = try values.decodeIfPresent(String.self, forKey: .title) ?? ""
+            body = .info(ChromePageInfo(url: urlString.isEmpty ? nil : URL(string: urlString), title: title, posts: posts))
         case "image":
             body = .image(ChromePage.Image(
                 url: try values.decode(String.self, forKey: .url), type: try values.decode(String.self, forKey: .mime),

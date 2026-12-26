@@ -1,7 +1,9 @@
 package import CoreGraphics
 import CryptoKit
 public import Foundation
+import GRDB
 import ImageIO
+import UniformTypeIdentifiers
 
 public struct PreparedImport: Sendable {
     public let record: CatchRecord
@@ -28,6 +30,7 @@ public enum PhotoImport {
     public static let quality = 0.45
     public static let longestRead = 4096
     public static let longestStored = 2048
+    static let smallPixels: CGFloat = 6_000_000
 
     public static func key(of original: Data) -> String {
         SHA256.hash(data: original).map { String(format: "%02x", $0) }.joined()
@@ -52,9 +55,7 @@ public enum PhotoImport {
     package static func prepare(
         _ original: Data, added: Date, asset: String? = nil, recognize: @Sendable (CGImage) async -> String
     ) async throws -> PreparedImport {
-        guard let source = CGImageSourceCreateWithData(original as CFData, nil) else { throw Failure.unreadable }
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        guard let image = upright(source, properties) else { throw Failure.unreadable }
+        let image = try upright(original)
         async let words = recognize(image)
         let fitted = min(scale, Double(longestStored) / Double(max(image.width, image.height)))
         let picture = try await CatchEncoder.encode(image, scale: fitted, quality: quality)
@@ -65,19 +66,55 @@ public enum PhotoImport {
         )
     }
 
-    private static func upright(_ source: CGImageSource, _ properties: [CFString: Any]?) -> CGImage? {
-        let orientation = properties?[kCGImagePropertyOrientation] as? Int ?? 1
-        guard let width = properties?[kCGImagePropertyPixelWidth] as? Int,
-              let height = properties?[kCGImagePropertyPixelHeight] as? Int,
-              orientation != 1 || max(width, height) > longestRead
-        else {
-            return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    @concurrent
+    static func prepareWithoutText(_ original: Data, added: Date, asset: String) async throws -> PreparedImport {
+        let picture = try await CatchEncoder.encode(try shrunk(original), quality: quality)
+        return PreparedImport(record: CatchRecord(source: nil, type: picture.type), picture: picture, text: "", added: added, asset: asset)
+    }
+
+    static func isSmall(_ file: URL) -> Bool {
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil), let size = Thumbnails.shape(of: source)?.size
+        else { return false }
+        return size.width * size.height <= smallPixels
+    }
+
+    private static func shrunk(_ original: Data) throws -> CGImage {
+        guard let source = CGImageSourceCreateWithData(original as CFData, nil), let size = Thumbnails.shape(of: source)?.size
+        else { throw Failure.unreadable }
+        let longest = max(size.width, size.height)
+        let stored = min(longest * scale, Double(longestStored))
+        let cheap = [2, 4, 8].map { longest / $0 }.first { $0 <= stored && $0 > stored * 0.95 }
+        return try thumbnail(of: source, side: max(1, (cheap ?? stored).rounded()))
+    }
+
+    private static func upright(_ original: Data) throws -> CGImage {
+        guard let source = CGImageSourceCreateWithData(original as CFData, nil) else { throw Failure.unreadable }
+        if let shape = Thumbnails.shape(of: source) {
+            let longest = max(shape.size.width, shape.size.height)
+            if !shape.isUpright || longest > Double(longestRead) {
+                return try thumbnail(of: source, side: min(longest, Double(longestRead)))
+            }
         }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw Failure.unreadable }
+        return image
+    }
+
+    private static func thumbnail(of source: CGImageSource, side: Double) throws -> CGImage {
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: min(max(width, height), longestRead),
-        ] as CFDictionary)
+            kCGImageSourceThumbnailMaxPixelSize: Int(side),
+        ] as CFDictionary) else { throw Failure.unreadable }
+        return image
+    }
+
+    static func unread(_ db: Database, asset: String) throws -> (picture: StoredFile, record: CatchRecord)? {
+        guard let item = try Items.id(ofAsset: asset, db), let id = try Files.picture(db, of: item)?.file,
+              let picture = try Files.file(db, id)
+        else { return nil }
+        let record = CatchRecord(source: nil, type: UTType(picture.type) ?? .heic)
+        let text = try Files.text(db, of: id)
+        return text.isEmpty || text == [0: record.header] ? (picture, record) : nil
     }
 
     @discardableResult
@@ -92,12 +129,21 @@ public enum PhotoImport {
     ) async throws -> Bool {
         try Task.checkCancellation()
         if try await library.read({ try Items.containsAsset($0, asset) }) {
-            if let job { try await library.finishImport(job) }
-            return false
+            guard let job else { return false }
+            guard job.step != .saving, try await library.read({ try unread($0, asset: asset) != nil }) else {
+                try await library.finishImport(job)
+                return false
+            }
+            let image = try upright(original)
+            let words = job.step == .reading ? try await CatchEncoder.readText(in: image) : await CatchEncoder.recognizeText(in: image)
+            try Task.checkCancellation()
+            try await library.finishImport(job, words: words, ofAsset: asset)
+            return !words.isEmpty
         }
-        let prepared = try await prepare(
-            original, added: job?.created ?? Date(), asset: asset, recognize: CatchEncoder.recognizeText(in:)
-        )
+        let added = job?.created ?? Date()
+        let prepared = job?.step == .saving
+            ? try await prepareWithoutText(original, added: added, asset: asset)
+            : try await prepare(original, added: added, asset: asset, recognize: CatchEncoder.recognizeText(in:))
         do {
             _ = try await store(prepared, in: library, notes: notes, tags: tags, completing: job, skipDuplicate: true)
             return true

@@ -620,25 +620,29 @@ public actor Library {
     }
 
     @discardableResult
-    public func save(_ text: String, of id: Item.ID, basedOn version: Data) throws -> (text: String, version: Data) {
+    public func save(
+        _ text: String, of id: Item.ID, basedOn version: Data
+    ) throws -> (text: String, version: Data, typedVersion: Data) {
         try write { try save($0, text, of: id, basedOn: version) }
     }
 
     private func save(
         _ db: Database, _ text: String, of id: Item.ID, basedOn version: Data
-    ) throws -> (text: String, version: Data) {
+    ) throws -> (text: String, version: Data, typedVersion: Data) {
         let (doc, stored) = try Docs.load(db, id, author: author)
+        let typedVersion: Data
         if version != stored.version, let fork = doc.fork(at: version) {
             try fork.setText(text)
-            try doc.merge(fork)
+            typedVersion = try doc.merge(fork) ? fork.version : doc.version
         } else {
             try doc.setText(text)
+            typedVersion = doc.version
         }
         if doc.version != stored.version {
             try Docs.save(db, doc, over: stored)
             try CloudStore.markDirty(db, .item(id))
         }
-        return (try doc.item.text, doc.version)
+        return (try doc.item.text, doc.version, typedVersion)
     }
 
     package func edit(_ text: String, of id: Item.ID, basedOn version: Data, at date: Date = Date()) throws {
@@ -944,6 +948,28 @@ public actor Library {
         announce()
     }
 
+    public nonisolated func appIcon(for app: String) async throws -> Data? {
+        try await database.read { try AppIconStore.icon($0, of: app) }
+    }
+
+    public nonisolated func appsWithoutIcon() async throws -> [String] {
+        try await database.read(AppIconStore.missing)
+    }
+
+    public func setAppIcon(_ icon: Data, for app: String) throws -> Bool {
+        try write { db in
+            for id in try AppIconStore.items(db, from: app) {
+                do {
+                    try change(db, id) { try $0.setAppIcon(icon) }
+                    return true
+                } catch LibraryError.corrupt {
+                    continue
+                }
+            }
+            return false
+        }
+    }
+
     public func updates() -> AsyncStream<Void> {
         let (stream, listener) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         listener.yield()
@@ -1052,7 +1078,7 @@ public actor Library {
         return try await database.read { try Files.originalNames($0, of: items) }
     }
 
-    package nonisolated func capturedText(of item: Item.ID, preferred: FileID?) async throws -> (file: FileID, text: String)? {
+    public nonisolated func capturedText(of item: Item.ID, preferred: FileID?) async throws -> (file: FileID, text: String)? {
         try await database.read { db in
             let parts = try Files.parts(db, of: item)
             let match = parts.first { $0.filePage?.file == preferred } ?? parts.first
@@ -1395,7 +1421,7 @@ public actor Library {
         try write { try change($0, id, body) }
     }
 
-    private func change(_ db: Database, _ id: Item.ID, _ body: (ItemDoc) throws -> Void) throws {
+    func change(_ db: Database, _ id: Item.ID, _ body: (ItemDoc) throws -> Void) throws {
         let (doc, stored) = try Docs.load(db, id, author: author)
         try body(doc)
         if doc.version != stored.version {

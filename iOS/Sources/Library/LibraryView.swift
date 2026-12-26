@@ -57,12 +57,8 @@ struct LibraryView: View {
     @State private var path: [OpenArticle] = []
     @State private var sheet: ActiveSheet?
     @State private var isMatchesExpanded = false
-    @State private var selection = ItemSelection(allowsEmpty: false)
+    @State private var screen = LibraryScreen()
     @State private var opening: Task<Void, Never>?
-    @State private var isAddingTag = false
-    @State private var isAdding = false
-    @State private var isImporting = false
-    @State private var renaming: String?
     @State private var headerHeight: CGFloat = 84
     @State private var isHeaderHidden = false
     @State private var pull = PullRefresh()
@@ -109,29 +105,29 @@ struct LibraryView: View {
                     .opacity(isHeaderHidden ? 0 : 1)
                     .animation(.easeOut(duration: 0.22), value: isHeaderHidden)
 
-                if case .delete(let ids) = selection.question {
+                if case .delete(let ids) = screen.question {
                     DeleteConfirmDialog(
                         count: ids.count,
-                        cancel: { selection.dismissQuestion() },
-                        confirm: { deleteItems(selection.confirmDelete()) }
+                        cancel: { screen.dismissQuestion() },
+                        confirm: { deleteItems(screen.confirmDelete()) }
                     )
                     .transition(.opacity)
                     .zIndex(2)
                 }
             }
-            .animation(.easeOut(duration: 0.14), value: selection.question != nil)
+            .animation(.easeOut(duration: 0.14), value: screen.question != nil)
             .background(Palette.window.ignoresSafeArea())
             .overlay {
-                if isAdding {
+                if screen.panel == .add {
                     Color.clear
                         .contentShape(.rect)
                         .ignoresSafeArea()
-                        .onTapGesture(perform: closeAddPanel)
+                        .onTapGesture { screen.close(.add) }
                         .accessibilityHidden(true)
                 }
             }
             .overlay(alignment: .bottom) {
-                if selection.question == nil {
+                if screen.question == nil {
                     bottomBar
                 }
             }
@@ -175,7 +171,7 @@ struct LibraryView: View {
             clearSelection()
             isHeaderHidden = false
         }
-        .onChange(of: selection.isSelecting) { _, isSelecting in
+        .onChange(of: screen.isSelecting) { _, isSelecting in
             if !isSelecting {
                 closeTagPicker()
             }
@@ -185,15 +181,14 @@ struct LibraryView: View {
         .onChange(of: model.isSearchingMeaning) { pruneSelection() }
         .onChange(of: isSearching) { _, searching in
             if searching {
-                isAdding = false
-                dismissPopovers()
+                closePanels()
                 isHeaderHidden = false
             }
         }
         .sheet(item: $sheet) { active in
             sheetContent(active)
         }
-        .fileImporter(isPresented: $isImporting, allowedContentTypes: [.item], allowsMultipleSelection: true) { picked in
+        .fileImporter(isPresented: $screen[isShowing: .importing], allowedContentTypes: [.item], allowsMultipleSelection: true) { picked in
             if case .success(let files) = picked, let imports {
                 actions.importFiles(files, with: imports)
             }
@@ -208,8 +203,8 @@ struct LibraryView: View {
         LibraryTab(kind: model.request.kind)
     }
 
-    private var actions: ItemActions {
-        ItemActions(model: model, toast: toast)
+    private var actions: ItemActions<LibraryModel> {
+        ItemActions(store: model, toast: toast)
     }
 
     private var activeSource: String? {
@@ -236,42 +231,20 @@ struct LibraryView: View {
 
     private var gridContent: some View {
         let contextKey = "\(model.request.query)|\(model.request.kind?.rawValue ?? "")|\(model.request.tag ?? "")|\(model.request.origin ?? "")"
-        let canHideHeader = !isSearching && !isAddingTag && renaming == nil && model.tagUndo == nil && model.failure == nil
+        let canHideHeader = !isSearching && screen.naming == nil && model.tagUndo == nil && model.failure == nil
         return LibraryGrid(
-            columns: layout.columns,
-            entries: model.entries,
-            similar: model.similar,
-            isSimilarLoading: model.isSearchingMeaning,
-            isMatchesExpanded: isMatchesExpanded,
             library: model.library,
-            query: model.request.query,
-            activeTag: model.picked,
+            list: EntryList(model, selected: screen.items, isMatchesExpanded: isMatchesExpanded),
+            actions: cardActions,
+            columns: layout.columns,
             contextKey: contextKey,
-            selected: selection.items,
-            userTags: model.userTags,
             topInset: headerHeight + 10,
             bottomInset: 68,
             canHideHeader: canHideHeader,
             isHeaderHidden: isHeaderHidden,
-            open: open,
-            toggleSelect: { selection.toggle($0) },
-            pick: { tag in
-                prepareForNavigation()
-                model.togglePick(tag)
-            },
-            pin: actions.togglePin,
-            delete: { requestDelete(selection.targets(of: $0.id)) },
-            toggleTag: { id, tag, add in
-                actions.toggleTag(selection.targets(of: id), tag: tag, add: add)
-            },
             newTag: { entry in
-                sheet = .tags(selection.targets(of: entry.id), startsTyping: true)
+                sheet = .tags(screen.targets(of: [entry.id]), startsTyping: true)
             },
-            copyText: actions.copyText,
-            copyImage: actions.copyImage,
-            copyLink: actions.copyLink,
-            loadMore: model.loadMore,
-            toggleMatches: { isMatchesExpanded.toggle() },
             onHeaderHiddenChange: { hidden in
                 if isHeaderHidden != hidden {
                     isHeaderHidden = hidden
@@ -293,42 +266,30 @@ struct LibraryView: View {
         )
         .ignoresSafeArea(.container, edges: [.top, .bottom])
         .overlay(alignment: .topLeading) {
-            if model.failure == nil && model.isLoaded && !model.request.isSearch && model.entries.isEmpty {
-                emptyNotice
+            if model.isEmpty {
+                EmptyNotice(model.request)
                     .padding(.horizontal, Self.margin)
                     .padding(.top, headerHeight + 48)
             }
         }
     }
 
-    private var emptyNotice: some View {
-        let title: String = if let tag = model.request.tag {
-            "#\(tag)"
-        } else if let origin = model.request.origin {
-            origin
-        } else {
-            shown.rawValue
+    private var cardActions: EntryActions {
+        var cards = EntryActions(
+            actions, open: open,
+            pick: { tag in
+                prepareForNavigation()
+                model.togglePick(tag)
+            },
+            delete: { requestDelete(screen.targets(of: [$0.id])) }
+        )
+        cards.toggleSelect = { screen.toggle($0) }
+        cards.toggleTag = { ids, tag, add in
+            actions.toggleTag(screen.targets(of: ids), tag: tag, add: add)
         }
-        let message: String = if model.request.tag != nil {
-            "No items with this tag yet."
-        } else {
-            "Nothing here yet."
-        }
-        return notice(title, message)
-            .allowsHitTesting(false)
-    }
-
-    private func notice(_ title: String, _ message: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.system(size: 28, weight: .bold))
-                .kerning(-0.9)
-                .foregroundStyle(Palette.ink)
-            Text(message)
-                .font(.system(size: 14, weight: .semibold))
-                .kerning(-0.2)
-                .foregroundStyle(Palette.gray)
-        }
+        cards.loadMore = model.loadMore
+        cards.toggleMatches = { isMatchesExpanded.toggle() }
+        return cards
     }
 
     private var topBar: some View {
@@ -361,10 +322,7 @@ struct LibraryView: View {
             tagRow
 
             if let failure = model.failure {
-                Label("Could not load the library. \(failure)", systemImage: "exclamationmark.triangle")
-                    .font(.subheadline)
-                    .foregroundStyle(Palette.ink)
-                    .lineLimit(3)
+                LoadFailure(failure)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Self.margin)
                     .padding(.vertical, 6)
@@ -393,28 +351,28 @@ struct LibraryView: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    if isAddingTag {
+                    if screen.naming == .newTag {
                         TagDraftPill(
                             initial: "",
                             minWidth: 48,
                             accessibilityLabel: "New tag",
-                            continuesOnSubmit: true,
                             commit: { name in
+                                screen.naming = nil
                                 model.add(name)
                             },
-                            cancel: { isAddingTag = false }
+                            cancel: { screen.naming = nil }
                         )
                         .id("new-tag-draft")
                         .transition(.opacity)
                     } else if model.userTags.isEmpty {
                         Button("New tag", systemImage: "plus") {
-                            isAddingTag = true
+                            screen.naming = .newTag
                         }
                         .buttonStyle(.tab(isOn: false))
                         .transition(.opacity)
                     } else {
                         Button("New tag", systemImage: "plus") {
-                            isAddingTag = true
+                            screen.naming = .newTag
                         }
                         .labelStyle(.iconOnly)
                         .buttonStyle(.tabGlyph)
@@ -436,7 +394,7 @@ struct LibraryView: View {
                 }
                 .padding(.horizontal, Self.margin)
                 .frame(height: 36)
-                .animation(.easeOut(duration: 0.2), value: isAddingTag)
+                .animation(.easeOut(duration: 0.2), value: screen.naming == .newTag)
                 .animation(.easeOut(duration: 0.16), value: model.request.tag)
                 .animation(.easeOut(duration: 0.16), value: model.tagUndo != nil)
                 .animation(.easeOut(duration: 0.16), value: model.refreshableTag)
@@ -451,12 +409,12 @@ struct LibraryView: View {
                 }
             }
             .onChange(of: activeTab) { _, next in
-                guard !isAddingTag else { return }
+                guard screen.naming != .newTag else { return }
                 withAnimation(.easeOut(duration: 0.2)) {
                     proxy.scrollTo(next, anchor: .center)
                 }
             }
-            .onChange(of: isAddingTag) { _, adding in
+            .onChange(of: screen.naming == .newTag) { _, adding in
                 if adding {
                     withAnimation(.easeOut(duration: 0.2)) {
                         proxy.scrollTo("new-tag-draft", anchor: .leading)
@@ -469,12 +427,11 @@ struct LibraryView: View {
     @ViewBuilder
     private func userTagPill(_ tag: String) -> some View {
         let isActive = model.request.tag == tag
-        let isRenaming = renaming == tag
-        let isWorking = model.autoTaggingTag == tag
-        let showRefresh = model.refreshableTag == tag
-        let undo = model.tagUndo?.tag == tag ? model.tagUndo : nil
+        let isRenaming = screen.renaming == tag
         let isModelReady = river.model == .ready
-        let autoCount = model.tagInfo(tag).autoCount
+        let menu = TagMenu(
+            autoCount: model.tagInfo(tag).autoCount, isModelReady: isModelReady, canReorder: model.userTags.count > 1
+        )
 
         Group {
             if isRenaming {
@@ -482,71 +439,24 @@ struct LibraryView: View {
                     initial: tag,
                     accessibilityLabel: "Rename tag",
                     commit: { next in
-                        renaming = nil
+                        screen.naming = nil
                         model.rename(tag, to: next)
                     },
-                    cancel: { renaming = nil }
+                    cancel: { screen.naming = nil }
                 )
             } else if isActive {
-                HStack(spacing: 4) {
-                    Text("#\(tag)")
-                        .font(Control.strong)
-                        .foregroundStyle(Palette.ink)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.leading, 11)
-                        .padding(.trailing, 4)
-                        .frame(height: Control.height)
-
-                    Rectangle()
-                        .fill(Palette.faint)
-                        .frame(width: 1, height: 12)
-
-                    HStack(spacing: 2) {
-                        if isWorking {
-                            ProgressView()
-                                .controlSize(.mini)
-                                .scaleEffect(0.72)
-                                .frame(width: 22, height: 20)
-                        } else {
-                            PillIconButton(
-                                symbol: "bolt",
-                                label: isModelReady ? "Auto-tag" : "Preparing model…",
-                                isEnabled: isModelReady,
-                                showTooltip: false,
-                                action: { model.autoTag(tag) }
-                            )
-                        }
-                        PillIconButton(
-                            symbol: "pencil",
-                            label: "Rename",
-                            showTooltip: false,
-                            action: { renaming = tag }
-                        )
-                        if showRefresh, !isWorking {
-                            PillIconButton(
-                                symbol: "arrow.clockwise",
-                                label: isModelReady ? "Refresh auto-tags" : "Preparing model…",
-                                isActive: true,
-                                isEnabled: isModelReady,
-                                showTooltip: false,
-                                action: { model.refreshAutoTag(tag) }
-                            )
-                        }
-                        if let undo, !isWorking {
-                            PillIconButton(
-                                symbol: "arrow.uturn.backward",
-                                label: undo.label,
-                                isActive: true,
-                                showTooltip: false,
-                                action: { model.undoTagAction() }
-                            )
-                        }
-                    }
-                    .padding(.trailing, 4)
+                SelectedTagPill(
+                    isWorking: model.autoTaggingTag == tag,
+                    canRefresh: model.refreshableTag == tag,
+                    undo: model.tagUndo?.tag == tag ? model.tagUndo : nil,
+                    isModelReady: isModelReady,
+                    autoTag: { model.autoTag(tag) },
+                    rename: { screen.naming = .renaming(tag) },
+                    refresh: { model.refreshAutoTag(tag) },
+                    performUndo: { model.undoTagAction() }
+                ) {
+                    TagName(tag)
                 }
-                .frame(height: Control.height)
-                .background(Palette.chip, in: Control.shape)
             } else {
                 Button("#\(tag)") {
                     selectTab(.tag(tag))
@@ -555,89 +465,86 @@ struct LibraryView: View {
             }
         }
         .contextMenu {
-            Button("Run Auto-tag", systemImage: "bolt") {
-                model.autoTag(tag)
-            }
-            .disabled(!isModelReady)
-
-            if autoCount > 0 {
-                Button("Remove \(autoCount) Auto-\(autoCount == 1 ? "tag" : "tags")", systemImage: "xmark") {
-                    model.removeAutoTags(from: tag)
+            ForEach(menu.sections.indices, id: \.self) { index in
+                if index > 0 {
+                    Divider()
                 }
-            }
-
-            Divider()
-
-            Button("Rename", systemImage: "pencil") {
-                selectTab(.tag(tag))
-                renaming = tag
-            }
-
-            if model.userTags.count > 1 {
-                Button("Reorder Tags", systemImage: "arrow.up.arrow.down") {
-                    prepareForNavigation()
-                    sheet = .tagOrder
+                ForEach(menu.sections[index], id: \.title) { item in
+                    Button(item.title, systemImage: item.symbol, role: item.action == .delete ? .destructive : nil) {
+                        perform(item.action, on: tag)
+                    }
+                    .disabled(!item.isEnabled)
                 }
-            }
-
-            Button("Delete", systemImage: "trash", role: .destructive) {
-                model.remove(tag)
             }
         }
     }
 
-    @ViewBuilder private var bottomBar: some View {
-        VStack(alignment: .trailing, spacing: Toolbar.gap) {
-            if isAdding, !selection.isSelecting {
-                addPanel
-                    .transition(.bar(from: .bottomTrailing))
-            }
-            if selection.isSelecting {
+    private func perform(_ action: TagMenu.Action, on tag: String) {
+        switch action {
+        case .autoTag:
+            model.autoTag(tag)
+        case .removeAutoTags:
+            model.removeAutoTags(from: tag)
+        case .rename:
+            selectTab(.tag(tag))
+            screen.naming = .renaming(tag)
+        case .reorder:
+            prepareForNavigation()
+            sheet = .tagOrder
+        case .delete:
+            model.remove(tag)
+        }
+    }
+
+    private var bottomBar: some View {
+        Group {
+            if screen.isSelecting {
                 selectionBar
             } else {
                 searchBar
             }
         }
-        .overlay(alignment: .top) {
-            ToastPill(toast: toast)
-                .alignmentGuide(.top) { $0[.bottom] + 12 }
-        }
         .padding(.horizontal, Self.margin)
         .docked(
-            draggable: !selection.isSelecting,
-            collapsedWidth: selection.isSelecting ? nil : Self.barWidth + Toolbar.gap + Self.barHeight + 2 * Self.margin
-        )
-        .animation(.easeOut(duration: 0.16), value: selection.isSelecting)
-        .animation(.bar, value: isAdding)
+            draggable: !screen.isSelecting,
+            collapsedWidth: screen.isSelecting ? nil : Self.barWidth + Toolbar.gap + Self.barHeight + 2 * Self.margin
+        ) {
+            VStack(alignment: .trailing, spacing: 0) {
+                ToastPill(toast: toast)
+                    .padding(.bottom, 12)
+                    .frame(maxWidth: .infinity)
+                if screen.panel == .add {
+                    addPanel
+                        .padding(.bottom, Toolbar.gap)
+                        .transition(.bar(from: .bottomTrailing))
+                }
+            }
+            .padding(.horizontal, Self.margin)
+        }
+        .animation(.easeOut(duration: 0.16), value: screen.isSelecting)
+        .animation(.bar, value: screen.panel == .add)
     }
 
     private var addPanel: some View {
         AddPanel(
-            importFiles: {
-                closeAddPanel()
-                isImporting = true
-            },
+            importFiles: { screen.open(.importing) },
             saveLink: { url in
-                closeAddPanel()
+                screen.close(.add)
                 if let imports {
                     actions.saveLink(url, with: imports)
                 }
             },
             newNote: newNote,
-            close: closeAddPanel
+            close: { screen.close(.add) }
         )
-    }
-
-    private func closeAddPanel() {
-        isAdding = false
     }
 
     private var selectionBar: some View {
         SelectionToolbar(
-            count: selection.items.count,
+            count: screen.items.count,
             isTagPickerOpen: isTagPickerOpen,
-            toggleTagPicker: { sheet = isTagPickerOpen ? nil : .tags(selection.items, startsTyping: false) },
-            deleteSelected: { requestDelete(selection.items) },
+            toggleTagPicker: { sheet = isTagPickerOpen ? nil : .tags(screen.items, startsTyping: false) },
+            deleteSelected: { requestDelete(screen.items) },
             clearSelection: clearSelection
         )
     }
@@ -648,13 +555,10 @@ struct LibraryView: View {
 
     private var searchBar: some View {
         HStack(spacing: Toolbar.gap) {
-            HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass")
-                    .font(Toolbar.symbol)
-                    .foregroundStyle(Palette.gray)
-                    .padding(.leading, 13)
-                    .allowsHitTesting(false)
-
+            SearchGroup(
+                isEmpty: model.request.query.isEmpty, height: Self.barHeight, clear: { model.search("") },
+                focus: { isSearching = true }
+            ) {
                 TextField(
                     "",
                     text: Binding(get: { model.request.query }, set: { model.search($0) }),
@@ -666,70 +570,30 @@ struct LibraryView: View {
                 .font(.system(size: 15))
                 .foregroundStyle(Palette.ink)
                 .focused($isSearching)
-                .frame(maxWidth: .infinity)
-                .frame(height: Self.barHeight)
-
-                if !model.request.query.isEmpty {
-                    Button("Clear search", systemImage: "xmark") {
-                        model.search("")
-                    }
-                    .buttonStyle(.icon(isFilled: true, size: 22, font: .system(size: 10, weight: .bold), corner: 11))
+            } status: {
+                SearchStatus(
+                    readiness: SearchReadiness(river.model),
+                    count: model.request.isSearch ? model.entries.count + model.similar.count : nil
+                ) {
+                    Task { await river.prepareModel() }
                 }
-
-                searchStatus
-                    .font(Toolbar.status)
-                    .foregroundStyle(Palette.gray)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.trailing, 13)
             }
-            .frame(height: Self.barHeight)
-            .frame(maxWidth: .infinity)
-            .background {
-                Button { isSearching = true } label: {
-                    Color.clear.contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHidden(true)
-            }
-            .floating()
 
             AddButton(
-                isOpen: isAdding, size: Self.barHeight,
+                isOpen: screen.panel == .add, size: Self.barHeight,
                 toggle: {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    let opens = !isAdding
+                    let opens = screen.panel != .add
                     prepareForNavigation()
-                    isAdding = opens
+                    if opens {
+                        screen.open(.add)
+                    }
                 },
                 newNote: {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     newNote()
                 }
             )
-        }
-    }
-
-    @ViewBuilder private var searchStatus: some View {
-        switch river.model {
-        case .ready:
-            if model.request.isSearch {
-                Text("\(model.entries.count + model.similar.count)")
-                    .monospacedDigit()
-                    .allowsHitTesting(false)
-            }
-        case .idle, .loading:
-            Text("Preparing")
-                .allowsHitTesting(false)
-        case .downloading(let fraction):
-            Text("\(Int(fraction * 100))%")
-                .monospacedDigit()
-                .allowsHitTesting(false)
-        case .failed:
-            Button("Retry", systemImage: "arrow.clockwise") {
-                Task { await river.prepareModel() }
-            }
-            .buttonStyle(.quiet)
         }
     }
 
@@ -755,6 +619,7 @@ struct LibraryView: View {
                 openEditor: {
                     sheet = nil
                     path.append(OpenArticle(id: UUID(), entry: entry, initialTag: nil, focusTitle: false))
+                    return true
                 }
             )
             .environment(toast)
@@ -774,7 +639,8 @@ struct LibraryView: View {
         }
     }
 
-    private func dismissPopovers() {
+    private func closePanels() {
+        screen.closePanel()
         closeTagPicker()
     }
 
@@ -785,10 +651,9 @@ struct LibraryView: View {
     }
 
     private func prepareForNavigation() {
-        isAdding = false
-        dismissPopovers()
+        closePanels()
         isSearching = false
-        if isAddingTag || renaming != nil {
+        if screen.naming != nil {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
     }
@@ -807,7 +672,7 @@ struct LibraryView: View {
     }
 
     private func handleHorizontalSwipe(_ translation: CGSize) {
-        guard !selection.isSelecting, sheet == nil, selection.question == nil, !isAddingTag, renaming == nil else {
+        guard !screen.isSelecting, screen.isIdle, sheet == nil else {
             return
         }
         let dx = translation.width
@@ -848,21 +713,20 @@ struct LibraryView: View {
 
     private func clearSelection() {
         closeTagPicker()
-        selection.clear()
+        screen.clear()
     }
 
     private func pruneSelection() {
-        guard !selection.items.isEmpty, !model.isSearchingMeaning else { return }
-        selection.keep(Set(model.entries.map(\.id)).union(model.similar.map(\.id)))
+        screen.keepShown(in: model)
     }
 
     private func requestDelete(_ ids: Set<Item.ID>) {
         closeTagPicker()
-        deleteItems(selection.requestDelete(ids))
+        deleteItems(screen.requestDelete(ids))
     }
 
     private func deleteItems(_ ids: Set<Item.ID>) {
-        actions.delete(ids) { selection.remove(ids) }
+        actions.delete(ids) { screen.remove(ids) }
     }
 }
 
@@ -928,38 +792,6 @@ private struct PullIndicator: View {
             .accessibilityHidden(!pull.isRefreshing)
             .accessibilityLabel("Syncing")
         }
-    }
-}
-
-struct ToastPill: View {
-    let toast: Toast
-
-    var body: some View {
-        HStack(spacing: 7) {
-            Image(systemName: toast.symbol)
-                .font(.system(size: 12, weight: .semibold))
-                .contentTransition(.symbolEffect(.replace))
-            Text(toast.text)
-                .font(Toolbar.strong)
-                .lineLimit(1)
-            if toast.undo != nil {
-                Button("Undo", action: toast.performUndo)
-                    .font(Toolbar.strong)
-                    .frame(maxHeight: .infinity)
-                    .contentShape(.rect)
-            }
-        }
-        .foregroundStyle(Palette.ink)
-        .padding(.horizontal, 14)
-        .frame(height: 36)
-        .floating(in: Capsule())
-        .scaleEffect(toast.isShown ? 1 : 0.92)
-        .offset(y: toast.isShown ? 0 : 8)
-        .opacity(toast.isShown ? 1 : 0)
-        .animation(.spring(duration: 0.35, bounce: 0.3), value: toast.isShown)
-        .allowsHitTesting(toast.isShown && toast.undo != nil)
-        .accessibilityElement(children: .contain)
-        .accessibilityHidden(!toast.isShown)
     }
 }
 

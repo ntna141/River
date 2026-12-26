@@ -11,6 +11,10 @@ package struct ImportJob: Sendable {
         case file(asset: String, name: String?)
     }
 
+    package enum Step: Sendable {
+        case everything, saving, reading
+    }
+
     package let id: UUID
     package let source: Source
     package let page: Data?
@@ -22,6 +26,7 @@ package struct ImportJob: Sendable {
     package var attempts: Int
     package var ticket: UUID
     package var sessionID: String?
+    package var step = Step.everything
 
     package var isFile: Bool {
         if case .file = source { return true }
@@ -91,8 +96,9 @@ package struct ImportJob: Sendable {
     }
 
     func finish(_ db: Database) throws {
+        let change = step == .saving ? "UPDATE link_downloads SET state = 'pending'" : "DELETE FROM link_downloads"
         try db.execute(
-            sql: "DELETE FROM link_downloads WHERE id = ? AND ticket = ? AND state = 'processing' AND updated = ?",
+            sql: "\(change) WHERE id = ? AND ticket = ? AND state = 'processing' AND updated = ?",
             arguments: [id.uuidString, ticket.uuidString, updated.milliseconds]
         )
         guard db.changesCount == 1 else { throw CancellationError() }
@@ -151,6 +157,17 @@ extension Library {
 
     func finishImport(_ job: ImportJob) throws {
         try write(syncing: false) { try job.finish($0) }
+    }
+
+    func finishImport(_ job: ImportJob, words: String, ofAsset asset: String) throws {
+        try write { db in
+            if !words.isEmpty, let unread = try PhotoImport.unread(db, asset: asset) {
+                try change(db, unread.picture.item) {
+                    try $0.setFileText(unread.record.note(words), of: unread.picture.id, page: 0)
+                }
+            }
+            try job.finish(db)
+        }
     }
 
     nonisolated func nextFile() async throws -> ImportJob? {

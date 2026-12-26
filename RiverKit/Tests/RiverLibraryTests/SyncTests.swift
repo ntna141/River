@@ -754,6 +754,24 @@ import Testing
         }
     }
 
+    @Test func typingOnAfterASaveKeepsWhatThatSaveBroughtIn() async throws {
+        try await withLibrary { library, _ in
+            let id = try await library.add("milk")
+            let initial = try #require(try await library.state(of: id))
+            let plain = try await library.save("milk, eggs", of: id, basedOn: initial.version)
+            #expect(plain.typedVersion == plain.version)
+
+            try await library.setText("bread, milk, eggs", of: id)
+            let merged = try await library.save("milk, eggs, tea", of: id, basedOn: plain.version)
+            #expect(merged.text == "bread, milk, eggs, tea" && merged.typedVersion != merged.version)
+            let more = try await library.save("milk, eggs, tea, jam", of: id, basedOn: merged.typedVersion)
+            #expect(more.text == "bread, milk, eggs, tea, jam")
+            let fewer = try await library.save("milk, tea, jam", of: id, basedOn: more.typedVersion)
+            #expect(fewer.text == "bread, milk, tea, jam")
+            #expect(try await library.item(id).text == "bread, milk, tea, jam")
+        }
+    }
+
     @Test func savingUnchangedTextBringsInWhatChangedElsewhere() async throws {
         try await withLibrary { library, directory in
             let id = try await library.add(bulk())

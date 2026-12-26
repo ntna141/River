@@ -1,3 +1,4 @@
+package import CoreGraphics
 package import Foundation
 
 extension FileInfo {
@@ -17,6 +18,12 @@ extension FileInfo {
             try manager.removeItem(at: copy)
         }
         return url
+    }
+
+    @concurrent
+    package func image(maxSide: Int) async -> CGImage? {
+        guard case .local(let contents, _) = contents else { return nil }
+        return Thumbnails.render(contents, crop: crop, maxSide: maxSide)
     }
 
     private var safeName: String {

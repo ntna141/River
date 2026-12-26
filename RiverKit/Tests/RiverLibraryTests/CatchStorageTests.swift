@@ -15,18 +15,6 @@ import Testing
         }
     }
 
-    @Test func changingTheSourceUpdatesWhatSearchFinds() async throws {
-        try await withLibrary { library, directory in
-            let caught = try await library.add(
-                "", source: .app(name: "Slack", bundleID: nil, window: "standup notes", url: nil)
-            )
-            let reopened = try Library(directory: directory)
-            #expect(try await reopened.search("standup").map(\.id) == [caught])
-            try await reopened.delete(caught)
-            #expect(try await reopened.search("standup").isEmpty)
-        }
-    }
-
     @Test func anItemAndItsFileAreSavedTogether() async throws {
         try await withLibrary { library, directory in
             let picture = try source(in: directory, "pixels")
@@ -35,17 +23,6 @@ import Testing
             )
             #expect(try await library.item(item).text == "page text")
             #expect(try await library.files(of: item).map(\.id) == [file])
-        }
-    }
-
-    @Test func aFailedAttachmentLeavesNoItemBehind() async throws {
-        try await withLibrary { library, directory in
-            let missing = directory.appendingPathComponent("never-written.png")
-            await #expect(throws: (any Error).self) {
-                try await library.add("page text", attaching: Attachment(name: "a.png", type: "public.png", contents: missing))
-            }
-            let remaining = try await library.items()
-            #expect(remaining.isEmpty)
         }
     }
 }

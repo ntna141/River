@@ -9,6 +9,8 @@ final class NotchPreview {
     enum Scene: String {
         case search
         case results
+        case tagged
+        case deleted
         case empty
         case noMatches = "no-matches"
         case unavailable
@@ -16,20 +18,26 @@ final class NotchPreview {
         case tagging
         case newNote = "new-note"
         case screenshot
+        case long
+        case reading
+        case link
+        case file
     }
 
     private let scene: Scene
     private var notes: [String: String]
+    private var pictures: [String: [HelperPicture]] = [:]
+    private var known = NotchPreview.entries + [NotchPreview.link, NotchPreview.file]
 
     init(scene: Scene) {
         self.scene = scene
-        notes = Dictionary(uniqueKeysWithValues: Self.entries.map { ($0.id, "# \($0.title)\n\n\($0.excerpt)") })
+        notes = Dictionary(uniqueKeysWithValues: known.map { ($0.id, "# \($0.title)\n\n\($0.excerpt)") })
     }
 
     var setup: [HelperCommand] {
         [
             .setModelStatus(scene == .unavailable ? .failed : .ready),
-            .setUserTags(["writing", "reading", "ideas"]),
+            .setUserTags(Self.userTags),
         ]
     }
 
@@ -39,10 +47,16 @@ final class NotchPreview {
             notch.openSearch()
         case .results:
             notch.openSearch()
-            bridge.query = "essay"
+            bridge.search.query = "essay"
+        case .tagged:
+            notch.openSearch()
+            bridge.toggle("writing")
+        case .deleted:
+            notch.openSearch()
+            notch.delete(LibraryEntry(helper: Self.entries[1]))
         case .noMatches:
             notch.openSearch()
-            bridge.query = "zebra"
+            bridge.search.query = "zebra"
         case .note:
             notch.open(LibraryEntry(helper: Self.entries[0]))
         case .tagging:
@@ -52,17 +66,29 @@ final class NotchPreview {
             notch.openNewNote()
         case .screenshot:
             notch.open(LibraryEntry(helper: Self.entries[2]))
+        case .long:
+            notch.open(LibraryEntry(helper: Self.entries[4]))
+        case .reading:
+            notch.open(LibraryEntry(helper: Self.entries[2]))
+            notch.startReading()
+        case .link:
+            notch.open(LibraryEntry(helper: Self.link))
+        case .file:
+            notch.open(LibraryEntry(helper: Self.file))
         }
     }
 
     func reply(to event: HelperEvent) -> [HelperCommand] {
         switch event {
-        case .notchSearch(let requestID, let query, _):
+        case .notchSearch(let requestID, let query, let tag, let origin, _):
             if scene == .empty {
                 return [.notchSearchResults(requestID: requestID, matches: [], isSearchingMeaning: false)]
             }
             if query.allSatisfy(\.isWhitespace) {
-                return [.notchSearchResults(requestID: requestID, matches: Self.entries, isSearchingMeaning: false)]
+                let found = Self.entries.filter { entry in
+                    tag.map(entry.topics.contains) ?? true && origin.map { $0 == entry.app } ?? true
+                }
+                return [.notchSearchResults(requestID: requestID, matches: found, isSearchingMeaning: false)]
             }
             return [
                 .notchSearchResults(
@@ -73,28 +99,64 @@ final class NotchPreview {
             ]
         case .notchThumbnail(let requestID, let fileID, let maxSide):
             return [.notchThumbnailResult(requestID: requestID, fileID: fileID, maxSide: maxSide, data: Self.picture(named: fileID))]
-        case .notchLoadItem(let requestID, let itemID):
-            guard let entry = Self.entries.first(where: { $0.id == itemID }) else {
-                return [.notchItemDetail(requestID: requestID, detail: nil)]
-            }
-            return [.notchItemDetail(requestID: requestID, detail: detail(of: entry))]
-        case .notchCreateNote(let requestID, let text):
-            let entry = Self.entry(id: UUID().uuidString, title: Titled(text).title, excerpt: Titled(text).body)
+        case .notchChange(let requestID, _):
+            return [.notchChanged(requestID: requestID, succeeded: true)]
+        case .notchImport(let requestID, let paths, _):
+            return [.notchImported(requestID: requestID, HelperImport(saved: paths.count, duplicates: 0, failure: nil))]
+        case .notchNote(let requestID, let request):
+            return [.notchNoteReply(requestID: requestID, answer(request))]
+        default:
+            return []
+        }
+    }
+
+    private func answer(_ request: HelperNoteRequest) -> HelperNoteReply {
+        let version = Data([1])
+        switch request {
+        case .load(let id):
+            return known.first { $0.id == id }.map { .loaded(detail(of: $0)) } ?? .gone
+        case .state(let id):
+            return notes[id].map { .text($0, version: version) } ?? .gone
+        case .version(let id):
+            return notes[id] == nil ? .gone : .version(version)
+        case .create(let text, let tags):
+            let entry = Self.entry(id: UUID().uuidString, title: Titled(text).title, excerpt: Titled(text).body, tags: tags)
             notes[entry.id] = text
-            return [.notchItemDetail(requestID: requestID, detail: detail(of: entry))]
-        case .notchSaveNote(let requestID, let itemID, let text, let version):
-            notes[itemID] = text
-            return [.notchNoteSaved(requestID: requestID, itemID: itemID, text: text, version: version)]
-        case .notchAddPicture(let requestID, _, let path, let type):
+            known.append(entry)
+            return .created(entry, text: text, version: version)
+        case .save(let id, let text, _):
+            notes[id] = text
+            return .saved(text, version: version, typedVersion: version)
+        case .addPicture(let id, let path, let type):
             let kept = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try? FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: kept)
             let picture = HelperPicture(
-                name: "image-\(Int(Date().timeIntervalSince1970 * 1000)).heic", fileID: UUID().uuidString, type: type,
-                localPath: kept.path, width: nil, height: nil, cropX: nil, cropY: nil, cropWidth: nil, cropHeight: nil
+                file: HelperFile(
+                    id: UUID().uuidString, name: "image-\(Int(Date().timeIntervalSince1970 * 1000)).heic", type: type,
+                    crop: nil, path: kept.path, size: 0
+                ),
+                width: nil, height: nil
             )
-            return [.notchPictureAdded(requestID: requestID, picture: picture)]
-        default:
-            return []
+            pictures[id, default: []].append(picture)
+            return .addedPicture(name: picture.file.name)
+        case .pictures(let id):
+            return .pictures(pictures[id] ?? [])
+        case .files:
+            return .files([])
+        case .capturedText(let id, _):
+            return .capturedText(Self.captured, fileID: id)
+        case .sources(let id):
+            guard id == Self.link.id else { return .sources([]) }
+            return .sources((1...3).map { HelperSource(title: "Post \($0)", url: URL(string: "https://example.com/\($0)")!) })
+        case .makeNote:
+            let entry = Self.entry(id: UUID().uuidString, title: "How rivers move sediment", excerpt: Self.captured)
+            notes[entry.id] = "# \(entry.title)\n\n\(Self.captured)"
+            known.append(entry)
+            return .madeNote(entry)
+        case .tags(let id):
+            return .tags(available: Self.userTags, chosen: id.map { id in Self.entries.first { $0.id == id }?.topics ?? [] })
+        case .addTag, .removeTag, .beginEditing, .endEditing:
+            return .done
         }
     }
 
@@ -104,10 +166,39 @@ final class NotchPreview {
             text: notes[entry.id] ?? "",
             version: Data([1]),
             pictures: [],
-            capturedText: LibraryEntry(helper: entry).kind.isCapture ? "Start with the walk home, not the argument.\nKeep the second section short." : "",
             isGone: false
         )
     }
+
+    private static let userTags = ["writing", "reading", "ideas"]
+
+    private static let captured = """
+        # How rivers move sediment
+
+        A river carries what it can lift. Faster water lifts **larger grains**, and slower water lets them go again.
+
+        ## Three ways to travel
+
+        - Rolling along the bed
+        - Bouncing in short hops
+        - Hanging in the water for days
+
+        | Grain | Speed |
+        | --- | --- |
+        | Sand | 0.3 m/s |
+        | Gravel | 1.5 m/s |
+
+        > Every delta is a record of the places upstream that are no longer there.
+
+        The banks bend because the outside of a curve wears away while the inside fills in.
+        """
+
+    private static let link = entry(
+        id: "link-article", title: "How rivers move sediment", excerpt: "A saved page about channels, banks and deltas.",
+        link: URL(string: "https://example.com/rivers"), from: "example.com", app: "Safari", appID: "com.apple.Safari", kind: .link
+    )
+
+    private static let file = entry(id: "file-report", title: "Field report", excerpt: "Measurements from the spring.", kind: .file)
 
     private static let entries: [HelperEntry] = [
         entry(
@@ -117,7 +208,7 @@ final class NotchPreview {
         ),
         entry(
             id: "note-reading", title: "Reading list",
-            excerpt: "Three papers on attention, one on memory, and the long piece about maps.", tags: ["reading"], isPinned: true
+            excerpt: "Three papers on attention, one on memory, and the long piece about maps.", tags: ["reading", "writing"], isPinned: true
         ),
         entry(
             id: "screen-article", title: "How rivers move sediment",
@@ -126,14 +217,14 @@ final class NotchPreview {
         ),
         entry(
             id: "note-call", title: "Call notes", excerpt: "Follow up on the draft next week. Ask about the second chapter.",
-            tags: ["ideas"]
+            tags: ["ideas", "writing"]
         ),
         entry(
             id: "screen-long", title: "A long thread about notebooks",
             excerpt: "Paper, pens and the habit of writing things down.", link: URL(string: "https://example.com/notebooks"),
             from: "example.com", app: "Safari", appID: "com.apple.Safari", picture: "tall", aspect: 0.5, kind: .screen
         ),
-        entry(id: "note-short", title: "Groceries", excerpt: "Rice, limes, coffee."),
+        entry(id: "note-short", title: "Groceries", excerpt: "Rice, limes, coffee.", tags: ["writing"]),
     ]
 
     private static func entry(

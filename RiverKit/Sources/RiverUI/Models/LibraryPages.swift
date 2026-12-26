@@ -18,14 +18,14 @@ public enum LibraryPage {
 
     public var entry: LibraryEntry? {
         switch self {
-        case .prepared(let article): article.entry
+        case .prepared(let article): article.loaded.entry
         case .lazy(_, let entry): entry
         case .new(_, _, _, let created): created
         }
     }
 
-    public var prepared: PreparedArticle? {
-        if case .prepared(let article) = self { article } else { nil }
+    public var loaded: LoadedNote? {
+        if case .prepared(let article) = self { article.loaded } else { nil }
     }
 
     public var editor: PreparedEditor? {

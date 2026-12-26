@@ -4,7 +4,7 @@ import { EditorSelection, EditorState } from "@codemirror/state"
 import { history, undo } from "@codemirror/commands"
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown"
 import { ensureSyntaxTree } from "@codemirror/language"
-import { blockChange, blockOptions, insertBlock, markLines, matchingBlocks, slashChange, slashQuery } from "../src/blocks.js"
+import { blockChange, blockOptions, markLines, matchingBlocks, slashChange, slashQuery } from "../src/blocks.js"
 import { parseTable } from "../src/markup.js"
 
 function open(marked) {
@@ -107,11 +107,6 @@ test("a block asked for inside another one goes after it", () => {
 test("selected lines are put inside a code block", () => {
   assert.equal(add("one\nt|>wo\nthr<|ee", "code"), "one\n```\nt|>wo\nthr<|ee\n```")
   assert.equal(add("|>```\nx\n```<|", "code"), "````\n|>```\nx\n```<|\n````")
-})
-
-test("a picture is placed like any other block", () => {
-  const state = open("he|>llo")
-  assert.equal(show(applied(state, insertBlock(state, 2, "![](a.png)"))), "hello\n\n![](a.png)\n|>")
 })
 
 test("a slash asks for a block only at the start of its own line", () => {

@@ -230,6 +230,22 @@ enum Schema {
                 )
                 """)
         }
+        migrator.registerMigration("20261226190000_app_icons") { db in
+            try db.execute(sql: """
+                CREATE TABLE app_icons (
+                    item_id TEXT NOT NULL PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+                    icon    BLOB NOT NULL
+                );
+                CREATE INDEX items_by_app ON items(bundle_id) WHERE bundle_id IS NOT NULL AND trashed IS NULL;
+                """)
+            for id in try String.fetchAll(db, sql: "SELECT id FROM items WHERE bundle_id IS NOT NULL") {
+                do {
+                    try AppIconStore.copy(db, from: Docs.load(db, Item.ID(rawValue: id), author: 0).doc)
+                } catch LibraryError.corrupt {
+                    continue
+                }
+            }
+        }
         return migrator
     }
 

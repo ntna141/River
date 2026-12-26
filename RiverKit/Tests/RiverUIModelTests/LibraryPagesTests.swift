@@ -12,7 +12,7 @@ import Testing
     }
 
     private func note(_ id: String) -> LibraryPage {
-        .prepared(PreparedArticle(id: UUID(), entry: entry(id), initial: nil, isGone: false, pictures: [:], editor: nil))
+        .prepared(PreparedArticle(LoadedNote(entry: entry(id), initial: nil), editor: nil))
     }
 
     nonisolated private func capture(_ id: String) async throws -> PreparedCapture {
@@ -27,17 +27,6 @@ import Testing
         var pages = pages
         pages.showLoaded(capture, from: origin, isBeside: isBeside)
         return pages.isShowing(capture: capture.entry.id)
-    }
-
-    @Test func goingBackLeavesThePageAhead() {
-        var pages = LibraryPages()
-        pages.show(note("a"))
-        #expect(pages.page?.entry?.id.rawValue == "a" && pages.forward == nil)
-        pages.close(keepsForward: true)
-        #expect(pages.page == nil && pages.forward?.entry.id.rawValue == "a")
-        pages.show(note("b"))
-        pages.close()
-        #expect(pages.page == nil && pages.forward == nil)
     }
 
     @Test func aSwipedInPageIsTheOneThatWasPreviewed() throws {

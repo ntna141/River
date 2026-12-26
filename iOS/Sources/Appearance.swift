@@ -1,30 +1,6 @@
 import SwiftUI
 import UIKit
 
-enum Appearance: String, CaseIterable, Identifiable {
-    static let storageKey = "appearance"
-
-    case system, light, dark
-
-    var id: Self { self }
-
-    var title: String {
-        switch self {
-        case .system: "System"
-        case .light: "Light"
-        case .dark: "Dark"
-        }
-    }
-
-    var colorScheme: ColorScheme? {
-        switch self {
-        case .system: nil
-        case .light: .light
-        case .dark: .dark
-        }
-    }
-}
-
 enum LibraryLayout: Int, CaseIterable, Identifiable {
     static let storageKey = "libraryLayout"
 
@@ -43,15 +19,18 @@ enum LibraryLayout: Int, CaseIterable, Identifiable {
 }
 
 extension View {
-    func docked(draggable: Bool = true, collapsedWidth: CGFloat? = nil) -> some View {
-        modifier(Docked(draggable: draggable, collapsedWidth: collapsedWidth))
+    func docked(
+        draggable: Bool = true, collapsedWidth: CGFloat? = nil, @ViewBuilder above: () -> some View = { EmptyView() }
+    ) -> some View {
+        modifier(Docked(draggable: draggable, collapsedWidth: collapsedWidth, above: above()))
     }
 }
 
-private struct Docked: ViewModifier {
-    private static let keyboardGap: CGFloat = 8
+private struct Docked<Above: View>: ViewModifier {
+    private static var keyboardGap: CGFloat { 8 }
     let draggable: Bool
     let collapsedWidth: CGFloat?
+    let above: Above
     @State private var keyboardHeight: CGFloat = 0
     @State private var isKeyboardShown = false
 
@@ -75,6 +54,11 @@ private struct Docked: ViewModifier {
                 } else {
                     content
                 }
+            }
+            .overlay(alignment: .top) {
+                above
+                    .fixedSize(horizontal: false, vertical: true)
+                    .alignmentGuide(.top) { $0[.bottom] }
             }
             .padding(.horizontal, extra * (1 - progress) / 2)
             .padding(.bottom, gap)

@@ -91,6 +91,26 @@ import Testing
         try await stage.settle()
     }
 
+    @Test func picturesStayWhenANewResultArrives() async throws {
+        let stage = GridStage()
+        defer { stage.close() }
+        func card(_ id: String, image: String?) -> GridCard {
+            GridCard(
+                id: id, title: "Picture", excerpt: "", image: image, isTall: false, tags: [], topics: [],
+                appID: nil, hasLink: false, isSnippet: false, isPinned: false
+            )
+        }
+        stage.content.query = "river"
+        stage.content.similar = (0..<30).map { card("\($0)", image: "kept-\($0)") }
+        stage.show()
+        try await stage.settle()
+        ImageCache.clear()
+        stage.content.similar.remove(at: 5)
+        stage.content.similar.insert(card("new", image: nil), at: 1)
+        stage.show()
+        #expect(stage.problem() == nil)
+    }
+
     @Test func theLayoutFindsEveryCellInARectangle() async throws {
         let stage = GridStage()
         defer { stage.close() }
@@ -242,6 +262,30 @@ import Testing
         #expect(stage.choose("#new", in: card))
         #expect(stage.choose("Delete 2 Items", in: card))
         #expect(stage.calls == ["tag [\"card-2\", \"card-4\"] new true", "delete [\"card-2\", \"card-4\"]"])
+    }
+
+    @Test func theTagMenuStartsWithANewTag() async throws {
+        let stage = GridStage()
+        defer { stage.close() }
+        stage.content.entries = Sample.cards(0..<30)
+        stage.show()
+        try await stage.settle()
+        let card = try #require(stage.card(4))
+        #expect(stage.tagMenu(of: card) == ["New Tag…"])
+
+        stage.content.userTags = ["alpha", "beta"]
+        stage.show()
+        #expect(stage.tagMenu(of: card) == ["New Tag…", "", "#alpha", "#beta"])
+        #expect(stage.choose("New Tag…", in: card))
+        let place = try #require(stage.places.last)
+        let shown = card.convert(card.bounds, to: nil)
+        #expect(abs(place.minX - shown.minX) < 1)
+        #expect(abs(place.minY - (stage.window.contentView!.bounds.height - shown.maxY)) < 1)
+
+        stage.content.selected = ["card-2", "card-4"]
+        stage.show()
+        #expect(stage.choose("New Tag…", in: card))
+        #expect(stage.calls == ["new tag [\"card-4\"]", "new tag [\"card-2\", \"card-4\"]"])
     }
 
     @Test func aCardThatIsLoadingIgnoresClicks() async throws {

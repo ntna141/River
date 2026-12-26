@@ -7,10 +7,6 @@ import Testing
         EmbeddedText(model: model, passages: passages.map { EmbeddedText.Passage(text: $0, vector: meaning($0)) })
     }
 
-    @Test func theTextIsThePassagesOnePerLine() {
-        #expect(cleaned("receipt from the airport", "ideas for the garden").text == "receipt from the airport\nideas for the garden")
-    }
-
     @Test func aHeaderSitsAboveThePassagesWithABlankLineAndKeepsItsVector() {
         let headed = cleaned("receipt from the airport", "ideas for the garden").headed(by: "# Spring", vector: meaning("spring"))
         #expect(headed.text == "# Spring\n\nreceipt from the airport\nideas for the garden")

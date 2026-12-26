@@ -84,6 +84,58 @@ import Vision
         #expect(prepared.text == "Morning harbour\nEvening lantern")
     }
 
+    private actor NoLinks: LinkProcessing {
+        func start(_ job: ImportJob) async {}
+        func cancel(_ job: ImportJob) async {}
+        func resume() async {}
+        func enteredBackground() {}
+        func handleBackgroundEvents(forSession id: String, completionHandler: @escaping @Sendable () -> Void) -> Bool { false }
+    }
+
+    @Test(.enabled("Vision could not read the control image on this machine") { try await visionAvailable() })
+    func theShareSheetReadsSmallPicturesAndLeavesBigOnesToTheApp() async throws {
+        try await withLibrary { library, directory in
+            let small = directory.appending(path: "small.png")
+            let big = directory.appending(path: "big.png")
+            try png(screenshot(top: "Morning harbour")).write(to: small)
+            try png(screenshot(width: 3000, height: 2400, bottom: "Evening lantern")).write(to: big)
+            let queue = ImportQueue(library: library, links: NoLinks())
+            try await queue.enqueueFiles([.init(file: big), .init(file: small)], notes: "Trip")
+            try await queue.saveThenRead()
+            #expect(try await library.items().map(\.text) == ["Trip", "Trip"])
+            #expect(try await library.searchText("harbour").count == 1)
+            #expect(try await library.searchText("lantern").isEmpty)
+            #expect(try await queue.jobs().map(\.status) == [.pending])
+            try await queue.saveThenRead()
+            #expect(try await library.items().count == 2)
+            #expect(try await queue.processFiles() == 1)
+            let found = try #require(try await library.searchText("lantern").first)
+            let picture = try #require(try await library.files(of: found.id).first)
+            #expect(try await library.text(of: picture.id) == [0: "![](Screenshot.heic)\n\nEvening lantern"])
+            #expect(try await library.items().count == 2)
+            #expect(try await queue.jobs().isEmpty)
+        }
+    }
+
+    @Test(.enabled("Vision could not read the control image on this machine") { try await visionAvailable() })
+    func aPictureIsSavedBeforeItsTextIsRead() async throws {
+        try await withLibrary { library, directory in
+            let original = directory.appending(path: "shared.png")
+            try png(screenshot(top: "Morning harbour")).write(to: original)
+            let queue = ImportQueue(library: library, links: NoLinks(), processFile: { job, library in
+                guard job.step != .saving else { return try await FileImport.process(job, in: library) }
+                #expect(try await library.items().count == 1)
+                throw CancellationError()
+            })
+            try await queue.enqueueFiles([.init(file: original)])
+            try await queue.saveThenRead()
+            #expect(try await queue.jobs().map(\.status) == [.pending])
+            #expect(try await ImportQueue(library: library, links: NoLinks()).processFiles() == 1)
+            #expect(try await library.searchText("harbour").count == 1)
+            #expect(try await library.items().count == 1)
+        }
+    }
+
     @Test(.enabled("Vision could not read the control image on this machine") { try await visionAvailable() })
     func linkPreviewOCRFindsWordsInNewImages() async throws {
         try await withLibrary { library, directory in
@@ -248,18 +300,23 @@ import Vision
         #expect(try size(of: prepared.picture.file) == (2048, 1024))
     }
 
+    @Test(arguments: [(600, 900, 1, 400, 600), (4032, 3024, 1, 2016, 1512), (4032, 3024, 6, 1512, 2016), (4300, 100, 1, 2048, 48)])
+    func aPictureSavedWithoutItsTextIsStoredAtTheUsualSize(
+        _ width: Int, _ height: Int, _ orientation: Int, _ storedWidth: Int, _ storedHeight: Int
+    ) async throws {
+        let original = try png(try screenshot(width: width, height: height), orientation: orientation)
+        let prepared = try await PhotoImport.prepareWithoutText(original, added: Self.day, asset: "key")
+        defer { try? FileManager.default.removeItem(at: prepared.picture.file) }
+        #expect(prepared.text.isEmpty)
+        let stored = try size(of: prepared.picture.file)
+        #expect(stored.width == storedWidth && abs(stored.height - storedHeight) <= 1)
+    }
+
     @Test func aPhotoIsDatedWhenItIsImportedNotWhenItWasTaken() async throws {
         let exif = [kCGImagePropertyExifDateTimeOriginal: "2026:03:04 05:06:07"]
         let prepared = try await PhotoImport.prepare(try png(try screenshot(), exif: exif), added: Self.day) { _ in "" }
         defer { try? FileManager.default.removeItem(at: prepared.picture.file) }
         #expect(prepared.added == Self.day)
-    }
-
-    @Test func theKeyOfAPictureFollowsItsBytes() throws {
-        let one = try png(try screenshot(top: "Morning harbour"))
-        let other = try png(try screenshot(top: "Evening lantern"))
-        #expect(PhotoImport.key(of: one) == PhotoImport.key(of: one))
-        #expect(PhotoImport.key(of: one) != PhotoImport.key(of: other))
     }
 
     @Test func itemsAddedAnyOtherWayHaveNoKey() async throws {

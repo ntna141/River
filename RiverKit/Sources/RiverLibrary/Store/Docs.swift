@@ -40,6 +40,7 @@ enum Docs {
             try Items.insert(db, doc.id, snapshot: doc.snapshot(), version: doc.version)
         }
         try Items.update(db, item, at: Date())
+        try AppIconStore.copy(db, from: doc)
         try copyFileText(db, from: doc)
     }
 
@@ -48,6 +49,7 @@ enum Docs {
         try Items.compact(db, doc.id, snapshot: doc.snapshot())
         try Items.setVersion(db, doc.id, doc.version)
         try Items.update(db, item, at: Date())
+        try AppIconStore.copy(db, from: doc)
         try copyFileText(db, from: doc)
     }
 

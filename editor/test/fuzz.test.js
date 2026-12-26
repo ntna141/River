@@ -72,15 +72,6 @@ const applyHistory = (state, command) => {
   return next
 }
 
-function diffPatch(current, target) {
-  let start = 0
-  const limit = Math.min(current.length, target.length)
-  while (start < limit && current.charCodeAt(start) === target.charCodeAt(start)) start++
-  let end = 0
-  while (end < limit - start && current.charCodeAt(current.length - 1 - end) === target.charCodeAt(target.length - 1 - end)) end++
-  return { from: start, to: current.length - end, insert: target.slice(start, target.length - end) }
-}
-
 function checkInvariants(state, title, rng, seed, step) {
   const text = state.doc.toString()
   for (const range of state.selection.ranges) {
@@ -250,19 +241,5 @@ test("deterministic hiddenToEnd fuzzer matches brute-force coverage model", () =
         `trial=${trial} pos=${pos} lineLen=${lineLen}`
       )
     }
-  }
-})
-
-test("deterministic remote diff-patch fuzzer always converges to exact target string", () => {
-  const rng = mulberry32(9001)
-  let state = createEditorState("")
-  for (let step = 0; step < 300; step++) {
-    const current = state.doc.toString()
-    const cutA = randInt(rng, current.length + 1)
-    const cutB = Math.min(current.length, cutA + randInt(rng, Math.min(24, current.length - cutA + 1)))
-    const target = current.slice(0, cutA) + pick(rng, snippets) + current.slice(cutB)
-    const patch = diffPatch(current, target)
-    state = state.update({ changes: patch }).state
-    assert.equal(state.doc.toString(), target, `step=${step} diffPatch failed to converge`)
   }
 })

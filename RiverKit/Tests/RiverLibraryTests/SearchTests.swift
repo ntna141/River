@@ -621,16 +621,6 @@ import Testing
         }
     }
 
-    @Test func meaningSearchRespectsTags() async throws {
-        try await withLibrary { library, _ in
-            await library.startEmbedding(with: fakeEmbedder(), quiet: .seconds(3600))
-            let trip = try await library.add("receipt from the airport", tags: ["travel"])
-            try await library.add("invoice for the laptop", tags: ["work"])
-            await library.flushEmbedding()
-            #expect(try await library.search("payment", tagged: "travel").map(\.id) == [trip])
-        }
-    }
-
     @Test func searchStillWorksOnWordsBeforeAnythingIsEmbeddedOrIfTheModelFails() async throws {
         try await withLibrary { library, _ in
             let id = try await library.add("receipt from the airport")

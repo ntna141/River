@@ -6,7 +6,7 @@ import RiverLibrary
 private let log = Logger(subsystem: "River", category: "LibraryModel")
 
 @MainActor @Observable
-public final class LibraryModel {
+public final class LibraryModel: ItemStore {
     public struct Request: Equatable, Sendable {
         public static let page = 120
 
@@ -69,6 +69,7 @@ public final class LibraryModel {
     private var created: Set<String> = []
     public private(set) var failure: String?
     public private(set) var isLoaded = false
+    public var isEmpty: Bool { isLoaded && failure == nil && !request.isSearch && entries.isEmpty }
     public private(set) var isSearchingMeaning = false
     private struct EntryKey: Equatable, Sendable {
         let item: Item
@@ -94,6 +95,7 @@ public final class LibraryModel {
     private var autoTagTask: Task<Void, Never>?
     private var undoDismissTask: Task<Void, Never>?
     private var isUndoHovered = false
+    private var similarRequest: Request?
 
     public init(library: Library) {
         self.library = library
@@ -616,45 +618,52 @@ public final class LibraryModel {
         }
     }
 
-    public func setPinned(_ isPinned: Bool, _ entry: LibraryEntry) async -> Bool {
+    public func setPinned(_ isPinned: Bool, _ id: Item.ID) async -> Bool {
         do {
             if isPinned {
-                try await library.pin(entry.id)
+                try await library.pin(id)
             } else {
-                try await library.unpin(entry.id)
+                try await library.unpin(id)
             }
             return true
         } catch {
-            log.error("could not change the pin of \(entry.id.rawValue, privacy: .public): \(String(describing: error), privacy: .public)")
+            log.error("could not change the pin of \(id.rawValue, privacy: .public): \(String(describing: error), privacy: .public)")
             return false
         }
     }
 
-    public func movePin(_ entry: LibraryEntry, after previous: LibraryEntry?, before next: LibraryEntry?) async -> Bool {
+    public func movePin(_ id: Item.ID, after previous: Item.ID?, before next: Item.ID?) async -> Bool {
         let shown = entries
-        if let from = entries.firstIndex(where: { $0.id == entry.id }) {
-            var moved = entries
-            moved.remove(at: from)
-            let place = next.flatMap { next in moved.firstIndex { $0.id == next.id } }
-                ?? previous.flatMap { previous in moved.firstIndex { $0.id == previous.id }.map { $0 + 1 } }
-                ?? moved.prefix { $0.isPinned }.count
-            moved.insert(entry, at: place)
-            entries = moved
-        }
+        entries = entries.movingPin(id, after: previous, before: next)
         do {
-            try await library.movePin(entry.id, after: previous?.id, before: next?.id)
+            try await library.movePin(id, after: previous, before: next)
             return true
         } catch {
-            log.error("could not move the pin of \(entry.id.rawValue, privacy: .public): \(String(describing: error), privacy: .public)")
+            log.error("could not move the pin of \(id.rawValue, privacy: .public): \(String(describing: error), privacy: .public)")
             entries = shown
             return false
         }
     }
 
+    public func copyText(of entry: LibraryEntry) async -> Bool {
+        var text = entry.kind.isCapture ? await PreparedCapture.capturedText(for: entry, library: library) : ""
+        if text.isEmpty {
+            text = (try? await library.item(entry.id).text) ?? ""
+        }
+        guard !text.isEmpty else { return false }
+        Clipboard.copy(text)
+        return true
+    }
+
+    public func copyImage(_ file: FileID) async -> Bool {
+        guard let image = try? await library.thumbnail(of: file, maxSide: 8192) else { return false }
+        Clipboard.copy(image)
+        return true
+    }
+
     public func note(from file: FileID, of entry: LibraryEntry) async throws -> LibraryEntry {
         do {
-            let added = try await library.note(from: file)
-            return LibraryEntry(item: try await library.item(added), snippet: "", picture: nil)
+            return try await library.makeNote(from: file)
         } catch {
             log.error("could not make a note from \(entry.id.rawValue, privacy: .public): \(String(describing: error), privacy: .public)")
             throw error
@@ -680,26 +689,28 @@ public final class LibraryModel {
         resetPagination()
         loadedLimit = max(request.limit, Request.page)
         if !request.isSearch {
-            similar = []
-            isSearchingMeaning = false
+            clearSimilar()
         }
         for await _ in await library.updates() {
             if Task.isCancelled { break }
             meaningTask?.cancel()
             guard let base = await load(request, limit: max(request.limit, loadedLimit)) else { continue }
             guard request.isSearch else {
-                similar = []
-                isSearchingMeaning = false
+                clearSimilar()
                 continue
             }
             let trimmed = request.query.trimmingCharacters(in: .whitespacesAndNewlines)
             guard trimmed.count >= Self.meaningMinimumLength, await library.embedder != nil else {
-                similar = []
-                isSearchingMeaning = false
+                clearSimilar()
                 continue
             }
-            similar = []
-            isSearchingMeaning = true
+            var wanted = request
+            wanted.limit = Request.page
+            if similarRequest != wanted {
+                similarRequest = wanted
+                similar = []
+                isSearchingMeaning = true
+            }
             meaningTask = Task {
                 defer {
                     if !Task.isCancelled { isSearchingMeaning = false }
@@ -709,6 +720,12 @@ public final class LibraryModel {
                 await loadSimilar(for: request, excluding: Set(base.map(\.0.id)))
             }
         }
+    }
+
+    private func clearSimilar() {
+        similarRequest = nil
+        similar = []
+        isSearchingMeaning = false
     }
 
     private func load(_ request: Request, limit: Int) async -> [(Item, String)]? {

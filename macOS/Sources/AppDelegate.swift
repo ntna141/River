@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import RiverDesign
 import RiverEditor
 import RiverHelperLink
 import RiverImages
@@ -60,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         guard case .success(let river) = river else { return }
-        notchService = NotchService(river: river, helper: helper)
+        notchService = NotchService(river: river, helper: helper, imports: imports)
         commandLine.start(river.library)
         let pages = CaughtPages(
             directory: URL.applicationSupportDirectory.appendingPathComponent("River/caught"), library: river.library
@@ -77,6 +78,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Task {
             await imports?.resume()
+        }
+        Task(priority: .utility) {
+            await AppIcons.share(with: river.library)
         }
         Task {
             await pages.forgetDeleted()
@@ -251,47 +255,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showWindow()
         case .openItem(let id):
             openInApp(Item.ID(rawValue: id))
-        case .openSearch(let query):
+        case .openSearch(let query, let tag, let origin):
             if !isOnboardingOpen {
-                request.ask(.search(query))
+                request.ask(.search(query, LibraryModel.Filter(tag: tag, origin: origin)))
             }
             showWindow()
         case .catchWindow:
             catcher?.catchNow()
         case .catchRegion:
             catcher?.catchRegion()
+        case .regionSelected(let requestID, let rect):
+            helper.handleRegionSelected(requestID: requestID, rect: rect)
         case .openSettings:
             openSettings()
         case .quitRiver:
             NSApp.terminate(nil)
         case .notchOpened(let note):
             trial.opened(note: note)
-        case .notchSearch(let requestID, let query, let limit):
+        case .notchSearch(let requestID, let query, let tag, let origin, let limit):
             trial.searched(query)
-            notchService?.search(requestID: requestID, query: query, limit: limit)
+            notchService?.search(requestID: requestID, query: query, tag: tag, origin: origin, limit: limit)
         case .notchThumbnail(let requestID, let fileID, let maxSide):
             notchService?.thumbnail(requestID: requestID, fileID: fileID, maxSide: maxSide)
-        case .notchCreateNote(let requestID, let text):
-            trial.wrote()
-            notchService?.createNote(requestID: requestID, text: text)
-        case .notchLoadItem(let requestID, let itemID):
-            notchService?.loadItem(requestID: requestID, itemID: itemID)
-        case .notchSaveNote(let requestID, let itemID, let text, let version):
-            notchService?.saveNote(requestID: requestID, itemID: itemID, text: text, version: version)
-        case .notchAddPicture(let requestID, let itemID, let path, let type):
-            notchService?.addPicture(requestID: requestID, itemID: itemID, path: path, type: type)
-        case .notchTogglePin(let itemID):
-            notchService?.togglePin(itemID: itemID)
-        case .notchMovePin(let itemID, let afterID, let beforeID):
-            notchService?.movePin(itemID: itemID, afterID: afterID, beforeID: beforeID)
-        case .notchToggleTag(let itemID, let tag, let add):
-            notchService?.toggleTag(itemID: itemID, tag: tag, add: add)
-        case .notchDeleteItem(let itemID):
-            notchService?.deleteItem(itemID: itemID)
-        case .notchCopyText(let itemID):
-            notchService?.copyText(itemID: itemID)
-        case .notchCopyImage(let fileID):
-            notchService?.copyImage(fileID: fileID)
+        case .notchNote(let requestID, let request):
+            if case .create = request {
+                trial.wrote()
+            }
+            if let notchService {
+                notchService.note(requestID: requestID, request)
+            } else {
+                helper.sendNotchNoteReply(requestID: requestID, .failed)
+            }
+        case .notchChange(let requestID, let change):
+            if let notchService {
+                notchService.change(requestID: requestID, change)
+            } else {
+                helper.sendNotchChanged(requestID: requestID, succeeded: false)
+            }
+        case .notchImport(let requestID, let paths, let tags):
+            if let notchService {
+                notchService.importFiles(requestID: requestID, paths: paths, tags: tags)
+            } else {
+                helper.sendNotchImported(requestID: requestID, HelperImport(saved: 0, duplicates: 0, failure: "River is not ready"))
+            }
         case .retryModel:
             notchService?.retryModel()
         }

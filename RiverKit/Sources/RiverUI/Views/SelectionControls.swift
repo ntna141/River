@@ -20,7 +20,7 @@ public struct TagPickerList: View {
 
     @State private var draft = ""
     @State private var highlighted: Int?
-    @State private var isPromptingNew = false
+    @State private var isPromptingNew: Bool
     #if os(macOS)
     @State private var focusToken = 0
     #else
@@ -30,12 +30,14 @@ public struct TagPickerList: View {
     public init(
         tags: [String],
         mark: @escaping (String) -> TagPickerMark,
+        startsWithNewTag: Bool = false,
         toggle: @escaping (String, Bool) -> Void,
         create: @escaping (String) -> Void,
         close: @escaping () -> Void
     ) {
         self.tags = tags
         self.mark = mark
+        _isPromptingNew = State(initialValue: startsWithNewTag)
         self.toggle = toggle
         self.create = create
         self.close = close
@@ -52,6 +54,18 @@ public struct TagPickerList: View {
     private var showsCreateRow: Bool {
         let name = normalisedDraft
         return name.isEmpty || !tags.contains(name)
+    }
+
+    private var isTyping: Bool {
+        !normalisedDraft.isEmpty
+    }
+
+    private var firstTagRow: Int {
+        isTyping ? 0 : 1
+    }
+
+    private var createRowIndex: Int {
+        isTyping ? matchingTags.count : 0
     }
 
     private var totalRows: Int {
@@ -81,34 +95,38 @@ public struct TagPickerList: View {
                 }
             }
 
+            if !isTyping {
+                createRow(named: "")
+                if !matchingTags.isEmpty {
+                    separator
+                }
+            }
+
             if !matchingTags.isEmpty {
                 ScrollViewReader { proxy in
                     ScrollView(.vertical) {
                         VStack(alignment: .leading, spacing: 2) {
                             ForEach(Array(matchingTags.enumerated()), id: \.element) { index, tag in
-                                row(for: tag, index: index)
-                                    .id(index)
+                                row(for: tag, index: firstTagRow + index)
+                                    .id(firstTagRow + index)
                             }
                         }
                     }
                     .frame(height: tagsHeight)
                     .scrollBounceBehavior(.basedOnSize)
                     .onChange(of: highlighted) { _, index in
-                        if let index, index < matchingTags.count {
+                        if let index, index >= firstTagRow {
                             proxy.scrollTo(index, anchor: .center)
                         }
                     }
                 }
             }
 
-            if showsCreateRow {
+            if isTyping, showsCreateRow {
                 if !matchingTags.isEmpty {
-                    Rectangle()
-                        .fill(Palette.line)
-                        .frame(height: 1)
-                        .padding(.horizontal, 4)
+                    separator
                 }
-                createRow(named: normalisedDraft, index: matchingTags.count)
+                createRow(named: normalisedDraft)
             }
         }
         .padding(8)
@@ -126,6 +144,13 @@ public struct TagPickerList: View {
             Task { isFocused = true }
             #endif
         }
+    }
+
+    private var separator: some View {
+        Rectangle()
+            .fill(Palette.line)
+            .frame(height: 1)
+            .padding(.horizontal, 4)
     }
 
     private var placeholder: String {
@@ -193,9 +218,9 @@ public struct TagPickerList: View {
         .buttonStyle(.plain)
     }
 
-    private func createRow(named name: String, index: Int) -> some View {
-        let isSelected = highlighted == index
-        let title = name.isEmpty ? "Create new tag" : "Create #\(name)"
+    private func createRow(named name: String) -> some View {
+        let isSelected = highlighted == createRowIndex
+        let title = name.isEmpty ? "New tag" : "Create #\(name)"
         return Button {
             activateCreate(name)
         } label: {
@@ -249,17 +274,17 @@ public struct TagPickerList: View {
 
     private func submit() {
         if let index = highlighted {
-            if index < matchingTags.count {
-                let tag = matchingTags[index]
+            if showsCreateRow, index == createRowIndex {
+                activateCreate(normalisedDraft)
+                return
+            }
+            if index < totalRows {
+                let tag = matchingTags[index - firstTagRow]
                 isPromptingNew = false
                 toggle(tag, mark(tag) != .all)
                 draft = ""
                 highlighted = nil
                 refocus()
-                return
-            }
-            if index == matchingTags.count, showsCreateRow {
-                activateCreate(normalisedDraft)
                 return
             }
         }
@@ -291,6 +316,7 @@ public struct TagPickerList: View {
 public struct SelectionTagPicker: View {
     public let tags: [String]
     public let selected: [LibraryEntry]
+    public let startsWithNewTag: Bool
     public let toggle: (String, Bool) -> Void
     public let create: (String) -> Void
     public let close: () -> Void
@@ -298,12 +324,14 @@ public struct SelectionTagPicker: View {
     public init(
         tags: [String],
         selected: [LibraryEntry],
+        startsWithNewTag: Bool = false,
         toggle: @escaping (String, Bool) -> Void,
         create: @escaping (String) -> Void,
         close: @escaping () -> Void
     ) {
         self.tags = tags
         self.selected = selected
+        self.startsWithNewTag = startsWithNewTag
         self.toggle = toggle
         self.create = create
         self.close = close
@@ -313,6 +341,7 @@ public struct SelectionTagPicker: View {
         TagPickerList(
             tags: tags,
             mark: { TagPickerMark($0, across: selected) },
+            startsWithNewTag: startsWithNewTag,
             toggle: toggle,
             create: create,
             close: close

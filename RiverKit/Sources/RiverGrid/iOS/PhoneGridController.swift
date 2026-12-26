@@ -15,7 +15,7 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
 
     public var actions = PhoneGridActions()
 
-    private let pictures: PhoneGridPictures
+    private let pictures: CardPictures
     private let layout = PhoneGridLayout()
     private(set) lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
     private var dataSource: UICollectionViewDiffableDataSource<Int, Cell>?
@@ -54,7 +54,7 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
         let maxSide: Int
     }
 
-    public init(pictures: PhoneGridPictures) {
+    public init(pictures: CardPictures) {
         self.pictures = pictures
         super.init(nibName: nil, bundle: nil)
     }
@@ -135,7 +135,7 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
     }
 
     public static func releaseMemory() {
-        PhoneCardView.clearCaches()
+        CardCaches.clear()
     }
 
     public func update(_ content: PhoneGridContent) {
@@ -228,6 +228,10 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
 
     private var isCompact: Bool {
         columns > 1
+    }
+
+    private var cardStyle: CardStyle {
+        isCompact ? .phoneGrid : .phoneList
     }
 
     private var collapsedCount: Int {
@@ -346,14 +350,13 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
         guard let entry = byID[id] else { return }
         cell.configure(
             entry: entry,
-            isCompact: isCompact,
+            style: cardStyle,
             pictures: pictures,
             query: query,
             activeTag: activeTag,
             isSelected: selected.contains(id),
             hasSelection: !selected.isEmpty,
             allowsSwipeDelete: !isCompact && selected.isEmpty,
-            pick: { [weak self] tag in self?.actions.pick(tag) },
             delete: { [weak self, weak cell] in
                 guard let self else { return }
                 if self.openSwipeCell === cell {
@@ -481,73 +484,52 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
         let target = cell.cardView.bodyView
         let parameters = UIPreviewParameters()
         parameters.backgroundColor = .clear
-        parameters.visiblePath = UIBezierPath(roundedRect: target.bounds, cornerRadius: PhoneCardView.cornerRadius)
+        parameters.visiblePath = UIBezierPath(roundedRect: target.bounds, cornerRadius: CardStyle.corner)
         return UITargetedPreview(view: target, parameters: parameters)
     }
 
     private func makeMenu(for entry: GridCard) -> UIMenu {
-        var elements: [UIMenuElement] = []
-
-        let newTag = UIAction(title: "New Tag…", image: UIImage(systemName: "plus")) { [weak self] _ in
-            self?.actions.newTag(entry.id)
-        }
-        let tagActions = userTags.map { tag -> UIAction in
-            let hasTag = entry.topics.contains(tag)
-            return UIAction(
-                title: "#\(tag)",
-                state: hasTag ? .on : .off
-            ) { [weak self] _ in
-                self?.actions.toggleTag(entry.id, tag, !hasTag)
-            }
-        }
-        elements.append(UIMenu(
-            title: "Tag", image: UIImage(systemName: "number"),
-            children: [UIMenu(options: .displayInline, children: [newTag])] + tagActions
-        ))
-
-        if entry.hasPreview {
-            elements.append(UIAction(title: "Copy Image", image: UIImage(systemName: "photo")) { [weak self] _ in
-                self?.actions.copyImage(entry.id)
+        let card = CardMenu(for: entry, selected: selected, byID: byID, activeTag: activeTag, userTags: userTags)
+        return UIMenu(children: card.sections.map { section in
+            UIMenu(options: .displayInline, children: section.map { element in
+                switch element {
+                case .item(let item):
+                    menuAction(item, on: entry.id)
+                case .submenu(let title, let symbol, let sections):
+                    UIMenu(title: title, image: UIImage(systemName: symbol), children: sections.map { items in
+                        UIMenu(options: .displayInline, children: items.map { menuAction($0, on: entry.id) })
+                    })
+                }
             })
-        }
-
-        elements.append(UIAction(title: "Copy Text", image: UIImage(systemName: "square.on.square")) { [weak self] _ in
-            self?.actions.copyText(entry.id)
         })
+    }
 
-        if entry.hasLink {
-            elements.append(UIAction(title: "Copy Link", image: UIImage(systemName: "link")) { [weak self] _ in
-                self?.actions.copyLink(entry.id)
-            })
+    private func menuAction(_ item: CardMenu.Item, on id: GridCard.ID) -> UIAction {
+        let state: UIMenuElement.State = switch item.mark {
+        case .off: .off
+        case .mixed: .mixed
+        case .on: .on
         }
-
-        elements.append(UIAction(
-            title: entry.isPinned ? "Unpin" : "Pin",
-            image: UIImage(systemName: entry.isPinned ? "pin.slash" : "pin")
+        return UIAction(
+            title: item.title, image: item.symbol.flatMap { UIImage(systemName: $0) },
+            attributes: item.action == .delete ? .destructive : [], state: state
         ) { [weak self] _ in
-            self?.actions.pin(entry.id)
-        })
-
-        if let activeTag, userTags.contains(activeTag), entry.topics.contains(activeTag) {
-            elements.append(UIAction(title: "Remove #\(activeTag)", image: UIImage(systemName: "xmark")) { [weak self] _ in
-                self?.actions.toggleTag(entry.id, activeTag, false)
-            })
+            self?.perform(item.action, on: id)
         }
+    }
 
-        let isSelected = selected.contains(entry.id)
-        elements.append(UIAction(
-            title: isSelected ? "Deselect" : "Select",
-            image: UIImage(systemName: isSelected ? "checkmark.circle.fill" : "checkmark.circle")
-        ) { [weak self] _ in
-            self?.actions.toggleSelect(entry.id)
-        })
-
-        let deleteAction = UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
-            self?.actions.delete(entry.id)
+    private func perform(_ action: CardMenu.Action, on id: GridCard.ID) {
+        switch action {
+        case .openBeside: break
+        case .select: actions.toggleSelect(id)
+        case .newTag: actions.newTag(id)
+        case .tag(let name, let add): actions.toggleTag([id], name, add)
+        case .copyImage: actions.copyImage(id)
+        case .copyText: actions.copyText(id)
+        case .copyLink: actions.copyLink(id)
+        case .pin: actions.pin(id)
+        case .delete: actions.delete(id)
         }
-        elements.append(UIMenu(options: .displayInline, children: [deleteAction]))
-
-        return UIMenu(children: elements)
     }
 
     public func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
@@ -556,7 +538,7 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
                   let entry = byID[id],
                   let image = entry.image
             else { continue }
-            startPrefetch(image, maxSide: PhoneCardView.thumbnailSize(for: entry, compact: isCompact))
+            startPrefetch(image, maxSide: cardStyle.pictureSide(of: entry))
         }
     }
 
@@ -566,7 +548,7 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
                   let entry = byID[id],
                   let image = entry.image
             else { continue }
-            let key = PrefetchKey(image: image, maxSide: PhoneCardView.thumbnailSize(for: entry, compact: isCompact))
+            let key = PrefetchKey(image: image, maxSide: cardStyle.pictureSide(of: entry))
             prefetching.removeValue(forKey: key)?.cancel()
         }
     }
@@ -660,7 +642,7 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled, let self, !self.isActivelyScrolling else { return }
             ImageCache.trimToIdle()
-            PhoneCardView.trimCaches()
+            CardCaches.trim()
         }
     }
 
@@ -733,7 +715,7 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
                   let entry = byID[id],
                   let image = entry.image
             else { continue }
-            let maxSide = PhoneCardView.thumbnailSize(for: entry, compact: isCompact)
+            let maxSide = cardStyle.pictureSide(of: entry)
             let key = PrefetchKey(image: image, maxSide: maxSide)
             guard seen.insert(key).inserted, !ImageCache.hasImage(for: image, maxSide: maxSide) else { continue }
             let distance: CGFloat

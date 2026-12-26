@@ -7,12 +7,13 @@ import RiverLibrary
 import RiverUI
 
 @MainActor @Observable
-final class NotchBridge {
+final class NotchBridge: ItemStore, Imports {
     private static let searchLimit = 30
 
-    var query = "" {
+    var search = NotchSearch(limit: searchLimit) {
         didSet {
-            guard query != oldValue else { return }
+            guard search.request != oldValue.request else { return }
+            isEmpty = false
             runSearch()
         }
     }
@@ -22,11 +23,7 @@ final class NotchBridge {
     private(set) var userTags: [String] = []
     private(set) var isSearchingMeaning = false
     private(set) var modelStatus: HelperModelStatus = .preparing
-    private(set) var isLoaded = false
-
-    var isSearchActive: Bool {
-        !query.allSatisfy(\.isWhitespace)
-    }
+    private(set) var isEmpty = false
 
     var isVisible = false
 
@@ -35,6 +32,14 @@ final class NotchBridge {
     private var isHoldingUpdates = false
     private var hasPendingRefresh = false
     private var waiters: [UUID: Any] = [:]
+    @ObservationIgnored private(set) lazy var notes = RemoteNotes(
+        ask: { [weak self] request in
+            await self?.request(isCancellable: false) { .notchNote(requestID: $0, request) }
+        },
+        picture: { [weak self] file, maxSide in
+            await self?.fetchThumbnail(file: file, maxSide: maxSide)
+        }
+    )
 
     let riverAppIcon: NSImage? = {
         let helperURL = Bundle.main.bundleURL
@@ -55,11 +60,12 @@ final class NotchBridge {
     func runSearch() {
         let id = UUID()
         activeSearchID = id
-        if !isSearchActive {
+        if !search.request.isSearch {
             similar = []
             isSearchingMeaning = false
         }
-        sendEvent(.notchSearch(requestID: id, query: query, limit: Self.searchLimit))
+        let request = search.request
+        sendEvent(.notchSearch(requestID: id, query: request.query, tag: request.tag, origin: request.origin, limit: request.limit))
     }
 
     func refreshIfVisible() {
@@ -67,12 +73,12 @@ final class NotchBridge {
         runSearch()
     }
 
-    func resetSearch() {
-        if !query.isEmpty {
-            query = ""
-        } else {
-            runSearch()
-        }
+    func toggle(_ name: String) {
+        search.toggle(name, isTag: userTags.contains(name))
+    }
+
+    func pick(_ name: String, from entry: LibraryEntry?) {
+        search.pick(name, isTag: true, from: entry)
     }
 
     func interruptCatch() {
@@ -92,11 +98,46 @@ final class NotchBridge {
     }
 
     func openSearchInApp() {
-        sendEvent(.openSearch(query))
+        sendEvent(.openSearch(query: search.query, tag: search.request.tag, origin: search.request.origin))
     }
 
-    func togglePin(_ id: Item.ID) {
-        sendEvent(.notchTogglePin(id.rawValue))
+    func save(_ link: URL, tags: [String]) async -> ImportQueue.Outcome {
+        await change(.saveLink(link, tags: tags)) ? .saved : .failed
+    }
+
+    func add(_ files: [URL], tags: [String]) async -> ImportQueue.Added {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (paths, unreadable) = await Self.copy(files, into: folder)
+        var added = ImportQueue.Added(failure: unreadable.map { "Could not read \($0)" })
+        guard !paths.isEmpty else { return added }
+        let reply: HelperImport? = await request(isCancellable: false) { .notchImport(requestID: $0, paths: paths, tags: tags) }
+        guard let reply else {
+            added.failure = "Could not reach River"
+            return added
+        }
+        added.saved = reply.saved
+        added.duplicates = reply.duplicates
+        added.failure = added.failure ?? reply.failure
+        return added
+    }
+
+    @concurrent
+    private nonisolated static func copy(_ files: [URL], into folder: URL) async -> (paths: [String], unreadable: String?) {
+        var paths: [String] = []
+        var unreadable: String?
+        for (index, file) in files.enumerated() {
+            let place = folder.appendingPathComponent("\(index)")
+            let copy = place.appendingPathComponent(file.lastPathComponent)
+            do {
+                try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: file, to: copy)
+                paths.append(copy.path)
+            } catch {
+                unreadable = file.lastPathComponent
+            }
+        }
+        return (paths, unreadable)
     }
 
     func holdUpdates() {
@@ -112,35 +153,49 @@ final class NotchBridge {
         }
     }
 
-    func movePin(_ entry: LibraryEntry, after previous: LibraryEntry?, before next: LibraryEntry?) {
-        if let from = matches.firstIndex(where: { $0.id == entry.id }) {
-            var moved = matches
-            moved.remove(at: from)
-            let place = next.flatMap { next in moved.firstIndex { $0.id == next.id } }
-                ?? previous.flatMap { previous in moved.firstIndex { $0.id == previous.id }.map { $0 + 1 } }
-                ?? moved.prefix { $0.isPinned }.count
-            moved.insert(entry, at: place)
-            matches = moved
+    func setPinned(_ isPinned: Bool, _ id: Item.ID) async -> Bool {
+        await change(.pin(itemID: id.rawValue, isPinned: isPinned))
+    }
+
+    func movePin(_ id: Item.ID, after previous: Item.ID?, before next: Item.ID?) async -> Bool {
+        let shown = matches
+        matches = matches.movingPin(id, after: previous, before: next)
+        if await change(.movePin(itemID: id.rawValue, afterID: previous?.rawValue, beforeID: next?.rawValue)) {
+            return true
         }
-        sendEvent(.notchMovePin(itemID: entry.id.rawValue, afterID: previous?.id.rawValue, beforeID: next?.id.rawValue))
+        matches = shown
+        return false
     }
 
-    func toggleTag(_ id: Item.ID, tag: String, add: Bool) {
-        sendEvent(.notchToggleTag(itemID: id.rawValue, tag: tag, add: add))
+    func tag(_ ids: Set<Item.ID>, with tag: String) async -> Bool {
+        await change(.tag(itemIDs: ids.map(\.rawValue), tag: tag))
     }
 
-    func deleteItem(_ id: Item.ID) {
-        matches.removeAll { $0.id == id }
-        similar.removeAll { $0.id == id }
-        sendEvent(.notchDeleteItem(id.rawValue))
+    func untag(_ ids: Set<Item.ID>, from tag: String) async -> Bool {
+        await change(.untag(itemIDs: ids.map(\.rawValue), tag: tag))
     }
 
-    func copyText(_ id: Item.ID) {
-        sendEvent(.notchCopyText(id.rawValue))
+    func delete(_ ids: Set<Item.ID>) async -> Bool {
+        guard await change(.delete(itemIDs: ids.map(\.rawValue))) else { return false }
+        matches.removeAll { ids.contains($0.id) }
+        similar.removeAll { ids.contains($0.id) }
+        return true
     }
 
-    func copyImage(_ file: FileID) {
-        sendEvent(.notchCopyImage(file.rawValue))
+    func restore(_ ids: Set<Item.ID>) async -> Bool {
+        await change(.restore(itemIDs: ids.map(\.rawValue)))
+    }
+
+    func copyText(of entry: LibraryEntry) async -> Bool {
+        await change(.copyText(itemID: entry.id.rawValue))
+    }
+
+    func copyImage(_ file: FileID) async -> Bool {
+        await change(.copyImage(fileID: file.rawValue))
+    }
+
+    private func change(_ change: HelperChange) async -> Bool {
+        await request(isCancellable: false) { .notchChange(requestID: $0, change) } ?? false
     }
 
     func retryModel() {
@@ -154,28 +209,6 @@ final class NotchBridge {
     func fetchThumbnail(file: FileID, maxSide: Int) async -> CGImage? {
         guard let data = await fetchThumbnailData(file: file, maxSide: maxSide) else { return nil }
         return await Self.decodeImage(data)
-    }
-
-    func createNote(text: String) async -> HelperItemDetail? {
-        await request(isCancellable: false) { .notchCreateNote(requestID: $0, text: text) }
-    }
-
-    func loadItem(_ itemID: Item.ID) async -> HelperItemDetail? {
-        await request { .notchLoadItem(requestID: $0, itemID: itemID.rawValue) }
-    }
-
-    func saveNote(id itemID: Item.ID, text: String, version: Data) async -> (text: String, version: Data)? {
-        await request(isCancellable: false) {
-            .notchSaveNote(requestID: $0, itemID: itemID.rawValue, text: text, version: version)
-        }
-    }
-
-    func addPicture(_ picture: EncodedCatch, to itemID: Item.ID) async -> HelperPicture? {
-        await request(isCancellable: false) {
-            .notchAddPicture(
-                requestID: $0, itemID: itemID.rawValue, path: picture.file.path, type: picture.type.identifier
-            )
-        }
     }
 
     private func request<Reply: Sendable>(isCancellable: Bool = true, _ event: (UUID) -> HelperEvent) async -> Reply? {
@@ -216,25 +249,21 @@ final class NotchBridge {
             if !searchingMeaning {
                 similar = []
             }
-            isLoaded = true
+            isEmpty = found.isEmpty && !search.request.isSearch
         case .notchSimilarResults(let requestID, let found):
             guard requestID == activeSearchID else { return }
             similar = found.map(LibraryEntry.init(helper:))
             isSearchingMeaning = false
         case .notchThumbnailResult(let requestID, _, _, let data):
             answer(requestID, with: data)
-        case .notchItemDetail(let requestID, let detail):
-            answer(requestID, with: detail)
-        case .notchNoteSaved(let requestID, _, let text, let version):
-            let result: (text: String, version: Data)? = if let text, let version {
-                (text, version)
-            } else {
-                nil
-            }
-            answer(requestID, with: result)
-        case .notchPictureAdded(let requestID, let picture):
-            answer(requestID, with: picture)
+        case .notchNoteReply(let requestID, let reply):
+            answer(requestID, with: reply)
+        case .notchChanged(let requestID, let succeeded):
+            answer(requestID, with: succeeded)
+        case .notchImported(let requestID, let added):
+            answer(requestID, with: added)
         case .libraryUpdated:
+            notes.changed()
             if isHoldingUpdates {
                 hasPendingRefresh = true
             } else {
@@ -248,191 +277,6 @@ final class NotchBridge {
     @concurrent
     private nonisolated static func decodeImage(_ data: Data) async -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
-    }
-}
-
-@MainActor @Observable
-final class NotchDraft {
-    var text = "" {
-        didSet {
-            if text != oldValue, !isShowing {
-                isSettled = false
-                schedule()
-            }
-        }
-    }
-
-    var title: String {
-        get { Titled(text).title }
-        set {
-            var note = Titled(text)
-            note.title = newValue
-            text = note.text
-        }
-    }
-
-    var body: String {
-        get { Titled(text).body }
-        set {
-            var note = Titled(text)
-            note.body = newValue
-            text = note.text
-        }
-    }
-
-    private(set) var itemID: Item.ID?
-    private(set) var entry: LibraryEntry?
-    private(set) var pictures: [String: EditorPicture] = [:]
-    private(set) var capturedText = ""
-    private(set) var isLoaded = false
-    private(set) var isGone = false
-    private(set) var isSettled = true
-    var pendingTags: [String] = []
-
-    private let bridge: NotchBridge
-    private let quiet: Duration
-    private var version: Data?
-    private var timer: Task<Void, Never>?
-    private var active: Task<Void, Never>?
-    private var isShowing = false
-
-    init(bridge: NotchBridge, quiet: Duration = .milliseconds(500)) {
-        self.bridge = bridge
-        self.quiet = quiet
-        isLoaded = true
-    }
-
-    init(bridge: NotchBridge, entry: LibraryEntry, quiet: Duration = .milliseconds(500)) {
-        self.bridge = bridge
-        self.quiet = quiet
-        self.itemID = entry.id
-        self.entry = entry
-        isLoaded = false
-    }
-
-    func loadExisting() async {
-        guard let itemID, !isLoaded else { return }
-        guard let detail = await bridge.loadItem(itemID) else {
-            isGone = true
-            isLoaded = true
-            return
-        }
-        entry = LibraryEntry(helper: detail.entry)
-        pictures = Dictionary(
-            detail.pictures.map { ($0.name, EditorPicture(helper: $0, itemID: itemID)) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        version = detail.version
-        capturedText = detail.capturedText
-        isGone = detail.isGone
-        show(detail.text)
-        isSettled = true
-        isLoaded = true
-    }
-
-    func flush() async {
-        timer?.cancel()
-        await serialize { await self.save() }
-    }
-
-    func addPicture(_ data: Data) async -> String? {
-        guard let encoded = try? await CatchEncoder.encode(picture: data) else { return nil }
-        defer { try? FileManager.default.removeItem(at: encoded.file) }
-        guard let itemID = await ensureCreatedAndFlush(),
-              let added = await bridge.addPicture(encoded, to: itemID)
-        else { return nil }
-        pictures[added.name] = EditorPicture(helper: added, itemID: itemID)
-        return added.name
-    }
-
-    private func ensureCreatedAndFlush() async -> Item.ID? {
-        timer?.cancel()
-        await serialize {
-            if self.itemID == nil {
-                await self.createNow(evenIfEmpty: true)
-            } else {
-                await self.save()
-            }
-        }
-        return itemID
-    }
-
-    private func schedule() {
-        timer?.cancel()
-        timer = Task { [quiet] in
-            try? await Task.sleep(for: quiet)
-            if !Task.isCancelled {
-                await flush()
-            }
-        }
-    }
-
-    private func save() async {
-        if itemID == nil {
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                isSettled = true
-                return
-            }
-            await createNow(evenIfEmpty: false)
-            return
-        }
-        while let id = itemID, let base = version, !isSettled {
-            let typed = text
-            guard let saved = await bridge.saveNote(id: id, text: typed, version: base) else {
-                return
-            }
-            version = saved.version
-            if text == typed {
-                show(saved.text)
-                isSettled = true
-            }
-        }
-    }
-
-    private func createNow(evenIfEmpty: Bool) async {
-        let initial = text
-        guard evenIfEmpty || !initial.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            isSettled = true
-            return
-        }
-        guard let detail = await bridge.createNote(text: initial), let createdVersion = detail.version else {
-            return
-        }
-        let createdID = Item.ID(rawValue: detail.entry.id)
-        itemID = createdID
-        entry = LibraryEntry(helper: detail.entry)
-        version = createdVersion
-        if !pendingTags.isEmpty {
-            let queued = pendingTags
-            pendingTags.removeAll()
-            for tag in queued {
-                bridge.toggleTag(createdID, tag: tag, add: true)
-            }
-        }
-        if text == initial {
-            show(detail.text)
-            isSettled = true
-        } else {
-            await save()
-        }
-    }
-
-    private func serialize(_ work: @MainActor @escaping () async -> Void) async {
-        while let active {
-            await active.value
-        }
-        let task = Task {
-            defer { self.active = nil }
-            await work()
-        }
-        active = task
-        await task.value
-    }
-
-    private func show(_ shown: String) {
-        isShowing = true
-        text = shown
-        isShowing = false
+        return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
     }
 }
