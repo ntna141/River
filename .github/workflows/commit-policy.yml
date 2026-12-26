@@ -1,0 +1,37 @@
+name: Commit policy
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  commit-messages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check commit messages
+        env:
+          BLOCKED_PATTERN: ${{ vars.BLOCKED_COMMIT_PATTERN }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          : "${BLOCKED_PATTERN:?Set the BLOCKED_COMMIT_PATTERN repository variable}"
+          range=HEAD
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            range="${BASE:?}..${HEAD_SHA:?}"
+          fi
+          matches=$(git log --format=%h --no-notes -i -E --grep="$BLOCKED_PATTERN" "$range")
+          if [[ -n "$matches" ]]; then
+            echo "::error::Remove the blocked attribution from these commits and push again."
+            echo "$matches"
+            exit 1
+          fi

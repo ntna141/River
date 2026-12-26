@@ -52,6 +52,15 @@ struct NoteBlocksTests {
         #expect(kinds("```\nnever closed") == [.code])
     }
 
+    @Test(arguments: ["  ", "    ", "\t"])
+    func itemsNestOneLevelPerIndentHoweverWideItIs(_ indent: String) {
+        func depths(_ note: String) -> [Int] {
+            kinds(note).compactMap { if case .item(_, let depth) = $0 { depth } else { nil } }
+        }
+        #expect(depths("* a\n\(indent)* b\n\(indent)\(indent)* c\n\(indent)* d\n* e") == [0, 1, 2, 1, 0])
+        #expect(depths("* a\n\(indent)* b\n\nText\n\n* c") == [0, 1, 0])
+    }
+
     @Test func aPlainNoteIsOneParagraphPerLine() {
         #expect(NoteBlock.blocks(of: "milk\neggs\n\n#hashtag and 3 * 4").map(\.text) == ["milk", "eggs", "#hashtag and 3 * 4"])
         #expect(kinds("milk\neggs\n\n#hashtag and 3 * 4") == [.paragraph, .paragraph, .paragraph])
