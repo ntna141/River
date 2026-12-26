@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import RiverDesign
 import RiverHelperLink
 import RiverLibrary
@@ -95,6 +96,10 @@ struct SettingsView: View {
                     ShortcutRecorder(shortcuts: shortcuts, target: .capture)
                 }
                 .help("Global shortcut to capture the window in front")
+                SettingsRow("Capture Region", symbol: "rectangle.dashed") {
+                    ShortcutRecorder(shortcuts: shortcuts, target: .region)
+                }
+                .help("Global shortcut to capture the part of the screen you select")
                 SettingsRow("Continue in Notch", symbol: "arrow.uturn.backward") {
                     ShortcutRecorder(shortcuts: shortcuts, target: .notch)
                 }
@@ -195,7 +200,7 @@ private struct ShortcutRecorder: View {
                 .help("Reset to \(target.fallback.label)")
             }
             if isRecordingThis {
-                Text(monitor.held.isEmpty ? "Press shortcut…" : monitor.held)
+                Text(monitor.refusal ?? (monitor.held.isEmpty ? "Press shortcut…" : monitor.held))
                     .font(Control.strong)
                     .foregroundStyle(Palette.ink)
                     .lineLimit(1)
@@ -208,7 +213,7 @@ private struct ShortcutRecorder: View {
                             .fill(Palette.chip)
                             .overlay(Control.shape.strokeBorder(Palette.ink.opacity(0.35)))
                     }
-                    .help("Press a shortcut, hold and let go of two or more modifier keys, or press Esc to cancel")
+                    .help("Press a shortcut, hold and let go of two or more modifier keys, tap one of them twice, or press Esc to cancel")
             } else {
                 Button(action: start) {
                     Text(current.label)
@@ -238,10 +243,15 @@ private struct ShortcutRecorder: View {
         shortcuts.recording = target
         monitor.start(
             onKey: { key in
-                if key == current || shortcuts.update(target, to: key) {
+                if key == current {
                     stop()
+                } else if monitor.systemKeys.contains(key) {
+                    monitor.refuse("Used by macOS")
+                } else if shortcuts.isTaken(key, besides: target) {
+                    monitor.refuse("Used by River")
                 } else {
-                    NSSound.beep()
+                    shortcuts.update(target, to: key)
+                    stop()
                 }
             },
             onCancel: {
@@ -261,13 +271,19 @@ private struct ShortcutRecorder: View {
 @MainActor @Observable
 private final class ShortcutMonitor {
     private(set) var held = ""
+    private(set) var refusal: String?
+    @ObservationIgnored private(set) var systemKeys: [HotKey] = []
 
-    @ObservationIgnored private var peak: HotKey.Modifiers = []
+    @ObservationIgnored private var modifiers: HotKey.Modifiers = []
+    @ObservationIgnored private var systemKeysOff: UnsafeMutableRawPointer?
+    @ObservationIgnored private var recording = ChordRecording()
     @ObservationIgnored private var keyMonitor: Any?
     @ObservationIgnored private var clickMonitor: Any?
 
     func start(onKey: @escaping @MainActor (HotKey) -> Void, onCancel: @escaping @MainActor () -> Void) {
         stop()
+        systemKeys = HotKey.usedByMacOS()
+        systemKeysOff = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
             let isModifiers = event.type == .flagsChanged
             let keyCode = UInt32(event.keyCode)
@@ -277,7 +293,8 @@ private final class ShortcutMonitor {
                     self?.changed(to: modifiers, onKey: onKey)
                     return false
                 }
-                self?.peak = []
+                self?.recording.interrupted()
+                self?.refusal = nil
                 if keyCode == 53 {
                     onCancel()
                     return true
@@ -300,7 +317,16 @@ private final class ShortcutMonitor {
         }
     }
 
+    func refuse(_ reason: String) {
+        refusal = reason
+        NSSound.beep()
+    }
+
     func stop() {
+        if let systemKeysOff {
+            PopSymbolicHotKeyMode(systemKeysOff)
+        }
+        systemKeysOff = nil
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
         }
@@ -309,19 +335,19 @@ private final class ShortcutMonitor {
         }
         keyMonitor = nil
         clickMonitor = nil
-        peak = []
+        recording.interrupted()
+        modifiers = []
         held = ""
+        refusal = nil
     }
 
     private func changed(to modifiers: HotKey.Modifiers, onKey: @MainActor (HotKey) -> Void) {
-        held = modifiers.symbols
-        if !modifiers.isSubset(of: peak) || modifiers == peak {
-            peak = modifiers
-            return
+        if !modifiers.isSubset(of: self.modifiers) {
+            refusal = nil
         }
-        let chord = HotKey(modifiers: peak)
-        peak = modifiers
-        if chord.isValid {
+        self.modifiers = modifiers
+        held = modifiers.symbols
+        if let chord = recording.changed(to: modifiers) {
             onKey(chord)
         }
     }

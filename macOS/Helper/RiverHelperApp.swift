@@ -83,6 +83,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
             onNewNoteNotch: { [weak self] in self?.notch?.openNewNote() },
             onOpen: { [weak self] in self?.send(.openRiver) },
             onCatch: { [weak self] in self?.send(.catchWindow) },
+            onCatchRegion: { [weak self] in self?.send(.catchRegion) },
             onSettings: { [weak self] in self?.send(.openSettings) },
             onQuit: { [weak self] in self?.send(.quitRiver) }
         )
@@ -134,7 +135,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func pressedShortcut(_ action: ShortcutAction) {
-        if action != .capture, river?.isActive == true {
+        if !action.isCapture, river?.isActive == true {
             send(.press(action))
         } else {
             pressed(action)
@@ -144,6 +145,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
     private func pressed(_ action: ShortcutAction) {
         switch action {
         case .capture: send(.catchWindow)
+        case .region: send(.catchRegion)
         case .notch: notch?.toggleLast()
         case .search: notch?.toggleSearch()
         case .note: notch?.toggleNewNote()

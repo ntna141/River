@@ -53,6 +53,7 @@ river new "Buy leeks" --tag food
 river add ~/Downloads/recipes.pdf --tag food
 river edit 1f0c2b7e --old "two leeks" --new "three leeks"
 river append 1f0c2b7e "Add cream at the end"
+river append 1f0c2b7e '![](~/Desktop/soup.jpg)'
 river undo 1f0c2b7e
 river tag 1f0c2b7e dinner
 river untag 1f0c2b7e dinner
@@ -75,6 +76,7 @@ It stops if the tests or benchmarks have changed, so a change cannot pass by wea
 | Shortcut | Action |
 |---|---|
 | `⌃⌘` | Capture current window |
+| `⌘⌃⌃` | Capture a region (hold `⌘`, tap `⌃` twice) |
 | `⌥F` | Search |
 | `⌥N` | New note |
 | `⌥⌘` | Open notch / continue where you left off |

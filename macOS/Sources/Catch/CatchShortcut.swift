@@ -30,7 +30,13 @@ final class CatchShortcut {
     }
 
     func watch(_ hotKeys: [ShortcutAction: HotKey]) {
-        chords = CatchChords(hotKeys.filter(\.value.isChord).mapValues { CatchChord.Keys($0.modifiers) })
+        let held = hotKeys.filter(\.value.isChord)
+        chords = CatchChords(
+            held.filter { $0.value.doubled == nil }.mapValues { CatchChord.Keys($0.modifiers) },
+            doubles: held.compactMapValues { hotKey in
+                hotKey.doubled.map { CatchDoubleTap(CatchChord.Keys(hotKey.modifiers), tapping: CatchChord.Keys($0)) }
+            }
+        )
     }
 
     func interrupt() {

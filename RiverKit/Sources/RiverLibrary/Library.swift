@@ -975,14 +975,12 @@ public actor Library {
         return id
     }
 
+    private func fileNames(of item: Item.ID) throws -> Set<String> {
+        try Set(database.read { try Files.of($0, item: item, location: self.location) }.map(\.name))
+    }
+
     public func addPicture(_ picture: EncodedCatch, to item: Item.ID) async throws -> String {
-        let taken = try await Set(files(of: item).map(\.name))
-        let ending = picture.type.preferredFilenameExtension ?? "heic"
-        var number = Date().milliseconds
-        while taken.contains("image-\(number).\(ending)") {
-            number += 1
-        }
-        let name = "image-\(number).\(ending)"
+        let name = try NotePicture.name(for: picture.type, besides: fileNames(of: item))
         try addFile(to: item, name: name, type: picture.type.identifier, contents: picture.file)
         return name
     }

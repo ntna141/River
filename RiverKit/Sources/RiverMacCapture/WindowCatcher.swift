@@ -84,14 +84,46 @@ public struct WindowCatcher: Sendable {
         return saved.outcome
     }
 
+    @concurrent
+    public func catchRegion(
+        _ target: CatchTarget, picture: @Sendable () async throws -> CGImage? = RegionCapture.picture
+    ) async throws -> Item.ID? {
+        async let open = openPage(in: target)
+        guard let image = try await picture() else { return nil }
+        async let encoded = CatchEncoder.encode(image)
+        let text = await CatchEncoder.recognizeText(in: image)
+        let page = await open
+        let file = try await encoded
+        defer { try? FileManager.default.removeItem(at: file.file) }
+        let record = CatchRecord(target: target, url: page.flatMap(Self.link), window: page?.page.title, type: file.type)
+        let added = try await store(
+            .unembedded(record.note(text)), as: .picture, record: record, title: record.title(), picture: file, page: nil
+        )
+        logger.notice("Caught a region \(image.width)x\(image.height), read \(text.count) chars, \(page == nil ? "no page" : "with its page", privacy: .public)")
+        return added.item
+    }
+
+    private func openPage(in target: CatchTarget) async -> ChromePage? {
+        guard target.bundleID == ChromeLink.browser, let chrome, await chrome.isConnected else { return nil }
+        do {
+            return try await chrome.page(timeout: .seconds(5))
+        } catch {
+            logger.notice("Chrome's extension did not give the page of a region (\(String(describing: error), privacy: .public))")
+            return nil
+        }
+    }
+
+    private static func link(to page: ChromePage) -> URL? {
+        page.posts.count == 1 ? page.posts[0].url : page.page.url
+    }
+
     func catchPage(_ page: ChromePage, in target: CatchTarget, since start: ContinuousClock.Instant) async throws -> Outcome {
         if let pdf = page.pdf, let added = try await addPDF(pdf, from: page.page, in: target) {
             return .caught(added)
         }
         let encoded = try await CatchEncoder.encode(data: page.picture)
         defer { try? FileManager.default.removeItem(at: encoded.file) }
-        let onePost = page.posts.count == 1 ? page.posts[0].url : nil
-        let record = CatchRecord(target: target, url: onePost ?? page.page.url, window: page.page.title, type: encoded.type)
+        let record = CatchRecord(target: target, url: Self.link(to: page), window: page.page.title, type: encoded.type)
         let isNote = Declutter.isNote(words: page.words, offScreenWords: page.offScreenWords)
         let added = try await store(
             .unembedded(record.note(page.markdown)), as: isNote ? .doc : .picture, record: record,

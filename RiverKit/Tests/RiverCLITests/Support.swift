@@ -20,6 +20,22 @@ struct Desk {
         await command.reply(to: CLIRequest(arguments: arguments, input: input))
     }
 
+    func relay(_ arguments: [String], input: String = "", isOn: Bool = true) async throws -> CLIReply {
+        let socket = FileManager.default.temporaryDirectory.appendingPathComponent("river-\(UUID().uuidString.prefix(8)).sock")
+        let typed = directory.appendingPathComponent("input-\(UUID().uuidString)")
+        try Data(input.utf8).write(to: typed)
+        let server = CLIServer(socket: socket) { await command.reply(to: $0) }
+        try await server.start()
+        let handle = try FileHandle(forReadingFrom: typed)
+        let reply = await withCheckedContinuation { next in
+            Thread.detachNewThread {
+                next.resume(returning: CLIRelay.answer(arguments, isOn: isOn, socket: socket, input: handle) {})
+            }
+        }
+        await server.stop()
+        return reply
+    }
+
     func text(_ id: Item.ID) async throws -> String {
         try await library.item(id).text
     }

@@ -20,34 +20,47 @@ final class Catcher {
     }
 
     func catchNow() {
+        start(catchFrontWindow)
+    }
+
+    func catchRegion() {
+        start(catchSelectedRegion)
+    }
+
+    private func start(_ work: @escaping @MainActor () async throws -> Void) {
         guard catching == nil else { return }
         catching = Task {
-            await catchFrontWindow()
+            do {
+                try await work()
+            } catch WindowCapture.Failure.notAllowed {
+                logger.notice("Catch needs Screen Recording")
+                needsSetup()
+            } catch {
+                logger.error("Catch failed: \(String(describing: error), privacy: .public)")
+                NSSound.beep()
+            }
             catching = nil
         }
     }
 
-    private func catchFrontWindow() async {
+    private func catchSelectedRegion() async throws {
+        guard try await catcher.catchRegion(try WindowCapture.regionTarget()) != nil else { return }
+        helper.showPopup(over: .zero, .caught)
+    }
+
+    private func catchFrontWindow() async throws {
         defer { helper.finishFrame() }
-        do {
-            let target = try WindowCapture.frontTarget()
-            helper.showFrame(around: target.frame)
-            let outcome = try await catcher.catchWindow(target)
-            onOutcome(outcome, target)
-            switch outcome {
-            case .caught:
-                helper.showPopup(over: target.frame, .caught)
-            case .pageNotRead:
-                helper.showPopup(over: target.frame, .pageNotRead)
-            case .modelNotReady:
-                helper.showPopup(over: target.frame, .modelNotReady)
-            }
-        } catch WindowCapture.Failure.notAllowed {
-            logger.notice("Catch needs Screen Recording")
-            needsSetup()
-        } catch {
-            logger.error("Catch failed: \(String(describing: error), privacy: .public)")
-            NSSound.beep()
+        let target = try WindowCapture.frontTarget()
+        helper.showFrame(around: target.frame)
+        let outcome = try await catcher.catchWindow(target)
+        onOutcome(outcome, target)
+        switch outcome {
+        case .caught:
+            helper.showPopup(over: target.frame, .caught)
+        case .pageNotRead:
+            helper.showPopup(over: target.frame, .pageNotRead)
+        case .modelNotReady:
+            helper.showPopup(over: target.frame, .modelNotReady)
         }
     }
 }

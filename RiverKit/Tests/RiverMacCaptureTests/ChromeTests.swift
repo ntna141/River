@@ -584,4 +584,58 @@ private func eventually(_ condition: () async throws -> Bool) async throws -> Bo
             #expect(saved.isEmpty)
         }
     }
+
+    private static func picture(saying words: String) -> CGImage {
+        let context = CGContext(
+            data: nil, width: 900, height: 160, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 900, height: 160))
+        let font = CTFontCreateWithName("Helvetica" as CFString, 56, nil)
+        let text = NSAttributedString(string: words, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
+        context.textPosition = CGPoint(x: 30, y: 60)
+        CTLineDraw(CTLineCreateWithAttributedString(text), context)
+        return context.makeImage()!
+    }
+
+    @Test func aRegionKeepsOnlyItsOwnPictureAndTextWithThePageLink() async throws {
+        let fixture = try Fixture("arxiv")
+        try await withCatcher(fixture, answering: ChromeLinkTests.whole("arxiv", markdown: Self.markdown)) { catcher, library, kept, _ in
+            let id = try #require(try await catcher.catchRegion(chrome) { Self.picture(saying: "Only this harbour") })
+            let item = try await library.item(id)
+            #expect(item.kind == .picture)
+            #expect(item.source == .app(name: "Google Chrome", bundleID: "com.google.Chrome", window: fixture.page.title, url: fixture.page.url))
+            let files = try await library.files(of: id)
+            #expect(files.count == 1)
+            let file = try #require(files.first)
+            #expect(file.crop == nil)
+            let text = try #require(try await library.text(of: file.id)[0])
+            #expect(text.contains("Only this harbour"))
+            #expect(!text.contains("sequence transduction"))
+            #expect(!FileManager.default.fileExists(atPath: kept.appendingPathComponent(id.rawValue + ".json").path))
+        }
+    }
+
+    @Test func aRegionIsCaughtWithoutAPageWhenChromeWillNotGiveIt() async throws {
+        let fixture = try Fixture("arxiv")
+        try await withCatcher(fixture, answering: { [["type": "failed", "id": $0, "reason": "Cannot access a chrome:// URL"]] }) { catcher, library, _, _ in
+            let id = try #require(try await catcher.catchRegion(chrome) { Self.picture(saying: "Only this harbour") })
+            guard case .app(_, _, _, let url)? = try await library.item(id).source else {
+                Issue.record("no source")
+                return
+            }
+            #expect(url == nil)
+        }
+    }
+
+    @Test func cancellingARegionSavesNothing() async throws {
+        let fixture = try Fixture("arxiv")
+        try await withCatcher(fixture, answering: ChromeLinkTests.whole("arxiv", markdown: Self.markdown)) { catcher, library, _, _ in
+            let caught = try await catcher.catchRegion(chrome) { nil }
+            #expect(caught == nil)
+            let saved = try await library.items()
+            #expect(saved.isEmpty)
+        }
+    }
 }

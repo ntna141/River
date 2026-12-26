@@ -19,7 +19,8 @@ public enum CLISkill {
         - Narrow results by tag, kind, source or date with filters such as `--since 7d` and `--source x.com`.
         - Read an item with `river show <id>` before you edit it. For long items, use `river find <id> <text>` and start at the `--from` position it gives.
         - Prefer `river edit` and `river append` over adding a second note on the same subject.
-        - Use `river add <path>` to put a file or picture in the library. Add only files the user asked for, and never ones that hold passwords or keys.
+        - To put a picture in a note, write its path as a Markdown image, such as `![](/tmp/chart.png)`, in `river new`, `river append` or `river edit --new`.
+        - Use `river add <path>` to save a file or picture as its own item. Add only files the user asked for, and never ones that hold passwords or keys.
         - Use `river file <id>` to get the original of a saved file, such as a PDF. It prints the path of a temporary copy.
         - Reuse tags from `river tags` instead of making near duplicates.
         - Change or trash items only when the user asks for it. `river undo` reverses an edit and `river restore` brings back a trashed item.

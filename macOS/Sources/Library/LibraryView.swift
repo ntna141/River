@@ -439,9 +439,7 @@ struct LibraryView: View {
                 HStack(spacing: 6) {
                     ForEach(LibraryTab.allCases) { tab($0.rawValue, kind: $0, tag: nil) }
                     Spacer(minLength: 8)
-                    if panes.isSplit {
-                        libraryPaneButtons
-                    }
+                    headerButtons
                 }
                 .padding(.horizontal, margin)
                 .padding(.top, 16)
@@ -449,22 +447,28 @@ struct LibraryView: View {
             } else {
                 HStack(alignment: .top, spacing: 0) {
                     tagRow
-                    if panes.isSplit {
-                        libraryPaneButtons
-                            .padding(.top, 16)
-                            .padding(.trailing, margin)
-                    }
+                    headerButtons
+                        .padding(.top, 16)
+                        .padding(.trailing, margin)
                 }
             }
         }
     }
 
-    private var libraryPaneButtons: some View {
+    private var headerButtons: some View {
         HStack(spacing: 8) {
-            PaneGrip()
-            Button("Close", systemImage: "xmark") { closePane(.home) }
-                .buttonStyle(.icon)
-                .help("Close library")
+            Button("Settings", systemImage: "gearshape") {
+                isAdding = false
+                pages.sheet = .settings
+            }
+            .buttonStyle(.icon(isFilled: false, font: .system(size: 14, weight: .medium)))
+            .help("Settings (⌘,)")
+            if panes.isSplit {
+                PaneGrip()
+                Button("Close", systemImage: "xmark") { closePane(.home) }
+                    .buttonStyle(.icon)
+                    .help("Close library")
+            }
         }
     }
 
@@ -667,13 +671,6 @@ struct LibraryView: View {
                 }
                 .overlay(alignment: .bottomTrailing) {
                     addPanel
-                }
-                if !selection.isSelecting {
-                    ToolButton(symbol: "gearshape", help: "Settings (⌘,)") {
-                        isAdding = false
-                        pages.sheet = .settings
-                    }
-                    .toolbarGroup()
                 }
                 if let version = updates.availableVersion {
                     ToolButton(symbol: "arrow.down.circle", help: "Update to River \(version)") { updates.install() }

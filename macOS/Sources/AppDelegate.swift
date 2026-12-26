@@ -209,9 +209,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func pressed(_ action: ShortcutAction, inRiver: Bool) {
         guard !shortcuts.isRecording else { return }
-        if inRiver, isOnboardingOpen || action == .capture { return }
+        if inRiver, isOnboardingOpen || action.isCapture { return }
         switch action {
         case .capture: catcher?.catchNow()
+        case .region: catcher?.catchRegion()
         case .notch: pressed(action, inLibrary: .reopenLast)
         case .search: pressed(action, inLibrary: .startSearch)
         case .note: pressed(action, inLibrary: .newNote)
@@ -257,6 +258,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showWindow()
         case .catchWindow:
             catcher?.catchNow()
+        case .catchRegion:
+            catcher?.catchRegion()
         case .openSettings:
             openSettings()
         case .quitRiver:

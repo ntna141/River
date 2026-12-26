@@ -4,7 +4,11 @@ import Carbon.HIToolbox
 import Foundation
 
 public enum ShortcutAction: String, Codable, CaseIterable, Sendable {
-    case capture, notch, search, note
+    case capture, notch, search, note, region
+
+    public var isCapture: Bool {
+        self == .capture || self == .region
+    }
 
     public var preferenceKey: String {
         switch self {
@@ -12,6 +16,7 @@ public enum ShortcutAction: String, Codable, CaseIterable, Sendable {
         case .notch: "notchShortcut"
         case .search: HotKey.preferenceKey
         case .note: HotKey.newNotePreferenceKey
+        case .region: "regionShortcut"
         }
     }
 
@@ -21,6 +26,7 @@ public enum ShortcutAction: String, Codable, CaseIterable, Sendable {
         case .notch: .defaultNotch
         case .search: .defaultOpen
         case .note: .defaultNewNote
+        case .region: .defaultRegion
         }
     }
 }
@@ -44,6 +50,15 @@ public struct HotKey: Codable, Equatable, Sendable {
             if eventFlags.contains(.option) { value.insert(.option) }
             if eventFlags.contains(.shift) { value.insert(.shift) }
             if eventFlags.contains(.command) { value.insert(.command) }
+            self = value
+        }
+
+        init(carbon flags: Int) {
+            var value: Modifiers = []
+            if flags & controlKey != 0 { value.insert(.control) }
+            if flags & optionKey != 0 { value.insert(.option) }
+            if flags & shiftKey != 0 { value.insert(.shift) }
+            if flags & cmdKey != 0 { value.insert(.command) }
             self = value
         }
 
@@ -80,14 +95,17 @@ public struct HotKey: Codable, Equatable, Sendable {
     public static let defaultOpen = HotKey(keyCode: UInt32(kVK_ANSI_F), modifiers: .option)
     public static let defaultNewNote = HotKey(keyCode: UInt32(kVK_ANSI_N), modifiers: .option)
     public static let defaultCapture = HotKey(modifiers: [.control, .command])
+    public static let defaultRegion = HotKey(modifiers: [.control, .command], doubled: .control)
     public static let defaultNotch = HotKey(modifiers: [.option, .command])
 
     public let keyCode: UInt32?
     public let modifiers: Modifiers
+    public let doubled: Modifiers?
 
-    public init(keyCode: UInt32? = nil, modifiers: Modifiers) {
+    public init(keyCode: UInt32? = nil, modifiers: Modifiers, doubled: Modifiers? = nil) {
         self.keyCode = keyCode
         self.modifiers = modifiers
+        self.doubled = doubled
     }
 
     public var isChord: Bool {
@@ -104,11 +122,16 @@ public struct HotKey: Codable, Equatable, Sendable {
     }
 
     public var label: String {
-        "\(modifiers.symbols)\(keyLabel)"
+        "\(modifierSymbols)\(keyLabel)"
     }
 
     public var spacedLabel: String {
-        (modifiers.symbols.map(String.init) + (isChord ? [] : [keyLabel])).joined(separator: " ")
+        (modifierSymbols.map(String.init) + (isChord ? [] : [keyLabel])).joined(separator: " ")
+    }
+
+    private var modifierSymbols: String {
+        guard let doubled else { return modifiers.symbols }
+        return modifiers.subtracting(doubled).symbols + doubled.symbols + doubled.symbols
     }
 
     public var keyLabel: String {
@@ -148,6 +171,26 @@ public struct HotKey: Codable, Equatable, Sendable {
             defaults.set(data, forKey: key)
         }
     }
+
+    public static func usedByMacOS() -> [HotKey] {
+        var found: Unmanaged<CFArray>?
+        guard CopySymbolicHotKeys(&found) == noErr, let keys = found?.takeRetainedValue() as? [[String: Any]] else { return [] }
+        return keys.compactMap(system)
+    }
+
+    static func system(_ entry: [String: Any]) -> HotKey? {
+        guard entry[kHISymbolicHotKeyEnabled] as? Bool == true,
+              let code = (entry[kHISymbolicHotKeyCode] as? Int).flatMap(UInt32.init(exactly:)), code < 0x80,
+              let flags = entry[kHISymbolicHotKeyModifiers] as? Int
+        else { return nil }
+        let needsFn = flags & Int(kEventKeyModifierFnMask) != 0 && !functionKeys.contains(code) && !navigationKeys.contains(code)
+        return needsFn ? nil : HotKey(keyCode: code, modifiers: Modifiers(carbon: flags))
+    }
+
+    private static let navigationKeys: Set<UInt32> = [
+        UInt32(kVK_UpArrow), UInt32(kVK_DownArrow), UInt32(kVK_LeftArrow), UInt32(kVK_RightArrow),
+        UInt32(kVK_Home), UInt32(kVK_End), UInt32(kVK_PageUp), UInt32(kVK_PageDown), UInt32(kVK_ForwardDelete),
+    ]
 
     private static let functionKeys: Set<UInt32> = [
         UInt32(kVK_F1), UInt32(kVK_F2), UInt32(kVK_F3), UInt32(kVK_F4), UInt32(kVK_F5),

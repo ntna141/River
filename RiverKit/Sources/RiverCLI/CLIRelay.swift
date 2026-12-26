@@ -31,8 +31,7 @@ public enum CLIRelay {
         defer { try? FileManager.default.removeItem(at: folder) }
         var files: [CLIFile]?
         do {
-            let paths = CLICommand.paths(arguments)
-            if !paths.isEmpty { files = try CLIFile.copies(of: paths, in: folder) }
+            files = try CLICommand.files(for: arguments, input: typed, copiedTo: folder)
         } catch CLIFailure.failed(let reason) {
             return CLIReply(error: "\(reason)\n", status: 1)
         } catch {

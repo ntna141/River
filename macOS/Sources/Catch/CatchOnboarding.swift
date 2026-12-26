@@ -248,7 +248,7 @@ struct CatchOnboarding: View {
     private var setupSteps: Int { chrome.hasBrowser ? 3 : 2 }
 
     private var trials: [CatchStage] {
-        (shortcuts[.capture].isChord ? [.press] : []) + [.page, .search, .note]
+        (shortcuts[.capture].isChord && shortcuts[.capture].doubled == nil ? [.press] : []) + [.page, .search, .note]
     }
 
     private var practice: CatchStage { hasPracticed ? .ready : trials[0] }
