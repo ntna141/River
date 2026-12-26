@@ -56,6 +56,8 @@ public enum FileImport {
                 return try await PhotoImport.bring(picture, asset: asset, into: library, notes: notes, tags: tags, completing: job)
             }
         }
+        var job = job
+        job?.step = .everything
         do {
             try await store(
                 file, named: name, in: library, notes: notes, tags: tags, at: job?.created ?? Date(), completing: job, skipDuplicate: true

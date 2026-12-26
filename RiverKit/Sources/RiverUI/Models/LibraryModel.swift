@@ -94,6 +94,7 @@ public final class LibraryModel {
     private var autoTagTask: Task<Void, Never>?
     private var undoDismissTask: Task<Void, Never>?
     private var isUndoHovered = false
+    private var similarRequest: Request?
 
     public init(library: Library) {
         self.library = library
@@ -680,26 +681,28 @@ public final class LibraryModel {
         resetPagination()
         loadedLimit = max(request.limit, Request.page)
         if !request.isSearch {
-            similar = []
-            isSearchingMeaning = false
+            clearSimilar()
         }
         for await _ in await library.updates() {
             if Task.isCancelled { break }
             meaningTask?.cancel()
             guard let base = await load(request, limit: max(request.limit, loadedLimit)) else { continue }
             guard request.isSearch else {
-                similar = []
-                isSearchingMeaning = false
+                clearSimilar()
                 continue
             }
             let trimmed = request.query.trimmingCharacters(in: .whitespacesAndNewlines)
             guard trimmed.count >= Self.meaningMinimumLength, await library.embedder != nil else {
-                similar = []
-                isSearchingMeaning = false
+                clearSimilar()
                 continue
             }
-            similar = []
-            isSearchingMeaning = true
+            var wanted = request
+            wanted.limit = Request.page
+            if similarRequest != wanted {
+                similarRequest = wanted
+                similar = []
+                isSearchingMeaning = true
+            }
             meaningTask = Task {
                 defer {
                     if !Task.isCancelled { isSearchingMeaning = false }
@@ -709,6 +712,12 @@ public final class LibraryModel {
                 await loadSimilar(for: request, excluding: Set(base.map(\.0.id)))
             }
         }
+    }
+
+    private func clearSimilar() {
+        similarRequest = nil
+        similar = []
+        isSearchingMeaning = false
     }
 
     private func load(_ request: Request, limit: Int) async -> [(Item, String)]? {

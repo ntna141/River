@@ -47,6 +47,10 @@ final class GridCardItem: NSCollectionViewItem {
     func didEndDisplaying() {
         cardView.didEndDisplaying()
     }
+
+    func cacheImage() {
+        cardView.cacheImage()
+    }
 }
 
 @MainActor

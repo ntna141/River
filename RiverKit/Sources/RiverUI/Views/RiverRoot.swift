@@ -51,22 +51,7 @@ public struct RiverRoot<Content: View>: View {
 
     @MainActor private static func runBackgroundFlush(_ river: River) {
         #if os(iOS)
-        var identifier = UIBackgroundTaskIdentifier.invalid
-        var work: Task<Void, Never>?
-        identifier = UIApplication.shared.beginBackgroundTask(withName: "River.enteredBackground") {
-            work?.cancel()
-            if identifier != .invalid {
-                UIApplication.shared.endBackgroundTask(identifier)
-                identifier = .invalid
-            }
-        }
-        work = Task {
-            await river.enteredBackground()
-            if identifier != .invalid {
-                UIApplication.shared.endBackgroundTask(identifier)
-                identifier = .invalid
-            }
-        }
+        UIApplication.shared.finishInBackground("River.enteredBackground") { await river.enteredBackground() }
         #else
         Task { await river.enteredBackground() }
         #endif

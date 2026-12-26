@@ -84,7 +84,6 @@ public struct TagDraftPill: View {
     public let initial: String
     public var minWidth: CGFloat = 24
     public let accessibilityLabel: String
-    public var continuesOnSubmit: Bool = false
     public let commit: (String) -> Void
     public let cancel: () -> Void
 
@@ -101,14 +100,12 @@ public struct TagDraftPill: View {
         initial: String,
         minWidth: CGFloat = 24,
         accessibilityLabel: String,
-        continuesOnSubmit: Bool = false,
         commit: @escaping (String) -> Void,
         cancel: @escaping () -> Void
     ) {
         self.initial = initial
         self.minWidth = minWidth
         self.accessibilityLabel = accessibilityLabel
-        self.continuesOnSubmit = continuesOnSubmit
         self.commit = commit
         self.cancel = cancel
     }
@@ -203,17 +200,7 @@ public struct TagDraftPill: View {
             cancelDraft()
             return
         }
-        if continuesOnSubmit {
-            draft = ""
-            commit(next)
-            #if os(macOS)
-            focusToken += 1
-            #else
-            Task { isEditing = true }
-            #endif
-        } else {
-            acceptAndClose()
-        }
+        acceptAndClose()
     }
 
     private func acceptAndClose() {
@@ -228,9 +215,6 @@ public struct TagDraftPill: View {
             cancel()
         } else {
             commit(next)
-            if continuesOnSubmit {
-                cancel()
-            }
         }
     }
 

@@ -299,6 +299,9 @@ public final class GridController: NSViewController, NSCollectionViewDelegate {
                     dataSource?.apply(snapshot, animatingDifferences: true)
                 }
             } else {
+                for item in collectionView.visibleItems() {
+                    (item as? GridCardItem)?.cacheImage()
+                }
                 dataSource?.apply(snapshot, animatingDifferences: false)
             }
         }
@@ -375,8 +378,11 @@ public final class GridController: NSViewController, NSCollectionViewDelegate {
             },
             toggleTag: { [weak self] name, add in
                 guard let self else { return }
-                let ids: Set<GridCard.ID> = self.selected.contains(id) && self.selected.count > 1 ? self.selected : [id]
-                self.actions.toggleTag(ids, name, add)
+                self.actions.toggleTag(self.tagTargets(of: id), name, add)
+            },
+            newTag: actions.newTag == nil ? nil : { [weak self] card in
+                guard let self else { return }
+                self.actions.newTag?(self.tagTargets(of: id), self.visiblePlace(of: card))
             },
             copyText: { [weak self] in self?.actions.copyText(id) },
             copyImage: { [weak self] in self?.actions.copyImage(id) },
@@ -385,6 +391,18 @@ public final class GridController: NSViewController, NSCollectionViewDelegate {
                 self?.menuState(for: entry) ?? GridCardView.MenuState(isBatch: false, deleteTitle: "Delete", removeTag: nil, tags: [])
             }
         )
+    }
+
+    private func tagTargets(of id: GridCard.ID) -> Set<GridCard.ID> {
+        selected.contains(id) && selected.count > 1 ? selected : [id]
+    }
+
+    private func visiblePlace(of card: NSView) -> CGRect {
+        var place = view.convert(card.bounds, from: card).intersection(view.bounds)
+        if !view.isFlipped {
+            place.origin.y = view.bounds.height - place.maxY
+        }
+        return place
     }
 
     private func menuState(for entry: GridCard) -> GridCardView.MenuState {

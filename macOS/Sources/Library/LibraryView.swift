@@ -15,6 +15,11 @@ struct LibraryView: View {
         case renaming(String)
     }
 
+    private struct TagTarget {
+        var ids: Set<Item.ID> = []
+        var card = CGRect.zero
+    }
+
     private static let margin: CGFloat = 32
     private static let detailBarHeight: CGFloat = 56
     nonisolated private static let swipeSpace = "library-swipe"
@@ -37,6 +42,8 @@ struct LibraryView: View {
     @State private var selection = ItemSelection(allowsEmpty: false)
     @State private var isSearchOpen = false
     @State private var isAdding = false
+    @State private var isAddingTag = false
+    @State private var tagTarget = TagTarget()
     @State private var isImporting = false
     @State private var isDropping = false
     @State private var barWidth: CGFloat?
@@ -488,8 +495,8 @@ struct LibraryView: View {
                             initial: "",
                             minWidth: 48,
                             accessibilityLabel: "New tag",
-                            continuesOnSubmit: true,
                             commit: { name in
+                                tagEdit = nil
                                 pages.clearForward()
                                 model.add(name)
                             },
@@ -611,7 +618,7 @@ struct LibraryView: View {
     }
 
     private var canUseGridShortcuts: Bool {
-        isMainKey && pages.page == nil && pages.sheet == nil && !isSearching && tagEdit == nil && !isAdding && !selection.isTagPickerOpen && !isConfirming
+        isMainKey && pages.page == nil && pages.sheet == nil && !isSearching && tagEdit == nil && !isAdding && !isAddingTag && !selection.isTagPickerOpen && !isConfirming
     }
 
     private var selectedEntries: [LibraryEntry] {
@@ -799,6 +806,10 @@ struct LibraryView: View {
             delete: { deleteItems([$0.id]) },
             deleteSelected: requestDelete,
             toggleTag: actions.toggleTag,
+            newTag: { ids, card in
+                tagTarget = TagTarget(ids: ids, card: card)
+                isAddingTag = true
+            },
             copyText: actions.copyText,
             copyImage: actions.copyImage,
             copyLink: actions.copyLink,
@@ -806,6 +817,17 @@ struct LibraryView: View {
             toggleMatches: { isMatchesExpanded.toggle() },
             create: showsNewNote && !isCompact ? { newNote() } as () -> Void : nil
         )
+        .popover(isPresented: $isAddingTag, attachmentAnchor: .rect(.rect(tagTarget.card)), arrowEdge: .trailing) {
+            SelectionTagPicker(
+                tags: model.userTags,
+                selected: (entries + similar).filter { tagTarget.ids.contains($0.id) },
+                startsWithNewTag: true,
+                toggle: { tag, add in actions.toggleTag(tagTarget.ids, tag: tag, add: add) },
+                create: { tag in createAndApplyTag(tag, to: tagTarget.ids) },
+                close: { isAddingTag = false }
+            )
+            .frostedPopover()
+        }
         .overlay(alignment: .topLeading) {
             if let failure = model.failure {
                 notice("Unreadable", Text("River could not read the library. \(failure)"))

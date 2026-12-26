@@ -398,8 +398,8 @@ struct LibraryView: View {
                             initial: "",
                             minWidth: 48,
                             accessibilityLabel: "New tag",
-                            continuesOnSubmit: true,
                             commit: { name in
+                                isAddingTag = false
                                 model.add(name)
                             },
                             cancel: { isAddingTag = false }
@@ -586,27 +586,31 @@ struct LibraryView: View {
         }
     }
 
-    @ViewBuilder private var bottomBar: some View {
-        VStack(alignment: .trailing, spacing: Toolbar.gap) {
-            if isAdding, !selection.isSelecting {
-                addPanel
-                    .transition(.bar(from: .bottomTrailing))
-            }
+    private var bottomBar: some View {
+        Group {
             if selection.isSelecting {
                 selectionBar
             } else {
                 searchBar
             }
         }
-        .overlay(alignment: .top) {
-            ToastPill(toast: toast)
-                .alignmentGuide(.top) { $0[.bottom] + 12 }
-        }
         .padding(.horizontal, Self.margin)
         .docked(
             draggable: !selection.isSelecting,
             collapsedWidth: selection.isSelecting ? nil : Self.barWidth + Toolbar.gap + Self.barHeight + 2 * Self.margin
-        )
+        ) {
+            VStack(alignment: .trailing, spacing: 0) {
+                ToastPill(toast: toast)
+                    .padding(.bottom, 12)
+                    .frame(maxWidth: .infinity)
+                if isAdding, !selection.isSelecting {
+                    addPanel
+                        .padding(.bottom, Toolbar.gap)
+                        .transition(.bar(from: .bottomTrailing))
+                }
+            }
+            .padding(.horizontal, Self.margin)
+        }
         .animation(.easeOut(duration: 0.16), value: selection.isSelecting)
         .animation(.bar, value: isAdding)
     }

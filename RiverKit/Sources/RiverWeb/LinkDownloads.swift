@@ -24,6 +24,7 @@ actor LinkDownloads: LinkProcessing {
     private let fetchPreview: @Sendable (URL) async throws -> LinkPreview
     private let group: String?
     private let identifier: String
+    private let isShareSheet: Bool
     private let log = Logger(subsystem: "River", category: "Downloads")
     private var foreground = false
     private var recovery: Task<Void, Never>?
@@ -34,7 +35,8 @@ actor LinkDownloads: LinkProcessing {
     private var previews: [UUID: Task<LinkPreview?, Never>] = [:]
 
     init(
-        library: Library, onSaved: @escaping @Sendable () async -> Void = {},
+        library: Library, isShareSheet: Bool = Bundle.main.bundleURL.pathExtension == "appex",
+        onSaved: @escaping @Sendable () async -> Void = {},
         fetchPreview: @escaping @Sendable (URL) async throws -> LinkPreview = LinkPreview.fetch
     ) {
         self.fetchPreview = fetchPreview
@@ -42,7 +44,8 @@ actor LinkDownloads: LinkProcessing {
         self.onSaved = onSaved
         let group = Bundle.main.object(forInfoDictionaryKey: "RiverAppGroup") as? String
         self.group = group
-        identifier = Self.sessionID(group, share: Bundle.main.bundleURL.pathExtension == "appex")
+        self.isShareSheet = isShareSheet
+        identifier = Self.sessionID(group, share: isShareSheet)
     }
 
     deinit {
@@ -317,7 +320,8 @@ actor LinkDownloads: LinkProcessing {
 
     private func fail(_ job: ImportJob) async {
         var failed = job
-        failed.state = .failed
+        failed.state = isShareSheet ? .pending : .failed
+        if isShareSheet { failed.attempts = 0 }
         failed.updated = Date()
         do {
             try await library.updateDownload(failed, replacing: job)

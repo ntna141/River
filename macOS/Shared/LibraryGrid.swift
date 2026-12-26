@@ -32,6 +32,7 @@ struct LibraryGrid: NSViewControllerRepresentable {
     let delete: (LibraryEntry) -> Void
     let deleteSelected: (Set<Item.ID>) -> Void
     let toggleTag: (Set<Item.ID>, String, Bool) -> Void
+    let newTag: ((Set<Item.ID>, CGRect) -> Void)?
     let copyText: (LibraryEntry) -> Void
     let copyImage: (LibraryEntry) -> Void
     let copyLink: (LibraryEntry) -> Void
@@ -67,6 +68,7 @@ struct LibraryGrid: NSViewControllerRepresentable {
         delete: @escaping (LibraryEntry) -> Void,
         deleteSelected: @escaping (Set<Item.ID>) -> Void = { _ in },
         toggleTag: @escaping (Set<Item.ID>, String, Bool) -> Void,
+        newTag: ((Set<Item.ID>, CGRect) -> Void)? = nil,
         copyText: @escaping (LibraryEntry) -> Void,
         copyImage: @escaping (LibraryEntry) -> Void,
         copyLink: @escaping (LibraryEntry) -> Void,
@@ -101,6 +103,7 @@ struct LibraryGrid: NSViewControllerRepresentable {
         self.delete = delete
         self.deleteSelected = deleteSelected
         self.toggleTag = toggleTag
+        self.newTag = newTag
         self.copyText = copyText
         self.copyImage = copyImage
         self.copyLink = copyLink
@@ -134,6 +137,7 @@ struct LibraryGrid: NSViewControllerRepresentable {
         delete: @escaping (LibraryEntry) -> Void,
         deleteSelected: @escaping (Set<Item.ID>) -> Void,
         toggleTag: @escaping (Set<Item.ID>, String, Bool) -> Void,
+        newTag: ((Set<Item.ID>, CGRect) -> Void)?,
         copyText: @escaping (LibraryEntry) -> Void,
         copyImage: @escaping (LibraryEntry) -> Void,
         copyLink: @escaping (LibraryEntry) -> Void,
@@ -167,6 +171,7 @@ struct LibraryGrid: NSViewControllerRepresentable {
             delete: delete,
             deleteSelected: deleteSelected,
             toggleTag: toggleTag,
+            newTag: newTag,
             copyText: copyText,
             copyImage: copyImage,
             copyLink: copyLink,
@@ -251,6 +256,9 @@ struct LibraryGrid: NSViewControllerRepresentable {
         actions.delete = act(delete)
         actions.deleteSelected = { deleteSelected(Set($0.map(Item.ID.init(rawValue:)))) }
         actions.toggleTag = { toggleTag(Set($0.map(Item.ID.init(rawValue:))), $1, $2) }
+        actions.newTag = newTag.map { newTag in
+            { newTag(Set($0.map(Item.ID.init(rawValue:))), $1) }
+        }
         actions.copyText = act(copyText)
         actions.copyImage = act(copyImage)
         actions.copyLink = act(copyLink)

@@ -31,6 +31,7 @@ public struct GridActions {
     public var delete: (GridCard.ID) -> Void = { _ in }
     public var deleteSelected: (Set<GridCard.ID>) -> Void = { _ in }
     public var toggleTag: (Set<GridCard.ID>, String, Bool) -> Void = { _, _, _ in }
+    public var newTag: ((_ cards: Set<GridCard.ID>, _ place: CGRect) -> Void)?
     public var copyText: (GridCard.ID) -> Void = { _ in }
     public var copyImage: (GridCard.ID) -> Void = { _ in }
     public var copyLink: (GridCard.ID) -> Void = { _ in }

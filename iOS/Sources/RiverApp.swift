@@ -148,9 +148,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     let river = Result { try River() }
     lazy var imports = try? river.map { river in
         ImportQueue(library: river.library) {
-            if !(await AppDelegate.push(river)) {
-                await ShareSync.schedule()
-            }
+            await AppDelegate.saved(in: river)
         }
     }.get()
 
@@ -172,6 +170,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         guard let imports, try await imports.enqueueImage(image) else { return }
         await ShareSync.scheduleImports()
         await ShareSync.schedule()
+        UIApplication.shared.finishInBackground("River.importImage") { try? await imports.saveThenRead() }
     }
 
     private func refresh(_ task: BGTask) {
@@ -197,6 +196,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             task.setTaskCompleted(success: success && !Task.isCancelled)
         }
         task.expirationHandler = { @Sendable in work.cancel() }
+    }
+
+    private static func saved(in river: River) async {
+        guard UIApplication.shared.applicationState == .background else {
+            if !(await push(river)) { await ShareSync.schedule() }
+            return
+        }
+        await ShareSync.schedule()
+        _ = await push(river)
+        await river.embedInBackground()
+        _ = await push(river)
     }
 
     private static func push(_ river: River) async -> Bool {

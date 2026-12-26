@@ -55,6 +55,7 @@ public final class GridCardView: NSView {
         var drag: ((Drag) -> Void)?
         var delete: () -> Void = {}
         var toggleTag: (String, Bool) -> Void = { _, _ in }
+        var newTag: ((NSView) -> Void)?
         var copyText: () -> Void = {}
         var copyImage: () -> Void = {}
         var copyLink: () -> Void = {}
@@ -820,10 +821,19 @@ public final class GridCardView: NSView {
         if menu.numberOfItems > 0 {
             menu.addItem(.separator())
         }
-        if !state.tags.isEmpty {
+        if actions.newTag != nil || !state.tags.isEmpty {
             let tagItem = NSMenuItem(title: "Tag", action: nil, keyEquivalent: "")
             tagItem.image = NSImage(systemSymbolName: "number", accessibilityDescription: nil)
             let submenu = NSMenu()
+            if actions.newTag != nil {
+                let newTagItem = NSMenuItem(title: "New Tag…", action: #selector(addNewTag), keyEquivalent: "")
+                newTagItem.target = self
+                newTagItem.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
+                submenu.addItem(newTagItem)
+                if !state.tags.isEmpty {
+                    submenu.addItem(.separator())
+                }
+            }
             for tag in state.tags {
                 let item = NSMenuItem(title: "#\(tag.name)", action: #selector(toggleMenuTag(_:)), keyEquivalent: "")
                 item.target = self
@@ -885,6 +895,11 @@ public final class GridCardView: NSView {
     @objc private func toggleMenuTag(_ sender: NSMenuItem) {
         guard !isLoading, let tag = sender.representedObject as? String else { return }
         actions.toggleTag(tag, sender.state != .on)
+    }
+
+    @objc private func addNewTag() {
+        guard !isLoading else { return }
+        actions.newTag?(self)
     }
 
     @objc private func toggleSelection() {
@@ -1088,7 +1103,7 @@ public final class GridCardView: NSView {
             cancelImage()
             return
         }
-        let maxSide = entry.isTall ? 900 : 600
+        let maxSide = Self.imageSide(of: entry)
         let key = "\(file)-\(maxSide)"
         if loadedKey == key, loadedImage != nil {
             return
@@ -1106,6 +1121,15 @@ public final class GridCardView: NSView {
             guard !Task.isCancelled, let self, self.loadedKey == key else { return }
             self.setImage(made)
         }
+    }
+
+    func cacheImage() {
+        guard let entry, let file = entry.image, let loadedImage else { return }
+        ImageCache.keep(loadedImage, for: file, maxSide: Self.imageSide(of: entry))
+    }
+
+    private static func imageSide(of entry: GridCard) -> Int {
+        entry.isTall ? 900 : 600
     }
 
     private func cancelImage() {

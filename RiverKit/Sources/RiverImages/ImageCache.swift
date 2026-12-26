@@ -26,6 +26,10 @@ public enum ImageCache {
         cache.get(CacheKey(key: key, maxSide: maxSide))
     }
 
+    public static func keep(_ image: CGImage, for key: String, maxSide: Int) {
+        cache.set(image, forKey: CacheKey(key: key, maxSide: maxSide), cost: image.bytesPerRow * image.height)
+    }
+
     public static var heldBytes: Int {
         cache.totalCost
     }
@@ -74,7 +78,7 @@ public enum ImageCache {
         if inflight[cacheKey] == task {
             inflight[cacheKey] = nil
             if let made {
-                cache.set(made, forKey: cacheKey, cost: made.bytesPerRow * made.height)
+                keep(made, for: key, maxSide: maxSide)
             }
         }
         await gate.release()

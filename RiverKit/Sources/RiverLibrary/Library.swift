@@ -1395,7 +1395,7 @@ public actor Library {
         try write { try change($0, id, body) }
     }
 
-    private func change(_ db: Database, _ id: Item.ID, _ body: (ItemDoc) throws -> Void) throws {
+    func change(_ db: Database, _ id: Item.ID, _ body: (ItemDoc) throws -> Void) throws {
         let (doc, stored) = try Docs.load(db, id, author: author)
         try body(doc)
         if doc.version != stored.version {

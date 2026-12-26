@@ -178,6 +178,19 @@ struct NotchRootView: View {
     let onDismiss: () -> Void
 
     @State private var isDragging = false
+    @State private var isTaggingCard = false
+    @State private var tagTarget: TagTarget?
+
+    private enum Shelves {
+        case first, second
+    }
+
+    private struct TagTarget {
+        let entry: LibraryEntry
+        let shelf: Shelves
+        let card: CGRect
+        var tags: [String]
+    }
 
     private enum Height {
         static let sheet: CGFloat = 426
@@ -207,7 +220,7 @@ struct NotchRootView: View {
 
     private var isAddingTag: Bool {
         switch state.mode {
-        case .search: false
+        case .search: isTaggingCard
         case .note(let session): session.isAddingTag
         case .capture(let session): session.isAddingTag
         }
@@ -248,6 +261,13 @@ struct NotchRootView: View {
             .padding(.top, state.isExpanded ? state.geometry.sheetTop : 0)
         }
         .frame(width: state.geometry.panelWidth, height: state.geometry.panelHeight, alignment: .top)
+        .overlay {
+            if isAddingTag {
+                Color.clear
+                    .contentShape(.rect)
+                    .onTapGesture(perform: closeTagPicker)
+            }
+        }
         .background(EscapeKey(isEnabled: state.isExpanded && !isDragging && !isAddingTag && !isBlockMenuOpen, action: handleEscape))
         .background(SwipeBack(isEnabled: state.isExpanded && !isDragging && canNavigateBack, action: navigateBack))
         .background {
@@ -268,6 +288,17 @@ struct NotchRootView: View {
                 .accessibilityHidden(true)
         }
         .animation(.spring(response: 0.36, dampingFraction: 0.76), value: state.isExpanded)
+        .onChange(of: state.isExpanded) { _, isExpanded in
+            if !isExpanded { closeTagPicker() }
+        }
+        .onChange(of: state.mode.kind) { isTaggingCard = false }
+        .onChange(of: isTaggingCard) { _, isTagging in
+            if isTagging {
+                bridge.holdUpdates()
+            } else {
+                bridge.releaseUpdates()
+            }
+        }
         .onChange(of: bridge.query) {
             if !bridge.isSearchActive {
                 state.returnEntry = nil
@@ -374,7 +405,7 @@ struct NotchRootView: View {
                 .lineLimit(1)
             }
             TagList(
-                names: tags, picked: nil, isAdding: isAddingTag, isInline: true,
+                names: tags, available: bridge.userTags, picked: nil, isAdding: isAddingTag, isInline: true,
                 pick: { tag in
                     Task {
                         state.returnEntry = await origin()
@@ -443,10 +474,10 @@ struct NotchRootView: View {
             VStack(spacing: 0) {
                 shelfHeader(shelves.first, showsBack: bridge.isSearchActive)
                     .frame(height: Height.firstHeader)
-                shelfRow(shelves.first, showsNoMatches: bridge.isSearchActive)
+                shelfRow(shelves.first, at: .first, showsNoMatches: bridge.isSearchActive)
                 shelfHeader(shelves.second, showsBack: false)
                     .frame(height: Height.header)
-                shelfRow(shelves.second, showsNoMatches: false)
+                shelfRow(shelves.second, at: .second, showsNoMatches: false)
             }
             .padding(.top, Height.shelfTop)
             .padding(.bottom, Height.shelfBottom)
@@ -464,9 +495,9 @@ struct NotchRootView: View {
         .padding(.horizontal, rowMetrics.edgeInset)
     }
 
-    @ViewBuilder private func shelfRow(_ shelf: Shelf, showsNoMatches: Bool) -> some View {
+    @ViewBuilder private func shelfRow(_ shelf: Shelf, at place: Shelves, showsNoMatches: Bool) -> some View {
         if !shelf.entries.isEmpty {
-            row(shelf)
+            row(shelf, at: place)
                 .frame(height: rowMetrics.height)
         } else if showsNoMatches {
             NoMatchesNotice(query: bridge.query.trimmingCharacters(in: .whitespaces))
@@ -479,7 +510,7 @@ struct NotchRootView: View {
         }
     }
 
-    private func row(_ shelf: Shelf) -> some View {
+    private func row(_ shelf: Shelf, at place: Shelves) -> some View {
         LibraryGrid(
             presentation: .row(rowMetrics),
             entries: Array(shelf.entries.prefix(Self.shelfLimit)),
@@ -518,9 +549,13 @@ struct NotchRootView: View {
             },
             toggleTag: { ids, tag, add in
                 for id in ids {
-                    bridge.toggleTag(id, tag: tag, add: add)
+                    toggleTag(id, tag: tag, add: add)
                 }
-                state.toast.show(add ? "Tagged #\(tag)" : "Removed #\(tag)", symbol: "number")
+            },
+            newTag: { ids, card in
+                guard let entry = shelf.entries.first(where: { ids.contains($0.id) }) else { return }
+                tagTarget = TagTarget(entry: entry, shelf: place, card: card, tags: entry.topics)
+                isTaggingCard = true
             },
             copyText: { entry in
                 bridge.copyText(entry.id)
@@ -541,6 +576,49 @@ struct NotchRootView: View {
             moreTitle: shelf.entries.count > Self.shelfLimit && shelf.openMore != nil ? "More in River" : nil,
             openMore: shelf.openMore ?? {}
         )
+        .popover(
+            isPresented: Binding(
+                get: { isTaggingCard && tagTarget?.shelf == place },
+                set: { if !$0 { isTaggingCard = false } }
+            ),
+            attachmentAnchor: .rect(.rect(tagTarget?.card ?? .zero)), arrowEdge: .trailing
+        ) {
+            if let tagTarget {
+                TagPickerList(
+                    tags: bridge.userTags + tagTarget.tags.filter { !bridge.userTags.contains($0) },
+                    mark: { tagTarget.tags.contains($0) ? .all : .none },
+                    startsWithNewTag: true,
+                    toggle: tagCard,
+                    create: { tagCard($0, add: true) },
+                    close: { isTaggingCard = false }
+                )
+                .frostedPopover()
+            }
+        }
+    }
+
+    private func tagCard(_ tag: String, add: Bool) {
+        guard let target = tagTarget, target.tags.contains(tag) != add else { return }
+        if add {
+            tagTarget?.tags.append(tag)
+        } else {
+            tagTarget?.tags.removeAll { $0 == tag }
+        }
+        toggleTag(target.entry.id, tag: tag, add: add)
+    }
+
+    private func toggleTag(_ id: Item.ID, tag: String, add: Bool) {
+        bridge.toggleTag(id, tag: tag, add: add)
+        state.toast.show(add ? "Tagged #\(tag)" : "Removed #\(tag)", symbol: "number")
+    }
+
+    private func closeTagPicker() {
+        isTaggingCard = false
+        switch state.mode {
+        case .search: break
+        case .note(let session): session.isAddingTag = false
+        case .capture(let session): session.isAddingTag = false
+        }
     }
 
     private func openSearchInRiver() {
