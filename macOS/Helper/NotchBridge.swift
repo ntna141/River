@@ -60,6 +60,7 @@ final class NotchBridge: ItemStore, Imports {
     func runSearch() {
         let id = UUID()
         activeSearchID = id
+        hasPendingRefresh = false
         if !search.request.isSearch {
             similar = []
             isSearchingMeaning = false
@@ -147,10 +148,13 @@ final class NotchBridge: ItemStore, Imports {
     func releaseUpdates() {
         guard isHoldingUpdates else { return }
         isHoldingUpdates = false
-        if hasPendingRefresh {
-            hasPendingRefresh = false
-            refreshIfVisible()
-        }
+        refreshIfPending()
+    }
+
+    private func refreshIfPending() {
+        guard hasPendingRefresh, !isHoldingUpdates else { return }
+        hasPendingRefresh = false
+        refreshIfVisible()
     }
 
     func setPinned(_ isPinned: Bool, _ id: Item.ID) async -> Bool {
@@ -250,10 +254,14 @@ final class NotchBridge: ItemStore, Imports {
                 similar = []
             }
             isEmpty = found.isEmpty && !search.request.isSearch
+            if !searchingMeaning {
+                refreshIfPending()
+            }
         case .notchSimilarResults(let requestID, let found):
             guard requestID == activeSearchID else { return }
             similar = found.map(LibraryEntry.init(helper:))
             isSearchingMeaning = false
+            refreshIfPending()
         case .notchThumbnailResult(let requestID, _, _, let data):
             answer(requestID, with: data)
         case .notchNoteReply(let requestID, let reply):
@@ -264,7 +272,7 @@ final class NotchBridge: ItemStore, Imports {
             answer(requestID, with: added)
         case .libraryUpdated:
             notes.changed()
-            if isHoldingUpdates {
+            if isHoldingUpdates || isSearchingMeaning {
                 hasPendingRefresh = true
             } else {
                 refreshIfVisible()

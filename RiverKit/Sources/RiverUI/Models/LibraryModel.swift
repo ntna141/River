@@ -96,6 +96,8 @@ public final class LibraryModel: ItemStore {
     private var undoDismissTask: Task<Void, Never>?
     private var isUndoHovered = false
     private var similarRequest: Request?
+    private var isMeaningStale = false
+    private var textMatches: Set<Item.ID> = []
 
     public init(library: Library) {
         self.library = library
@@ -693,14 +695,18 @@ public final class LibraryModel: ItemStore {
         }
         for await _ in await library.updates() {
             if Task.isCancelled { break }
-            meaningTask?.cancel()
-            guard let base = await load(request, limit: max(request.limit, loadedLimit)) else { continue }
+            guard let base = await load(request, limit: max(request.limit, loadedLimit)) else {
+                if !Task.isCancelled, meaningTask == nil { isSearchingMeaning = false }
+                continue
+            }
             guard request.isSearch else {
                 clearSimilar()
                 continue
             }
             let trimmed = request.query.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmed.count >= Self.meaningMinimumLength, await library.embedder != nil else {
+            let hasEmbedder = await library.embedder != nil
+            if Task.isCancelled { break }
+            guard trimmed.count >= Self.meaningMinimumLength, hasEmbedder else {
                 clearSimilar()
                 continue
             }
@@ -711,13 +717,19 @@ public final class LibraryModel: ItemStore {
                 similar = []
                 isSearchingMeaning = true
             }
+            textMatches = Set(base.map(\.0.id))
+            isMeaningStale = true
+            guard meaningTask == nil else { continue }
             meaningTask = Task {
-                defer {
-                    if !Task.isCancelled { isSearchingMeaning = false }
+                while isMeaningStale, !Task.isCancelled {
+                    isMeaningStale = false
+                    try? await Task.sleep(for: Self.meaningDelay)
+                    guard !Task.isCancelled else { return }
+                    await loadSimilar(for: request, excluding: textMatches)
+                    guard !Task.isCancelled else { return }
+                    isSearchingMeaning = false
                 }
-                try? await Task.sleep(for: Self.meaningDelay)
-                guard !Task.isCancelled else { return }
-                await loadSimilar(for: request, excluding: Set(base.map(\.0.id)))
+                meaningTask = nil
             }
         }
     }

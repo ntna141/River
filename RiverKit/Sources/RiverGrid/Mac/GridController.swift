@@ -312,9 +312,7 @@ public final class GridController: NSViewController, NSCollectionViewDelegate {
         if animate {
             startAnimation()
         }
-        if !pureAppend {
-            reconfigureVisibleItems()
-        }
+        reconfigureVisibleItems()
         scrollView.updateFade()
         if cellsChanged || spansChanged {
             schedulePrefetch()

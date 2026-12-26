@@ -67,7 +67,6 @@ struct LibraryView: View {
             }
         }
         .animation(.easeOut(duration: 0.14), value: isConfirming)
-        .environment(toast)
         .task(id: model.request) {
             await model.watch(model.request)
         }
@@ -104,6 +103,7 @@ struct LibraryView: View {
                 .background(OutsideClick { pages.closeSheet() })
                 .presentationSizing(.fitted)
         }
+        .environment(toast)
         .fileImporter(isPresented: $screen[isShowing: .importing], allowedContentTypes: [.item], allowsMultipleSelection: true) { picked in
             if case .success(let files) = picked {
                 importFiles(files)
