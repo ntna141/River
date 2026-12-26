@@ -17,7 +17,7 @@ struct NotchGeometry: Equatable {
 
     var sheetTop: CGFloat { notchHeight + Toolbar.gap }
     var expandedWidth: CGFloat { min(Self.sheetWidth, screenFrame.width - 80) }
-    var panelWidth: CGFloat { expandedWidth + 120 }
+    var panelWidth: CGFloat { expandedWidth + 240 }
     var panelHeight: CGFloat { 600 }
 
     var panelRect: NSRect {
@@ -60,13 +60,14 @@ final class NotchNoteSession {
         controller.endFind()
     }
 
-    init(bridge: NotchBridge, openedDirectly: Bool, prepared: PreparedEditor? = nil) {
+    init(bridge: NotchBridge, openedDirectly: Bool, tag: String? = nil, prepared: PreparedEditor? = nil) {
         isNew = true
         self.openedDirectly = openedDirectly
         draft = NotchDraft(bridge: bridge)
         preparedEditor = prepared
         isEditorShown = prepared != nil
-        tags = []
+        tags = tag.map { [$0] } ?? []
+        draft.pendingTags = tags
     }
 
     init(
@@ -150,7 +151,6 @@ enum NotchMode: NotchContent {
 final class NotchState {
     var geometry: NotchGeometry
     var window = NotchWindowState<NotchMode>()
-    var returnEntry: LibraryEntry?
     var searchFocusToken = 0
     let toast = Toast()
     let stage = EditorStage()
@@ -199,11 +199,12 @@ struct NotchRootView: View {
         static let shelfTop: CGFloat = 12
         static let firstHeader: CGFloat = 24
         static let header: CGFloat = 22
+        static let untitled: CGFloat = 10
         static let shelfBottom: CGFloat = 8
     }
 
     private struct Shelf {
-        let title: String
+        var title: String?
         let entries: [LibraryEntry]
         var count = 0
         var isLoading = false
@@ -299,11 +300,6 @@ struct NotchRootView: View {
                 bridge.releaseUpdates()
             }
         }
-        .onChange(of: bridge.query) {
-            if !bridge.isSearchActive {
-                state.returnEntry = nil
-            }
-        }
     }
 
     private var sheet: some View {
@@ -343,7 +339,7 @@ struct NotchRootView: View {
                     guard !session.tags.contains(tag) else { return }
                     session.tags.insert(tag, at: 0)
                     if let id = session.draft.itemID {
-                        bridge.toggleTag(id, tag: tag, add: true)
+                        bridge.setTag(tag, on: id, add: true)
                     } else {
                         session.draft.pendingTags.append(tag)
                     }
@@ -351,7 +347,7 @@ struct NotchRootView: View {
                 remove: { tag in
                     session.tags.removeAll { $0 == tag }
                     if let id = session.draft.itemID {
-                        bridge.toggleTag(id, tag: tag, add: false)
+                        bridge.setTag(tag, on: id, add: false)
                     } else {
                         session.draft.pendingTags.removeAll { $0 == tag }
                     }
@@ -377,11 +373,11 @@ struct NotchRootView: View {
                 add: { tag in
                     guard !session.tags.contains(tag) else { return }
                     session.tags.insert(tag, at: 0)
-                    bridge.toggleTag(session.entry.id, tag: tag, add: true)
+                    bridge.setTag(tag, on: session.entry.id, add: true)
                 },
                 remove: { tag in
                     session.tags.removeAll { $0 == tag }
-                    bridge.toggleTag(session.entry.id, tag: tag, add: false)
+                    bridge.setTag(tag, on: session.entry.id, add: false)
                 }
             )
         }
@@ -408,8 +404,7 @@ struct NotchRootView: View {
                 names: tags, available: bridge.userTags, picked: nil, isAdding: isAddingTag, isInline: true,
                 pick: { tag in
                     Task {
-                        state.returnEntry = await origin()
-                        bridge.query = tag
+                        bridge.pick(tag, from: await origin())
                         onBackToSearch()
                     }
                 },
@@ -439,10 +434,17 @@ struct NotchRootView: View {
         }
     }
 
+    private var actions: ItemActions<NotchBridge> {
+        ItemActions(store: bridge, toast: state.toast)
+    }
+
     private var shelves: (first: Shelf, second: Shelf) {
-        if bridge.isSearchActive {
+        if bridge.search.request.isSearch {
             return (
-                Shelf(title: "Matches", entries: bridge.matches, count: bridge.matches.count, openMore: openSearchInRiver),
+                Shelf(
+                    title: bridge.search.picked == nil ? "Matches" : nil, entries: bridge.matches, count: bridge.matches.count,
+                    openMore: openSearchInRiver
+                ),
                 Shelf(
                     title: "Similar", entries: bridge.similar, count: bridge.similar.count,
                     isLoading: bridge.isSearchingMeaning, openMore: openSearchInRiver
@@ -451,6 +453,14 @@ struct NotchRootView: View {
         }
         let pinned = bridge.matches.filter(\.isPinned)
         let recent = bridge.matches.filter { !$0.isPinned }
+        if bridge.search.picked != nil {
+            let entries = pinned + recent
+            let split = min(max((entries.count + 1) / 2, 2), Self.shelfLimit)
+            return (
+                Shelf(entries: Array(entries.prefix(split)), allowsPinDrag: true),
+                Shelf(entries: Array(entries.dropFirst(split)), allowsPinDrag: true, openMore: openSearchInRiver)
+            )
+        }
         if pinned.isEmpty {
             return (
                 Shelf(title: "Recent", entries: Array(recent.prefix(Self.shelfLimit))),
@@ -464,7 +474,7 @@ struct NotchRootView: View {
     }
 
     @ViewBuilder private var searchContent: some View {
-        if bridge.isLoaded && bridge.matches.isEmpty && !bridge.isSearchActive {
+        if bridge.isEmpty && !bridge.search.isNarrowed {
             Text("No items in your library yet")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Palette.gray)
@@ -472,12 +482,17 @@ struct NotchRootView: View {
         } else {
             let shelves = shelves
             VStack(spacing: 0) {
-                shelfHeader(shelves.first, showsBack: bridge.isSearchActive)
+                shelfHeader(shelves.first, showsBack: bridge.search.canGoBack)
                     .frame(height: Height.firstHeader)
-                shelfRow(shelves.first, at: .first, showsNoMatches: bridge.isSearchActive)
-                shelfHeader(shelves.second, showsBack: false)
-                    .frame(height: Height.header)
-                shelfRow(shelves.second, at: .second, showsNoMatches: false)
+                shelfRow(shelves.first, at: .first)
+                if shelves.second.title != nil {
+                    shelfHeader(shelves.second, showsBack: false)
+                        .frame(height: Height.header)
+                        .opacity(shelves.second.entries.isEmpty && !bridge.search.request.isSearch ? 0 : 1)
+                } else {
+                    Color.clear.frame(height: Height.untitled)
+                }
+                shelfRow(shelves.second, at: .second)
             }
             .padding(.top, Height.shelfTop)
             .padding(.bottom, Height.shelfBottom)
@@ -488,22 +503,39 @@ struct NotchRootView: View {
         HStack(spacing: 8) {
             if showsBack {
                 BackChip(help: "Back (esc)", action: goBack)
+                if let picked = bridge.search.picked {
+                    Text(bridge.search.request.tag == nil ? picked : "#\(picked)")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
+                        .frame(height: TagPill.height)
+                        .background(Palette.chip, in: TagPill.shape)
+                }
             }
-            SectionTitle(shelf.title, count: shelf.count, isLoading: shelf.isLoading)
+            if let title = shelf.title {
+                SectionTitle(title, count: shelf.count, isLoading: shelf.isLoading)
+            }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, rowMetrics.edgeInset)
     }
 
-    @ViewBuilder private func shelfRow(_ shelf: Shelf, at place: Shelves, showsNoMatches: Bool) -> some View {
+    @ViewBuilder private func shelfRow(_ shelf: Shelf, at place: Shelves) -> some View {
         if !shelf.entries.isEmpty {
             row(shelf, at: place)
                 .frame(height: rowMetrics.height)
-        } else if showsNoMatches {
-            NoMatchesNotice(query: bridge.query.trimmingCharacters(in: .whitespaces))
+        } else if place == .first, bridge.search.request.isSearch {
+            NoMatchesNotice(query: bridge.search.query.trimmingCharacters(in: .whitespaces))
                 .padding(.horizontal, rowMetrics.edgeInset)
                 .frame(height: rowMetrics.height)
                 .clipped()
+        } else if place == .first, bridge.isEmpty, bridge.search.picked != nil {
+            Text(bridge.search.request.tag == nil ? "Nothing from here yet" : "No items with this tag yet")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Palette.gray)
+                .frame(maxWidth: .infinity)
+                .frame(height: rowMetrics.height)
         } else {
             Color.clear
                 .frame(height: rowMetrics.height)
@@ -517,24 +549,15 @@ struct NotchRootView: View {
             fetchImage: { [weak bridge] file, maxSide in
                 await bridge?.fetchThumbnail(file: file, maxSide: maxSide)
             },
-            query: bridge.query,
+            query: bridge.search.query,
+            tag: bridge.search.picked,
             userTags: bridge.userTags,
             allowsSelection: false,
             allowsPinDrag: shelf.allowsPinDrag,
-            open: { entry in
-                state.returnEntry = nil
-                onOpenEntry(entry)
-            },
-            pick: { tag in
-                bridge.query = tag
-            },
-            pin: { entry in
-                bridge.togglePin(entry.id)
-                state.toast.show(entry.isPinned ? "Unpinned" : "Pinned", symbol: entry.isPinned ? "pin.slash" : "pin")
-            },
-            move: { entry, previous, next in
-                bridge.movePin(entry, after: previous, before: next)
-            },
+            open: onOpenEntry,
+            pick: bridge.toggle,
+            pin: actions.togglePin,
+            move: actions.movePin,
             dragging: { active in
                 isDragging = active
                 if active {
@@ -544,35 +567,17 @@ struct NotchRootView: View {
                 }
             },
             delete: { entry in
-                bridge.deleteItem(entry.id)
-                state.toast.show("Deleted", symbol: "trash")
+                actions.delete([entry.id]) {}
             },
-            toggleTag: { ids, tag, add in
-                for id in ids {
-                    toggleTag(id, tag: tag, add: add)
-                }
-            },
+            toggleTag: actions.toggleTag,
             newTag: { ids, card in
                 guard let entry = shelf.entries.first(where: { ids.contains($0.id) }) else { return }
                 tagTarget = TagTarget(entry: entry, shelf: place, card: card, tags: entry.topics)
                 isTaggingCard = true
             },
-            copyText: { entry in
-                bridge.copyText(entry.id)
-                state.toast.show("Text copied")
-            },
-            copyImage: { entry in
-                if let file = entry.picture?.file {
-                    bridge.copyImage(file)
-                    state.toast.show("Image copied")
-                }
-            },
-            copyLink: { entry in
-                if let link = entry.link {
-                    Clipboard.copy(link.absoluteString)
-                    state.toast.show("Link copied")
-                }
-            },
+            copyText: actions.copyText,
+            copyImage: actions.copyImage,
+            copyLink: actions.copyLink,
             moreTitle: shelf.entries.count > Self.shelfLimit && shelf.openMore != nil ? "More in River" : nil,
             openMore: shelf.openMore ?? {}
         )
@@ -604,12 +609,7 @@ struct NotchRootView: View {
         } else {
             tagTarget?.tags.removeAll { $0 == tag }
         }
-        toggleTag(target.entry.id, tag: tag, add: add)
-    }
-
-    private func toggleTag(_ id: Item.ID, tag: String, add: Bool) {
-        bridge.toggleTag(id, tag: tag, add: add)
-        state.toast.show(add ? "Tagged #\(tag)" : "Removed #\(tag)", symbol: "number")
+        actions.toggleTag([target.entry.id], tag: tag, add: add)
     }
 
     private func closeTagPicker() {
@@ -628,7 +628,7 @@ struct NotchRootView: View {
 
     private var canNavigateBack: Bool {
         switch state.mode {
-        case .search: bridge.isSearchActive
+        case .search: bridge.search.canGoBack
         case .note, .capture: true
         }
     }
@@ -636,7 +636,7 @@ struct NotchRootView: View {
     private func navigateBack() {
         switch state.mode {
         case .search:
-            if bridge.isSearchActive {
+            if bridge.search.canGoBack {
                 goBack()
             }
         case .note, .capture:
@@ -645,10 +645,7 @@ struct NotchRootView: View {
     }
 
     private func goBack() {
-        let entry = state.returnEntry
-        state.returnEntry = nil
-        bridge.query = ""
-        if let entry {
+        if let entry = bridge.search.goBack() {
             onOpenEntry(entry)
         } else {
             focusSearch()
@@ -677,7 +674,7 @@ struct NotchRootView: View {
         case .search:
             SearchGroup(focus: focusSearch) {
                 SearchTextField(
-                    text: Bindable(bridge).query,
+                    text: Bindable(bridge).search.query,
                     placeholder: "Search",
                     fontSize: Toolbar.labelSize,
                     focusToken: state.searchFocusToken,
@@ -685,7 +682,7 @@ struct NotchRootView: View {
                 )
             } status: {
                 SearchStatus(
-                    readiness: searchReadiness, count: bridge.isSearchActive ? bridge.matches.count + bridge.similar.count : nil,
+                    readiness: searchReadiness, count: bridge.search.request.isSearch ? bridge.matches.count + bridge.similar.count : nil,
                     retry: bridge.retryModel
                 )
             }
@@ -703,11 +700,8 @@ struct NotchRootView: View {
                     }
                     BarDivider()
                 }
-                if let file = session.entry.picture?.file {
-                    ToolButton(symbol: "photo", help: "Copy image") {
-                        bridge.copyImage(file)
-                        state.toast.show("Image copied")
-                    }
+                if session.entry.picture != nil {
+                    ToolButton(symbol: "photo", help: "Copy image") { actions.copyImage(session.entry) }
                 }
                 if !session.capturedText.isEmpty {
                     ToolButton(symbol: "square.on.square", help: "Copy text") {
@@ -781,7 +775,7 @@ struct NotchRootView: View {
     private func handleEscape() {
         switch state.mode {
         case .search:
-            if !bridge.query.isEmpty {
+            if bridge.search.canGoBack {
                 goBack()
             } else {
                 onDismiss()

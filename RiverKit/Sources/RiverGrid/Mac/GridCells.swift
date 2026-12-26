@@ -20,11 +20,11 @@ final class GridCardItem: NSCollectionViewItem {
 
     func configure(
         entry: GridCard, pictures: GridPictures, query: String, tag: String?, isLoading: Bool,
-        isSelected: Bool, hasSelection: Bool, canSelect: Bool, actions: GridCardView.Actions
+        isSelected: Bool, hasSelection: Bool, actions: GridCardView.Actions
     ) {
         cardView.configure(
             entry: entry, pictures: pictures, query: query, tag: tag, isLoading: isLoading,
-            isSelected: isSelected, hasSelection: hasSelection, canSelect: canSelect, actions: actions
+            isSelected: isSelected, hasSelection: hasSelection, actions: actions
         )
     }
 

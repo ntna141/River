@@ -379,8 +379,8 @@ struct LibraryView: View {
         LibraryTab(kind: model.request.kind)
     }
 
-    private var actions: ItemActions {
-        ItemActions(model: model, toast: toast)
+    private var actions: ItemActions<LibraryModel> {
+        ItemActions(store: model, toast: toast)
     }
 
     private var entries: [LibraryEntry] {
@@ -1162,10 +1162,11 @@ struct LibraryView: View {
         switch request.consume() {
         case .open(let id):
             openItem(id)
-        case .search(let query):
+        case .search(let query, let filter):
             returnToGrid()
+            model.navigate(to: filter)
             model.search(query)
-            isSearchOpen = true
+            isSearchOpen = isSearchOpen || !query.isEmpty
         case .startSearch:
             returnToGrid(keepsForward: true, duration: 0.26)
             startSearch()

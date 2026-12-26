@@ -208,8 +208,8 @@ struct LibraryView: View {
         LibraryTab(kind: model.request.kind)
     }
 
-    private var actions: ItemActions {
-        ItemActions(model: model, toast: toast)
+    private var actions: ItemActions<LibraryModel> {
+        ItemActions(store: model, toast: toast)
     }
 
     private var activeSource: String? {

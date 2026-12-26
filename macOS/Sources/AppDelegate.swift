@@ -251,9 +251,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showWindow()
         case .openItem(let id):
             openInApp(Item.ID(rawValue: id))
-        case .openSearch(let query):
+        case .openSearch(let query, let tag, let origin):
             if !isOnboardingOpen {
-                request.ask(.search(query))
+                request.ask(.search(query, LibraryModel.Filter(tag: tag, origin: origin)))
             }
             showWindow()
         case .catchWindow:
@@ -266,9 +266,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
         case .notchOpened(let note):
             trial.opened(note: note)
-        case .notchSearch(let requestID, let query, let limit):
+        case .notchSearch(let requestID, let query, let tag, let origin, let limit):
             trial.searched(query)
-            notchService?.search(requestID: requestID, query: query, limit: limit)
+            notchService?.search(requestID: requestID, query: query, tag: tag, origin: origin, limit: limit)
         case .notchThumbnail(let requestID, let fileID, let maxSide):
             notchService?.thumbnail(requestID: requestID, fileID: fileID, maxSide: maxSide)
         case .notchCreateNote(let requestID, let text):
@@ -280,18 +280,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             notchService?.saveNote(requestID: requestID, itemID: itemID, text: text, version: version)
         case .notchAddPicture(let requestID, let itemID, let path, let type):
             notchService?.addPicture(requestID: requestID, itemID: itemID, path: path, type: type)
-        case .notchTogglePin(let itemID):
-            notchService?.togglePin(itemID: itemID)
-        case .notchMovePin(let itemID, let afterID, let beforeID):
-            notchService?.movePin(itemID: itemID, afterID: afterID, beforeID: beforeID)
-        case .notchToggleTag(let itemID, let tag, let add):
-            notchService?.toggleTag(itemID: itemID, tag: tag, add: add)
-        case .notchDeleteItem(let itemID):
-            notchService?.deleteItem(itemID: itemID)
-        case .notchCopyText(let itemID):
-            notchService?.copyText(itemID: itemID)
-        case .notchCopyImage(let fileID):
-            notchService?.copyImage(fileID: fileID)
+        case .notchChange(let requestID, let change):
+            if let notchService {
+                notchService.change(requestID: requestID, change)
+            } else {
+                helper.sendNotchChanged(requestID: requestID, succeeded: false)
+            }
         case .retryModel:
             notchService?.retryModel()
         }

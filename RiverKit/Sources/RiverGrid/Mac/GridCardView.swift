@@ -13,39 +13,6 @@ public final class GridCardView: NSView {
         case ended
     }
 
-    struct MenuTag {
-        let name: String
-        let state: NSControl.StateValue
-    }
-
-    struct MenuState {
-        let isBatch: Bool
-        let deleteTitle: String
-        let removeTag: String?
-        let tags: [MenuTag]
-
-        static func make(
-            for entry: GridCard,
-            selected: Set<GridCard.ID> = [],
-            byID: [GridCard.ID: GridCard] = [:],
-            activeTag: String? = nil,
-            userTags: [String]
-        ) -> MenuState {
-            let isBatch = selected.contains(entry.id) && selected.count > 1
-            let targets = isBatch ? selected.compactMap { byID[$0] } : [entry]
-            let removeTag = activeTag.flatMap { active in
-                userTags.contains(active) && targets.contains { $0.topics.contains(active) } ? active : nil
-            }
-            let tags = userTags.map { name -> MenuTag in
-                let count = targets.filter { $0.topics.contains(name) }.count
-                let state: NSControl.StateValue = count == 0 ? .off : count == targets.count ? .on : .mixed
-                return MenuTag(name: name, state: state)
-            }
-            let deleteTitle = isBatch ? "Delete \(selected.count) Items" : "Delete"
-            return MenuState(isBatch: isBatch, deleteTitle: deleteTitle, removeTag: removeTag, tags: tags)
-        }
-    }
-
     struct Actions {
         var open: () -> Void = {}
         var openBeside: (() -> Void)?
@@ -53,13 +20,8 @@ public final class GridCardView: NSView {
         var pick: (String) -> Void = { _ in }
         var pin: () -> Void = {}
         var drag: ((Drag) -> Void)?
-        var delete: () -> Void = {}
-        var toggleTag: (String, Bool) -> Void = { _, _ in }
-        var newTag: ((NSView) -> Void)?
-        var copyText: () -> Void = {}
-        var copyImage: () -> Void = {}
-        var copyLink: () -> Void = {}
-        var menuState: () -> MenuState = { MenuState(isBatch: false, deleteTitle: "Delete", removeTag: nil, tags: []) }
+        var menu: () -> CardMenu? = { nil }
+        var perform: (CardMenu.Action, GridCardView) -> Void = { _, _ in }
     }
 
     private struct TagSlot {
@@ -141,7 +103,6 @@ public final class GridCardView: NSView {
     private var isPressingPin = false
     private var isPinHighlighted = false
     private var isPinPointed = false
-    private var canSelect = true
     private var pressedTagName: String?
     private var isHovered = false
     private var isDragging = false
@@ -332,7 +293,7 @@ public final class GridCardView: NSView {
 
     func configure(
         entry: GridCard, pictures: GridPictures, query: String, tag: String?, isLoading: Bool,
-        isSelected: Bool, hasSelection: Bool, canSelect: Bool, actions: Actions
+        isSelected: Bool, hasSelection: Bool, actions: Actions
     ) {
         self.pictures = pictures
         self.actions = actions
@@ -340,7 +301,6 @@ public final class GridCardView: NSView {
         let selectionChanged = isSelected != self.isSelected || hasSelection != self.hasSelection
         self.isSelected = isSelected
         self.hasSelection = hasSelection
-        self.canSelect = canSelect
         if selectionChanged {
             applySelection()
             applyPin()
@@ -801,139 +761,52 @@ public final class GridCardView: NSView {
     }
 
     public override func menu(for event: NSEvent) -> NSMenu? {
-        guard !isLoading else { return nil }
-        let state = actions.menuState()
+        guard !isLoading, let card = actions.menu() else { return nil }
         let menu = NSMenu()
-        if !state.isBatch, actions.openBeside != nil {
-            let besideItem = NSMenuItem(title: "Open to the Side", action: #selector(openBeside), keyEquivalent: "")
-            besideItem.target = self
-            besideItem.image = NSImage(systemSymbolName: "rectangle.righthalf.inset.filled", accessibilityDescription: nil)
-            menu.addItem(besideItem)
-        }
-        if canSelect {
-            let selectItem = NSMenuItem(title: isSelected ? "Deselect" : "Select", action: #selector(toggleSelection), keyEquivalent: "")
-            selectItem.target = self
-            selectItem.image = NSImage(
-                systemSymbolName: isSelected ? "checkmark.circle.fill" : "checkmark.circle", accessibilityDescription: nil
-            )
-            menu.addItem(selectItem)
-        }
-        if menu.numberOfItems > 0 {
-            menu.addItem(.separator())
-        }
-        if actions.newTag != nil || !state.tags.isEmpty {
-            let tagItem = NSMenuItem(title: "Tag", action: nil, keyEquivalent: "")
-            tagItem.image = NSImage(systemSymbolName: "number", accessibilityDescription: nil)
-            let submenu = NSMenu()
-            if actions.newTag != nil {
-                let newTagItem = NSMenuItem(title: "New Tag…", action: #selector(addNewTag), keyEquivalent: "")
-                newTagItem.target = self
-                newTagItem.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
-                submenu.addItem(newTagItem)
-                if !state.tags.isEmpty {
-                    submenu.addItem(.separator())
+        for section in card.sections {
+            if !menu.items.isEmpty {
+                menu.addItem(.separator())
+            }
+            for element in section {
+                switch element {
+                case .item(let item):
+                    menu.addItem(menuItem(item))
+                case .submenu(let title, let symbol, let sections):
+                    let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                    parent.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+                    let submenu = NSMenu()
+                    for items in sections {
+                        if !submenu.items.isEmpty {
+                            submenu.addItem(.separator())
+                        }
+                        for item in items {
+                            submenu.addItem(menuItem(item))
+                        }
+                    }
+                    parent.submenu = submenu
+                    menu.addItem(parent)
                 }
             }
-            for tag in state.tags {
-                let item = NSMenuItem(title: "#\(tag.name)", action: #selector(toggleMenuTag(_:)), keyEquivalent: "")
-                item.target = self
-                item.state = tag.state
-                item.representedObject = tag.name
-                submenu.addItem(item)
-            }
-            tagItem.submenu = submenu
-            menu.addItem(tagItem)
         }
-        if !state.isBatch {
-            if entry?.hasPreview == true {
-                let copyImageItem = NSMenuItem(title: "Copy Image", action: #selector(copyImage), keyEquivalent: "")
-                copyImageItem.target = self
-                copyImageItem.image = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)
-                menu.addItem(copyImageItem)
-            }
-
-            let copyTextItem = NSMenuItem(title: "Copy Text", action: #selector(copyText), keyEquivalent: "")
-            copyTextItem.target = self
-            copyTextItem.image = NSImage(systemSymbolName: "square.on.square", accessibilityDescription: nil)
-            menu.addItem(copyTextItem)
-
-            if entry?.hasLink == true {
-                let copyLinkItem = NSMenuItem(title: "Copy Link", action: #selector(copyLink), keyEquivalent: "")
-                copyLinkItem.target = self
-                copyLinkItem.image = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
-                menu.addItem(copyLinkItem)
-            }
-
-            let isPinned = entry?.isPinned == true
-            let pinItem = NSMenuItem(title: isPinned ? "Unpin" : "Pin", action: #selector(togglePin), keyEquivalent: "")
-            pinItem.target = self
-            pinItem.image = NSImage(systemSymbolName: isPinned ? "pin.slash" : "pin", accessibilityDescription: nil)
-            menu.addItem(pinItem)
-        }
-        if let removeTag = state.removeTag {
-            let removeItem = NSMenuItem(title: "Remove #\(removeTag)", action: #selector(removeActiveTag(_:)), keyEquivalent: "")
-            removeItem.target = self
-            removeItem.representedObject = removeTag
-            removeItem.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)
-            menu.addItem(removeItem)
-        }
-        if !menu.items.isEmpty {
-            menu.addItem(.separator())
-        }
-        let deleteItem = NSMenuItem(title: state.deleteTitle, action: #selector(deleteCard), keyEquivalent: "")
-        deleteItem.target = self
-        deleteItem.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
-        menu.addItem(deleteItem)
         return menu
     }
 
-    @objc private func removeActiveTag(_ sender: NSMenuItem) {
-        guard !isLoading, let tag = sender.representedObject as? String else { return }
-        actions.toggleTag(tag, false)
+    private func menuItem(_ item: CardMenu.Item) -> NSMenuItem {
+        let shown = NSMenuItem(title: item.title, action: #selector(performMenuItem(_:)), keyEquivalent: "")
+        shown.target = self
+        shown.image = item.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+        shown.state = switch item.mark {
+        case .off: .off
+        case .mixed: .mixed
+        case .on: .on
+        }
+        shown.representedObject = item.action
+        return shown
     }
 
-    @objc private func toggleMenuTag(_ sender: NSMenuItem) {
-        guard !isLoading, let tag = sender.representedObject as? String else { return }
-        actions.toggleTag(tag, sender.state != .on)
-    }
-
-    @objc private func addNewTag() {
-        guard !isLoading else { return }
-        actions.newTag?(self)
-    }
-
-    @objc private func toggleSelection() {
-        guard !isLoading else { return }
-        actions.select()
-    }
-
-    @objc private func openBeside() {
-        guard !isLoading else { return }
-        actions.openBeside?()
-    }
-
-    @objc private func copyText() {
-        guard !isLoading else { return }
-        actions.copyText()
-    }
-
-    @objc private func copyImage() {
-        guard !isLoading else { return }
-        actions.copyImage()
-    }
-
-    @objc private func copyLink() {
-        guard !isLoading else { return }
-        actions.copyLink()
-    }
-
-    @objc private func deleteCard() {
-        actions.delete()
-    }
-
-    @objc private func togglePin() {
-        guard !isLoading else { return }
-        actions.pin()
+    @objc private func performMenuItem(_ sender: NSMenuItem) {
+        guard let action = sender.representedObject as? CardMenu.Action, !isLoading || action == .delete else { return }
+        actions.perform(action, self)
     }
 
     private func applySelection() {

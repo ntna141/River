@@ -7,12 +7,13 @@ import RiverLibrary
 import RiverUI
 
 @MainActor @Observable
-final class NotchBridge {
+final class NotchBridge: ItemStore {
     private static let searchLimit = 30
 
-    var query = "" {
+    var search = NotchSearch(limit: searchLimit) {
         didSet {
-            guard query != oldValue else { return }
+            guard search.request != oldValue.request else { return }
+            isEmpty = false
             runSearch()
         }
     }
@@ -22,11 +23,7 @@ final class NotchBridge {
     private(set) var userTags: [String] = []
     private(set) var isSearchingMeaning = false
     private(set) var modelStatus: HelperModelStatus = .preparing
-    private(set) var isLoaded = false
-
-    var isSearchActive: Bool {
-        !query.allSatisfy(\.isWhitespace)
-    }
+    private(set) var isEmpty = false
 
     var isVisible = false
 
@@ -55,11 +52,12 @@ final class NotchBridge {
     func runSearch() {
         let id = UUID()
         activeSearchID = id
-        if !isSearchActive {
+        if !search.request.isSearch {
             similar = []
             isSearchingMeaning = false
         }
-        sendEvent(.notchSearch(requestID: id, query: query, limit: Self.searchLimit))
+        let request = search.request
+        sendEvent(.notchSearch(requestID: id, query: request.query, tag: request.tag, origin: request.origin, limit: request.limit))
     }
 
     func refreshIfVisible() {
@@ -67,12 +65,12 @@ final class NotchBridge {
         runSearch()
     }
 
-    func resetSearch() {
-        if !query.isEmpty {
-            query = ""
-        } else {
-            runSearch()
-        }
+    func toggle(_ name: String) {
+        search.toggle(name, isTag: userTags.contains(name))
+    }
+
+    func pick(_ name: String, from entry: LibraryEntry?) {
+        search.pick(name, isTag: true, from: entry)
     }
 
     func interruptCatch() {
@@ -92,11 +90,7 @@ final class NotchBridge {
     }
 
     func openSearchInApp() {
-        sendEvent(.openSearch(query))
-    }
-
-    func togglePin(_ id: Item.ID) {
-        sendEvent(.notchTogglePin(id.rawValue))
+        sendEvent(.openSearch(query: search.query, tag: search.request.tag, origin: search.request.origin))
     }
 
     func holdUpdates() {
@@ -112,35 +106,55 @@ final class NotchBridge {
         }
     }
 
-    func movePin(_ entry: LibraryEntry, after previous: LibraryEntry?, before next: LibraryEntry?) {
-        if let from = matches.firstIndex(where: { $0.id == entry.id }) {
-            var moved = matches
-            moved.remove(at: from)
-            let place = next.flatMap { next in moved.firstIndex { $0.id == next.id } }
-                ?? previous.flatMap { previous in moved.firstIndex { $0.id == previous.id }.map { $0 + 1 } }
-                ?? moved.prefix { $0.isPinned }.count
-            moved.insert(entry, at: place)
-            matches = moved
+    func setPinned(_ isPinned: Bool, _ id: Item.ID) async -> Bool {
+        await change(.pin(itemID: id.rawValue, isPinned: isPinned))
+    }
+
+    func movePin(_ id: Item.ID, after previous: Item.ID?, before next: Item.ID?) async -> Bool {
+        let shown = matches
+        matches = matches.movingPin(id, after: previous, before: next)
+        if await change(.movePin(itemID: id.rawValue, afterID: previous?.rawValue, beforeID: next?.rawValue)) {
+            return true
         }
-        sendEvent(.notchMovePin(itemID: entry.id.rawValue, afterID: previous?.id.rawValue, beforeID: next?.id.rawValue))
+        matches = shown
+        return false
     }
 
-    func toggleTag(_ id: Item.ID, tag: String, add: Bool) {
-        sendEvent(.notchToggleTag(itemID: id.rawValue, tag: tag, add: add))
+    func tag(_ ids: Set<Item.ID>, with tag: String) async -> Bool {
+        await change(.tag(itemIDs: ids.map(\.rawValue), tag: tag))
     }
 
-    func deleteItem(_ id: Item.ID) {
-        matches.removeAll { $0.id == id }
-        similar.removeAll { $0.id == id }
-        sendEvent(.notchDeleteItem(id.rawValue))
+    func untag(_ ids: Set<Item.ID>, from tag: String) async -> Bool {
+        await change(.untag(itemIDs: ids.map(\.rawValue), tag: tag))
     }
 
-    func copyText(_ id: Item.ID) {
-        sendEvent(.notchCopyText(id.rawValue))
+    func setTag(_ tag: String, on id: Item.ID, add: Bool) {
+        Task {
+            _ = add ? await self.tag([id], with: tag) : await untag([id], from: tag)
+        }
     }
 
-    func copyImage(_ file: FileID) {
-        sendEvent(.notchCopyImage(file.rawValue))
+    func delete(_ ids: Set<Item.ID>) async -> Bool {
+        guard await change(.delete(itemIDs: ids.map(\.rawValue))) else { return false }
+        matches.removeAll { ids.contains($0.id) }
+        similar.removeAll { ids.contains($0.id) }
+        return true
+    }
+
+    func restore(_ ids: Set<Item.ID>) async -> Bool {
+        await change(.restore(itemIDs: ids.map(\.rawValue)))
+    }
+
+    func copyText(of entry: LibraryEntry) async -> Bool {
+        await change(.copyText(itemID: entry.id.rawValue))
+    }
+
+    func copyImage(_ file: FileID) async -> Bool {
+        await change(.copyImage(fileID: file.rawValue))
+    }
+
+    private func change(_ change: HelperChange) async -> Bool {
+        await request(isCancellable: false) { .notchChange(requestID: $0, change) } ?? false
     }
 
     func retryModel() {
@@ -216,7 +230,7 @@ final class NotchBridge {
             if !searchingMeaning {
                 similar = []
             }
-            isLoaded = true
+            isEmpty = found.isEmpty && !search.request.isSearch
         case .notchSimilarResults(let requestID, let found):
             guard requestID == activeSearchID else { return }
             similar = found.map(LibraryEntry.init(helper:))
@@ -234,6 +248,8 @@ final class NotchBridge {
             answer(requestID, with: result)
         case .notchPictureAdded(let requestID, let picture):
             answer(requestID, with: picture)
+        case .notchChanged(let requestID, let succeeded):
+            answer(requestID, with: succeeded)
         case .libraryUpdated:
             if isHoldingUpdates {
                 hasPendingRefresh = true
@@ -407,7 +423,7 @@ final class NotchDraft {
             let queued = pendingTags
             pendingTags.removeAll()
             for tag in queued {
-                bridge.toggleTag(createdID, tag: tag, add: true)
+                bridge.setTag(tag, on: createdID, add: true)
             }
         }
         if text == initial {

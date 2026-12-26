@@ -354,7 +354,7 @@ public final class GridController: NSViewController, NSCollectionViewDelegate {
         item.setInset(cardInset)
         item.configure(
             entry: entry, pictures: pictures, query: query, tag: tag, isLoading: loading.contains(id),
-            isSelected: selected.contains(id), hasSelection: isSelecting || !selected.isEmpty, canSelect: allowsSelection,
+            isSelected: selected.contains(id), hasSelection: isSelecting || !selected.isEmpty,
             actions: actions(for: entry)
         )
     }
@@ -368,32 +368,40 @@ public final class GridController: NSViewController, NSCollectionViewDelegate {
             pick: { [weak self] in self?.actions.pick($0) },
             pin: { [weak self] in self?.actions.pin(id) },
             drag: canDrag(entry) ? { [weak self] in self?.handle($0, of: id) } : nil,
-            delete: { [weak self] in
-                guard let self else { return }
-                if self.selected.contains(id), self.selected.count > 1 {
-                    self.actions.deleteSelected(self.selected)
-                } else {
-                    self.actions.delete(id)
-                }
-            },
-            toggleTag: { [weak self] name, add in
-                guard let self else { return }
-                self.actions.toggleTag(self.tagTargets(of: id), name, add)
-            },
-            newTag: actions.newTag == nil ? nil : { [weak self] card in
-                guard let self else { return }
-                self.actions.newTag?(self.tagTargets(of: id), self.visiblePlace(of: card))
-            },
-            copyText: { [weak self] in self?.actions.copyText(id) },
-            copyImage: { [weak self] in self?.actions.copyImage(id) },
-            copyLink: { [weak self] in self?.actions.copyLink(id) },
-            menuState: { [weak self] in
-                self?.menuState(for: entry) ?? GridCardView.MenuState(isBatch: false, deleteTitle: "Delete", removeTag: nil, tags: [])
-            }
+            menu: { [weak self] in self?.menu(for: id) },
+            perform: { [weak self] in self?.perform($0, on: id, from: $1) }
         )
     }
 
-    private func tagTargets(of id: GridCard.ID) -> Set<GridCard.ID> {
+    private func menu(for id: GridCard.ID) -> CardMenu? {
+        guard let entry = byID[id] else { return nil }
+        return CardMenu(
+            for: entry, selected: selected, byID: byID, activeTag: tag, userTags: userTags,
+            opensBeside: actions.openBeside != nil, canSelect: allowsSelection, canAddTag: actions.newTag != nil
+        )
+    }
+
+    private func perform(_ action: CardMenu.Action, on id: GridCard.ID, from card: GridCardView) {
+        switch action {
+        case .openBeside: actions.openBeside?(id)
+        case .select: actions.toggleSelect(id)
+        case .newTag: actions.newTag?(targets(of: id), visiblePlace(of: card))
+        case .tag(let name, let add): actions.toggleTag(targets(of: id), name, add)
+        case .copyImage: actions.copyImage(id)
+        case .copyText: actions.copyText(id)
+        case .copyLink: actions.copyLink(id)
+        case .pin: actions.pin(id)
+        case .delete:
+            let targets = targets(of: id)
+            if targets.count > 1 {
+                actions.deleteSelected(targets)
+            } else {
+                actions.delete(id)
+            }
+        }
+    }
+
+    private func targets(of id: GridCard.ID) -> Set<GridCard.ID> {
         selected.contains(id) && selected.count > 1 ? selected : [id]
     }
 
@@ -403,10 +411,6 @@ public final class GridController: NSViewController, NSCollectionViewDelegate {
             place.origin.y = view.bounds.height - place.maxY
         }
         return place
-    }
-
-    private func menuState(for entry: GridCard) -> GridCardView.MenuState {
-        GridCardView.MenuState.make(for: entry, selected: selected, byID: byID, activeTag: tag, userTags: userTags)
     }
 
     private var pinned: [GridCard] {

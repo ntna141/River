@@ -272,7 +272,7 @@ enum Sample {
             pictures: GridPictures(fetchImage: ready.fetchImage, cachedIcon: { _ in Sample.icon }, loadIcon: ready.loadIcon),
             query: content.query, tag: content.tag, isLoading: content.loading.contains(card.id),
             isSelected: content.selected.contains(card.id), hasSelection: content.isSelecting || !content.selected.isEmpty,
-            canSelect: true, actions: GridCardView.Actions()
+            actions: GridCardView.Actions()
         )
         return view
     }

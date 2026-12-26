@@ -9,6 +9,8 @@ final class NotchPreview {
     enum Scene: String {
         case search
         case results
+        case tagged
+        case deleted
         case empty
         case noMatches = "no-matches"
         case unavailable
@@ -39,10 +41,16 @@ final class NotchPreview {
             notch.openSearch()
         case .results:
             notch.openSearch()
-            bridge.query = "essay"
+            bridge.search.query = "essay"
+        case .tagged:
+            notch.openSearch()
+            bridge.toggle("writing")
+        case .deleted:
+            notch.openSearch()
+            notch.delete(LibraryEntry(helper: Self.entries[1]))
         case .noMatches:
             notch.openSearch()
-            bridge.query = "zebra"
+            bridge.search.query = "zebra"
         case .note:
             notch.open(LibraryEntry(helper: Self.entries[0]))
         case .tagging:
@@ -57,12 +65,15 @@ final class NotchPreview {
 
     func reply(to event: HelperEvent) -> [HelperCommand] {
         switch event {
-        case .notchSearch(let requestID, let query, _):
+        case .notchSearch(let requestID, let query, let tag, let origin, _):
             if scene == .empty {
                 return [.notchSearchResults(requestID: requestID, matches: [], isSearchingMeaning: false)]
             }
             if query.allSatisfy(\.isWhitespace) {
-                return [.notchSearchResults(requestID: requestID, matches: Self.entries, isSearchingMeaning: false)]
+                let found = Self.entries.filter { entry in
+                    tag.map(entry.topics.contains) ?? true && origin.map { $0 == entry.app } ?? true
+                }
+                return [.notchSearchResults(requestID: requestID, matches: found, isSearchingMeaning: false)]
             }
             return [
                 .notchSearchResults(
@@ -78,6 +89,8 @@ final class NotchPreview {
                 return [.notchItemDetail(requestID: requestID, detail: nil)]
             }
             return [.notchItemDetail(requestID: requestID, detail: detail(of: entry))]
+        case .notchChange(let requestID, _):
+            return [.notchChanged(requestID: requestID, succeeded: true)]
         case .notchCreateNote(let requestID, let text):
             let entry = Self.entry(id: UUID().uuidString, title: Titled(text).title, excerpt: Titled(text).body)
             notes[entry.id] = text
@@ -117,7 +130,7 @@ final class NotchPreview {
         ),
         entry(
             id: "note-reading", title: "Reading list",
-            excerpt: "Three papers on attention, one on memory, and the long piece about maps.", tags: ["reading"], isPinned: true
+            excerpt: "Three papers on attention, one on memory, and the long piece about maps.", tags: ["reading", "writing"], isPinned: true
         ),
         entry(
             id: "screen-article", title: "How rivers move sediment",
@@ -126,14 +139,14 @@ final class NotchPreview {
         ),
         entry(
             id: "note-call", title: "Call notes", excerpt: "Follow up on the draft next week. Ask about the second chapter.",
-            tags: ["ideas"]
+            tags: ["ideas", "writing"]
         ),
         entry(
             id: "screen-long", title: "A long thread about notebooks",
             excerpt: "Paper, pens and the habit of writing things down.", link: URL(string: "https://example.com/notebooks"),
             from: "example.com", app: "Safari", appID: "com.apple.Safari", picture: "tall", aspect: 0.5, kind: .screen
         ),
-        entry(id: "note-short", title: "Groceries", excerpt: "Rice, limes, coffee."),
+        entry(id: "note-short", title: "Groceries", excerpt: "Rice, limes, coffee.", tags: ["writing"]),
     ]
 
     private static func entry(

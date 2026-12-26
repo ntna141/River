@@ -486,68 +486,47 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
     }
 
     private func makeMenu(for entry: GridCard) -> UIMenu {
-        var elements: [UIMenuElement] = []
-
-        let newTag = UIAction(title: "New Tag…", image: UIImage(systemName: "plus")) { [weak self] _ in
-            self?.actions.newTag(entry.id)
-        }
-        let tagActions = userTags.map { tag -> UIAction in
-            let hasTag = entry.topics.contains(tag)
-            return UIAction(
-                title: "#\(tag)",
-                state: hasTag ? .on : .off
-            ) { [weak self] _ in
-                self?.actions.toggleTag(entry.id, tag, !hasTag)
-            }
-        }
-        elements.append(UIMenu(
-            title: "Tag", image: UIImage(systemName: "number"),
-            children: [UIMenu(options: .displayInline, children: [newTag])] + tagActions
-        ))
-
-        if entry.hasPreview {
-            elements.append(UIAction(title: "Copy Image", image: UIImage(systemName: "photo")) { [weak self] _ in
-                self?.actions.copyImage(entry.id)
+        let card = CardMenu(for: entry, selected: selected, byID: byID, activeTag: activeTag, userTags: userTags)
+        return UIMenu(children: card.sections.map { section in
+            UIMenu(options: .displayInline, children: section.map { element in
+                switch element {
+                case .item(let item):
+                    menuAction(item, on: entry.id)
+                case .submenu(let title, let symbol, let sections):
+                    UIMenu(title: title, image: UIImage(systemName: symbol), children: sections.map { items in
+                        UIMenu(options: .displayInline, children: items.map { menuAction($0, on: entry.id) })
+                    })
+                }
             })
-        }
-
-        elements.append(UIAction(title: "Copy Text", image: UIImage(systemName: "square.on.square")) { [weak self] _ in
-            self?.actions.copyText(entry.id)
         })
+    }
 
-        if entry.hasLink {
-            elements.append(UIAction(title: "Copy Link", image: UIImage(systemName: "link")) { [weak self] _ in
-                self?.actions.copyLink(entry.id)
-            })
+    private func menuAction(_ item: CardMenu.Item, on id: GridCard.ID) -> UIAction {
+        let state: UIMenuElement.State = switch item.mark {
+        case .off: .off
+        case .mixed: .mixed
+        case .on: .on
         }
-
-        elements.append(UIAction(
-            title: entry.isPinned ? "Unpin" : "Pin",
-            image: UIImage(systemName: entry.isPinned ? "pin.slash" : "pin")
+        return UIAction(
+            title: item.title, image: item.symbol.flatMap { UIImage(systemName: $0) },
+            attributes: item.action == .delete ? .destructive : [], state: state
         ) { [weak self] _ in
-            self?.actions.pin(entry.id)
-        })
-
-        if let activeTag, userTags.contains(activeTag), entry.topics.contains(activeTag) {
-            elements.append(UIAction(title: "Remove #\(activeTag)", image: UIImage(systemName: "xmark")) { [weak self] _ in
-                self?.actions.toggleTag(entry.id, activeTag, false)
-            })
+            self?.perform(item.action, on: id)
         }
+    }
 
-        let isSelected = selected.contains(entry.id)
-        elements.append(UIAction(
-            title: isSelected ? "Deselect" : "Select",
-            image: UIImage(systemName: isSelected ? "checkmark.circle.fill" : "checkmark.circle")
-        ) { [weak self] _ in
-            self?.actions.toggleSelect(entry.id)
-        })
-
-        let deleteAction = UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
-            self?.actions.delete(entry.id)
+    private func perform(_ action: CardMenu.Action, on id: GridCard.ID) {
+        switch action {
+        case .openBeside: break
+        case .select: actions.toggleSelect(id)
+        case .newTag: actions.newTag(id)
+        case .tag(let name, let add): actions.toggleTag(id, name, add)
+        case .copyImage: actions.copyImage(id)
+        case .copyText: actions.copyText(id)
+        case .copyLink: actions.copyLink(id)
+        case .pin: actions.pin(id)
+        case .delete: actions.delete(id)
         }
-        elements.append(UIMenu(options: .displayInline, children: [deleteAction]))
-
-        return UIMenu(children: elements)
     }
 
     public func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {

@@ -298,7 +298,7 @@ final class StagedPan: UIPanGestureRecognizer {
         return unsafeBitCast(provider as AnyObject, to: Provider.self)([])
     }
 
-    func choose(_ title: String, for index: Int) -> Bool {
+    func menuAction(_ title: String, for index: Int) -> UIAction? {
         func find(_ menu: UIMenu) -> UIAction? {
             for child in menu.children {
                 if let action = child as? UIAction, action.title == title { return action }
@@ -306,7 +306,11 @@ final class StagedPan: UIPanGestureRecognizer {
             }
             return nil
         }
-        guard let action = menu(for: index).flatMap(find) else { return false }
+        return menu(for: index).flatMap(find)
+    }
+
+    func choose(_ title: String, for index: Int) -> Bool {
+        guard let action = menuAction(title, for: index) else { return false }
         action.performWithSender(nil, target: nil)
         return true
     }

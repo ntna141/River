@@ -144,6 +144,10 @@ final class NotchPanelController: NSObject {
             session.isAddingTag = true
         }
     }
+
+    func delete(_ entry: LibraryEntry) {
+        ItemActions(store: bridge, toast: state.toast).delete([entry.id]) {}
+    }
     #endif
 
     func dismiss(_ reason: String) {
@@ -175,7 +179,7 @@ final class NotchPanelController: NSObject {
             guard !Task.isCancelled else { return }
             panel?.orderOut(nil)
             state.window.hide()
-            state.returnEntry = nil
+            bridge.search.forgetTrail()
             try? await Task.sleep(for: .seconds(45))
             guard !Task.isCancelled else { return }
             ImageCache.clear()
@@ -287,12 +291,13 @@ final class NotchPanelController: NSObject {
     }
 
     private func startNewNote() {
+        let tag = state.mode.isSearch ? bridge.search.request.tag : nil
         state.window.load { [weak self] in
-            await self?.showNewNote(openedDirectly: false)
+            await self?.showNewNote(openedDirectly: false, tag: tag)
         }
     }
 
-    private func showNewNote(openedDirectly: Bool) async {
+    private func showNewNote(openedDirectly: Bool, tag: String? = nil) async {
         await state.mode.draft?.flush()
         guard !Task.isCancelled else { return }
         let editor = await prepareNewNote()
@@ -300,8 +305,7 @@ final class NotchPanelController: NSObject {
             editor?.discard()
             return
         }
-        state.returnEntry = nil
-        show(.note(NotchNoteSession(bridge: bridge, openedDirectly: openedDirectly, prepared: editor)))
+        show(.note(NotchNoteSession(bridge: bridge, openedDirectly: openedDirectly, tag: tag, prepared: editor)))
         bridge.opened(note: true)
     }
 

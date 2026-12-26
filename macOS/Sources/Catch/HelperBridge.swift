@@ -3,12 +3,13 @@ import Observation
 import OSLog
 import RiverHelperLink
 import RiverLibrary
+import RiverUI
 
 @MainActor @Observable
 final class LibraryRequest {
     enum Action {
         case open(Item.ID)
-        case search(String)
+        case search(String, LibraryModel.Filter)
         case startSearch
         case newNote
         case importFiles
@@ -211,6 +212,10 @@ final class HelperBridge {
 
     func sendNotchPictureAdded(requestID: UUID, picture: HelperPicture?) {
         send(.notchPictureAdded(requestID: requestID, picture: picture))
+    }
+
+    func sendNotchChanged(requestID: UUID, succeeded: Bool) {
+        send(.notchChanged(requestID: requestID, succeeded: succeeded))
     }
 
     func notifyLibraryUpdated() {

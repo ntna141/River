@@ -90,7 +90,16 @@ import Testing
         let decoded = try JSONDecoder().decode(HelperCommand.self, from: payload)
         #expect(decoded == command)
 
-        for event in [HelperEvent.notchSearch(requestID: requestID, query: "notch", limit: 30), .press(.note)] {
+        let changes: [HelperChange] = [
+            .pin(itemID: "a", isPinned: false), .movePin(itemID: "a", afterID: nil, beforeID: "b"), .tag(itemIDs: ["a", "b"], tag: "work"),
+            .untag(itemIDs: ["a"], tag: "work"), .delete(itemIDs: ["a"]), .restore(itemIDs: ["a"]), .copyText(itemID: "a"),
+            .copyImage(fileID: "picture"),
+        ]
+        let events: [HelperEvent] = [
+            .notchSearch(requestID: requestID, query: "notch", tag: "work", origin: nil, limit: 30),
+            .openSearch(query: "", tag: nil, origin: "example.com"), .press(.note),
+        ]
+        for event in events + changes.map({ .notchChange(requestID: requestID, $0) }) {
             var eventBuffer = try HelperFrame.encode(event)
             let eventPayload = try #require(HelperFrame.take(from: &eventBuffer))
             let decodedEvent = try JSONDecoder().decode(HelperEvent.self, from: eventPayload)

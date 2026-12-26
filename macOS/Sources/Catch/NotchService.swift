@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 final class NotchService {
     private let river: River
     private let helper: HelperBridge
+    private let store: LibraryModel
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "River", category: "NotchService")
     private var pictures: [Item.ID: LibraryEntry.Picture] = [:]
     private var searchTask: Task<Void, Never>?
@@ -19,6 +20,7 @@ final class NotchService {
     init(river: River, helper: HelperBridge) {
         self.river = river
         self.helper = helper
+        store = LibraryModel(library: river.library)
         startObserving()
     }
 
@@ -38,7 +40,7 @@ final class NotchService {
         }
     }
 
-    func search(requestID: UUID, query: String, limit: Int) {
+    func search(requestID: UUID, query: String, tag: String?, origin: String?, limit: Int) {
         searchTask?.cancel()
         let library = river.library
         let isSearch = !query.allSatisfy(\.isWhitespace)
@@ -46,8 +48,8 @@ final class NotchService {
             guard let self else { return }
             do {
                 let found: [(Item, String)] = isSearch
-                    ? try await library.searchText(query, limit: limit).map { ($0.item, $0.snippet) }
-                    : try await library.items(limit: limit, previewOnly: true).map { ($0, "") }
+                    ? try await library.searchText(query, limit: limit, tagged: tag, origin: origin).map { ($0.item, $0.snippet) }
+                    : try await library.items(limit: limit, tagged: tag, origin: origin, previewOnly: true).map { ($0, "") }
                 let entries = await self.entries(for: found)
                 guard !Task.isCancelled else { return }
                 let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -58,7 +60,7 @@ final class NotchService {
                 try? await Task.sleep(for: LibraryModel.meaningDelay)
                 guard !Task.isCancelled else { return }
                 let seen = Set(found.map(\.0.id))
-                let hits = try await library.searchMeaning(query, limit: limit)
+                let hits = try await library.searchMeaning(query, limit: limit, tagged: tag, origin: origin)
                 guard !Task.isCancelled else { return }
                 let extra = hits.filter { !seen.contains($0.id) }.map { ($0.item, $0.snippet) }
                 let similar = await self.entries(for: extra)
@@ -173,78 +175,37 @@ final class NotchService {
         }
     }
 
-    func togglePin(itemID: String) {
-        let library = river.library
-        let id = Item.ID(rawValue: itemID)
-        Task {
-            guard let item = try? await library.item(id) else { return }
-            if item.isPinned {
-                try? await library.unpin(id)
-            } else {
-                try? await library.pin(id)
-            }
+    func change(requestID: UUID, _ change: HelperChange) {
+        Task { [weak self] in
+            guard let self else { return }
+            helper.sendNotchChanged(requestID: requestID, succeeded: await perform(change))
         }
     }
 
-    func movePin(itemID: String, afterID: String?, beforeID: String?) {
-        let library = river.library
-        let id = Item.ID(rawValue: itemID)
-        let previous = afterID.map(Item.ID.init(rawValue:))
-        let next = beforeID.map(Item.ID.init(rawValue:))
-        Task {
-            try? await library.movePin(id, after: previous, before: next)
-        }
-    }
-
-    func toggleTag(itemID: String, tag: String, add: Bool) {
-        let library = river.library
-        let id = Item.ID(rawValue: itemID)
-        let name = tag.precomposedStringWithCanonicalMapping
-        guard !name.isEmpty else { return }
-        Task {
-            if add {
-                try? await library.tag([id], name)
-            } else {
-                try? await library.untag([id], name)
-            }
-        }
-    }
-
-    func deleteItem(itemID: String) {
-        let library = river.library
-        let id = Item.ID(rawValue: itemID)
-        Task {
-            try? await library.trash([id])
-        }
-    }
-
-    func copyText(itemID: String) {
-        let library = river.library
-        let id = Item.ID(rawValue: itemID)
-        Task {
-            guard let item = try? await library.item(id) else { return }
-            let fresh = await LibraryModel.pictures(of: [id], in: library)
-            let entry = LibraryEntry(item: item, snippet: "", picture: fresh[id])
-            let text: String
-            if entry.kind.isCapture {
-                let captured = await PreparedCapture.capturedText(for: entry, library: library)
-                text = captured.isEmpty ? item.text : captured
-            } else {
-                text = item.text
-            }
-            if !text.isEmpty {
-                Clipboard.copy(text)
-            }
-        }
-    }
-
-    func copyImage(fileID: String) {
-        let library = river.library
-        let file = FileID(rawValue: fileID)
-        Task {
-            if let image = try? await library.thumbnail(of: file, maxSide: 8192) {
-                Clipboard.copy(image)
-            }
+    private func perform(_ change: HelperChange) async -> Bool {
+        func items(_ ids: [String]) -> Set<Item.ID> { Set(ids.map(Item.ID.init(rawValue:))) }
+        switch change {
+        case .pin(let id, let isPinned):
+            return await store.setPinned(isPinned, Item.ID(rawValue: id))
+        case .movePin(let id, let previous, let next):
+            return await store.movePin(
+                Item.ID(rawValue: id), after: previous.map(Item.ID.init(rawValue:)), before: next.map(Item.ID.init(rawValue:))
+            )
+        case .tag(let ids, let tag):
+            return await store.tag(items(ids), with: tag)
+        case .untag(let ids, let tag):
+            return await store.untag(items(ids), from: tag)
+        case .delete(let ids):
+            return await store.delete(items(ids))
+        case .restore(let ids):
+            return await store.restore(items(ids))
+        case .copyText(let id):
+            let id = Item.ID(rawValue: id)
+            guard let item = try? await river.library.item(id) else { return false }
+            let found = await LibraryModel.pictures(of: [id], in: river.library)
+            return await store.copyText(of: LibraryEntry(item: item, snippet: "", picture: found[id]))
+        case .copyImage(let file):
+            return await store.copyImage(FileID(rawValue: file))
         }
     }
 

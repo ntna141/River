@@ -147,6 +147,17 @@ public struct HelperItemDetail: Codable, Equatable, Sendable {
     }
 }
 
+public enum HelperChange: Codable, Equatable, Sendable {
+    case pin(itemID: String, isPinned: Bool)
+    case movePin(itemID: String, afterID: String?, beforeID: String?)
+    case tag(itemIDs: [String], tag: String)
+    case untag(itemIDs: [String], tag: String)
+    case delete(itemIDs: [String])
+    case restore(itemIDs: [String])
+    case copyText(itemID: String)
+    case copyImage(fileID: String)
+}
+
 public enum HelperCommand: Codable, Equatable, Sendable {
     case showFrame(HelperRect)
     case finishFrame
@@ -164,6 +175,7 @@ public enum HelperCommand: Codable, Equatable, Sendable {
     case notchItemDetail(requestID: UUID, detail: HelperItemDetail?)
     case notchNoteSaved(requestID: UUID, itemID: String, text: String?, version: Data?)
     case notchPictureAdded(requestID: UUID, picture: HelperPicture?)
+    case notchChanged(requestID: UUID, succeeded: Bool)
     case libraryUpdated
 }
 
@@ -173,24 +185,19 @@ public enum HelperEvent: Codable, Equatable, Sendable {
     case interruptCatch
     case openRiver
     case openItem(String)
-    case openSearch(String)
+    case openSearch(query: String, tag: String?, origin: String?)
     case catchWindow
     case catchRegion
     case openSettings
     case quitRiver
     case notchOpened(note: Bool)
-    case notchSearch(requestID: UUID, query: String, limit: Int)
+    case notchSearch(requestID: UUID, query: String, tag: String?, origin: String?, limit: Int)
     case notchThumbnail(requestID: UUID, fileID: String, maxSide: Int)
     case notchCreateNote(requestID: UUID, text: String)
     case notchLoadItem(requestID: UUID, itemID: String)
     case notchSaveNote(requestID: UUID, itemID: String, text: String, version: Data)
     case notchAddPicture(requestID: UUID, itemID: String, path: String, type: String)
-    case notchTogglePin(String)
-    case notchMovePin(itemID: String, afterID: String?, beforeID: String?)
-    case notchToggleTag(itemID: String, tag: String, add: Bool)
-    case notchDeleteItem(String)
-    case notchCopyText(String)
-    case notchCopyImage(String)
+    case notchChange(requestID: UUID, HelperChange)
     case retryModel
 }
 

@@ -6,7 +6,7 @@ import RiverLibrary
 private let log = Logger(subsystem: "River", category: "LibraryModel")
 
 @MainActor @Observable
-public final class LibraryModel {
+public final class LibraryModel: ItemStore {
     public struct Request: Equatable, Sendable {
         public static let page = 120
 
@@ -617,39 +617,47 @@ public final class LibraryModel {
         }
     }
 
-    public func setPinned(_ isPinned: Bool, _ entry: LibraryEntry) async -> Bool {
+    public func setPinned(_ isPinned: Bool, _ id: Item.ID) async -> Bool {
         do {
             if isPinned {
-                try await library.pin(entry.id)
+                try await library.pin(id)
             } else {
-                try await library.unpin(entry.id)
+                try await library.unpin(id)
             }
             return true
         } catch {
-            log.error("could not change the pin of \(entry.id.rawValue, privacy: .public): \(String(describing: error), privacy: .public)")
+            log.error("could not change the pin of \(id.rawValue, privacy: .public): \(String(describing: error), privacy: .public)")
             return false
         }
     }
 
-    public func movePin(_ entry: LibraryEntry, after previous: LibraryEntry?, before next: LibraryEntry?) async -> Bool {
+    public func movePin(_ id: Item.ID, after previous: Item.ID?, before next: Item.ID?) async -> Bool {
         let shown = entries
-        if let from = entries.firstIndex(where: { $0.id == entry.id }) {
-            var moved = entries
-            moved.remove(at: from)
-            let place = next.flatMap { next in moved.firstIndex { $0.id == next.id } }
-                ?? previous.flatMap { previous in moved.firstIndex { $0.id == previous.id }.map { $0 + 1 } }
-                ?? moved.prefix { $0.isPinned }.count
-            moved.insert(entry, at: place)
-            entries = moved
-        }
+        entries = entries.movingPin(id, after: previous, before: next)
         do {
-            try await library.movePin(entry.id, after: previous?.id, before: next?.id)
+            try await library.movePin(id, after: previous, before: next)
             return true
         } catch {
-            log.error("could not move the pin of \(entry.id.rawValue, privacy: .public): \(String(describing: error), privacy: .public)")
+            log.error("could not move the pin of \(id.rawValue, privacy: .public): \(String(describing: error), privacy: .public)")
             entries = shown
             return false
         }
+    }
+
+    public func copyText(of entry: LibraryEntry) async -> Bool {
+        var text = entry.kind.isCapture ? await PreparedCapture.capturedText(for: entry, library: library) : ""
+        if text.isEmpty {
+            text = (try? await library.item(entry.id).text) ?? ""
+        }
+        guard !text.isEmpty else { return false }
+        Clipboard.copy(text)
+        return true
+    }
+
+    public func copyImage(_ file: FileID) async -> Bool {
+        guard let image = try? await library.thumbnail(of: file, maxSide: 8192) else { return false }
+        Clipboard.copy(image)
+        return true
     }
 
     public func note(from file: FileID, of entry: LibraryEntry) async throws -> LibraryEntry {
