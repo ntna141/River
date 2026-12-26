@@ -13,7 +13,7 @@ struct OfficeProse {
     private var isRepeated = false
     private var isSettingTabs = false
 
-    static func text(of part: String, in file: OfficeFile, upTo limit: Int) -> String {
+    static func text(of part: String, in file: ZippedFile, upTo limit: Int) -> String {
         var prose = OfficeProse()
         file.read(part, skipping: ["Fallback", "moveFrom", "pPrChange", "fld"]) { event in
             prose.take(event)

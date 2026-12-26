@@ -126,6 +126,7 @@ public enum FileImport {
     }
 
     private static func thumbnail(of file: URL, type: UTType) async -> CGImage? {
+        if BookFile.canRead(type), let cover = BookFile(file)?.cover(side: coverSide) { return cover }
         let request = QLThumbnailGenerator.Request(
             fileAt: file, size: CGSize(width: coverSide, height: coverSide), scale: 1, representationTypes: .thumbnail
         )

@@ -223,6 +223,13 @@ enum Schema {
         migrator.registerMigration("20261225150000_file_imports") { db in
             try db.execute(sql: "ALTER TABLE link_downloads ADD COLUMN file_name TEXT")
         }
+        migrator.registerMigration("20261225170000_whole_files") { db in
+            try db.execute(sql: """
+                DELETE FROM file_reading WHERE file_id IN (
+                    SELECT file_id FROM file_text GROUP BY file_id HAVING sum(length(CAST(text AS BLOB))) >= 500000
+                )
+                """)
+        }
         return migrator
     }
 

@@ -69,8 +69,14 @@ enum Items {
         }
         let text: String = row["text"]
         let title = Titled.embeddingTitle(text: text, windowTitle: row["window_title"], origin: row["origin"])
-        var result = [Part(filePage: nil, text: text, title: title)] + (try Files.parts(db, of: id)).map {
-            Part(filePage: $0.filePage, text: $0.text, kind: $0.kind, title: title)
+        var result = [Part(filePage: nil, text: text, title: title)]
+        let written = try Files.parts(db, of: id)
+        let isLong = row["kind"] as String? == Item.Kind.file.rawValue && written.reduce(0) { $0 + $1.text.utf16.count } > Indexer.wholeFile
+        var left = isLong ? Indexer.fileOpening : .max
+        for part in written where left > 0 {
+            let text = String(part.text.prefix(left))
+            left -= text.count
+            result.append(Part(filePage: part.filePage, text: text, kind: part.kind, title: title))
         }
         if pictures, let picture = try Files.picture(db, of: id) {
             result.append(Part(filePage: FilePage(file: picture.file, page: 0), text: "", kind: .picture(picture.crop)))

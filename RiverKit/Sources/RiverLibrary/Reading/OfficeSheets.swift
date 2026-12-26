@@ -4,12 +4,12 @@ struct OfficeSheets {
     private static let dates = Set(14...22).union(27...36).union(50...58)
     private static let day = 86_400.0
 
-    private let file: OfficeFile
+    private let file: ZippedFile
     private var words: [String] = []
     private var isDate: [Bool] = []
     private var start = Date(timeIntervalSince1970: -25_569 * day)
 
-    init(in file: OfficeFile, workbook: String, links: [OfficeFile.Link]) {
+    init(in file: ZippedFile, workbook: String, links: [OfficeFile.Link]) {
         self.file = file
         file.read(workbook) { event in
             guard case .start("workbookPr", let attributes) = event else { return true }
@@ -97,7 +97,7 @@ struct OfficeSheets {
         return column > 0 ? column - 1 : nil
     }
 
-    private static func words(in part: String, of file: OfficeFile) -> [String] {
+    private static func words(in part: String, of file: ZippedFile) -> [String] {
         var words: [String] = []
         var word = ""
         var isText = false
@@ -115,7 +115,7 @@ struct OfficeSheets {
         return words
     }
 
-    private static func dateStyles(in part: String, of file: OfficeFile) -> [Bool] {
+    private static func dateStyles(in part: String, of file: ZippedFile) -> [Bool] {
         var formats: [Int: Bool] = [:]
         var styles: [Bool] = []
         var isCell = false

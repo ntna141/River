@@ -4,6 +4,8 @@ import Foundation
 actor Indexer {
     static let batch = 64
     static let chunkTokens = 500
+    static let wholeFile = 60_000
+    static let fileOpening = 6_000
     static let pictureSide = 1600
     static let pictureBatch = 8
 

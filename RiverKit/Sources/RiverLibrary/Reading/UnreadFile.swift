@@ -22,7 +22,8 @@ struct UnreadFile: Sendable {
     func read(at url: URL, recognize: @Sendable (CGImage) async throws -> String) async throws -> ReadPages {
         var read = ReadPages(next: next, recognized: recognized)
         guard type.conforms(to: .pdf) else {
-            guard saved.isEmpty else {
+            let length = saved.values.reduce(0) { $0 + $1.count }
+            guard length == 0 || length == FileText.earlierLength else {
                 read.isFinished = true
                 return read
             }

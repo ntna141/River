@@ -4,9 +4,16 @@ import UniformTypeIdentifiers
 enum ReadableFile {
     private static let narrowest = 40
     private static let mostCells = 1000
+    private static let longest = 500_000
     private static let code: [UTType] = [.sourceCode, .json, .xml, .html, .yaml, .log, .commaSeparatedText, .tabSeparatedText]
 
-    static func text(_ pages: [String], type: UTType) -> String {
+    static func text(_ whole: [String], type: UTType) -> String {
+        var pages: [String] = []
+        var left = longest
+        for page in whole where left > 0 {
+            pages.append(String(page.prefix(left)))
+            left -= pages[pages.count - 1].count
+        }
         if type.conforms(to: .pdf) {
             return pages.map(paragraphs).filter { !$0.isEmpty }.joined(separator: "\n\n")
         }

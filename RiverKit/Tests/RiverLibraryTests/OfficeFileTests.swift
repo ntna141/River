@@ -1,23 +1,14 @@
 import Foundation
 import Testing
 import UniformTypeIdentifiers
-import ZIPFoundation
 @testable import RiverLibrary
 
 @Suite(.timeLimit(.minutes(1))) struct OfficeFileTests {
     private static let relations = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
     private func archive(_ parts: [(String, String)], isPacked: Bool = true) throws -> Data {
-        let archive = try Archive(accessMode: .create)
-        for (name, text) in parts {
-            let contents = Data(text.utf8)
-            try archive.addEntry(
-                with: name, type: .file, uncompressedSize: Int64(contents.count), compressionMethod: isPacked ? .deflate : .none
-            ) { position, size in contents.subdata(in: Int(position)..<Int(position) + size) }
-        }
-        return try #require(archive.data)
+        try zipped(parts.map { ($0, Data($1.utf8)) }, isPacked: isPacked)
     }
-
     private func links(_ links: [(id: String, kind: String, target: String)]) -> String {
         let all = links.map { "<Relationship Id=\"\($0.id)\" Type=\"\(Self.relations)/\($0.kind)\" Target=\"\($0.target)\"/>" }
         return "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\(all.joined())</Relationships>"
@@ -117,8 +108,9 @@ import ZIPFoundation
 
     @Test func aLongFileStopsAtTheLimit() throws {
         let line = "<w:p><w:r><w:t>\(String(repeating: "tide ", count: 200))</w:t></w:r></w:p>"
-        let text = try #require(try read(word(String(repeating: line, count: 600)), "docx")?[0])
-        #expect(text.count == FileText.maxLength)
+        let file = try write(word(String(repeating: line, count: 20)), "long.docx", in: FileManager.default.temporaryDirectory)
+        defer { try? FileManager.default.removeItem(at: file) }
+        #expect(OfficeFile(file)?.pages(upTo: 5_000).map(\.count) == [5_000])
     }
 
     @Test func aDamagedFileHasNoText() throws {
