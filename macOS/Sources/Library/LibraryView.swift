@@ -184,6 +184,7 @@ struct LibraryView: View {
                 isKey: panes.isKey(pane.id), focusCount: pane.focusCount,
                 isEscapeOn: !isBlocked,
                 pick: closeAndShow(tagged:),
+                delete: deleteOpen,
                 openCapture: captureOpener(for: note.entry, from: .beside)
             )
         }
@@ -862,7 +863,7 @@ struct LibraryView: View {
             if let document = page.document {
                 DocumentView(
                     document, tag: model.picked, chrome: chrome, isKey: isMainKey,
-                    isEscapeOn: pages.page != nil && !isBlocked, pick: closeAndShow(tagged:)
+                    isEscapeOn: pages.page != nil && !isBlocked, pick: closeAndShow(tagged:), delete: deleteOpen
                 )
             } else {
                 ArticleView(
@@ -872,6 +873,7 @@ struct LibraryView: View {
                     isEscapeOn: pages.page != nil && !isBlocked,
                     isKey: isMainKey,
                     pick: closeAndShow(tagged:),
+                    delete: deleteOpen,
                     onCreated: { created in
                         pages.created(created, on: page.id)
                     },
@@ -1200,11 +1202,25 @@ struct LibraryView: View {
     }
 
     private func deleteItems(_ ids: Set<Item.ID>) {
-        actions.delete(ids) {
-            panes.remove(ids)
-            changeSelection { $0.remove(ids) }
-            pages.clearForward(to: ids)
+        actions.delete(ids) { forget(ids) }
+    }
+
+    private func deleteOpen(_ id: Item.ID) async -> Bool {
+        await actions.remove([id]) {
+            if pages.sheet != nil, pages.isShowing(capture: id) {
+                pages.closeSheet()
+            }
+            if pages.page?.entry?.id == id {
+                closePage()
+            }
+            forget([id])
         }
+    }
+
+    private func forget(_ ids: Set<Item.ID>) {
+        panes.remove(ids)
+        changeSelection { $0.remove(ids) }
+        pages.clearForward(to: ids)
     }
 
     private func createAndApplyTag(_ raw: String, to ids: Set<Item.ID>) {
@@ -1342,7 +1358,8 @@ struct LibraryView: View {
                 pick: { tag in
                     pages.closeSheet()
                     closeAndShow(tagged: tag)
-                }
+                },
+                delete: deleteOpen
             )
         case .settings:
             SettingsView(river: river, close: { pages.closeSheet() })

@@ -3,9 +3,9 @@ import RiverLibrary
 import SwiftUI
 
 @MainActor @Observable
-public final class CaptureSession: Shareable {
+public final class CaptureSession: ItemSession {
     private enum Panel {
-        case tags, share
+        case tags, options, deleting
     }
 
     private enum Step: Equatable {
@@ -63,7 +63,8 @@ public final class CaptureSession: Shareable {
         }
     }
 
-    public var isSharing: Bool { panel == .share }
+    public var isShowingOptions: Bool { panel == .options }
+    public var isAskingDelete: Bool { panel == .deleting }
     public var canShare: Bool { !shareContent.isEmpty }
 
     public var shareContent: ShareContent {
@@ -122,17 +123,22 @@ public final class CaptureSession: Shareable {
         }
     }
 
-    public func toggleSharing() {
-        if isSharing {
-            closeSharing()
-        } else if canShare {
-            withAnimation(.bar) { panel = .share }
+    public func toggleOptions() {
+        if isUsingOptions {
+            closeOptions()
+        } else if hasOptions {
+            withAnimation(.bar) { panel = .options }
         }
     }
 
-    public func closeSharing() {
-        guard isSharing else { return }
+    public func closeOptions() {
+        guard isUsingOptions else { return }
         withAnimation(.bar) { panel = nil }
+    }
+
+    public func askDelete() {
+        guard isShowingOptions, canDelete else { return }
+        withAnimation(.bar) { panel = .deleting }
     }
 
     public func leaveForEditor() {

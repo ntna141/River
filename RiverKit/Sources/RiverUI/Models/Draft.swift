@@ -75,6 +75,7 @@ public final class Draft {
 
     public private(set) var createdEntry: LibraryEntry?
     public var pendingTags: [String] = []
+    @ObservationIgnored var isBeingDeleted = false
     public private(set) var isSettled = true
     public private(set) var hasText = false
 
@@ -231,6 +232,7 @@ public final class Draft {
     }
 
     private func pull() async {
+        guard !isBeingDeleted else { return }
         do {
             switch phase {
             case .new, .gone:
@@ -241,6 +243,7 @@ public final class Draft {
                 if isSettled { show(state.text) }
             case .open(let id, let version):
                 guard let current = try await library.version(of: id) else {
+                    guard !isBeingDeleted else { return }
                     await save()
                     return markGone()
                 }

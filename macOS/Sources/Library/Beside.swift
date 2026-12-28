@@ -62,6 +62,7 @@ struct BesidePane: View {
     let focusCount: Int
     let isEscapeOn: Bool
     let pick: (String) -> Void
+    let delete: (Item.ID) async -> Bool
     let openCapture: (() -> Void)?
     @State private var toast = Toast()
 
@@ -70,7 +71,7 @@ struct BesidePane: View {
             if let document {
                 DocumentView(
                     document, tag: tag, chrome: chrome, isKey: isKey, focusCount: focusCount,
-                    isEscapeOn: isEscapeOn, pick: pick
+                    isEscapeOn: isEscapeOn, pick: pick, delete: delete
                 )
                 .id(ObjectIdentifier(document))
             } else {
@@ -78,7 +79,7 @@ struct BesidePane: View {
                     library: library, entry: note.entry, tag: tag,
                     chrome: chrome, keepsEditor: true, isEscapeOn: isEscapeOn, isKey: isKey,
                     caret: note.caret, focusCount: focusCount,
-                    pick: pick, openCapture: openCapture
+                    pick: pick, delete: delete, openCapture: openCapture
                 )
             }
         }

@@ -78,17 +78,20 @@ public struct ItemActions<Store: ItemStore> {
 
     public func delete(_ ids: Set<Item.ID>, then cleanUp: @escaping () -> Void) {
         guard !ids.isEmpty else { return }
-        Task {
-            if await store.delete(ids) {
-                cleanUp()
-                toast.show(ids.count == 1 ? "Deleted" : "Deleted \(ids.count) items", symbol: "trash") { [store, weak toast] in
-                    guard let toast else { return }
-                    ItemActions(store: store, toast: toast).restore(ids)
-                }
-            } else {
-                toast.fail("Could not delete")
-            }
+        Task { _ = await remove(ids, then: cleanUp) }
+    }
+
+    public func remove(_ ids: Set<Item.ID>, then cleanUp: () -> Void) async -> Bool {
+        guard await store.delete(ids) else {
+            toast.fail("Could not delete")
+            return false
         }
+        cleanUp()
+        toast.show(ids.count == 1 ? "Deleted" : "Deleted \(ids.count) items", symbol: "trash") { [store, weak toast] in
+            guard let toast else { return }
+            ItemActions(store: store, toast: toast).restore(ids)
+        }
+        return true
     }
 
     private func restore(_ ids: Set<Item.ID>) {

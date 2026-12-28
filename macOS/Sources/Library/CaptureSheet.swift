@@ -14,6 +14,7 @@ struct CaptureSheet: View {
     let tag: String?
     let close: () -> Void
     let pick: (String) -> Void
+    let delete: (Item.ID) async -> Bool
     private let session: CaptureSession
     private let hasStage: Bool
     @Environment(Toast.self) private var toast
@@ -22,13 +23,14 @@ struct CaptureSheet: View {
 
     init(
         _ session: CaptureSession, tag: String?, close: @escaping () -> Void,
-        pick: @escaping (String) -> Void
+        pick: @escaping (String) -> Void, delete: @escaping (Item.ID) async -> Bool
     ) {
         let prepared = session.prepared
         self.session = session
         self.tag = tag
         self.close = close
         self.pick = pick
+        self.delete = delete
         hasStage = prepared.entry.kind != .link || prepared.image != nil || !prepared.captured.isEmpty
         if hasStage {
             let margin = Self.margin(hasToggle: prepared.canToggle)
@@ -79,14 +81,15 @@ struct CaptureSheet: View {
                 .background(Palette.raised)
         }
         .frame(width: size.width, height: size.height)
-        .overlay { ShareDismissArea(session) }
+        .overlay { OptionsDismissArea(session) }
         .overlay(alignment: .bottomTrailing) {
-            SharePanel(session, toast: toast, edge: .leading)
+            OptionsPanel(session, toast: toast, edge: .leading)
                 .frame(width: Self.room, alignment: .leading)
                 .confirming(toast)
                 .padding(.bottom, bottomPadding + Control.height)
                 .padding(.trailing, Self.inset)
         }
+        .deleteQuestion(session, delete: delete)
         .background {
             Color.clear
                 .focusable()
@@ -100,8 +103,8 @@ struct CaptureSheet: View {
             }
         }
         .background(EscapeKey(isEnabled: !session.isAddingTag) {
-            if session.isSharing {
-                session.closeSharing()
+            if session.isUsingOptions {
+                session.closeOptions()
             } else {
                 close()
             }
@@ -156,7 +159,7 @@ struct CaptureSheet: View {
                         .padding(.top, 4)
                 }
                 Spacer(minLength: 0)
-                CloseButton(action: close, isEscapeOn: !session.isAddingTag && !session.isSharing, isFilled: false)
+                CloseButton(action: close, isEscapeOn: !session.isAddingTag && !session.isUsingOptions, isFilled: false)
                     .offset(y: -3)
             }
             ItemFacts(
@@ -171,7 +174,7 @@ struct CaptureSheet: View {
             CaptureNotes(session, focus: $focus)
                 .frame(maxHeight: .infinity)
             HStack(spacing: 8) {
-                ShareButton(session, in: .sheet)
+                OptionsButton(session, in: .sheet)
                 Spacer(minLength: 0)
                 EditorButton(session)
             }

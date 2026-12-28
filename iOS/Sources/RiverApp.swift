@@ -81,7 +81,7 @@ private struct FuzzEditorRoot: View {
             }
             .navigationDestination(for: Int.self) { idx in
                 if let library, entries.indices.contains(idx) {
-                    ArticleView(library: library, entry: entries[idx], activeTag: nil, pick: { _ in })
+                    ArticleView(library: library, entry: entries[idx], activeTag: nil, pick: { _ in }, delete: { _ in false })
                         .environment(toast)
                 }
             }

@@ -83,7 +83,7 @@ enum NotchMode: NotchContent {
         if case .capture = self { true } else { false }
     }
 
-    @MainActor var shared: (any Shareable)? {
+    @MainActor var shared: (any ItemSession)? {
         switch self {
         case .search: nil
         case .note(let session): session.editing
@@ -217,8 +217,8 @@ struct NotchRootView: View {
                 .onTapGesture {
                     if screen.panel == .add {
                         screen.close(.add)
-                    } else if let shared = state.mode.shared, shared.isSharing {
-                        shared.closeSharing()
+                    } else if let shared = state.mode.shared, shared.isUsingOptions {
+                        shared.closeOptions()
                     } else {
                         onDismiss()
                     }
@@ -274,7 +274,7 @@ struct NotchRootView: View {
         .onChange(of: state.isExpanded) { _, isExpanded in
             if !isExpanded {
                 closeTagPicker()
-                state.mode.shared?.closeSharing()
+                state.mode.shared?.closeOptions()
             }
         }
         .onChange(of: state.mode.kind) { screen.closePanel() }
@@ -309,13 +309,20 @@ struct NotchRootView: View {
                             .contentShape(.rect)
                             .onTapGesture { screen.close(.add) }
                     } else if let shared = state.mode.shared {
-                        ShareDismissArea(shared)
+                        OptionsDismissArea(shared)
                     }
                 }
                 .overlay(alignment: .topTrailing) {
                     OpenInRiverButton(icon: bridge.riverAppIcon, action: onOpenInRiver)
                         .frame(height: Corner.height)
                         .padding(EdgeInsets(top: Corner.top, leading: 0, bottom: 0, trailing: Corner.inset))
+                }
+                .overlay {
+                    if let shared = state.mode.shared {
+                        Color.clear
+                            .deleteQuestion(shared, delete: deleteOpen)
+                            .id(ObjectIdentifier(shared))
+                    }
                 }
                 .transition(.opacity)
             }
@@ -570,6 +577,14 @@ struct NotchRootView: View {
         actions.toggleTag([target.entry.id], tag: tag, add: add)
     }
 
+    private func deleteOpen(_ id: Item.ID) async -> Bool {
+        await actions.remove([id]) {
+            if state.mode.note?.draft.id == id {
+                onBackToSearch()
+            }
+        }
+    }
+
     private func closeTagPicker() {
         screen.closePanel()
         switch state.mode {
@@ -655,7 +670,7 @@ struct NotchRootView: View {
 
     @ViewBuilder private var sharePanel: some View {
         if let shared = state.mode.shared {
-            SharePanel(shared, toast: state.toast)
+            OptionsPanel(shared, toast: state.toast)
                 .fixedSize()
                 .padding(.bottom, Toolbar.barHeight)
         }
@@ -706,10 +721,10 @@ struct NotchRootView: View {
             ToolButton(symbol: "plus", help: "Add", isActive: screen.panel == .add) { screen.toggle(.add) }
                 .toolbarGroup()
         case .note(let session):
-            ShareButton(session.editing)
+            OptionsButton(session.editing)
                 .toolbarGroup()
         case .capture(let session):
-            ShareButton(session)
+            OptionsButton(session)
                 .toolbarGroup()
         }
     }
@@ -747,16 +762,16 @@ struct NotchRootView: View {
         case .note(let session):
             if session.editing.isFinding {
                 session.editing.closeFind()
-            } else if session.editing.isSharing {
-                session.editing.closeSharing()
+            } else if session.editing.isUsingOptions {
+                session.editing.closeOptions()
             } else if session.openedDirectly {
                 onDismiss()
             } else {
                 onBackToSearch()
             }
         case .capture(let session):
-            if session.isSharing {
-                session.closeSharing()
+            if session.isUsingOptions {
+                session.closeOptions()
             } else {
                 onBackToSearch()
             }

@@ -8,6 +8,7 @@ struct CaptureSheet: View {
 
     let activeTag: String?
     let pick: (String) -> Void
+    let delete: (Item.ID) async -> Bool
 
     @Environment(\.dismiss) private var dismiss
     @Environment(Toast.self) private var toast
@@ -21,11 +22,13 @@ struct CaptureSheet: View {
         prepared: PreparedCapture,
         activeTag: String?,
         pick: @escaping (String) -> Void,
+        delete: @escaping (Item.ID) async -> Bool,
         createNote: @escaping @MainActor (FileID) async throws -> Void,
         openEditor: @escaping @MainActor () async -> Bool
     ) {
         self.activeTag = activeTag
         self.pick = pick
+        self.delete = delete
         _session = State(initialValue: CaptureSession(
             library: library, prepared: prepared, createNote: createNote, openEditor: openEditor
         ))
@@ -61,14 +64,15 @@ struct CaptureSheet: View {
             footer
         }
         .background((isReading ? Palette.well : Palette.raised).ignoresSafeArea())
-        .overlay { ShareDismissArea(session) }
+        .overlay { OptionsDismissArea(session) }
         .overlay(alignment: .bottomLeading) {
-            SharePanel(session, toast: toast, edge: .leading)
+            OptionsPanel(session, toast: toast, edge: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .confirming(toast)
                 .padding(.horizontal, 20)
                 .padding(.bottom, Self.footerBottom + Control.height)
         }
+        .deleteQuestion(session, delete: delete)
         .fullScreenCover(isPresented: $isZoomed) {
             if let image = prepared.image {
                 ZoomableImageViewer(image: image)
@@ -192,7 +196,7 @@ struct CaptureSheet: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            ShareButton(session, in: .sheet)
+            OptionsButton(session, in: .sheet)
             if isReading {
                 CreateNoteButton(session)
             } else {

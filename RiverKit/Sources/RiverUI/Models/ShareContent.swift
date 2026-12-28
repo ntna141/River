@@ -5,16 +5,6 @@ import UIKit
 #endif
 import RiverLibrary
 
-@MainActor
-public protocol Shareable: AnyObject {
-    var shareSheet: ShareSheet { get }
-    var shareContent: ShareContent { get }
-    var isSharing: Bool { get }
-    var canShare: Bool { get }
-    func toggleSharing()
-    func closeSharing()
-}
-
 public struct ShareContent {
     struct Picture {
         static let longestSide = 8192

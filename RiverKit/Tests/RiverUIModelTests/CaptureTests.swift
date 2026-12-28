@@ -95,17 +95,17 @@ import UniformTypeIdentifiers
             let (entry, _) = try await screenshot(library, try picture(300, 200, in: directory))
             let capture = await PreparedCapture.prepare(entry: entry, scale: 2, library: library)
             let session = CaptureSession(library: library, prepared: capture, createNote: { _ in })
-            session.toggleSharing()
-            #expect(session.isSharing && !session.isAddingTag)
+            session.toggleOptions()
+            #expect(session.isShowingOptions && !session.isAddingTag)
             session.isAddingTag = true
-            #expect(session.isAddingTag && !session.isSharing)
-            session.closeSharing()
+            #expect(session.isAddingTag && !session.isShowingOptions)
+            session.closeOptions()
             #expect(session.isAddingTag)
-            session.toggleSharing()
+            session.toggleOptions()
             session.isAddingTag = false
-            #expect(session.isSharing)
-            session.toggleSharing()
-            #expect(!session.isSharing)
+            #expect(session.isShowingOptions)
+            session.toggleOptions()
+            #expect(!session.isShowingOptions)
         }
     }
 

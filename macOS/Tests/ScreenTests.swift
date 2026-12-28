@@ -59,9 +59,9 @@ import Testing
             for tab in ["Text", "Preview"] where Screen.labels(in: sheet).contains(tab) {
                 try await Screen.press(tab, in: sheet)
             }
-            try await Screen.press("Share", in: sheet)
+            try await Screen.press("Options", in: sheet)
             try await Screen.shows("Share…", in: sheet)
-            try await Screen.press("Share", in: sheet)
+            try await Screen.press("Options", in: sheet)
             let tags = try await Screen.popover(from: sheet) { try await Screen.press("Add tag", in: sheet) }
             try await Screen.press("#two", in: tags)
             #expect(try await eventually { try await stage.library.item(id).tags.contains("two") })
@@ -75,7 +75,7 @@ import Testing
         try await withStage { stage in
             stage.open(try await Capture.link.add(to: stage.library, in: stage.directory))
             let sheet = try await stage.sheet()
-            try await Screen.shows("Share", in: sheet)
+            try await Screen.shows("Options", in: sheet)
             Screen.escape(sheet)
             #expect(try await stage.sheetCloses())
         }
@@ -108,8 +108,41 @@ import Testing
             }
             try await Screen.press("Find in note", in: window)
             try await Screen.shows("Match Case", in: window)
-            try await Screen.press("Share", in: window)
+            try await Screen.press("Options", in: window)
             try await Screen.shows("Share…", in: window)
+        }
+    }
+
+    @Test func aNoteIsDeletedFromItsOptions() async throws {
+        try await withStage { stage in
+            let id = try await stage.library.add("# A note\n\nwords")
+            stage.open(id)
+            let window = stage.window
+            try await Screen.press("Options", in: window)
+            try await Screen.press("Delete note…", in: window)
+            try await Screen.shows("Cancel", in: window)
+            Screen.escape(window)
+            try await Screen.hides("Cancel", in: window)
+            try await Screen.shows("Find in note", in: window)
+            #expect(try await stage.library.trashed().isEmpty)
+            try await Screen.press("Options", in: window)
+            try await Screen.press("Delete note…", in: window)
+            try await Screen.press("Delete", in: window)
+            #expect(try await eventually { try await stage.library.trashed().map(\.id) == [id] })
+            try await Screen.hides("Find in note", in: window)
+        }
+    }
+
+    @Test func aCaptureIsDeletedFromItsOptions() async throws {
+        try await withStage { stage in
+            let id = try await Capture.link.add(to: stage.library, in: stage.directory)
+            stage.open(id)
+            let sheet = try await stage.sheet()
+            try await Screen.press("Options", in: sheet)
+            try await Screen.press("Delete link…", in: sheet)
+            try await Screen.press("Delete", in: sheet)
+            #expect(try await stage.sheetCloses())
+            #expect(try await stage.library.trashed().map(\.id) == [id])
         }
     }
 
@@ -174,9 +207,9 @@ import Testing
             stage.open(id)
             try await Screen.shows("Show text", in: window)
             #expect(window.attachedSheet == nil)
-            try await Screen.press("Share", in: window)
+            try await Screen.press("Options", in: window)
             try await Screen.shows("Share…", in: window)
-            try await Screen.press("Share", in: window)
+            try await Screen.press("Options", in: window)
             let tags = try await Screen.popover(from: window) { try await Screen.press("Add tag", in: window) }
             try await Screen.press("#two", in: tags)
             #expect(try await eventually { try await stage.library.item(id).tags.contains("two") })

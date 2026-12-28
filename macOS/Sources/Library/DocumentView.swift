@@ -18,6 +18,7 @@ struct DocumentView: View {
     let focusCount: Int
     let isEscapeOn: Bool
     let pick: (String) -> Void
+    let delete: (Item.ID) async -> Bool
     @Environment(Toast.self) private var toast
     @State private var size = CGSize.zero
     @State private var isFinding = false
@@ -25,7 +26,7 @@ struct DocumentView: View {
 
     init(
         _ session: CaptureSession, tag: String?, chrome: ArticleView.Chrome, isKey: Bool, focusCount: Int = 0,
-        isEscapeOn: Bool, pick: @escaping (String) -> Void
+        isEscapeOn: Bool, pick: @escaping (String) -> Void, delete: @escaping (Item.ID) async -> Bool
     ) {
         self.session = session
         self.tag = tag
@@ -34,6 +35,7 @@ struct DocumentView: View {
         self.focusCount = focusCount
         self.isEscapeOn = isEscapeOn
         self.pick = pick
+        self.delete = delete
     }
 
     private var entry: LibraryEntry { session.entry }
@@ -56,7 +58,7 @@ struct DocumentView: View {
 
     private var escape: (() -> Void)? {
         guard isEscapeOn, isKey, !session.isAddingTag else { return nil }
-        if session.isSharing { return session.closeSharing }
+        if session.isUsingOptions { return session.closeOptions }
         if isFinding { return { withAnimation(.bar) { isFinding = false } } }
         if case .detail(let back, _, _) = chrome { return back }
         return nil
@@ -85,14 +87,15 @@ struct DocumentView: View {
                 }
             }
         }
-        .overlay { sharing }
+        .overlay { options }
+        .deleteQuestion(session, delete: delete)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .background(Palette.page.ignoresSafeArea())
         .background(EscapeKey(isEnabled: escape != nil) { escape?() })
         .onChange(of: focusCount) { session.reader?.focus() }
         .onChange(of: isKey) {
             if !isKey {
-                session.closeSharing()
+                session.closeOptions()
             }
         }
         .onChange(of: session.isAddingTag) { _, adding in
@@ -106,7 +109,7 @@ struct DocumentView: View {
     private var bar: some View {
         PageBar(
             chrome: chrome, width: size.width, gutter: gutter, column: .infinity, isKey: isKey,
-            isEscapeOn: isEscapeOn && isKey && !isFinding && !session.isSharing && !session.isAddingTag,
+            isEscapeOn: isEscapeOn && isKey && !isFinding && !session.isUsingOptions && !session.isAddingTag,
             moveToSide: moveToSide, closeHelp: "Close this document"
         ) {
             EntryTrail(entry, showsLink: false)
@@ -124,7 +127,7 @@ struct DocumentView: View {
 
     private var notesButton: some View {
         Button(session.showsNotes ? "Hide notes" : "Show notes", systemImage: session.showsNotes ? "chevron.down" : "chevron.up") {
-            session.closeSharing()
+            session.closeOptions()
             focus = nil
             withAnimation(.smooth(duration: 0.26)) { session.showsNotes.toggle() }
         }
@@ -233,7 +236,7 @@ struct DocumentView: View {
     }
 
     @ViewBuilder private var fileButtons: some View {
-        ShareButton(session, in: .sheet)
+        OptionsButton(session, in: .sheet)
         if let file = session.prepared.opened {
             Button("Open file", systemImage: "arrow.up.forward.app") { NSWorkspace.shared.open(file.url) }
                 .buttonStyle(.icon)
@@ -241,10 +244,10 @@ struct DocumentView: View {
         }
     }
 
-    private var sharing: some View {
-        ShareDismissArea(session)
+    private var options: some View {
+        OptionsDismissArea(session)
             .overlay(alignment: .bottomTrailing) {
-                SharePanel(session, toast: toast, edge: hasNotesBelow ? .trailing : .leading)
+                OptionsPanel(session, toast: toast, edge: hasNotesBelow ? .trailing : .leading)
                     .frame(width: Self.side - gutter - 24, alignment: hasNotesBelow ? .trailing : .leading)
                     .confirming(toast)
                     .padding(.bottom, hasNotesBelow ? notesHeight - 8 : Self.footer + Control.height)

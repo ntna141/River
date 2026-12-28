@@ -20,14 +20,18 @@ final class ExportUITests: XCTestCase {
         add(attachment)
     }
 
-    private func export(_ row: String) {
+    private func writeNote() {
         app.buttons["Add"].tap()
         app.buttons["New note"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         app.typeText("Harbour log\nQuiet water")
         app.buttons["Hide keyboard"].tap()
-        XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 3))
-        app.buttons["Share"].tap()
+        XCTAssertTrue(app.buttons["Options"].waitForExistence(timeout: 3))
+    }
+
+    private func export(_ row: String) {
+        writeNote()
+        app.buttons["Options"].tap()
         XCTAssertTrue(app.buttons[row].waitForExistence(timeout: 3))
         Thread.sleep(forTimeInterval: 0.6)
         keep("panel")
@@ -43,5 +47,25 @@ final class ExportUITests: XCTestCase {
 
     func testANoteIsExportedAsMarkdown() {
         export("Export Markdown…")
+    }
+
+    func testANoteIsDeletedFromItsOptions() {
+        writeNote()
+        app.buttons["Options"].tap()
+        XCTAssertTrue(app.buttons["Delete note…"].waitForExistence(timeout: 3), "There is no delete option")
+        Thread.sleep(forTimeInterval: 0.6)
+        keep("options")
+        app.buttons["Delete note…"].tap()
+        XCTAssertTrue(app.staticTexts["Delete note?"].waitForExistence(timeout: 3), "The question did not open")
+        Thread.sleep(forTimeInterval: 0.6)
+        keep("question")
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.staticTexts["Delete note?"].waitForNonExistence(timeout: 3), "The question stayed open")
+        app.buttons["Options"].tap()
+        app.buttons["Delete note…"].tap()
+        app.buttons["Delete"].tap()
+        XCTAssertTrue(app.staticTexts["Deleted"].waitForExistence(timeout: 5), "The note was not deleted")
+        XCTAssertTrue(app.buttons["Add"].waitForExistence(timeout: 3), "The library did not come back")
+        keep("deleted")
     }
 }

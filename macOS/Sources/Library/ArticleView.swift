@@ -37,6 +37,7 @@ struct ArticleView: View {
     let pick: (String) -> Void
     let caret: MarkdownEditor.Controller.Place?
     let focusCount: Int
+    let delete: (Item.ID) async -> Bool
     let openCapture: (() -> Void)?
     private let fallbackDay: String
     @Environment(Toast.self) private var toast
@@ -52,6 +53,7 @@ struct ArticleView: View {
         chrome: Chrome, keepsEditor: Bool = false, isEscapeOn: Bool = true, isKey: Bool = true,
         caret: MarkdownEditor.Controller.Place? = nil, focusCount: Int = 0,
         pick: @escaping (String) -> Void,
+        delete: @escaping (Item.ID) async -> Bool,
         onCreated: ((LibraryEntry) -> Void)? = nil,
         openCapture: (() -> Void)? = nil
     ) {
@@ -62,6 +64,7 @@ struct ArticleView: View {
         self.isEscapeOn = isEscapeOn
         self.isKey = isKey
         self.pick = pick
+        self.delete = delete
         self.caret = caret
         self.focusCount = focusCount
         self.openCapture = openCapture
@@ -85,8 +88,8 @@ struct ArticleView: View {
         switch session.input {
         case .finding:
             return session.closeFind
-        case .sharing:
-            return session.closeSharing
+        case .options, .askingDelete:
+            return session.closeOptions
         case .addingTag:
             return nil
         case .writing:
@@ -131,7 +134,7 @@ struct ArticleView: View {
                 action: { escapeAction?() }
             )
         )
-        .overlay { ShareDismissArea(session) }
+        .overlay { OptionsDismissArea(session) }
         .overlay(alignment: .bottom) {
             if draft.isLoaded && !draft.isGone && isKey {
                 tools
@@ -139,9 +142,10 @@ struct ArticleView: View {
             }
         }
         .animation(.bar, value: isKey)
+        .deleteQuestion(session, delete: delete)
         .onChange(of: isKey) {
             if !isKey {
-                session.closeSharing()
+                session.closeOptions()
             }
         }
         .onAppear { note.reportFailures(to: toast) }
@@ -216,10 +220,10 @@ struct ArticleView: View {
     private var tools: some View {
         HStack(spacing: Toolbar.gap) {
             FormattingToolbar(controller: controller)
-            ShareButton(session)
+            OptionsButton(session)
                 .toolbarGroup()
                 .overlay(alignment: .bottomTrailing) {
-                    SharePanel(session, toast: toast)
+                    OptionsPanel(session, toast: toast)
                         .fixedSize()
                         .padding(.bottom, Toolbar.barHeight)
                 }

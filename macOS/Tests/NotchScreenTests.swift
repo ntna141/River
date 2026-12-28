@@ -74,6 +74,20 @@ import Testing
         }
     }
 
+    @Test func aNoteIsDeletedFromItsOptions() async throws {
+        try await withNotch { stage, notch in
+            let id = try await stage.library.add("# A note\n\nwords")
+            try await stage.library.add("# Another note")
+            notch.open(try await entry(id, in: stage.library))
+            let panel = try await panel()
+            try await Screen.press("Options", in: panel)
+            try await Screen.press("Delete note…", in: panel)
+            try await Screen.press("Delete", in: panel)
+            #expect(try await eventually { try await stage.library.trashed().map(\.id) == [id] })
+            #expect(try await eventually { !Screen.cards(in: panel).isEmpty })
+        }
+    }
+
     @Test func aNewNoteOpensAndGoesBackToSearch() async throws {
         try await withNotch { stage, notch in
             try await stage.library.add("# A note")

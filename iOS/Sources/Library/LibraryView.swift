@@ -146,7 +146,8 @@ struct LibraryView: View {
                     pick: { tag in
                         path.removeAll()
                         model.navigate(kind: nil, tag: tag)
-                    }
+                    },
+                    delete: deleteOpen
                 )
                 .environment(toast)
             }
@@ -627,6 +628,7 @@ struct LibraryView: View {
                     sheet = nil
                     model.navigate(kind: nil, tag: tag)
                 },
+                delete: deleteOpen,
                 createNote: { file in
                     let note = try await model.note(from: file, of: entry)
                     sheet = nil
@@ -750,6 +752,14 @@ struct LibraryView: View {
 
     private func deleteItems(_ ids: Set<Item.ID>) {
         actions.delete(ids) { screen.remove(ids) }
+    }
+
+    private func deleteOpen(_ id: Item.ID) async -> Bool {
+        await actions.remove([id]) {
+            sheet = nil
+            path.removeAll()
+            screen.remove([id])
+        }
     }
 }
 
