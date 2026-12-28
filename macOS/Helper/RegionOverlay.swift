@@ -67,6 +67,7 @@ final class RegionOverlay {
             panel.canHide = false
             panel.isReleasedWhenClosed = false
             panel.sharingType = .none
+            panel.ignoresMouseEvents = false
             panel.acceptsMouseMovedEvents = true
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
 

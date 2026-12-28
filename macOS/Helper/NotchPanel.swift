@@ -95,6 +95,7 @@ final class NotchPanelController: NSObject {
 
     func openLast() {
         guard !state.window.isActive else { return }
+        bridge.resumed()
         switch left {
         case .search:
             openSearch()

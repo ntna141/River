@@ -8,10 +8,9 @@ struct CatchVisual: View {
     let stage: CatchStage
     let chrome: ChromeExtension
     let trial: CatchTrial
-    let drill: ChordDrill
     let shortcuts: ShortcutStore
 
-    private static let red = Color(red: 0.93, green: 0.35, blue: 0.29)
+    static let red = Color(red: 0.93, green: 0.35, blue: 0.29)
     private static let faint = Color.secondary.opacity(0.35)
 
     var body: some View {
@@ -23,10 +22,10 @@ struct CatchVisual: View {
                 WindowShape(outline: Self.red).pulsing(from: 0.35, every: 1.2)
             case .chrome:
                 extensionScene
-            case .press:
-                pressScene
             case .page:
                 pageScene
+            case .sorting:
+                SortingView()
             case .search:
                 NotchScene(
                     symbol: "magnifyingglass", keys: shortcuts[.search], typed: trial.hasSearched ? trial.query : nil, isDone: trial.hasSearched,
@@ -37,7 +36,11 @@ struct CatchVisual: View {
                     symbol: "square.and.pencil", keys: shortcuts[.note], typed: nil, isDone: trial.isNoteWritten,
                     examples: ["Call Ben about Friday", "Idea: a tag for recipes", "Read the river piece again"]
                 )
-            case .intro, .ready, .finished:
+            case .resume:
+                NotchScene(
+                    symbol: "square.and.pencil", keys: shortcuts[.notch], typed: "Call Ben about Friday", isDone: trial.hasResumed, examples: []
+                )
+            case .intro, .tour, .ready, .finished:
                 Keys(text: shortcuts[.capture].spacedLabel)
             }
         }
@@ -50,44 +53,21 @@ struct CatchVisual: View {
             .overlay {
                 ZStack(alignment: .bottomTrailing) {
                     Image(systemName: chrome.isConnected ? "puzzlepiece.extension.fill" : "puzzlepiece.extension")
-                        .font(.system(size: 34, weight: .medium))
+                        .font(.system(size: 64, weight: .medium))
                         .foregroundStyle(chrome.isConnected ? AnyShapeStyle(.primary) : AnyShapeStyle(Self.faint))
                         .pulsing(from: chrome.isConnected ? 1 : 0.35, every: 1.2)
                     if chrome.isConnected {
                         Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 15, weight: .bold))
+                            .font(.system(size: 26, weight: .bold))
                             .foregroundStyle(Palette.good)
                             .background(Palette.raised, in: Circle())
-                            .offset(x: 7, y: 4)
+                            .offset(x: 11, y: 7)
                             .transition(.scale.combined(with: .opacity))
                     }
                 }
-                .padding(.top, 20)
+                .padding(.top, 38)
             }
             .animation(.spring(duration: 0.4, bounce: 0.3), value: chrome.isConnected)
-    }
-
-    private var pressScene: some View {
-        VStack(spacing: 30) {
-            WindowShape(text: .still, outline: drill.isHolding || drill.result == .captured ? AnyShapeStyle(Self.red) : AnyShapeStyle(Self.faint))
-                .overlay(alignment: .bottom) {
-                    if let result = drill.result {
-                        Pill(
-                            symbol: result == .captured ? "checkmark" : "xmark",
-                            title: result == .captured ? "Captured" : "Not captured"
-                        )
-                        .offset(y: 13)
-                        .transition(.scale(scale: 0.92, anchor: .bottom).combined(with: .opacity))
-                    }
-                }
-            HStack(spacing: 10) {
-                ForEach(drill.caps, id: \.glyph) { cap in
-                    KeyCap(glyph: cap.glyph, isDown: drill.held.contains(cap.key))
-                }
-            }
-        }
-        .animation(.spring(duration: 0.35, bounce: 0.2), value: drill.result)
-        .animation(.easeOut(duration: 0.1), value: drill.held)
     }
 
     @ViewBuilder private var pageScene: some View {
@@ -97,10 +77,56 @@ struct CatchVisual: View {
         } else {
             WindowShape(text: .still, outline: Self.red, hasBar: chrome.hasBrowser, isExtended: chrome.hasBrowser)
                 .overlay(alignment: .bottom) {
-                    Pill(symbol: "checkmark", title: "Captured").offset(y: 13)
+                    Pill(symbol: "checkmark", title: "Captured").offset(y: 16)
                 }
                 .transition(.opacity)
         }
+    }
+}
+
+struct RegionScene: View {
+    let isDone: Bool
+    let tint: Color
+
+    private static let full = CGSize(width: 212, height: 112)
+
+    var body: some View {
+        WindowShape(text: .still, outline: .secondary.opacity(0.35))
+            .overlay(alignment: .topLeading) {
+                Group {
+                    if isDone {
+                        selection(1)
+                    } else {
+                        Color.clear.phaseAnimator([0.12, 1, 1]) { _, share in
+                            selection(share)
+                        } animation: { _ in .easeInOut(duration: 1.1) }
+                    }
+                }
+                .frame(width: Self.full.width, height: Self.full.height, alignment: .topLeading)
+                .offset(x: 90, y: 72)
+            }
+            .overlay(alignment: .bottom) {
+                if isDone {
+                    Pill(symbol: "checkmark", title: "Captured")
+                        .offset(y: 16)
+                        .transition(.scale(scale: 0.92, anchor: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.spring(duration: 0.35, bounce: 0.2), value: isDone)
+    }
+
+    private func selection(_ share: Double) -> some View {
+        Rectangle()
+            .fill(tint.opacity(0.12))
+            .overlay(Rectangle().strokeBorder(tint, lineWidth: 1.5))
+            .overlay(alignment: .bottomTrailing) {
+                Image(systemName: "plus")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(Palette.ink)
+                    .offset(x: 11, y: 11)
+            }
+            .frame(width: Self.full.width * share, height: Self.full.height * share)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
@@ -109,57 +135,32 @@ private struct Keys: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 36, weight: .semibold))
+            .font(.system(size: 46, weight: .semibold))
             .pulsing(to: 0.3, every: 1.4)
     }
 }
 
-private struct KeyCap: View {
-    let glyph: String
-    let isDown: Bool
-
-    private static let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
-
-    var body: some View {
-        Text(glyph)
-            .font(.system(size: 24, weight: .semibold))
-            .foregroundStyle(isDown ? Palette.raised : Palette.ink)
-            .frame(width: 58, height: 58)
-            .background {
-                if isDown {
-                    Self.shape.fill(Palette.ink)
-                } else {
-                    Self.shape
-                        .fill(Palette.raised)
-                        .shadow(color: Palette.lift, radius: 3, y: 1)
-                    Self.shape.strokeBorder(Palette.edge)
-                }
-            }
-            .scaleEffect(isDown ? 0.94 : 1)
-    }
-}
-
-private struct Pill: View {
+struct Pill: View {
     let symbol: String
     let title: String
 
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: symbol)
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 12, weight: .semibold))
             Text(title)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
         }
         .foregroundStyle(Palette.ink)
         .lineLimit(1)
         .fixedSize()
-        .padding(.horizontal, 11)
-        .frame(height: 27)
+        .padding(.horizontal, 13)
+        .frame(height: 32)
         .surface(RoundedRectangle(cornerRadius: 9, style: .continuous), radius: 8, y: 3)
     }
 }
 
-private struct WindowShape<Outline: ShapeStyle>: View {
+struct WindowShape<Outline: ShapeStyle>: View {
     enum Lines {
         case none, still, reading
     }
@@ -169,23 +170,23 @@ private struct WindowShape<Outline: ShapeStyle>: View {
     var hasBar = false
     var isExtended = false
 
-    private let lines: [CGFloat] = [92, 126, 109, 74]
+    private let lines: [CGFloat] = [188, 262, 224, 150]
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 12)
+        RoundedRectangle(cornerRadius: 16)
             .strokeBorder(outline, lineWidth: 2)
-            .frame(width: 172, height: 120)
+            .frame(width: 352, height: 220)
             .overlay(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 0) {
                     if hasBar {
                         bar
                     }
                     if text != .none {
-                        VStack(alignment: .leading, spacing: 11) {
+                        VStack(alignment: .leading, spacing: 20) {
                             ForEach(hasBar ? Array(lines.dropLast()) : lines, id: \.self) { width in
                                 Capsule()
                                     .fill(.secondary.opacity(0.35))
-                                    .frame(width: width, height: 6)
+                                    .frame(width: width, height: 10)
                                     .overlay(alignment: .leading) {
                                         if text == .reading {
                                             Capsule()
@@ -197,8 +198,8 @@ private struct WindowShape<Outline: ShapeStyle>: View {
                                     }
                             }
                         }
-                        .padding(.top, hasBar ? 16 : 23)
-                        .padding(.leading, 18)
+                        .padding(.top, hasBar ? 34 : 50)
+                        .padding(.leading, 36)
                     }
                 }
             }
@@ -206,28 +207,28 @@ private struct WindowShape<Outline: ShapeStyle>: View {
 
     private var bar: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
+            HStack(spacing: 6) {
                 ForEach(0..<3, id: \.self) { _ in
                     Circle()
                         .fill(.secondary.opacity(0.35))
-                        .frame(width: 5, height: 5)
+                        .frame(width: 9, height: 9)
                 }
                 Capsule()
                     .fill(.secondary.opacity(0.2))
-                    .frame(height: 8)
-                    .padding(.leading, 6)
+                    .frame(height: 14)
+                    .padding(.leading, 10)
                 Image(systemName: isExtended ? "puzzlepiece.extension.fill" : "puzzlepiece.extension")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(isExtended ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary.opacity(0.5)))
             }
-            .padding(.horizontal, 12)
-            .frame(height: 26)
+            .padding(.horizontal, 18)
+            .frame(height: 42)
             Rectangle()
                 .fill(.secondary.opacity(0.2))
                 .frame(height: 1)
                 .padding(.horizontal, 2)
         }
-        .frame(width: 172)
+        .frame(width: 352)
     }
 }
 
@@ -238,19 +239,19 @@ private struct NotchScene: View {
     let isDone: Bool
     let examples: [String]
 
-    private static let shape = UnevenRoundedRectangle(bottomLeadingRadius: 18, bottomTrailingRadius: 18, style: .continuous)
+    private static let shape = UnevenRoundedRectangle(bottomLeadingRadius: 26, bottomTrailingRadius: 26, style: .continuous)
 
     var body: some View {
         ZStack(alignment: .top) {
             Keys(text: keys.spacedLabel)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.top, 70)
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 7) {
+                .padding(.top, 110)
+            VStack(alignment: .leading, spacing: 15) {
+                HStack(spacing: 10) {
                     Image(systemName: isDone ? "checkmark" : symbol)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(isDone ? Palette.good : .white.opacity(0.55))
-                        .frame(width: 14)
+                        .frame(width: 20)
                     if let typed {
                         Text(typed)
                     } else {
@@ -258,18 +259,18 @@ private struct NotchScene: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
-                ForEach([150, 112] as [CGFloat], id: \.self) { width in
+                ForEach([236, 176] as [CGFloat], id: \.self) { width in
                     Capsule()
                         .fill(.white.opacity(0.14))
-                        .frame(width: width, height: 6)
-                        .padding(.leading, 21)
+                        .frame(width: width, height: 9)
+                        .padding(.leading, 30)
                 }
             }
-            .padding(EdgeInsets(top: 18, leading: 16, bottom: 18, trailing: 16))
-            .frame(width: 226)
+            .padding(EdgeInsets(top: 26, leading: 24, bottom: 28, trailing: 24))
+            .frame(width: 360)
             .background(.black, in: Self.shape)
             .overlay(Self.shape.strokeBorder(.white.opacity(0.1)))
             .animation(.easeOut(duration: 0.2), value: isDone)

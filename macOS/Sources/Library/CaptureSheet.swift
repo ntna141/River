@@ -18,7 +18,9 @@ struct CaptureSheet: View {
     private let session: CaptureSession
     private let hasStage: Bool
     @Environment(Toast.self) private var toast
+    @Environment(CaptureTour.self) private var tour
     @State private var size: CGSize
+    @State private var hasWritten: Bool
     @FocusState private var focus: CaptureField?
 
     init(
@@ -31,6 +33,7 @@ struct CaptureSheet: View {
         self.close = close
         self.pick = pick
         self.delete = delete
+        _hasWritten = State(initialValue: Self.hasWords(session.draft.body))
         hasStage = prepared.entry.kind != .link || prepared.image != nil || !prepared.captured.isEmpty
         if hasStage {
             let margin = Self.margin(hasToggle: prepared.canToggle)
@@ -74,6 +77,7 @@ struct CaptureSheet: View {
                                 .frame(height: Self.footerHeight)
                         }
                     }
+                    .disabled(isOnTour && !tour.hasSeenEditor)
             }
             details
                 .frame(width: Self.side)
@@ -88,6 +92,11 @@ struct CaptureSheet: View {
                 .confirming(toast)
                 .padding(.bottom, bottomPadding + Control.height)
                 .padding(.trailing, Self.inset)
+        }
+        .overlayPreferenceValue(CaptureControlKey.self) { controls in
+            if isOnTour {
+                CaptureTourTips(tour: tour, controls: controls, hasNotes: hasWritten, showsText: session.showsText)
+            }
         }
         .deleteQuestion(session, delete: delete)
         .background {
@@ -112,7 +121,27 @@ struct CaptureSheet: View {
         .task {
             await session.follow()
         }
+        .task(id: session.draft.body) {
+            guard Self.hasWords(session.draft.body) else {
+                hasWritten = false
+                return
+            }
+            guard !hasWritten else { return }
+            try? await Task.sleep(for: .seconds(0.8))
+            if !Task.isCancelled {
+                hasWritten = true
+            }
+        }
+        .onAppear {
+            if isOnTour, !tour.hasSeenEditor, !hasWritten {
+                focus = .notes
+            }
+        }
     }
+
+    private static func hasWords(_ text: String) -> Bool { !text.allSatisfy(\.isWhitespace) }
+
+    private var isOnTour: Bool { tour.leads(to: entry.id) }
 
     private var isLong: Bool {
         PreparedCapture.isLong(entry.picture?.aspect ?? 1.5)
@@ -175,8 +204,10 @@ struct CaptureSheet: View {
                 .frame(maxHeight: .infinity)
             HStack(spacing: 8) {
                 OptionsButton(session, in: .sheet)
+                    .disabled(isOnTour)
                 Spacer(minLength: 0)
                 EditorButton(session)
+                    .disabled(isOnTour && !hasWritten)
             }
             .padding(.top, 16)
         }

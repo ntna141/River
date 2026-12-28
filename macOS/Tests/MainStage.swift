@@ -48,6 +48,7 @@ import SwiftUI
         prepareApp()
         PaneLayout(tokens: [], widths: []).save()
         UserDefaults.standard.removeObject(forKey: PreferenceKey.besideDocuments)
+        UserDefaults.standard.removeObject(forKey: PreferenceKey.practiceCaptures)
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("river-\(UUID().uuidString.prefix(8))")
         river = try River(directory: directory, model: model)
         delegate = AppDelegate(river: .success(river), helper: HelperBridge(socketURL: directory.appendingPathComponent("h.sock")))
@@ -141,6 +142,22 @@ struct MissingControl: Error {
             )
             return event.map(window.performKeyEquivalent) ?? false
         }) else { throw MissingControl(wanted: "a split shortcut", shown: labels(in: window)) }
+    }
+
+    static func command(_ key: String, keyCode: UInt16, in window: NSWindow) -> Bool {
+        press(key, modifiers: .command, keyCode: keyCode, in: window).map(window.performKeyEquivalent) ?? false
+    }
+
+    static func type(_ key: String, keyCode: UInt16, in window: NSWindow) {
+        if let event = press(key, modifiers: [], keyCode: keyCode, in: window) { window.sendEvent(event) }
+    }
+
+    private static func press(_ key: String, modifiers: NSEvent.ModifierFlags, keyCode: UInt16, in window: NSWindow) -> NSEvent? {
+        NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false,
+            keyCode: keyCode
+        )
     }
 
     static func popover(from window: NSWindow, _ open: () async throws -> Void) async throws -> NSWindow {

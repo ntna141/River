@@ -23,7 +23,9 @@ struct LibraryView: View {
     let progress: CatchProgress
     let settings: SettingsRequest
     let request: LibraryRequest
+    let isCovered: Bool
     @Environment(Updater.self) private var updates
+    @Environment(CaptureTour.self) private var tour
     @Environment(\.displayScale) private var displayScale
     @Environment(\.importQueue) private var imports
     @State private var model: LibraryModel
@@ -45,11 +47,12 @@ struct LibraryView: View {
     @AppStorage(PreferenceKey.librarySide) private var librarySide = PaneEdge.trailing
     @FocusState private var isSearching: Bool
 
-    init(river: River, progress: CatchProgress, settings: SettingsRequest, request: LibraryRequest) {
+    init(river: River, progress: CatchProgress, settings: SettingsRequest, request: LibraryRequest, isCovered: Bool) {
         self.river = river
         self.progress = progress
         self.settings = settings
         self.request = request
+        self.isCovered = isCovered
         _model = State(initialValue: LibraryModel(library: river.library))
     }
 
@@ -59,8 +62,9 @@ struct LibraryView: View {
                 paneContent(for: pane, at: index)
             }
             .background(Palette.page.ignoresSafeArea())
-            .allowsHitTesting(!isConfirming)
-            .accessibilityHidden(isConfirming)
+            .disabled(isCovered)
+            .allowsHitTesting(!isConfirming && !isCovered)
+            .accessibilityHidden(isConfirming || isCovered)
             if let question = screen.question {
                 dialogView(question)
                     .background(EscapeKey(isEnabled: true) { screen.dismissQuestion() })
@@ -114,8 +118,24 @@ struct LibraryView: View {
             }
         }
         .focusedSceneValue(settings)
+        .onChange(of: isCovered) {
+            if isCovered {
+                screen.dismissQuestion()
+                screen.closePanel()
+            }
+        }
+        .onChange(of: tour.step) { old, step in
+            guard step != .made, step != .editor else { return }
+            showWholeLibrary()
+            if old == .editor, step == .open, let item = tour.item {
+                openItem(item)
+            }
+        }
         .onChange(of: pages.page?.id) { screen.closePanel() }
-        .onChange(of: pages.sheet?.id) { screen.closePanel() }
+        .onChange(of: pages.sheet?.id) { _, sheet in
+            screen.closePanel()
+            tour.isItemOpen = sheet != nil
+        }
         .onChange(of: pages.forward?.id) { _, next in
             swipe.canForwardPage = next != nil
         }
@@ -272,11 +292,12 @@ struct LibraryView: View {
             }
             .background(Palette.window.ignoresSafeArea())
             .dropDestination(for: URL.self) { dropped, _ in
+                guard !isCovered else { return false }
                 let files = dropped.filter(\.isFileURL)
                 importFiles(files)
                 return !files.isEmpty
             } isTargeted: {
-                isDropping = $0
+                isDropping = $0 && !isCovered
             }
             .allowsHitTesting(pages.page == nil)
             .accessibilityHidden(pages.page != nil)
@@ -627,7 +648,7 @@ struct LibraryView: View {
     }
 
     private var canUseGridShortcuts: Bool {
-        isMainKey && pages.page == nil && pages.sheet == nil && !isSearching && screen.isIdle
+        isMainKey && pages.page == nil && !isBlocked && !isSearching && screen.isIdle
     }
 
     private var selectedEntries: [LibraryEntry] {
@@ -640,7 +661,7 @@ struct LibraryView: View {
     }
 
     private var isBlocked: Bool {
-        pages.sheet != nil || isConfirming
+        pages.sheet != nil || isConfirming || isCovered
     }
 
     private var bottomBar: some View {
@@ -813,7 +834,9 @@ struct LibraryView: View {
                 tagTarget = TagTarget(ids: ids, card: card)
                 screen.open(.cardTags)
             },
-            create: showsNewNote && !isCompact ? { newNote() } as () -> Void : nil
+            create: showsNewNote && !isCompact ? { newNote() } as () -> Void : nil,
+            pointed: tour.step == .open ? tour.item : nil,
+            movePointed: { tour.place = $0 }
         )
         .popover(isPresented: $screen[isShowing: .cardTags], attachmentAnchor: .rect(.rect(tagTarget.card)), arrowEdge: .trailing) {
             SelectionTagPicker(
@@ -882,6 +905,7 @@ struct LibraryView: View {
             }
         }
         .background { closeSplitKey(isEnabled: pages.page != nil) }
+        .disabled(isCovered)
         .id(page.id)
     }
 
@@ -940,7 +964,7 @@ struct LibraryView: View {
     }
 
     private func focus(_ pane: PaneID) {
-        guard !isConfirming, panes.focus(pane) else { return }
+        guard !isConfirming, !isCovered, panes.focus(pane) else { return }
         NSApp.keyWindow?.makeFirstResponder(nil)
     }
 
@@ -1270,6 +1294,13 @@ struct LibraryView: View {
         panes.focus(.home)
     }
 
+    private func showWholeLibrary() {
+        returnToGrid()
+        navigate(kind: nil, tag: nil)
+        model.search("")
+        isSearchOpen = false
+    }
+
     private func startNewNote() {
         screen.dismissQuestion()
         pages.closeSheet()
@@ -1309,6 +1340,7 @@ struct LibraryView: View {
                 model.holdUpdates()
                 do {
                     let note = try await model.note(from: file, of: entry)
+                    tour.created(note.id, from: entry.id)
                     guard pages.isShowing(capture: entry.id), let article = await prepareArticle(for: note) else {
                         model.releaseUpdates()
                         return
@@ -1318,10 +1350,13 @@ struct LibraryView: View {
                         model.releaseUpdates()
                         return
                     }
+                    tour.madeNote(from: entry.id)
                     pages.closeSheet()
                     show(.prepared(article), duration: 0.18)
                     model.releaseUpdates(after: .milliseconds(220))
-                    toast.show("Note created", symbol: "doc.text")
+                    if tour.step != .made {
+                        toast.show("Note created", symbol: "doc.text")
+                    }
                 } catch {
                     model.releaseUpdates()
                     throw error
@@ -1341,6 +1376,7 @@ struct LibraryView: View {
                     article.editor?.discard()
                     return false
                 }
+                tour.openedEditor(of: entry.id)
                 pages.closeSheet()
                 show(.prepared(article))
                 return true

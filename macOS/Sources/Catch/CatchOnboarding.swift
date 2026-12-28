@@ -1,19 +1,30 @@
 import RiverDesign
 import RiverHelperLink
+import RiverLibrary
 import RiverMacCapture
 import RiverUI
 import SwiftUI
 
 enum CatchStage: String, CaseIterable {
-    case intro, read, capture, chrome, press, page, search, note, ready, finished
+    case intro, read, capture, chrome, page, tour, sorting, search, note, resume, ready, finished
 
     var isOpen: Bool { self != .finished }
 
     var isSetup: Bool {
         switch self {
         case .intro, .read, .capture, .chrome: true
-        case .press, .page, .search, .note, .ready, .finished: false
+        case .page, .tour, .sorting, .search, .note, .resume, .ready, .finished: false
         }
+    }
+
+    static let trials: [CatchStage] = [.page, .tour, .sorting, .search, .note, .resume]
+
+    var following: CatchStage {
+        Self.trials.firstIndex(of: self).flatMap { Self.trials.dropFirst($0 + 1).first } ?? .ready
+    }
+
+    var progress: String {
+        "\((Self.trials.firstIndex(of: self) ?? 0) + 1)/\(Self.trials.count)"
     }
 
     static var saved: CatchStage {
@@ -22,29 +33,44 @@ enum CatchStage: String, CaseIterable {
 }
 
 struct CatchOnboarding: View {
+    static let size = CGSize(width: 920, height: 460)
+
     @Binding var stage: CatchStage
     let chrome: ChromeExtension
     let trial: CatchTrial
+    let practice: PracticeCaptures
     let shortcuts: ShortcutStore
     let comeBack: @MainActor () -> Void
     @AppStorage(PreferenceKey.catchPracticed) private var hasPracticed = false
     @State private var permissions = Permissions()
-    @State private var drill = ChordDrill()
 
     var body: some View {
         HStack(spacing: 0) {
-            CatchVisual(stage: stage, chrome: chrome, trial: trial, drill: drill, shortcuts: shortcuts)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            CatchVisual(stage: stage, chrome: chrome, trial: trial, shortcuts: shortcuts)
+                .frame(width: 592)
+                .frame(maxHeight: .infinity)
                 .background(Color.primary.opacity(0.04))
                 .clipped()
             card
-                .padding(EdgeInsets(top: 32, leading: 32, bottom: 24, trailing: 32))
+                .padding(EdgeInsets(top: 36, leading: 32, bottom: 28, trailing: 32))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .id(stage)
                 .transition(.opacity)
+                .overlay(alignment: .bottomLeading) {
+                    if let previous {
+                        Button("Back") {
+                            trial.passed.insert(previous)
+                            stage = previous
+                        }
+                            .buttonStyle(.quiet)
+                            .keyboardShortcut("[", modifiers: .command)
+                            .help("Back (⌘[)")
+                            .padding(EdgeInsets(top: 0, leading: 24, bottom: 28, trailing: 0))
+                            .transition(.opacity)
+                    }
+                }
         }
-        .frame(width: 620, height: 360)
-        .interactiveDismissDisabled(true)
+        .frame(width: Self.size.width, height: Self.size.height)
         .animation(.easeOut(duration: 0.3), value: stage)
         .task {
             while !Task.isCancelled {
@@ -55,16 +81,10 @@ struct CatchOnboarding: View {
         }
         .onChange(of: stage, initial: true) { _, stage in
             trial.reset()
-            if stage == .press {
-                drill.start(shortcuts[.capture])
-            } else {
-                drill.stop()
-            }
             if stage == .ready {
                 hasPracticed = true
             }
         }
-        .onDisappear(perform: drill.stop)
         .onChange(of: chrome.isConnected) { _, isConnected in
             if isConnected, stage == .chrome, chrome.isAsked {
                 comeBack()
@@ -72,10 +92,14 @@ struct CatchOnboarding: View {
         }
         .onChange(of: trial.caught) { _, caught in
             guard caught != nil, stage == .page else { return }
-            Task {
-                try? await Task.sleep(for: .seconds(1.4))
-                comeBack()
-            }
+            comeBackSoon()
+        }
+    }
+
+    private func comeBackSoon() {
+        Task {
+            try? await Task.sleep(for: .seconds(1.4))
+            comeBack()
         }
     }
 
@@ -83,14 +107,14 @@ struct CatchOnboarding: View {
         switch stage {
         case .intro:
             Card(title: "Capture") {
-                Text("Press \(key) in any app to capture \(bold("the window and its text")) in River.")
+                Text("Press \(key) anywhere.")
             } footer: {
                 Spacer()
                 Button("Set up") { stage = .read }.buttonStyle(.raised).keyboardShortcut(.defaultAction)
             }
         case .read:
             Card(title: "Read", step: "1/\(setupSteps)") {
-                Text("River needs \(bold("Accessibility")) to read the text in the window.")
+                Text("Lets River read text.")
             } status: {
                 status(for: .accessibility)
             } footer: {
@@ -99,95 +123,127 @@ struct CatchOnboarding: View {
             }
         case .capture:
             Card(title: "Capture", step: "2/\(setupSteps)") {
-                Text("River needs \(bold("Screen Recording")) to take the picture.")
+                Text("Lets River take screenshots.")
             } status: {
                 status(for: .screenRecording)
             } footer: {
                 Spacer()
-                next("Continue", to: chrome.hasBrowser ? .chrome : practice, when: permissions.screenRecording)
+                next("Continue", to: chrome.hasBrowser ? .chrome : firstTrial, when: permissions.screenRecording)
             }
         case .chrome:
             Card(title: "Chrome", step: "3/3") {
-                Text("River needs \(bold("its extension")) to read the pages you capture in Chrome.")
+                Text("Lets River read pages.")
             } status: {
-                Steps(rows: [
-                    Step(Text("Open the \(bold("Chrome Web Store"))"), isDone: chrome.isAsked || chrome.isConnected),
-                    Step(Text("Choose \(bold("Add to Chrome")), then \(bold("Add extension"))"), isDone: chrome.isConnected),
-                    Step(Text("Come back. River connects by itself"), isDone: chrome.isConnected),
-                ])
-            } footer: {
-                if chrome.isConnected {
-                    Chip(text: "Connected", symbol: "checkmark")
-                } else if chrome.isAsked {
-                    Button("Open again", systemImage: "arrow.up.right", action: chrome.add).buttonStyle(.quiet)
-                } else {
-                    Button("Add to Chrome", systemImage: "puzzlepiece.extension", action: chrome.add).buttonStyle(.raised)
+                VStack(alignment: .leading, spacing: 16) {
+                    Steps(rows: [
+                        Step(Text("Open Chrome Web Store"), isDone: chrome.isAsked || chrome.isConnected),
+                        Step(Text("Choose \(bold("Add to Chrome"))"), isDone: chrome.isConnected),
+                        Step(Text("Choose \(bold("Add extension"))"), isDone: chrome.isConnected),
+                    ])
+                    if chrome.isConnected {
+                        Chip(text: "Connected", symbol: "checkmark")
+                    } else if chrome.isAsked {
+                        Button("Open again", systemImage: "arrow.up.right", action: chrome.add).buttonStyle(.raised)
+                    } else {
+                        Button("Add to Chrome", systemImage: "puzzlepiece.extension", action: chrome.add).buttonStyle(.raised)
+                    }
                 }
-                Spacer()
-                next("Continue", to: practice, when: chrome.isConnected)
-            }
-        case .press:
-            Card(title: "Press", step: step(.press)) {
-                Text("Hold \(key), then let go. Other shortcuts with \(key) keep working.")
-            } status: {
-                Steps(rows: [
-                    Step(Text("Hold \(key) and \(bold("let go"))"), isDone: drill.hasCaptured),
-                    Step(Text("Hold \(key), \(bold("tap a letter")), let go"), isDone: drill.hasCancelled),
-                ])
             } footer: {
-                skip(to: .page)
                 Spacer()
-                next("Continue", to: .page, when: drill.hasCaptured && drill.hasCancelled)
+                next("Continue", to: firstTrial, when: chrome.isConnected)
             }
         case .page:
-            Card(title: chrome.hasBrowser ? "Page" : "Window", step: step(.page)) {
+            Card(title: chrome.hasBrowser ? "Page" : "Window", step: stage.progress) {
                 if chrome.hasBrowser {
-                    Text("Open \(bold("a page in Chrome")) and press \(key) on it.")
+                    Text("Press \(key) in Chrome.")
                 } else {
-                    Text("Switch to \(bold("another app")) and press \(key) on it.")
+                    Text("Press \(key) outside River.")
                 }
             } status: {
-                caught
+                VStack(alignment: .leading, spacing: 10) {
+                    caught
+                    if trial.caught == nil {
+                        ShortcutRecorder(shortcuts: shortcuts, target: .capture, title: "Change shortcut")
+                    }
+                }
             } footer: {
-                skip(to: .search)
+                goOn(when: trial.caught != nil)
+            }
+        case .sorting:
+            Card(title: "Sorting", step: stage.progress) {
+                EmptyView()
+            } status: {
+                VStack(alignment: .leading, spacing: 20) {
+                    Fact(symbol: "photo", title: "Screens", detail: "Pages that fit in the window stay pictures.")
+                    Fact(symbol: "doc.text", title: "Docs", detail: "Pages that run past the window become text.")
+                }
+            } footer: {
                 Spacer()
-                next("Continue", to: .search, when: trial.caught != nil)
+                next("Continue", to: stage.following, when: true)
             }
         case .search:
-            Card(title: "Search", step: step(.search)) {
-                Text("Press \(bold(shortcuts[.search].label)) in any app, then type \(bold("what you remember")).")
+            Card(title: "Search", step: stage.progress) {
+                EmptyView()
             } status: {
-                Steps(rows: [
-                    Step(Text("Open search with \(bold(shortcuts[.search].label))"), isDone: trial.isSearchOpen),
-                    Step(Text("Type \(bold("a few words"))"), isDone: trial.hasSearched),
-                ])
+                VStack(alignment: .leading, spacing: 20) {
+                    Steps(rows: [
+                        Step(Text("Press \(bold(shortcuts[.search].label))"), isDone: trial.isSearchOpen),
+                        Step(Text("Type a few words"), isDone: trial.hasSearched),
+                    ])
+                    if !trial.isSearchOpen {
+                        ShortcutRecorder(shortcuts: shortcuts, target: .search, title: "Change shortcut")
+                    }
+                }
             } footer: {
-                skip(to: .note)
-                Spacer()
-                next("Continue", to: .note, when: trial.hasSearched)
+                goOn(when: trial.hasSearched)
             }
         case .note:
-            Card(title: "Note", step: step(.note)) {
-                Text("Press \(bold(shortcuts[.note].label)) in any app and write. \(bold("It saves itself."))")
+            Card(title: "Note", step: stage.progress) {
+                Text("Saved as you type.")
             } status: {
-                Steps(rows: [
-                    Step(Text("Open a note with \(bold(shortcuts[.note].label))"), isDone: trial.isNoteOpen),
-                    Step(Text("Write \(bold("a thought"))"), isDone: trial.isNoteWritten),
-                ])
+                VStack(alignment: .leading, spacing: 20) {
+                    Steps(rows: [
+                        Step(Text("Press \(bold(shortcuts[.note].label))"), isDone: trial.isNoteOpen),
+                        Step(Text("Write something"), isDone: trial.isNoteWritten),
+                    ])
+                    if !trial.isNoteOpen {
+                        ShortcutRecorder(shortcuts: shortcuts, target: .note, title: "Change shortcut")
+                    }
+                }
             } footer: {
-                skip(to: .ready)
-                Spacer()
-                next("Continue", to: .ready, when: trial.isNoteWritten)
+                goOn(when: trial.isNoteWritten)
             }
-        case .ready, .finished:
-            Card(title: "Ready") {
-                Text("River waits in the \(bold("menu bar")). These work in any app.")
+        case .resume:
+            Card(title: "Continue", step: stage.progress) {
+                Text("Reopen what you left.")
             } status: {
-                VStack(alignment: .leading, spacing: 8) {
-                    Shortcut(keys: shortcuts[.capture].label, name: "Capture the window")
-                    Shortcut(keys: shortcuts[.search].label, name: "Search")
-                    Shortcut(keys: shortcuts[.note].label, name: "New note")
-                    Shortcut(keys: shortcuts[.notch].label, name: "Continue where you left off")
+                VStack(alignment: .leading, spacing: 20) {
+                    Steps(rows: [Step(Text("Press \(bold(shortcuts[.notch].label))"), isDone: trial.hasResumed)])
+                    if !trial.hasResumed {
+                        ShortcutRecorder(shortcuts: shortcuts, target: .notch, title: "Change shortcut")
+                    }
+                }
+            } footer: {
+                goOn(when: trial.hasResumed)
+            }
+        case .tour, .ready, .finished:
+            Card(title: "Ready") {
+                Text("Check the \(bold("menu bar")).")
+            } status: {
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Shortcut(keys: shortcuts[.capture].label, name: "Capture window")
+                        Shortcut(keys: shortcuts[.region].label, name: "Capture selection")
+                        Shortcut(keys: shortcuts[.search].label, name: "Search")
+                        Shortcut(keys: shortcuts[.note].label, name: "New note")
+                        Shortcut(keys: shortcuts[.notch].label, name: "Continue")
+                    }
+                    if !practice.ids.isEmpty {
+                        Text("Your practice captures and notes will be deleted.")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             } footer: {
                 Spacer()
@@ -199,9 +255,9 @@ struct CatchOnboarding: View {
     @ViewBuilder private var caught: some View {
         if let caught = trial.caught {
             VStack(alignment: .leading, spacing: 10) {
-                Chip(text: "Captured from \(caught.app)", symbol: "checkmark")
+                Chip(text: saved ?? "Captured from \(caught.app)", symbol: "checkmark")
                 Text(caught.title)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
@@ -212,12 +268,21 @@ struct CatchOnboarding: View {
                         .buttonStyle(.raised)
                 }
                 if let miss = trial.miss {
-                    Text(miss == .pageNotRead ? "Page not read. Stay on the window until the frame fades." : "River is still getting ready. Try again in a moment.")
-                        .font(.system(size: 12, weight: .medium))
+                    Text(miss == .pageNotRead ? "Couldn't read it. Try again." : "Still getting ready.")
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+        }
+    }
+
+    private var saved: String? {
+        switch trial.kind {
+        case .doc: "Saved as a doc"
+        case .picture: "Saved as a screenshot"
+        case .file: "Saved as a PDF"
+        case .note, .link, nil: nil
         }
     }
 
@@ -230,7 +295,7 @@ struct CatchOnboarding: View {
                 Button("Open Settings") { permissions.openSettings(for: kind) }.buttonStyle(.quiet)
             }
         } else {
-            Button("Allow") { permissions.request(kind) }.buttonStyle(.raised)
+            Button(kind == .accessibility ? "Allow Accessibility" : "Allow Screen Recording") { permissions.request(kind) }.buttonStyle(.raised)
         }
     }
 
@@ -241,30 +306,32 @@ struct CatchOnboarding: View {
             .disabled(!isAllowed)
     }
 
-    private func skip(to next: CatchStage) -> some View {
-        Button("Skip") { stage = next }.buttonStyle(.quiet)
+    @ViewBuilder private func goOn(when isDone: Bool) -> some View {
+        Spacer()
+        next("Continue", to: stage.following, when: isDone || trial.passed.contains(stage))
     }
 
     private var setupSteps: Int { chrome.hasBrowser ? 3 : 2 }
 
-    private var trials: [CatchStage] {
-        (shortcuts[.capture].isChord && shortcuts[.capture].doubled == nil ? [.press] : []) + [.page, .search, .note]
+    private var order: [CatchStage] {
+        [.intro, .read, .capture] + (chrome.hasBrowser ? [.chrome] : []) + CatchStage.trials + [.ready]
     }
 
-    private var practice: CatchStage { hasPracticed ? .ready : trials[0] }
+    private var previous: CatchStage? {
+        guard let index = order.firstIndex(of: stage), index > 0 else { return nil }
+        return order[index - 1]
+    }
+
+    private var firstTrial: CatchStage { hasPracticed ? .ready : CatchStage.trials[0] }
 
     private var key: Text { bold(shortcuts[.capture].label) }
-
-    private func step(_ stage: CatchStage) -> String {
-        "\((trials.firstIndex(of: stage) ?? 0) + 1)/\(trials.count)"
-    }
 
     private func bold(_ text: String) -> Text {
         Text(text).foregroundStyle(.primary)
     }
 }
 
-private struct Card<Message: View, Status: View, Footer: View>: View {
+struct Card<Message: View, Status: View, Footer: View>: View {
     let title: String
     var step: String?
     @ViewBuilder let message: Message
@@ -288,31 +355,31 @@ private struct Card<Message: View, Status: View, Footer: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 Text(title)
-                    .font(.system(size: 32, weight: .bold))
+                    .font(.system(size: 40, weight: .bold))
                     .kerning(-1.1)
                 Spacer()
                 if let step {
                     Text(step)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.tertiary)
                 }
             }
             message
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 18, weight: .semibold))
                 .kerning(-0.2)
                 .foregroundStyle(.secondary)
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 12)
+                .padding(.top, 14)
             status
-                .padding(.top, 18)
+                .padding(.top, 24)
             Spacer(minLength: 0)
             HStack { footer }
         }
     }
 }
 
-private struct Step {
+struct Step {
     let text: Text
     let isDone: Bool
 
@@ -322,16 +389,16 @@ private struct Step {
     }
 }
 
-private struct Steps: View {
+struct Steps: View {
     let rows: [Step]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 12) {
             ForEach(rows.indices, id: \.self) { index in
-                HStack(alignment: .top, spacing: 9) {
+                HStack(alignment: .top, spacing: 12) {
                     mark(index + 1, isDone: rows[index].isDone)
                     rows[index].text
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 1)
@@ -345,18 +412,44 @@ private struct Steps: View {
         ZStack {
             if isDone {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(Palette.good)
                     .transition(.scale.combined(with: .opacity))
             } else {
                 Text("\(number)")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(Palette.gray)
                     .transition(.opacity)
             }
         }
-        .frame(width: 18, height: 18)
+        .frame(width: 22, height: 22)
         .background(Palette.chip, in: Circle())
+    }
+}
+
+private struct Fact: View {
+    let symbol: String
+    let title: String
+    let detail: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Palette.ink)
+                .frame(width: 22, height: 20)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                Text(detail)
+                    .font(.system(size: 14, weight: .medium))
+                    .lineSpacing(2)
+                    .foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
@@ -367,16 +460,16 @@ private struct Shortcut: View {
     var body: some View {
         HStack(spacing: 10) {
             Text(keys)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Palette.body)
                 .lineLimit(1)
                 .fixedSize()
                 .padding(.horizontal, 9)
-                .frame(minWidth: 46)
+                .frame(minWidth: 60)
                 .frame(height: Control.small)
                 .background(Palette.chip, in: Control.chip)
             Text(name)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(.secondary)
         }
     }

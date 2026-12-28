@@ -41,6 +41,7 @@ struct ArticleView: View {
     let openCapture: (() -> Void)?
     private let fallbackDay: String
     @Environment(Toast.self) private var toast
+    @Environment(CaptureTour.self) private var tour
     @State private var session: NoteSession
     @State private var width: CGFloat = 0
 
@@ -151,6 +152,19 @@ struct ArticleView: View {
         .onAppear { note.reportFailures(to: toast) }
         .task { await note.follow() }
         .task { await note.loadSources() }
+        .task(id: tour.step) { await pointAtWords() }
+    }
+
+    private func pointAtWords() async {
+        var last: CGRect?
+        while !Task.isCancelled, tour.step == .editor, let item = tour.item, note.entry?.id == item {
+            let words = await controller.revealText()
+            if !Task.isCancelled, words == last, words != tour.words {
+                tour.words = words
+            }
+            last = words
+            try? await Task.sleep(for: .milliseconds(150))
+        }
     }
 
     private var gutter: CGFloat {

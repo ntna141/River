@@ -83,6 +83,7 @@ public struct CaptureNotes: View {
                     }
                 }
         }
+        .anchorPreference(key: CaptureControlKey.self, value: .bounds) { [.notes: $0] }
     }
 }
 
@@ -150,10 +151,11 @@ public struct CreateNoteButton: View {
                 .lineLimit(1)
         }
         Spacer(minLength: 12)
-        Button("Create note", systemImage: "square.and.pencil", action: session.makeNote)
+        Button("Turn into note", systemImage: "square.and.pencil", action: session.makeNote)
             .buttonStyle(.soft)
             .disabled(!session.canMakeNote)
             .help("Make a new note from this text")
+            .anchorPreference(key: CaptureControlKey.self, value: .bounds) { [.note: $0] }
     }
 }
 
@@ -165,9 +167,10 @@ public struct EditorButton: View {
     }
 
     public var body: some View {
-        Button("Open in editor", systemImage: "arrow.up.left.and.arrow.down.right", action: session.leaveForEditor)
+        Button("Expand notes", systemImage: "arrow.up.left.and.arrow.down.right", action: session.leaveForEditor)
             .buttonStyle(.soft)
             .disabled(!session.canEdit)
-            .help("Write these notes in the full editor")
+            .help("Write these notes on a full page")
+            .anchorPreference(key: CaptureControlKey.self, value: .bounds) { [.editor: $0] }
     }
 }

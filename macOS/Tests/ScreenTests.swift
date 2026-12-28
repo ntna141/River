@@ -1,4 +1,5 @@
 import AppKit
+import RiverHelperLink
 import RiverLibrary
 import RiverMacCapture
 import RiverUI
@@ -85,7 +86,7 @@ import Testing
         try await withStage { stage in
             let id = try await Capture.picture.add(to: stage.library, in: stage.directory)
             stage.open(id)
-            try await Screen.press("Open in editor", in: stage.sheet())
+            try await Screen.press("Expand notes", in: stage.sheet())
             #expect(try await stage.sheetCloses())
             try await Screen.shows("Find in note", in: stage.window)
         }
@@ -184,7 +185,7 @@ import Testing
             try await Screen.shows("Page 3 of 6", in: window)
             #expect(window.attachedSheet == nil)
             try await Screen.shows("Open library beside", in: window)
-            try await Screen.shows("Open in editor", in: window)
+            try await Screen.shows("Expand notes", in: window)
             #expect(!Screen.labels(in: window).contains("Hide notes"))
             try await Screen.press("Find in document", in: window)
             try await Screen.shows("Next match", in: window)
@@ -194,7 +195,7 @@ import Testing
             try await Screen.hides("Page 3 of 6", in: window)
             stage.delegate.request.ask(.reopenLast)
             try await Screen.shows("Page 3 of 6", in: window)
-            try await Screen.press("Open in editor", in: window)
+            try await Screen.press("Expand notes", in: window)
             try await Screen.shows("Find in note", in: window)
             try await Screen.hides("Page 3 of 6", in: window)
         }
@@ -215,11 +216,11 @@ import Testing
             #expect(try await eventually { try await stage.library.item(id).tags.contains("two") })
             Screen.escape(tags)
             try await Screen.press("Show text", in: window)
-            try await Screen.shows("Create note", in: window)
+            try await Screen.shows("Turn into note", in: window)
             try await Screen.press("Show document", in: window)
-            try await Screen.hides("Create note", in: window)
+            try await Screen.hides("Turn into note", in: window)
             try await Screen.press("Show text", in: window)
-            try await Screen.press("Create note", in: window)
+            try await Screen.press("Turn into note", in: window)
             try await Screen.shows("Find in note", in: window)
         }
     }
@@ -232,13 +233,13 @@ import Testing
             let words = "# Economy\n\n" + String(repeating: "The river runs past the reeds and out to the sea. ", count: 60)
             let file = RiverLibrary.Attachment(name: "book.epub", type: "org.idpf.epub-container", contents: place, text: words)
             stage.open(try await stage.library.add("# Walden", kind: .file, attaching: file).item)
-            try await Screen.shows("Create note", in: window)
+            try await Screen.shows("Turn into note", in: window)
             #expect(window.attachedSheet == nil)
             try await Screen.press("Open library beside", in: window)
             try await Screen.shows("Drag to move this pane", in: window)
             try await Screen.shows("Show document", in: window)
             stage.reopen()
-            try await Screen.shows("Create note", in: window)
+            try await Screen.shows("Turn into note", in: window)
         }
     }
 
@@ -258,10 +259,10 @@ import Testing
             try await Screen.shows("Page 1 of 6", in: window)
             #expect(window.attachedSheet == nil)
             try await Screen.press("Hide notes", in: window)
-            try await Screen.hides("Open in editor", in: window)
+            try await Screen.hides("Expand notes", in: window)
             try await Screen.shows("Page 1 of 6", in: window)
             try await Screen.press("Show notes", in: window)
-            try await Screen.press("Open in editor", in: window)
+            try await Screen.press("Expand notes", in: window)
             try await Screen.hides("Hide notes", in: window)
             #expect(try await eventually { UserDefaults.standard.stringArray(forKey: PreferenceKey.besideDocuments) == [] })
         }
@@ -272,9 +273,9 @@ import Testing
             let window = stage.window
             stage.open(try await addPDF("Walden", to: stage))
             try await Screen.press("Hide notes", in: window)
-            try await Screen.hides("Open in editor", in: window)
+            try await Screen.hides("Expand notes", in: window)
             window.setContentSize(NSSize(width: 1180, height: 760))
-            try await Screen.shows("Open in editor", in: window)
+            try await Screen.shows("Expand notes", in: window)
             #expect(!Screen.labels(in: window).contains("Show notes"))
         }
     }
@@ -412,14 +413,266 @@ import Testing
 
     @Test func everyStepOfOnboardingOpens() async throws {
         try await withStage(onboarding: .intro) { stage in
+            let ways: Set = ["Set up", "Continue", "Drag over some text", "Done"]
             for step in CatchStage.allCases where step.isOpen {
                 stage.onboarding.stage = step
-                let sheet = try await stage.sheet()
-                #expect(try await eventually { !Screen.labels(in: sheet).isEmpty })
+                #expect(try await eventually { !ways.isDisjoint(with: Screen.labels(in: stage.window)) })
+                #expect(stage.window.attachedSheet == nil)
                 try await Task.sleep(for: .milliseconds(300))
             }
             stage.onboarding.stage = .finished
+            #expect(try await eventually { ways.isDisjoint(with: Screen.labels(in: stage.window)) })
+        }
+    }
+
+    @Test func onboardingKeepsTheLibraryOutOfReach() async throws {
+        try await withStage(onboarding: .ready) { stage in
+            let window = stage.window
+            try await Screen.shows("Done", in: window)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(!Screen.labels(in: window).contains("Settings"))
+            #expect(!Screen.command("n", keyCode: 45, in: window))
+            let field = NSTextView(frame: NSRect(x: 0, y: 0, width: 40, height: 20))
+            window.contentView?.addSubview(field)
+            window.makeFirstResponder(field)
+            #expect(try await eventually { window.firstResponder is KeyboardHold.Holder })
+            field.removeFromSuperview()
+            Screen.type("\r", keyCode: 36, in: window)
+            #expect(try await eventually { stage.onboarding.stage == .finished })
+            try await Screen.shows("Settings", in: window)
+            #expect(try await eventually { Screen.command("n", keyCode: 45, in: window) })
+        }
+    }
+
+    @Test func everyOnboardingTrialCanBeTried() async throws {
+        try await withStage(onboarding: .sorting) { stage in
+            let trial = stage.delegate.trial
+            let window = stage.window
+            @MainActor func goesOn(to next: CatchStage) async throws {
+                let moved = try await eventually {
+                    try? await Screen.press("Continue", in: window)
+                    return stage.onboarding.stage == next
+                }
+                #expect(moved)
+            }
+            #expect(stage.delegate.ignoresInRiver(.region))
+            try await Screen.shows("Pages that fit in the window stay pictures.", in: window)
+            try await Screen.shows("Pages that run past the window become text.", in: window)
+            try await goesOn(to: .search)
+            trial.searched("leeks")
+            try await goesOn(to: .note)
+            trial.wrote()
+            try await goesOn(to: .resume)
+            trial.resumed()
+            try await goesOn(to: .ready)
+            try await Screen.shows("Capture selection", in: window)
+        }
+    }
+
+    @Test func theTourTurnsACaptureIntoANote() async throws {
+        try await withStage(onboarding: .tour) { stage in
+            let tour = stage.delegate.tour
+            let window = stage.window
+            var notes: [Item.ID] = []
+            for number in 0..<30 {
+                let pinned = try await stage.library.add("# Note \(number)\n\nwords")
+                try await stage.library.pin(pinned)
+                notes.append(pinned)
+            }
+            try await Screen.shows("Drag over some text", in: window)
+            #expect(!stage.delegate.ignoresInRiver(.region))
+            #expect(stage.delegate.ignoresInRiver(.capture))
+            #expect(!Screen.labels(in: window).contains("Settings"))
+            let blank = try await Capture.wordlessPicture.add(to: stage.library, in: stage.directory)
+            tour.selecting()
+            tour.selected(blank)
+            tour.read(blank, hasText: false)
+            try await Screen.shows("No text found. Try again.", in: window)
+            let id = try await Capture.picture.add(to: stage.library, in: stage.directory)
+            tour.selecting()
+            tour.read(id, hasText: true)
+            tour.selected(id)
+            try await Screen.shows("Open your screenshot", in: window)
+            #expect(stage.delegate.ignoresInRiver(.region))
+            #expect(try await eventually {
+                guard let place = tour.place, let size = window.contentView?.bounds.size else { return false }
+                return CGRect(origin: .zero, size: size).contains(place)
+            })
+            try await Screen.press("Open your screenshot", in: window)
+            let first = try await stage.sheet()
+            try await Screen.shows("Open it full page", in: first)
+            #expect(try await eventually { Self.notes(in: first) != nil })
+            let field = try #require(Self.notes(in: first))
+            first.makeFirstResponder(field)
+            field.selectAll(nil)
+            field.insertText("", replacementRange: field.selectedRange())
+            try await Screen.shows("Write a note", in: first)
+            try? await Screen.press("Expand notes", in: first)
+            field.insertText("  ", replacementRange: field.selectedRange())
+            try await Task.sleep(for: .seconds(1))
+            try? await Screen.press("Expand notes", in: first)
+            #expect(stage.window.attachedSheet === first && tour.step == .open)
+            #expect(!Screen.labels(in: first).contains("Open it full page"))
+            field.insertText("From the tour", replacementRange: field.selectedRange())
+            try await Screen.shows("Open it full page", in: first)
+            try await Screen.press("Close", in: first)
             #expect(try await stage.sheetCloses())
+            try await Screen.press("Open your screenshot", in: window)
+            let unread = try await stage.sheet(besides: first)
+            try? await Screen.press("Text", in: unread)
+            #expect(!Screen.labels(in: unread).contains("Turn into note"))
+            try await Screen.press("Expand notes", in: unread)
+            #expect(try await stage.sheetCloses())
+            try await Screen.shows("Edit your note here", in: window)
+            #expect(try await stage.library.item(id).text.contains("From the tour"))
+            #expect(try await eventually { tour.words != nil })
+            try await Screen.press("Back", in: window)
+            let again = try await stage.sheet()
+            try await Screen.shows("Open it full page", in: again)
+            try await Screen.press("Expand notes", in: again)
+            #expect(try await stage.sheetCloses())
+            try await Screen.press("Next", in: window)
+            let sheet = try await stage.sheet(besides: again)
+            try await Screen.shows("See the text", in: sheet)
+            try await Screen.press("Text", in: sheet)
+            try await Screen.shows("Make it a note", in: sheet)
+            try await Screen.press("Preview", in: sheet)
+            try await Screen.shows("See the text", in: sheet)
+            try await Screen.press("Text", in: sheet)
+            try await Screen.press("Turn into note", in: sheet)
+            #expect(try await stage.sheetCloses())
+            try await Screen.shows("Your new note", in: window)
+            #expect(try await stage.library.item(id).kind == .picture)
+            try await Screen.press("Continue", in: window)
+            #expect(stage.onboarding.stage == .sorting)
+            let made = stage.delegate.practice.ids
+            #expect(made.count == 3 && made.contains(blank) && made.contains(id))
+            #expect(PracticeCaptures().ids == made)
+            stage.onboarding.stage = .ready
+            try await Screen.shows("Your practice captures and notes will be deleted.", in: window)
+            #expect(try await stage.library.item(id).id == id)
+            try await Screen.press("Done", in: window)
+            try await Screen.shows("Settings", in: window)
+            #expect(try await eventually { stage.delegate.practice.ids.isEmpty })
+            #expect(PracticeCaptures().ids.isEmpty)
+            for gone in made {
+                await #expect(throws: (any Error).self) { try await stage.library.item(gone) }
+            }
+            for kept in notes {
+                #expect(try await stage.library.item(kept).id == kept)
+            }
+        }
+    }
+
+    private static func notes(in window: NSWindow) -> NSTextView? {
+        func find(_ view: NSView) -> NSTextView? {
+            if let text = view as? NSTextView, text.accessibilityLabel() == "Notes" { return text }
+            return view.subviews.lazy.compactMap(find).first
+        }
+        return window.contentView.flatMap(find)
+    }
+
+    @Test func onlyTheNoteTypedInTheNoteStepIsDeleted() async throws {
+        try await withStage(onboarding: .search) { stage in
+            let early = try await stage.library.add("Early")
+            stage.delegate.wrote(early)
+            stage.onboarding.stage = .note
+            try await Screen.shows("Write something", in: stage.window)
+            let typed = try await stage.library.add("Typed")
+            stage.delegate.wrote(typed)
+            let later = try await stage.library.add("Later")
+            stage.delegate.wrote(later)
+            #expect(stage.delegate.practice.ids == [typed])
+            stage.onboarding.stage = .ready
+            try await Screen.shows("Your practice captures and notes will be deleted.", in: stage.window)
+            try await Screen.press("Done", in: stage.window)
+            #expect(try await eventually { stage.delegate.practice.ids.isEmpty })
+            await #expect(throws: (any Error).self) { try await stage.library.item(typed) }
+            #expect(try await stage.library.item(early).id == early)
+            #expect(try await stage.library.item(later).id == later)
+        }
+    }
+
+    @Test func theTourStartsAgainFromBack() async throws {
+        try await withStage(onboarding: .tour) { stage in
+            let tour = stage.delegate.tour
+            let id = try await Capture.picture.add(to: stage.library, in: stage.directory)
+            try await Screen.shows("Drag over some text", in: stage.window)
+            tour.selected(id)
+            tour.read(id, hasText: true)
+            try await Screen.shows("Open your screenshot", in: stage.window)
+            try await Screen.press("Back", in: stage.window)
+            try await Screen.shows("Drag over some text", in: stage.window)
+            #expect(tour.item == nil)
+            #expect(!Screen.labels(in: stage.window).contains("Continue"))
+            stage.onboarding.stage = .sorting
+            try await Screen.shows("Pages that run past the window become text.", in: stage.window)
+            try await Screen.hides("Drag over some text", in: stage.window)
+            try await Screen.press("Back", in: stage.window)
+            try await Screen.shows("Drag over some text", in: stage.window)
+            #expect(stage.onboarding.stage == .tour)
+            try await Screen.press("Continue", in: stage.window)
+            #expect(stage.onboarding.stage == .sorting)
+        }
+    }
+
+    @Test func aTourTipStaysInViewAndClearOfItsTarget() {
+        let space = CGSize(width: 900, height: 600)
+        let tip = CGSize(width: 320, height: 140)
+        for target in [
+            CGRect(x: 20, y: 80, width: 200, height: 160), CGRect(x: 680, y: 420, width: 200, height: 160),
+            CGRect(x: 40, y: 20, width: 820, height: 300), CGRect(x: 400, y: 250, width: 96, height: 28),
+        ] {
+            let origin = TipPlacement.origin(of: tip, in: space, target: target, edges: [.trailing, .leading, .bottom, .top], rest: .center)
+            let placed = CGRect(origin: origin, size: tip)
+            #expect(CGRect(origin: .zero, size: space).contains(placed))
+            #expect(!placed.intersects(target))
+        }
+    }
+
+    @Test(arguments: [CatchStage.page, .search, .note, .resume]) func aTrialCannotBeSkipped(_ step: CatchStage) async throws {
+        try await withStage(onboarding: step) { stage in
+            try await Screen.shows("Continue", in: stage.window)
+            #expect(!Screen.labels(in: stage.window).contains("Skip"))
+            try? await Screen.press("Continue", in: stage.window)
+            Screen.type("\r", keyCode: 36, in: stage.window)
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(stage.onboarding.stage == step)
+        }
+    }
+
+    @Test(arguments: [(CatchStage.page, ShortcutAction.capture), (.tour, .region), (.search, .search), (.note, .note), (.resume, .notch)])
+    func aTrialLetsItsShortcutChange(_ step: CatchStage, _ action: ShortcutAction) async throws {
+        try await withStage(onboarding: step) { stage in
+            let shortcuts = stage.delegate.shortcuts
+            try await Screen.press("Change shortcut", in: stage.window)
+            #expect(shortcuts.recording == action)
+            try await Screen.shows("Press shortcut…", in: stage.window)
+            stage.onboarding.stage = .sorting
+            #expect(try await eventually { shortcuts.recording == nil })
+        }
+    }
+
+    @Test func theOnboardingCardStaysPutOnTheTour() async throws {
+        try await withStage(onboarding: .page) { stage in
+            stage.delegate.trial.passed = [.page]
+            let before = try await Screen.frame(of: "Back", in: stage.window)
+            stage.onboarding.stage = .tour
+            try await Screen.shows("Drag over some text", in: stage.window)
+            let after = try await Screen.frame(of: "Back", in: stage.window)
+            #expect(abs(before.minX - after.minX) < 2 && abs(before.minY - after.minY) < 2)
+        }
+    }
+
+    @Test func onboardingGoesBackToEveryStep() async throws {
+        try await withStage(onboarding: .ready) { stage in
+            let steps = CatchStage.allCases.filter { $0.isOpen && ($0 != .chrome || stage.delegate.chrome.hasBrowser) }
+            for step in steps.dropLast().reversed() {
+                try await Screen.press("Back", in: stage.window)
+                #expect(stage.onboarding.stage == step)
+                try await Task.sleep(for: .milliseconds(350))
+            }
+            try await Screen.hides("Back", in: stage.window)
         }
     }
 

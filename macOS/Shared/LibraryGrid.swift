@@ -24,6 +24,8 @@ struct LibraryGrid: NSViewControllerRepresentable {
     var moreTitle: String?
     var openMore: () -> Void = {}
     var create: (() -> Void)?
+    var pointed: Item.ID?
+    var movePointed: (CGRect?) -> Void = { _ in }
 
     func makeNSViewController(context: Context) -> GridController {
         GridController(presentation: presentation, pictures: pictures)
@@ -57,6 +59,7 @@ struct LibraryGrid: NSViewControllerRepresentable {
         content.isSelecting = isSelecting
         content.showsCreate = create != nil
         content.moreTitle = moreTitle
+        content.pointed = pointed?.rawValue
         controller.pictures = pictures
         controller.allowsSelection = allowsSelection
         controller.allowsPinDrag = allowsPinDrag
@@ -79,6 +82,7 @@ struct LibraryGrid: NSViewControllerRepresentable {
         grid.newTag = { newTag(Set($0.map(Item.ID.init(rawValue:))), $1) }
         grid.openMore = openMore
         grid.create = create ?? {}
+        grid.movePointed = movePointed
         return grid
     }
 }

@@ -94,6 +94,10 @@ final class NotchBridge: ItemStore, Imports {
         sendEvent(.notchOpened(note: note))
     }
 
+    func resumed() {
+        sendEvent(.notchResumed)
+    }
+
     func openInApp(_ id: Item.ID? = nil) {
         if let id {
             sendEvent(.openItem(id.rawValue))

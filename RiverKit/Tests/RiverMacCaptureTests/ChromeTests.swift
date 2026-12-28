@@ -694,6 +694,17 @@ private func eventually(_ condition: () async throws -> Bool) async throws -> Bo
         }
     }
 
+    @Test(arguments: ["Only this harbour", ""]) func aRegionSaysWhetherItHasText(_ words: String) async throws {
+        let fixture = try Fixture("arxiv")
+        try await withCatcher(fixture, answering: ChromeLinkTests.whole("arxiv", markdown: Self.markdown)) { catcher, _, _, _ in
+            let (answers, answer) = AsyncStream.makeStream(of: (Item.ID, Bool).self)
+            let id = try await catcher.catchRegion(chrome) { Self.picture(saying: words) } didRead: { answer.yield(($0, $1)) }
+            let read = await answers.first { _ in true }
+            #expect(read?.0 == id)
+            #expect(read?.1 == !words.isEmpty)
+        }
+    }
+
     @Test func cancellingARegionSavesNothing() async throws {
         let fixture = try Fixture("arxiv")
         try await withCatcher(fixture, answering: ChromeLinkTests.whole("arxiv", markdown: Self.markdown)) { catcher, library, _, _ in
