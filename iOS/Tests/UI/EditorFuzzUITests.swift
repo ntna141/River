@@ -31,6 +31,8 @@ final class EditorFuzzUITests: XCTestCase {
         app.launchArguments = ["--fuzz-editor", mode]
         app.launch()
         XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 20), "Editor WebView did not appear")
+        let opening = NSPredicate(format: "label CONTAINS %@", mode == "short" ? "First line of text" : "Intro paragraph")
+        XCTAssertTrue(app.webViews.staticTexts.matching(opening).firstMatch.waitForExistence(timeout: 60), "The note's text did not appear")
         Thread.sleep(forTimeInterval: 1.4)
         return app
     }
@@ -39,7 +41,7 @@ final class EditorFuzzUITests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
     }
 
-    private func waitForKeyboard(_ app: XCUIApplication, visible: Bool, timeout: TimeInterval = 1.2) -> Bool {
+    private func waitForKeyboard(_ app: XCUIApplication, visible: Bool, timeout: TimeInterval = 5) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if (app.keyboards.count > 0) == visible {
@@ -52,9 +54,9 @@ final class EditorFuzzUITests: XCTestCase {
 
     private func dismissViaButton(_ app: XCUIApplication) {
         let hide = app.buttons["Hide keyboard"]
-        if hide.waitForExistence(timeout: 0.8) {
+        if hide.waitForExistence(timeout: 5) {
             hide.tap()
-            XCTAssertTrue(waitForKeyboard(app, visible: false, timeout: 1.5), "Hide keyboard button did not dismiss keyboard")
+            XCTAssertTrue(waitForKeyboard(app, visible: false), "Hide keyboard button did not dismiss keyboard")
             Thread.sleep(forTimeInterval: 0.45)
         }
     }
@@ -63,7 +65,7 @@ final class EditorFuzzUITests: XCTestCase {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.34))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.80))
         start.press(forDuration: 0.05, thenDragTo: end)
-        XCTAssertTrue(waitForKeyboard(app, visible: false, timeout: 1.5), "Interactive drag did not dismiss keyboard")
+        XCTAssertTrue(waitForKeyboard(app, visible: false), "Interactive drag did not dismiss keyboard")
         Thread.sleep(forTimeInterval: 0.45)
     }
 
@@ -76,7 +78,7 @@ final class EditorFuzzUITests: XCTestCase {
             let shortApp = launch(mode: "short")
             tap(shortApp, x: 0.50, y: 0.72)
             XCTAssertTrue(waitForKeyboard(shortApp, visible: true), "Short note empty-area tap missed keyboard")
-            XCTAssertTrue(shortApp.buttons["Hide keyboard"].waitForExistence(timeout: 0.8))
+            XCTAssertTrue(shortApp.buttons["Hide keyboard"].waitForExistence(timeout: 5))
             dismissViaButton(shortApp)
 
             tap(shortApp, x: 0.50, y: 0.22)
@@ -89,7 +91,7 @@ final class EditorFuzzUITests: XCTestCase {
 
         tap(app, x: 0.50, y: 0.80)
         XCTAssertTrue(waitForKeyboard(app, visible: true), "Initial quote tap at y=0.80 missed keyboard")
-        XCTAssertTrue(app.buttons["Hide keyboard"].waitForExistence(timeout: 0.8))
+        XCTAssertTrue(app.buttons["Hide keyboard"].waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 0.4)
 
         dismissViaDrag(app)

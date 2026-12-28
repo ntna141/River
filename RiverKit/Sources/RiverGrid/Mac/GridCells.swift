@@ -57,7 +57,7 @@ final class GridCardItem: NSCollectionViewItem {
 final class NewNoteGridItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("NewNoteGridItem")
 
-    private var hosting: NSHostingView<NewNoteCard>?
+    private(set) var hosting: NSHostingView<NewNoteCard>?
     private var action: () -> Void = {}
 
     override func loadView() {
@@ -83,7 +83,7 @@ final class NewNoteGridItem: NSCollectionViewItem {
 final class MoreGridItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("MoreGridItem")
 
-    private var hosting: NSHostingView<MoreCard>?
+    private(set) var hosting: NSHostingView<MoreCard>?
 
     override func loadView() {
         view = StillView()
@@ -108,7 +108,7 @@ final class MoreGridItem: NSCollectionViewItem {
 final class NoMatchesGridItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("NoMatchesGridItem")
 
-    private var hosting: NSHostingView<NoMatchesNotice>?
+    private(set) var hosting: NSHostingView<NoMatchesNotice>?
 
     override func loadView() {
         view = StillView()

@@ -44,6 +44,7 @@ public struct ShareContent {
     var image: Picture?
     var link: URL?
     var file: URL?
+    var export: NoteExport?
 
     var hasText: Bool { !text.allSatisfy(\.isWhitespace) }
     var isEmpty: Bool { !hasText && image == nil && link == nil && file == nil }

@@ -81,14 +81,11 @@ private struct ShareForm: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.raised.ignoresSafeArea())
         .task(id: attempt) { await readInput() }
-        .task { availableTags = (try? await ShareImports.shared.tags()) ?? [] }
+        .task {
+            if let found = try? await ShareImports.shared.tags() { availableTags = found }
+        }
         .sheet(isPresented: $isPickingTags) {
-            TagPickerSheet(
-                names: tags,
-                available: availableTags,
-                add: { tag in if !tags.contains(tag) { tags.append(tag) } },
-                remove: { tag in tags.removeAll { $0 == tag } }
-            )
+            ShareTagSheet(tags: $tags, available: $availableTags)
         }
     }
 
@@ -241,6 +238,23 @@ private struct ShareForm: View {
                 saving = false
                 self.error = error.localizedDescription
             }
+        }
+    }
+}
+
+private struct ShareTagSheet: View {
+    @Binding var tags: [String]
+    @Binding var available: [String]
+
+    var body: some View {
+        TagPickerSheet(
+            names: tags,
+            available: available,
+            add: { tag in if !tags.contains(tag) { tags.append(tag) } },
+            remove: { tag in tags.removeAll { $0 == tag } }
+        )
+        .task {
+            if let found = try? await ShareImports.shared.tags() { available = found }
         }
     }
 }

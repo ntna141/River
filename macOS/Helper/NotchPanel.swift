@@ -208,6 +208,7 @@ final class NotchPanelController: NSObject {
     private func show(_ mode: NotchMode) {
         let isAppearing = state.window.isPreparing
         let leaving = state.mode.note
+        mode.shared?.shareSheet.willSave = { [weak self] in self?.dismiss("export") }
         state.window.show(mode)
         if state.window.isActive {
             mode.note?.open()

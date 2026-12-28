@@ -175,6 +175,45 @@ import Testing
         }
     }
 
+    @Test func aPhotoAddedInATagGetsThatTag() async throws {
+        try await withLibrary { library, _ in
+            try await library.createTag("harbour")
+            let png = try #require(Data(
+                base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+            ))
+            let model = LibraryModel(library: library)
+            model.request.tag = "harbour"
+            let actions = ItemActions(store: model, toast: toast)
+            let importer = PhotoImporter(library: library)
+            actions.importPhotos([{ png }], with: importer)
+            #expect(toast.text == "Adding photo")
+            #expect(try await shows("Added", "checkmark", after: 1))
+            #expect(try await library.items().first?.tags == ["harbour"])
+            actions.importPhotos([{ png }], with: importer)
+            #expect(try await shows("Already in River", "checkmark", after: 3))
+            actions.importPhotos([{ Data("not a picture".utf8) }], with: importer)
+            #expect(try await shows("Could not read the photo", "exclamationmark.triangle", after: 5))
+        }
+    }
+
+    @Test func pickingPhotosWhileSomeAreStillBeingAddedSaysSo() async throws {
+        try await withLibrary { library, _ in
+            let actions = ItemActions(store: LibraryModel(library: library), toast: toast)
+            let importer = PhotoImporter(library: library)
+            let stuck: PhotoImporter.Photo = {
+                try await Task.sleep(for: .seconds(60))
+                return Data()
+            }
+            actions.importPhotos([stuck, stuck], with: importer)
+            #expect(toast.text == "Adding 2 photos")
+            actions.importPhotos([stuck], with: importer)
+            #expect(toast.text == "Still adding photos. Try again when that is done.")
+            importer.cancel()
+            let isStopped = try await shows("Import stopped", "stop.fill", after: 2)
+            #expect(isStopped)
+        }
+    }
+
     private actor FakeImports: Imports {
         let result: Result<ImportQueue.Outcome, any Error>
         private(set) var asked: [String] = []

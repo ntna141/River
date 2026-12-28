@@ -63,7 +63,7 @@ struct ArticleView: View {
                         pick(tag)
                     }
                     .padding(.horizontal, 20)
-                    NotePage(session, library: library) { isFirst in
+                    NotePage(session, joinsTitle: focusTitle, library: library) { isFirst in
                         if focusTitle && isFirst && session.input == .writing {
                             session.controller.focusTitle()
                         }

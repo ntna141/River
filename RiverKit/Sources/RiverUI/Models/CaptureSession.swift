@@ -64,7 +64,16 @@ public final class CaptureSession: Shareable {
         ShareContent(
             text: prepared.capturedText,
             image: entry.picture.map { ShareContent.Picture(file: $0.file, item: entry.id, store: library) },
-            link: entry.kind == .link ? entry.link : nil, file: prepared.opened?.url
+            link: entry.kind == .link ? entry.link : nil, file: prepared.opened?.url, export: export
+        )
+    }
+
+    private var export: NoteExport? {
+        guard entry.kind != .file, !prepared.capturedMarkdown.allSatisfy(\.isWhitespace) else { return nil }
+        let captured = Titled(prepared.capturedMarkdown)
+        return NoteExport(
+            title: entry.title.isEmpty ? captured.title : entry.title, body: captured.body, item: entry.id,
+            cover: entry.picture.flatMap { picture in prepared.files.first { $0.value.id == picture.file }?.key }, store: library
         )
     }
 

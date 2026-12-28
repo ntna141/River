@@ -1,5 +1,6 @@
 import { EditorSelection } from "@codemirror/state"
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language"
+import { bodyStart, isInTitle } from "./heading.js"
 
 const linePattern = /^((?:[ \t]*>[ \t]?)*)([ \t]*)(#{1,6}(?=[ \t]|$)[ \t]*|[-*+](?:[ \t]+\[[ xX]\](?=[ \t]|$)[ \t]*|[ \t]+|$)|\d{1,9}[.)](?=[ \t]|$)[ \t]*)?/
 const rulePattern = /^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/
@@ -89,7 +90,7 @@ export function markLines(state, mark) {
     const read = lines.map((line) => ({ line, ...readLine(line.text) }))
     const removes = read.every((line) => line.kind === wanted)
     const counts = new Map()
-    if (wanted === "1." && first.number > 1) {
+    if (wanted === "1." && first.from > bodyStart(state)) {
       const above = readLine(state.doc.line(first.number - 1).text)
       if (above.kind === "1.") counts.set(above.indent.length, parseInt(above.marker, 10))
     }
@@ -130,7 +131,7 @@ export function insertBlock(state, pos, text, { isTable = false, select } = {}) 
   const isEmpty = !around && quote.length + indent.length + marker.length === line.length && !rulePattern.test(line.text)
   const isBlank = (number) => !state.doc.line(number).text.trim()
   let before = isEmpty ? "" : "\n\n"
-  if (isEmpty && line.number > 1 && !isBlank(line.number - 1)) before = "\n"
+  if (isEmpty && line.from > bodyStart(state) && !isBlank(line.number - 1)) before = "\n"
   const ending = around && openEnding(state, around)
   if (ending) before = `\n${ending}\n\n`
   const isLast = line.number === state.doc.lines
@@ -182,7 +183,7 @@ export function blockChange(state, name) {
 }
 
 export function slashQuery(state, pos) {
-  if (!state.selection.main.empty) return null
+  if (!state.selection.main.empty || isInTitle(state, pos)) return null
   const line = state.doc.lineAt(pos)
   const match = slashPattern.exec(line.text.slice(0, pos - line.from))
   if (!match || line.text.slice(pos - line.from).trim()) return null

@@ -69,7 +69,7 @@ public final class NoteSession: Shareable {
 
     public var isSharing: Bool { input == .sharing }
     public var canShare: Bool { note.draft.hasText && !note.draft.isGone }
-    public var shareContent: ShareContent { ShareContent(text: note.draft.text) }
+    public var shareContent: ShareContent { ShareContent(text: note.draft.text, export: note.export) }
 
     public func toggleSharing() {
         if isSharing {

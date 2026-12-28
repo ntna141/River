@@ -9,6 +9,7 @@ public struct LibraryScreen: Equatable {
     public enum Panel: Hashable, Sendable {
         case add
         case importing
+        case photos
         case selectionTags
         case cardTags
         case question(Question)
@@ -53,7 +54,7 @@ public struct LibraryScreen: Equatable {
         switch next {
         case .selectionTags, .question(.discard):
             guard isSelecting else { return }
-        case .add, .importing, .cardTags, .question(.delete):
+        case .add, .importing, .photos, .cardTags, .question(.delete):
             break
         }
         panel = next
@@ -76,7 +77,7 @@ public struct LibraryScreen: Equatable {
     public mutating func closePanel() {
         switch panel {
         case .add, .selectionTags, .cardTags: panel = nil
-        case .importing, .question, nil: break
+        case .importing, .photos, .question, nil: break
         }
     }
 

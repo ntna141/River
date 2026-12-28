@@ -179,21 +179,27 @@ enum Sample {
         list.layoutSubtreeIfNeeded()
     }
 
+    private var shown: (entries: [GridCard], similar: [GridCard]) {
+        var seen: Set<GridCard.ID> = []
+        return (content.entries.filter { seen.insert($0.id).inserted }, content.similar.filter { seen.insert($0.id).inserted })
+    }
+
     var expected: [Expected] {
+        let shown = shown
         if presentation.row != nil {
-            return content.entries.map(Expected.card) + (content.moreTitle == nil ? [] : [.more])
+            return shown.entries.map(Expected.card) + (content.moreTitle == nil ? [] : [.more])
         }
         let isSearching = !content.query.allSatisfy(\.isWhitespace)
-        guard isSearching else { return (content.showsCreate ? [.create] : []) + content.entries.map(Expected.card) }
+        guard isSearching else { return (content.showsCreate ? [.create] : []) + shown.entries.map(Expected.card) }
+        let matches = content.isMatchesExpanded ? shown.entries : Array(shown.entries.prefix(collapsedCount(shown.entries)))
+        return (content.showsCreate ? [.create] : []) + (shown.entries.isEmpty && !content.showsCreate ? [.noMatches] : [])
+            + matches.map(Expected.card) + [.header] + shown.similar.map(Expected.card)
+    }
+
+    private func collapsedCount(_ entries: [GridCard]) -> Int {
         let columns = presentation.columnCount(for: scroll.contentSize.width)
-        let spans = content.entries.map(span)
-        var matches = content.entries
-        if !content.isMatchesExpanded {
-            let fits = (0...spans.count).last { GridPacking.bands(spans: Array(spans.prefix($0)), columns: columns).reduce(0) { $0 + $1.rows } <= 2 }
-            matches = Array(matches.prefix(fits ?? 0))
-        }
-        return (content.showsCreate ? [.create] : []) + (content.entries.isEmpty && !content.showsCreate ? [.noMatches] : [])
-            + matches.map(Expected.card) + [.header] + content.similar.map(Expected.card)
+        let spans = entries.map(span)
+        return (0...spans.count).last { GridPacking.bands(spans: Array(spans.prefix($0)), columns: columns).reduce(0) { $0 + $1.rows } <= 2 } ?? 0
     }
 
     private func span(_ card: GridCard) -> Int {
@@ -226,23 +232,55 @@ enum Sample {
         }
         let visible = scroll.contentView.bounds
         for (index, frame) in frames.enumerated() where frame.insetBy(dx: 1, dy: 1).intersects(visible) {
-            guard let view = list.item(at: IndexPath(item: index, section: 0))?.view else { return "cell \(index) is missing" }
+            guard let item = list.item(at: IndexPath(item: index, section: 0)) else { return "cell \(index) is missing" }
+            let view = item.view
             guard abs(view.frame.minX - frame.minX) < 1, abs(view.frame.minY - frame.minY) < 1,
                   abs(view.frame.width - frame.width) < 1, abs(view.frame.height - frame.height) < 1
             else { return "cell \(index) is at \(view.frame) instead of \(frame)" }
-            guard case .card(let card) = expected[index] else {
-                if view is GridCardView { return "cell \(index) is a card" }
-                continue
+            let problem = switch expected[index] {
+            case .create: (item as? NewNoteGridItem)?.hosting == nil ? "is not the new note card" : nil
+            case .noMatches: problem(noMatches: item)
+            case .header: problem(header: item)
+            case .more: problem(more: item)
+            case .card(let card): problem(card: card, in: item, comparingPictures: comparingPictures)
             }
-            guard let shown = view as? GridCardView else { return "cell \(index) is not a card" }
-            guard comparingPictures else { continue }
-            let fresh = fresh(card, size: view.frame.size)
-            if card.hasPreview, ImageCache.image(for: card.image!, maxSide: card.isTall ? 900 : 600) == nil {
-                return "the picture of \(card.id) has not loaded"
-            }
-            guard looksAlike(shown, fresh) else { return "cell \(index) does not look like \(card.id)" }
+            if let problem { return "cell \(index) \(problem)" }
         }
         return nil
+    }
+
+    private func problem(noMatches item: NSCollectionViewItem) -> String? {
+        guard let notice = (item as? NoMatchesGridItem)?.hosting?.rootView else { return "does not say that nothing matched" }
+        let query = content.query.trimmingCharacters(in: .whitespaces)
+        return notice.query == query ? nil : "says that \(notice.query) has no matches instead of \(query)"
+    }
+
+    private func problem(header item: NSCollectionViewItem) -> String? {
+        guard let header = (item as? SimilarHeaderGridItem)?.hosting?.rootView else { return "is not the header" }
+        guard header.isLoading == content.isSimilarLoading else {
+            return header.isLoading ? "is a header that still loads" : "is a header that does not show loading"
+        }
+        let shown = shown
+        guard header.count == shown.similar.count else { return "is a header that counts \(header.count) instead of \(shown.similar.count)" }
+        let extra = shown.entries.count - collapsedCount(shown.entries)
+        let title = extra <= 0 ? nil : content.isMatchesExpanded ? "Show less" : "Show \(extra) more"
+        guard header.action?.title == title else { return "is a header that says \(header.action?.title ?? "nothing") instead of \(title ?? "nothing")" }
+        return header.action.map { $0.expanded == content.isMatchesExpanded } ?? true ? nil : "is a header with the wrong arrow"
+    }
+
+    private func problem(more item: NSCollectionViewItem) -> String? {
+        guard let more = (item as? MoreGridItem)?.hosting?.rootView else { return "does not offer more" }
+        return more.title == content.moreTitle ? nil : "says \(more.title) instead of \(content.moreTitle ?? "nothing")"
+    }
+
+    private func problem(card: GridCard, in item: NSCollectionViewItem, comparingPictures: Bool) -> String? {
+        guard let shown = item.view as? GridCardView else { return "is not a card" }
+        guard comparingPictures else { return nil }
+        let fresh = fresh(card, size: shown.frame.size)
+        if card.hasPreview, ImageCache.image(for: card.image!, maxSide: card.isTall ? 900 : 600) == nil {
+            return "has not loaded the picture of \(card.id)"
+        }
+        return looksAlike(shown, fresh) ? nil : "does not look like \(card.id)"
     }
 
     struct Unsettled: Error {

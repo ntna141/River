@@ -40,6 +40,10 @@ public final class OpenNote {
     public var entry: LibraryEntry? { opened ?? draft.createdEntry }
     public var cover: String? { entry?.cover(in: pictures) }
 
+    var export: NoteExport {
+        NoteExport(title: draft.title, body: draft.body, item: draft.id, cover: cover, store: store)
+    }
+
     public init(store: any NoteStore, initialTags: [String] = [], onCreated: ((LibraryEntry) -> Void)? = nil) {
         self.store = store
         opened = nil

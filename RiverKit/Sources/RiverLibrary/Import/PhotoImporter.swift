@@ -34,11 +34,11 @@ public final class PhotoImporter {
         self.concurrency = max(1, concurrency)
     }
 
-    public func start(_ photos: [Photo]) {
+    public func start(_ photos: [Photo], tags: Set<String> = []) {
         guard running == nil, !photos.isEmpty else { return }
         state = .running(done: 0, total: photos.count)
         running = Task {
-            await run(photos)
+            await run(photos, tags: tags)
             running = nil
         }
     }
@@ -47,26 +47,20 @@ public final class PhotoImporter {
         running?.cancel()
     }
 
-    public func reset() {
-        if case .finished = state {
-            state = .idle
-        }
-    }
-
     public func wait() async {
         while let running {
             await running.value
         }
     }
 
-    private func run(_ photos: [Photo]) async {
+    private func run(_ photos: [Photo], tags: Set<String>) async {
         var waiting = photos.makeIterator()
         var (imported, skipped, failed) = (0, 0, 0)
 
         await withTaskGroup(of: Outcome.self) { group in
             for _ in 0..<concurrency {
                 guard let next = waiting.next() else { break }
-                group.addTask { await self.bring(next) }
+                group.addTask { await self.bring(next, tags: tags) }
             }
             for await outcome in group {
                 switch outcome {
@@ -77,7 +71,7 @@ public final class PhotoImporter {
                 }
                 state = .running(done: imported + skipped + failed, total: photos.count)
                 if !Task.isCancelled, let next = waiting.next() {
-                    group.addTask { await self.bring(next) }
+                    group.addTask { await self.bring(next, tags: tags) }
                 }
             }
         }
@@ -91,14 +85,14 @@ public final class PhotoImporter {
     }
 
     @concurrent
-    private nonisolated func bring(_ photo: Photo) async -> Outcome {
+    private nonisolated func bring(_ photo: Photo, tags: Set<String>) async -> Outcome {
         do {
             try Task.checkCancellation()
             let original = try await photo()
             try Task.checkCancellation()
             let asset = PhotoImport.key(of: original)
             guard await claim(asset) else { return .skipped }
-            return try await PhotoImport.bring(original, asset: asset, into: library) ? .imported : .skipped
+            return try await PhotoImport.bring(original, asset: asset, into: library, tags: tags) ? .imported : .skipped
         } catch is CancellationError {
             return .cancelled
         } catch {

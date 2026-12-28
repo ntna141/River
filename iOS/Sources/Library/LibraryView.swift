@@ -1,3 +1,4 @@
+import PhotosUI
 import RiverDesign
 import RiverLibrary
 import RiverUI
@@ -31,6 +32,7 @@ struct LibraryView: View {
         case settings
         case actionButton
         case tagOrder
+        case link
         case tags(Set<Item.ID>, startsTyping: Bool)
 
         var id: String {
@@ -39,6 +41,7 @@ struct LibraryView: View {
             case .settings: "settings"
             case .actionButton: "action-button"
             case .tagOrder: "tag-order"
+            case .link: "link"
             case .tags: "tags"
             }
         }
@@ -53,6 +56,7 @@ struct LibraryView: View {
     @Environment(\.importQueue) private var imports
     @State private var model: LibraryModel
     @State private var importer: PhotoImporter
+    @State private var pickedPhotos: [PhotosPickerItem] = []
     @State private var toast = Toast()
     @State private var path: [OpenArticle] = []
     @State private var sheet: ActiveSheet?
@@ -192,6 +196,21 @@ struct LibraryView: View {
             if case .success(let files) = picked, let imports {
                 actions.importFiles(files, with: imports)
             }
+        }
+        .photosPicker(
+            isPresented: $screen[isShowing: .photos], selection: $pickedPhotos, matching: .images, preferredItemEncoding: .current
+        )
+        .onChange(of: pickedPhotos) {
+            guard !pickedPhotos.isEmpty else { return }
+            actions.importPhotos(pickedPhotos.map { photo in
+                {
+                    guard let data = try await photo.loadTransferable(type: Data.self) else {
+                        throw PhotoImport.Failure.unreadable
+                    }
+                    return data
+                }
+            }, with: importer)
+            pickedPhotos = []
         }
         .onAppear {
             guard ActionButton.isAvailable, !hasSeenSharingTips, sheet == nil else { return }
@@ -528,14 +547,12 @@ struct LibraryView: View {
     private var addPanel: some View {
         AddPanel(
             importFiles: { screen.open(.importing) },
-            saveLink: { url in
+            importPhotos: { screen.open(.photos) },
+            newLink: {
                 screen.close(.add)
-                if let imports {
-                    actions.saveLink(url, with: imports)
-                }
+                sheet = .link
             },
-            newNote: newNote,
-            close: { screen.close(.add) }
+            newNote: newNote
         )
     }
 
@@ -636,6 +653,12 @@ struct LibraryView: View {
         case .tagOrder:
             TagOrderSheet(model: model)
                 .presentationDetents([.medium, .large])
+        case .link:
+            LinkSheet { url in
+                if let imports {
+                    actions.saveLink(url, with: imports)
+                }
+            }
         }
     }
 

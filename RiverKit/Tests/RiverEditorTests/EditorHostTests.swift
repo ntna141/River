@@ -10,6 +10,7 @@ extension EditorPageTests {
         var title = "Shopping"
         var text = "buy milk"
         var images: [String: EditorImage] = [:]
+        var joinsTitle = false
         var isLoaded = true
         var isOpen = false
         var prepared: PreparedEditor?
@@ -28,7 +29,7 @@ extension EditorPageTests {
                 StageHost(stage: desk.stage).opacity(0)
                 if desk.isOpen {
                     MarkdownEditor(
-                        text: Bindable(desk).text, title: Bindable(desk).title,
+                        text: Bindable(desk).text, title: Bindable(desk).title, joinsTitle: desk.joinsTitle,
                         isLoaded: desk.isLoaded, areImagesLoaded: true, images: desk.images,
                         addImage: { data in
                             desk.added.append(data)
@@ -136,6 +137,83 @@ extension EditorPageTests {
         #expect(try await eventually { desk.text == "![](a.png)\nbuy milk" })
         #expect(desk.title == "Shopping")
         try await finish(desk)
+    }
+
+    private func type(_ text: String, in view: EditorWebView) {
+        view.call(
+            "const { from, to } = river.view.state.selection.main; river.view.dispatch({ changes: { from, to, insert: text }, "
+                + "selection: { anchor: from + text.length }, userEvent: 'input.type' })",
+            ["text": text]
+        )
+    }
+
+    private func press(_ key: String, in view: EditorWebView) {
+        view.call(
+            "river.view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))", ["key": key]
+        )
+    }
+
+    @Test func aNewNoteIsWrittenInOneField() async throws {
+        let desk = Desk()
+        desk.joinsTitle = true
+        desk.title = ""
+        desk.text = ""
+        desk.addImage = { _ in "a.png" }
+        let view = try await openNote(desk)
+        #expect(try await value("return getComputedStyle(document.getElementById('titleRow')).display", in: view) == "none")
+        #expect(try await value("return river.view.contentDOM.getAttribute('autocorrect')", in: view) == "on")
+        #expect(try await value("return river.view.contentDOM.getAttribute('autocapitalize')", in: view) == "sentences")
+        #expect(try await value("return String(document.querySelectorAll('.cm-untitled').length)", in: view) == "1")
+
+        view.call("river.focusTitle()")
+        type("Harbour", in: view)
+        press("Enter", in: view)
+        type("quiet water", in: view)
+        #expect(try await eventually { desk.title == "Harbour" && desk.text == "quiet water" })
+        #expect(try await body(of: view) == "Harbour\nquiet water")
+
+        view.call("river.focusTitle()")
+        type(" log", in: view)
+        #expect(try await eventually { desk.title == "Harbour log" })
+        press("Enter", in: view)
+        type("very ", in: view)
+        #expect(try await eventually { desk.text == "very quiet water" })
+        #expect(desk.title == "Harbour log")
+
+        desk.title = "Bakery"
+        #expect(try await eventually { try await body(of: view) == "Bakery\nvery quiet water" })
+        desk.text = "buy bread"
+        #expect(try await eventually { try await body(of: view) == "Bakery\nbuy bread" })
+        #expect(desk.title == "Bakery")
+
+        desk.images = ["a.png": EditorImage(id: "a", size: nil)]
+        view.call("river.focusTitle()")
+        try await paste(["one"], in: view)
+        #expect(try await eventually { desk.text == "![](a.png)\nbuy bread" })
+        #expect(desk.title == "Bakery")
+        view.call("river.focusTitle(); river.insert('divider')")
+        #expect(try await eventually { desk.text.hasSuffix("---\n") })
+        #expect(desk.title == "Bakery")
+        try await finish(desk)
+    }
+
+    @Test func theNextNoteGetsItsTitleFieldBack() async throws {
+        let first = Desk()
+        first.joinsTitle = true
+        let view = try await openNote(first)
+        #expect(try await body(of: view) == "Shopping\nbuy milk")
+        first.isOpen = false
+        #expect(try await eventually { first.controller.view == nil })
+        let second = Desk()
+        window.contentView = NSHostingView(rootView: DeskView(desk: second))
+        second.isOpen = true
+        #expect(try await eventually { second.shownCount == 1 })
+        let next = try #require(second.controller.view)
+        #expect(try await body(of: next) == "buy milk")
+        #expect(try await value("return document.getElementById('title').value", in: next) == "Shopping")
+        #expect(try await value("return river.view.contentDOM.getAttribute('autocorrect')", in: next) == "off")
+        #expect(try await value("return String(document.documentElement.classList.contains('joined'))", in: next) == "false")
+        try await finish(second)
     }
 
     @Test func anImageThatCannotBeAddedLeavesTheNoteAlone() async throws {

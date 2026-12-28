@@ -170,6 +170,32 @@ extension ItemActions where Store == LibraryModel {
         importFiles(files, tags: store.request.tag.map { [$0] } ?? [], with: queue)
     }
 
+    public func importPhotos(_ photos: [PhotoImporter.Photo], with importer: PhotoImporter) {
+        guard !photos.isEmpty else { return }
+        guard !importer.isRunning else {
+            toast.fail("Still adding photos. Try again when that is done.")
+            return
+        }
+        toast.show(photos.count == 1 ? "Adding photo" : "Adding \(photos.count) photos", symbol: "square.and.arrow.down")
+        importer.start(photos, tags: Set(store.request.tag.map { [$0] } ?? []))
+        Task {
+            await importer.wait()
+            guard case .finished(let imported, let skipped, let failed) = importer.state else { return }
+            if failed > 0 {
+                toast.fail(
+                    photos.count == 1
+                        ? "Could not read the photo" : "Added \(imported) of \(photos.count). \(failed) could not be read."
+                )
+            } else if imported > 0 {
+                toast.show(imported == 1 ? "Added" : "Added \(imported) photos")
+            } else if skipped > 0 {
+                toast.show("Already in River")
+            } else {
+                toast.show("Import stopped", symbol: "stop.fill")
+            }
+        }
+    }
+
     public func saveLink(_ url: URL, with queue: ImportQueue) {
         saveLink(url, tags: store.request.tag.map { [$0] } ?? [], with: queue)
     }

@@ -149,7 +149,7 @@ import Testing
         #expect(screen.panel == nil)
     }
 
-    @Test(arguments: [LibraryScreen.Panel.importing, .question(.delete([]))])
+    @Test(arguments: [LibraryScreen.Panel.importing, .photos, .question(.delete([]))])
     func whatNeedsAnAnswerIsNotClosedInPassing(panel: LibraryScreen.Panel) {
         var screen = LibraryScreen()
         screen.open(panel)

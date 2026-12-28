@@ -7,11 +7,15 @@ import { languages } from "./languages.js"
 import { HighlightStyle, forceParsing, indentUnit, syntaxHighlighting, syntaxTree } from "@codemirror/language"
 import { tags as t } from "@lezer/highlight"
 import katex from "katex"
+import { mathSyntax } from "./math.js"
 import { closeTag, drawingSize, hiddenToEnd, inlineTags, mapPaste, palette, pastedLines, picturesToPaste, readTag } from "./markup.js"
 import { changeTable, crossesCells, enterCell, eraseBack, goAlong, goDown, leaveAbove, leaveBelow, nearestCell, tableAt, tableState, tables } from "./tables.js"
 import { blockChange, blockOptions, insertBlock, markLines, matchingBlocks, slashChange, slashQuery } from "./blocks.js"
 import { colorTransaction, highlightSyntax } from "./colors.js"
 import { endFind, find, findState } from "./find.js"
+import { bodyStart, heading, isInTitle, join, leaveTitle, moveToBody, split, titledMarkdown } from "./heading.js"
+import { pageStarts, webAddress } from "./pages.js"
+import { plainPunctuation } from "./punctuation.js"
 
 const post = (body) => window.webkit?.messageHandlers?.river?.postMessage(body)
 const report = (error) => post({ kind: "error", message: String(error?.stack ?? error) })
@@ -26,6 +30,7 @@ const dragThreshold = 5
 let version = 0
 let titleVersion = 0
 let generation = 0
+let isJoined = false
 let known = new Map()
 let pasteCount = 0
 const pastes = new Map()
@@ -73,6 +78,8 @@ const theme = EditorView.theme({
   ".cm-scroller": { fontFamily: "inherit", lineHeight: "1.62", overflow: "visible", flex: "1 0 auto" },
   ".cm-content": { padding: "0 0 var(--bottom-inset, 120px)", caretColor: "var(--ink)", minHeight: "28px", alignSelf: "stretch" },
   ".cm-line": { padding: "0" },
+  ".cm-title": { font: "700 28px/1.25 -apple-system, BlinkMacSystemFont, sans-serif", letterSpacing: "-0.8px", color: "var(--ink)", paddingBottom: "14px" },
+  ".cm-untitled::before": { content: "'Untitled'", position: "absolute", color: "var(--gray)", opacity: "0.6", pointerEvents: "none" },
   ".cm-h1": { fontSize: "28px", lineHeight: "1.3", paddingTop: "14px", paddingBottom: "4px", letterSpacing: "-0.4px" },
   ".cm-h2": { fontSize: "21px", lineHeight: "1.35", paddingTop: "12px", paddingBottom: "2px", letterSpacing: "-0.2px" },
   ".cm-h3": { fontSize: "18px", lineHeight: "1.4", paddingTop: "8px" },
@@ -681,7 +688,7 @@ function pictureDecorations(state) {
   const found = []
   const ranges = []
   const { lines } = cursors(state)
-  for (let number = 1; number <= state.doc.lines; number++) {
+  for (let number = isInTitle(state, 0) ? 2 : 1; number <= state.doc.lines; number++) {
     const line = state.doc.line(number)
     if (line.text.startsWith("<svg") || line.text.trimStart().startsWith("<svg")) {
       if (isDrawing(line.text)) {
@@ -723,66 +730,6 @@ const pictures = StateField.define({
   },
   provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 })
-
-const dollar = 36
-const isSpace = (code) => code === 32 || code === 9 || code === 10
-
-const mathSyntax = {
-  defineNodes: [
-    { name: "InlineMath" },
-    { name: "BlockMath", block: true },
-    { name: "MathMark", style: t.processingInstruction },
-  ],
-  parseInline: [{
-    name: "InlineMath",
-    before: "Emphasis",
-    parse(cx, next, pos) {
-      if (next !== dollar || cx.char(pos + 1) === dollar) return -1
-      const previous = cx.char(pos - 1)
-      if (previous === dollar || previous === 92 || (previous >= 48 && previous <= 57) || /\w/.test(String.fromCharCode(previous))) return -1
-      if (isSpace(cx.char(pos + 1)) || cx.char(pos + 1) === -1) return -1
-      for (let end = pos + 1; end < cx.end; end++) {
-        const code = cx.char(end)
-        if (code === 10) return -1
-        if (code === 92) {
-          end += 1
-          continue
-        }
-        if (code !== dollar || end === pos + 1 || isSpace(cx.char(end - 1))) continue
-        const after = cx.char(end + 1)
-        if (after === dollar || (after >= 48 && after <= 57)) continue
-        return cx.addElement(cx.elt("InlineMath", pos, end + 1, [cx.elt("MathMark", pos, pos + 1), cx.elt("MathMark", end, end + 1)]))
-      }
-      return -1
-    },
-  }],
-  parseBlock: [{
-    name: "BlockMath",
-    before: "FencedCode",
-    parse(cx, line) {
-      const text = line.text.slice(line.pos)
-      if (!text.startsWith("$$")) return false
-      const start = cx.lineStart + line.pos
-      const rest = text.slice(2).trimEnd()
-      if (rest.length > 2 && rest.endsWith("$$")) {
-        cx.addElement(cx.elt("BlockMath", start, cx.lineStart + line.text.length))
-        cx.nextLine()
-        return true
-      }
-      if (rest.length > 0) return false
-      let end = cx.lineStart + line.text.length
-      while (cx.nextLine()) {
-        end = cx.lineStart + line.text.length
-        if (/^\s*\$\$\s*$/.test(line.text)) {
-          cx.nextLine()
-          break
-        }
-      }
-      cx.addElement(cx.elt("BlockMath", start, end))
-      return true
-    },
-  }],
-}
 
 const typeset = new Map()
 
@@ -880,8 +827,19 @@ const drawingsAreAtomic = EditorView.atomicRanges.of((view) => {
   return Decoration.set(ranges)
 })
 
+function goToBody() {
+  const spec = moveToBody(view.state)
+  if (spec) view.dispatch(spec)
+}
+
+function isTitlePicked() {
+  const { main } = view.state.selection
+  return !main.empty && isInTitle(view.state, main.to)
+}
+
 function color(kind, color) {
-  if (isAcrossCells()) return
+  if (isAcrossCells() || isTitlePicked()) return
+  goToBody()
   const transaction = colorTransaction(view.state, kind, color)
   if (transaction) view.dispatch({ ...transaction, userEvent: "input" })
   view.focus()
@@ -893,9 +851,10 @@ const isAcrossCells = () => {
 }
 
 function wrap(mark) {
+  if (isAcrossCells() || isTitlePicked()) return true
+  goToBody()
   const { state } = view
   const range = state.selection.main
-  if (isAcrossCells()) return true
   const size = mark.length
   const before = state.sliceDoc(range.from - size, range.from)
   const after = state.sliceDoc(range.to, range.to + size)
@@ -917,7 +876,8 @@ function wrap(mark) {
 }
 
 function link() {
-  if (isAcrossCells()) return true
+  if (isAcrossCells() || isTitlePicked()) return true
+  goToBody()
   const { state } = view
   const range = state.selection.main
   const picked = state.sliceDoc(range.from, range.to)
@@ -937,7 +897,10 @@ function apply(change, userEvent = "input") {
   return Boolean(change)
 }
 
-const prefix = (mark) => apply(markLines(view.state, mark))
+function prefix(mark) {
+  goToBody()
+  return apply(markLines(view.state, mark))
+}
 
 function startAtEnd() {
   if (hasCaret || document.activeElement === view.contentDOM) return
@@ -946,6 +909,7 @@ function startAtEnd() {
 
 function insert(name) {
   startAtEnd()
+  goToBody()
   if (name === "image") {
     pickPictures()
     return true
@@ -1014,6 +978,14 @@ function step(isDown) {
     return { selection: EditorSelection.cursor(pos), scrollIntoView: true, userEvent: "select" }
   })
 }
+
+function startBody(view) {
+  const spec = leaveTitle(view.state)
+  if (spec) view.dispatch({ ...spec, scrollIntoView: true })
+  return Boolean(spec)
+}
+
+const titleKeys = Prec.high(keymap.of([{ key: "Enter", run: startBody, shift: startBody }]))
 
 const breakInCell = inTable((state) => ({ ...state.replaceSelection("<br>"), scrollIntoView: true, userEvent: "input" }))
 
@@ -1218,13 +1190,30 @@ function fitTitle() {
   title.style.height = `${title.scrollHeight}px`
 }
 
+function postText(text) {
+  version += 1
+  post({ kind: "text", text, version })
+}
+
+function postTitle(title) {
+  titleVersion += 1
+  post({ kind: "title", title, version: titleVersion })
+}
+
+function postEdit({ startState, state }) {
+  if (!isJoined) return postText(state.doc.toString())
+  const before = split(startState.doc)
+  const after = split(state.doc)
+  if (after.title !== before.title) postTitle(after.title)
+  if (after.body !== before.body) postText(after.body)
+}
+
 const bridge = EditorView.updateListener.of((update) => {
   if (update.docChanged) {
     for (const [id, place] of pastes) pastes.set(id, mapPaste(place, update.changes))
   }
   if (update.docChanged && update.transactions.some((tr) => !tr.annotation(Transaction.remote))) {
-    version += 1
-    post({ kind: "text", text: update.state.doc.toString(), version })
+    postEdit(update)
   }
   if (update.docChanged || update.focusChanged) reportHistory()
   reportContext()
@@ -1260,7 +1249,14 @@ function insertPictures(id, lines) {
   if (!place) return false
   pastes.delete(id)
   if (!lines.length) return true
-  const { from, to, inTitle, isBlock } = place
+  const { inTitle, isBlock } = place
+  let { from, to } = place
+  if (isInTitle(view.state, from)) {
+    if (view.state.doc.lines === 1) {
+      view.dispatch({ changes: { from: view.state.doc.length, insert: "\n" }, userEvent: "input.paste" })
+    }
+    from = to = bodyStart(view.state)
+  }
   if (isBlock) {
     const { main } = view.state.selection
     const { changes, selection } = insertBlock(view.state, from, lines.join("\n"))
@@ -1441,12 +1437,15 @@ function installTouchFocus() {
 
 let view
 
-const editorExtensions = [
+const extensions = (joinsTitle) => [
   history(),
   EditorView.exceptionSink.of(report),
   indentUnit.of("    "),
   EditorView.lineWrapping,
-  EditorView.contentAttributes.of({ spellcheck: "true", autocorrect: "off", autocapitalize: "off" }),
+  EditorView.contentAttributes.of({
+    spellcheck: "true", autocorrect: joinsTitle ? "on" : "off", autocapitalize: joinsTitle ? "sentences" : "off",
+  }),
+  joinsTitle ? [heading, titleKeys] : [],
   keymap.of([
     { key: "Mod-b", run: () => wrap("**") },
     { key: "Mod-i", run: () => wrap("*") },
@@ -1457,7 +1456,7 @@ const editorExtensions = [
     ...historyKeymap,
     ...defaultKeymap,
   ]),
-  markdown({ base: markdownLanguage, codeLanguages: languages, extensions: [mathSyntax, highlightSyntax] }),
+  (joinsTitle ? titledMarkdown : markdown)({ base: markdownLanguage, codeLanguages: languages, extensions: [mathSyntax, highlightSyntax] }),
   syntaxHighlighting(style),
   theme,
   preview,
@@ -1515,9 +1514,11 @@ const editorExtensions = [
     return changed ? [tr, { selection: EditorSelection.create(ranges, tr.selection.mainIndex) }] : tr
   }),
   touchSelection(),
+  plainPunctuation(),
   EditorView.domEventHandlers({
     paste(event, view) {
       const { from, to } = view.state.selection.main
+      if (isInTitle(view.state, to)) return pastePictures(event, { from, to: from, inTitle: true })
       const isBlock = Boolean(tableAtCaret(view.state))
       return pastePictures(event, { from: isBlock ? to : from, to, inTitle: false, isBlock })
     },
@@ -1560,11 +1561,18 @@ const editorExtensions = [
   }),
 ]
 
+const separate = extensions(false)
+
 const createState = (doc = "") => EditorState.create({
   doc,
   selection: EditorSelection.cursor(0),
-  extensions: editorExtensions,
+  extensions: isJoined ? extensions(true) : separate,
 })
+
+function joinTitle(value) {
+  isJoined = value
+  document.documentElement.classList.toggle("joined", value)
+}
 
 view = new EditorView({
   parent: document.getElementById("editor"),
@@ -1606,8 +1614,7 @@ function forgetTitleEdits() {
 function titleChanged() {
   knownTitle = title.value
   fitTitle()
-  titleVersion += 1
-  post({ kind: "title", title: title.value, version: titleVersion })
+  postTitle(title.value)
   reportHistory()
 }
 
@@ -1647,10 +1654,9 @@ title.addEventListener("touchend", () => {
 title.addEventListener("blur", reportHistory)
 new ResizeObserver(fitTitle).observe(title)
 
-function set(text, basedOn) {
-  if (basedOn !== version) return false
+function replaceNote(text) {
   const current = view.state.doc.toString()
-  if (current === text) return true
+  if (current === text) return
   let start = 0
   const limit = Math.min(current.length, text.length)
   while (start < limit && current.charCodeAt(start) === text.charCodeAt(start)) start++
@@ -1660,12 +1666,31 @@ function set(text, basedOn) {
     changes: { from: start, to: current.length - end, insert: text.slice(start, text.length - end) },
     annotations: [Transaction.remote.of(true), Transaction.addToHistory.of(false)],
   })
+}
+
+function set(text, basedOn) {
+  if (basedOn !== version) return false
+  if (!isJoined) {
+    replaceNote(text)
+    return true
+  }
+  const { title, body } = split(view.state.doc)
+  if (body !== text) replaceNote(join(title, text))
   return true
 }
 
 function focus(atStart) {
   view.focus()
-  if (atStart) view.dispatch({ selection: EditorSelection.cursor(0), scrollIntoView: false })
+  if (atStart) {
+    const start = Math.min(bodyStart(view.state), view.state.doc.length)
+    view.dispatch({ selection: EditorSelection.cursor(start), scrollIntoView: false })
+  }
+}
+
+function focusTitle() {
+  if (!isJoined) return title.focus()
+  view.focus()
+  view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(1).to), scrollIntoView: false })
 }
 
 function show(pictures, nextCover) {
@@ -1681,7 +1706,10 @@ function show(pictures, nextCover) {
 
 function setTitle(text, basedOn) {
   if (basedOn !== titleVersion) return false
-  if (title.value !== text) {
+  if (isJoined) {
+    const shown = split(view.state.doc)
+    if (shown.title !== text) replaceNote(join(text, shown.body))
+  } else if (title.value !== text) {
     title.value = text
     fitTitle()
     forgetTitleEdits()
@@ -1728,6 +1756,7 @@ function reset() {
   setBottomInset(120)
   renderCover(null)
   title.value = ""
+  joinTitle(false)
   forgetTitleEdits()
   fitTitle()
   view.setState(createState(""))
@@ -1736,7 +1765,7 @@ function reset() {
   reportContext()
 }
 
-async function load({ pictures: picData, title: titleText, text, cover: coverPic, bottomInset: nextBottomInset }) {
+async function load({ pictures: picData, title: titleText, text, cover: coverPic, bottomInset: nextBottomInset, joinsTitle = false }) {
   const token = ++generation
   version = 0
   titleVersion = 0
@@ -1745,11 +1774,12 @@ async function load({ pictures: picData, title: titleText, text, cover: coverPic
   clearResources()
   setBottomInset(nextBottomInset)
   for (const [name, value] of Object.entries(picData)) known.set(name, readPicture(value))
-  title.value = titleText
+  joinTitle(joinsTitle)
+  title.value = isJoined ? "" : titleText
   forgetTitleEdits()
   fitTitle()
   renderCover(coverPic)
-  view.setState(createState(text))
+  view.setState(createState(isJoined ? join(titleText, text) : text))
   const parsedTo = view.viewport.to
   forceParsing(view, parsedTo, 50)
   window.scrollTo(0, 0)
@@ -1772,13 +1802,87 @@ async function load({ pictures: picData, title: titleText, text, cover: coverPic
   return true
 }
 
+async function picturesShown() {
+  const waits = [...document.querySelectorAll("#cover img, .cm-picture img")].map((image) => image.decode().catch(() => {}))
+  if (document.fonts) waits.push(document.fonts.ready.catch(() => {}))
+  await Promise.race([Promise.all(waits), new Promise((resolve) => setTimeout(resolve, 10000))])
+}
+
+function shrinkToFit() {
+  for (const wide of document.querySelectorAll(".cm-table-scroll, .cm-math-display")) {
+    if (wide.scrollWidth > wide.clientWidth + 1) wide.style.zoom = String(wide.clientWidth / wide.scrollWidth)
+  }
+}
+
+function printedPieces() {
+  const pieces = []
+  const add = (rect, leads = false) => {
+    if (rect.width > 0 && rect.height > 0) pieces.push({ top: rect.top + window.scrollY, bottom: rect.bottom + window.scrollY, leads })
+  }
+  add(title.getBoundingClientRect(), true)
+  for (const line of view.contentDOM.querySelectorAll(".cm-h1, .cm-h2, .cm-h3, .cm-h4, .cm-h5, .cm-h6")) add(line.getBoundingClientRect(), true)
+  for (const whole of document.querySelectorAll("#cover img, .cm-picture img, .cm-table-row, .cm-math-display, .cm-math-inline")) {
+    add(whole.getBoundingClientRect())
+  }
+  const walker = document.createTreeWalker(view.contentDOM, NodeFilter.SHOW_TEXT)
+  const range = document.createRange()
+  while (walker.nextNode()) {
+    range.selectNodeContents(walker.currentNode)
+    for (const rect of range.getClientRects()) add(rect)
+  }
+  return pieces
+}
+
+function printedLinks() {
+  const links = []
+  const add = (address, rects) => {
+    const url = webAddress(address)
+    if (!url) return
+    for (const rect of rects) {
+      if (rect.width > 1 && rect.height > 1) links.push({ url, x: rect.left, y: rect.top + window.scrollY, width: rect.width, height: rect.height })
+    }
+  }
+  for (const anchor of document.querySelectorAll("a[data-href]")) add(anchor.dataset.href, anchor.getClientRects())
+  const range = document.createRange()
+  syntaxTree(view.state).iterate({
+    enter(node) {
+      if (node.name === "Image" || node.name === "Table") return false
+      if (node.name !== "Link" && node.name !== "Autolink" && node.name !== "URL") return true
+      const address = linkAt(node.from)
+      if (address) {
+        const from = view.domAtPos(node.from, 1)
+        const to = view.domAtPos(node.to, -1)
+        range.setStart(from.node, from.offset)
+        range.setEnd(to.node, to.offset)
+        add(address, range.getClientRects())
+      }
+      return false
+    },
+  })
+  return links
+}
+
+async function paginate(pageHeight) {
+  document.documentElement.classList.add("paper")
+  fitTitle()
+  view.viewState.printing = true
+  forceParsing(view, view.state.doc.length, 10000)
+  view.measure()
+  await picturesShown()
+  await nextFrame()
+  view.measure()
+  await picturesShown()
+  shrinkToFit()
+  return { ...pageStarts(printedPieces(), pageHeight), links: printedLinks() }
+}
+
 function run(command) {
   view.focus()
   command(view)
 }
 
 window.river = {
-  load, reset, set, setTitle, wrap, color, link, prefix, insert, table, focus, show, insertPictures, painted, view,
+  load, reset, set, setTitle, wrap, color, link, prefix, insert, table, focus, show, insertPictures, painted, paginate, view,
   allowImages: (isAllowed) => { canPickImages = isAllowed },
   focusContent: () => {
     if (document.activeElement === view.contentDOM) view.contentDOM.blur()
@@ -1786,7 +1890,7 @@ window.river = {
   },
   find: (query, step, refresh, options) => find(view, title, query, step, refresh, options),
   endFind: () => endFind(view, title),
-  focusTitle: () => title.focus(),
+  focusTitle,
   undo: () => (document.activeElement === title ? stepTitle(titlePast, titleFuture) : run(undo)),
   redo: () => (document.activeElement === title ? stepTitle(titleFuture, titlePast) : run(redo)),
   selectAll: () => (document.activeElement === title ? title.select() : run(selectAll)),

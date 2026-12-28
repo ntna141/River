@@ -31,6 +31,8 @@ final class NotchBridge: ItemStore, Imports {
     private var activeSearchID: UUID?
     private var isHoldingUpdates = false
     private var hasPendingRefresh = false
+    private var isAwaitingSimilar = false
+    private var answered: LibraryModel.Request?
     private var waiters: [UUID: Any] = [:]
     @ObservationIgnored private(set) lazy var notes = RemoteNotes(
         ask: { [weak self] request in
@@ -61,9 +63,11 @@ final class NotchBridge: ItemStore, Imports {
         let id = UUID()
         activeSearchID = id
         hasPendingRefresh = false
+        isAwaitingSimilar = false
         if !search.request.isSearch {
             similar = []
             isSearchingMeaning = false
+            answered = nil
         }
         let request = search.request
         sendEvent(.notchSearch(requestID: id, query: request.query, tag: request.tag, origin: request.origin, limit: request.limit))
@@ -249,9 +253,11 @@ final class NotchBridge: ItemStore, Imports {
         case .notchSearchResults(let requestID, let found, let searchingMeaning):
             guard requestID == activeSearchID else { return }
             matches = found.map(LibraryEntry.init(helper:))
-            isSearchingMeaning = searchingMeaning
+            isAwaitingSimilar = searchingMeaning
+            isSearchingMeaning = searchingMeaning && answered != search.request
             if !searchingMeaning {
                 similar = []
+                answered = nil
             }
             isEmpty = found.isEmpty && !search.request.isSearch
             if !searchingMeaning {
@@ -260,7 +266,9 @@ final class NotchBridge: ItemStore, Imports {
         case .notchSimilarResults(let requestID, let found):
             guard requestID == activeSearchID else { return }
             similar = found.map(LibraryEntry.init(helper:))
+            isAwaitingSimilar = false
             isSearchingMeaning = false
+            answered = search.request
             refreshIfPending()
         case .notchThumbnailResult(let requestID, _, _, let data):
             answer(requestID, with: data)
@@ -272,7 +280,7 @@ final class NotchBridge: ItemStore, Imports {
             answer(requestID, with: added)
         case .libraryUpdated:
             notes.changed()
-            if isHoldingUpdates || isSearchingMeaning {
+            if isHoldingUpdates || isAwaitingSimilar {
                 hasPendingRefresh = true
             } else {
                 refreshIfVisible()

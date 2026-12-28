@@ -11,13 +11,13 @@ import RiverWeb
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let river = Result { try River() }
+    let river: Result<River, any Error>
     lazy var imports = (try? river.get()).map { ImportQueue(library: $0.library) }
     let progress = CatchProgress()
     let settings = SettingsRequest()
     let request = LibraryRequest()
     let shortcuts = ShortcutStore()
-    let helper = HelperBridge()
+    let helper: HelperBridge
     let chrome = ChromeExtension()
     let commandLine = CommandLineTool()
     let trial = CatchTrial()
@@ -30,6 +30,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var notchService: NotchService?
     private var idleCleanup: Task<Void, Never>?
     private var isOnboardingOpen = CatchStage.saved.isOpen
+
+    init(river: Result<River, any Error>, helper: HelperBridge) {
+        self.river = river
+        self.helper = helper
+    }
+
+    override convenience init() {
+        self.init(river: Result { try River() }, helper: HelperBridge())
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Appearance.onApply = { [weak self] appearance in

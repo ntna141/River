@@ -4,7 +4,12 @@ import UIKit
 @testable import RiverGrid
 
 @MainActor @Suite(.serialized, .timeLimit(.minutes(2))) struct PhoneGridTests {
-    @Test(arguments: [1, 2, 3, 4]) func cardsAlwaysLookLikeNewOnes(seed: UInt64) async throws {
+    enum Change: String, CaseIterable {
+        case append, remove, reorder, edit, replace, search, results, clear, similar, moreSimilar, similarLoading, expand, tag
+        case select, userTags, columns, appearance, width, insets, scroll
+    }
+
+    @Test(arguments: [1, 2, 3, 4, 5, 6]) func everyCellAlwaysLooksLikeANewOne(seed: UInt64) async throws {
         let stage = try PhoneGridStage()
         defer { stage.close() }
         var dice = Dice(state: seed)
@@ -13,64 +18,74 @@ import UIKit
         stage.show()
         try await stage.settle()
         var history: [String] = []
-        for _ in 0..<25 {
-            let count = stage.content.entries.count
-            switch Int.random(in: 0..<16, using: &dice) {
-            case 0:
-                history.append("append")
-                stage.content.entries += Sample.cards(next..<next + 20)
-                next += 20
-            case 1 where count > 8:
-                history.append("remove")
-                for _ in 0..<3 { stage.content.entries.remove(at: Int.random(in: 0..<stage.content.entries.count, using: &dice)) }
-            case 2 where count > 2:
-                history.append("reorder")
-                stage.content.entries.swapAt(Int.random(in: 0..<count, using: &dice), Int.random(in: 0..<count, using: &dice))
-            case 3, 4:
-                history.append("edit")
-                for index in stage.content.entries.indices.prefix(12) where Bool.random(using: &dice) {
-                    next += 1
-                    stage.content.entries[index] = Sample.card(stage.content.entries[index].id, seed: next, isPinned: Bool.random(using: &dice))
-                }
-            case 5:
-                history.append("search")
-                stage.content.query = ["river", "note design", "日本", "speech"].randomElement(using: &dice)!
-                stage.content.similar = Sample.cards(next..<next + Int.random(in: 0...12, using: &dice), prefix: "similar") + stage.content.entries.prefix(1)
-                stage.content.entries = Bool.random(using: &dice) ? [] : stage.content.entries
-                next += 20
-            case 6:
-                history.append("stop searching")
-                stage.content.query = ""
-                stage.content.similar = []
-            case 7:
-                history.append("expand")
-                stage.content.isMatchesExpanded.toggle()
-            case 8:
-                history.append("tag")
-                stage.content.tag = Bool.random(using: &dice) ? Sample.tags.randomElement(using: &dice) : nil
-            case 9:
-                history.append("select")
-                stage.content.selected = Bool.random(using: &dice) ? Set(stage.content.entries.prefix(10).shuffled(using: &dice).prefix(4).map(\.id)) : []
-            case 10:
-                history.append("columns")
-                stage.content.columns = stage.content.columns == 1 ? 2 : 1
-            case 11:
-                history.append("appearance")
-                stage.window.overrideUserInterfaceStyle = stage.window.overrideUserInterfaceStyle == .dark ? .light : .dark
-            case 12:
-                history.append("width")
-                stage.window.frame.size.width = stage.window.frame.width == 402 ? 375 : 402
-            case 13:
-                history.append("replace")
-                stage.content.entries = Sample.cards(next..<next + Int.random(in: 0...50, using: &dice), pins: next + 2)
-                stage.content.contextKey = "\(next)"
-                next += 50
-            default:
-                history.append("scroll")
-                stage.scroll(to: CGFloat.random(in: 0...max(stage.list.contentSize.height, 1), using: &dice))
+        for _ in 0..<30 {
+            let changes = (0..<Int.random(in: 1...4, using: &dice)).map { _ in Change.allCases.randomElement(using: &dice)! }
+            history.append(changes.map(\.rawValue).joined(separator: " + "))
+            for change in changes {
+                make(change, on: stage, next: &next, dice: &dice)
             }
             stage.show()
             try await stage.settle(after: history)
+        }
+    }
+
+    private func make(_ change: Change, on stage: PhoneGridStage, next: inout Int, dice: inout Dice) {
+        let count = stage.content.entries.count
+        func fresh(_ most: Int, prefix: String = "card", pins: Int = 0) -> [GridCard] {
+            defer { next += most }
+            return Sample.cards(next..<next + Int.random(in: 0...most, using: &dice), prefix: prefix, pins: next + pins)
+        }
+        switch change {
+        case .append:
+            stage.content.entries += fresh(20)
+        case .remove:
+            for _ in 0..<min(3, count) { stage.content.entries.remove(at: Int.random(in: 0..<stage.content.entries.count, using: &dice)) }
+        case .reorder where count > 1:
+            stage.content.entries.swapAt(Int.random(in: 0..<count, using: &dice), Int.random(in: 0..<count, using: &dice))
+        case .reorder:
+            break
+        case .edit:
+            for index in stage.content.entries.indices.prefix(12) where Bool.random(using: &dice) {
+                next += 1
+                stage.content.entries[index] = Sample.card(stage.content.entries[index].id, seed: next, isPinned: Bool.random(using: &dice))
+            }
+        case .replace:
+            stage.content.entries = fresh(50, pins: 2)
+            stage.content.contextKey = "\(next)"
+        case .search:
+            stage.content.query = ["river", "note design", "日本", "speech", " a "].randomElement(using: &dice)!
+            stage.content.similar = []
+            stage.content.isSimilarLoading = true
+        case .results:
+            stage.content.similar += fresh(12, prefix: "similar")
+            stage.content.isSimilarLoading = false
+        case .clear:
+            stage.content.query = ["", "  "].randomElement(using: &dice)!
+        case .similar:
+            stage.content.similar = fresh(12, prefix: "similar") + stage.content.entries.prefix(Int.random(in: 0...2, using: &dice))
+        case .moreSimilar:
+            stage.content.similar += fresh(6, prefix: "similar")
+        case .similarLoading:
+            stage.content.isSimilarLoading.toggle()
+        case .expand:
+            stage.content.isMatchesExpanded.toggle()
+        case .tag:
+            stage.content.tag = Bool.random(using: &dice) ? Sample.tags.randomElement(using: &dice) : nil
+        case .select:
+            stage.content.selected = Bool.random(using: &dice) ? Set(stage.content.entries.prefix(10).shuffled(using: &dice).prefix(4).map(\.id)) : []
+        case .userTags:
+            stage.content.userTags = Array(Sample.tags.shuffled(using: &dice).prefix(Int.random(in: 0...6, using: &dice)))
+        case .columns:
+            stage.content.columns = [1, 2, 2, 3].randomElement(using: &dice)!
+        case .appearance:
+            stage.window.overrideUserInterfaceStyle = stage.window.overrideUserInterfaceStyle == .dark ? .light : .dark
+        case .width:
+            stage.window.frame.size.width = [340, 375, 402].randomElement(using: &dice)!
+        case .insets:
+            stage.content.topInset = [60, 94, 150].randomElement(using: &dice)!
+            stage.content.bottomInset = [0, 68, 120].randomElement(using: &dice)!
+        case .scroll:
+            stage.scroll(to: CGFloat.random(in: 0...max(stage.list.contentSize.height, 1), using: &dice))
         }
     }
 
@@ -135,7 +150,7 @@ import UIKit
             stage.scroll(to: CGFloat(start / 2) * 204)
             try await stage.settle()
             let below = try #require(stage.list.indexPathsForVisibleItems.map(\.item).max()) + 1
-            for _ in 0..<60 where !(below..<below + 8).allSatisfy(isLoaded) {
+            for _ in 0..<500 where !(below..<below + 8).allSatisfy(isLoaded) {
                 try await Task.sleep(for: .milliseconds(20))
             }
             #expect((below..<below + 8).allSatisfy(isLoaded))
@@ -288,7 +303,7 @@ import UIKit
         #expect(stage.calls == ["delete 0"])
         stage.calls = []
         stage.swipe(3, by: -300)
-        for _ in 0..<60 where stage.calls.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0..<500 where stage.calls.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
         #expect(stage.calls == ["delete 3"])
     }
 

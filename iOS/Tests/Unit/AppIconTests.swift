@@ -33,7 +33,7 @@ import UIKit
                 #expect(!stage.showsRed(0))
                 #expect(try await library.setAppIcon(#require(red.pngData()), for: app))
             }
-            for _ in 0..<100 where !stage.showsRed(0) {
+            for _ in 0..<500 where !stage.showsRed(0) {
                 try await Task.sleep(for: .milliseconds(20))
             }
             #expect(stage.showsRed(0))

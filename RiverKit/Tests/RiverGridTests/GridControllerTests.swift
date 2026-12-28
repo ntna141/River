@@ -5,8 +5,20 @@ import Testing
 @testable import RiverGrid
 
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct GridControllerTests {
-    @Test(arguments: [1, 2, 3, 4]) func cardsAlwaysLookLikeNewOnes(seed: UInt64) async throws {
-        let stage = GridStage()
+    enum Change: String, CaseIterable {
+        case append, remove, reorder, edit, replace, search, results, clear, similar, moreSimilar, similarLoading, expand, tag, loading
+        case select, selecting, userTags, create, more, resize, scroll
+    }
+
+    @Test(arguments: [1, 2, 3, 4, 5, 6]) func everyCellAlwaysLooksLikeANewOne(seed: UInt64) async throws {
+        try await fuzz(GridStage(), seed: seed)
+    }
+
+    @Test(arguments: [1, 2, 3, 4]) func everyCellInARowAlwaysLooksLikeANewOne(seed: UInt64) async throws {
+        try await fuzz(GridStage(.row(GridPresentation.notchRow), size: NSSize(width: 520, height: 200)), seed: seed)
+    }
+
+    private func fuzz(_ stage: GridStage, seed: UInt64) async throws {
         defer { stage.close() }
         var dice = Dice(state: seed)
         var next = 200
@@ -16,60 +28,77 @@ import Testing
         stage.show()
         try await stage.settle()
         var history: [String] = []
-        for _ in 0..<25 {
-            let count = stage.content.entries.count
-            let shown = stage.expected.compactMap { if case .card(let card) = $0 { card.id } else { nil } }
-            switch Int.random(in: 0..<14, using: &dice) {
-            case 0:
-                history.append("append")
-                stage.content.entries += Sample.cards(next..<next + 20)
-                next += 20
-            case 1 where count > 8:
-                history.append("remove")
-                for _ in 0..<3 { stage.content.entries.remove(at: Int.random(in: 0..<stage.content.entries.count, using: &dice)) }
-            case 2 where count > 2:
-                history.append("reorder")
-                stage.content.entries.swapAt(Int.random(in: 0..<count, using: &dice), Int.random(in: 0..<count, using: &dice))
-            case 3 where count > 0:
-                history.append("edit")
-                let visible = Set(stage.visibleCards.shuffled(using: &dice).prefix(4))
-                for index in stage.content.entries.indices where visible.contains(stage.content.entries[index].id) {
-                    next += 1
-                    stage.content.entries[index] = Sample.card(stage.content.entries[index].id, seed: next)
-                }
-            case 4:
-                history.append("search")
-                stage.content.query = ["river", "note design", "日本", "speech"].randomElement(using: &dice)!
-                stage.content.similar = Sample.cards(next..<next + Int.random(in: 0...20, using: &dice), prefix: "similar")
-                stage.content.showsCreate = false
-                next += 20
-            case 5:
-                history.append("stop searching")
-                stage.content.query = ""
-                stage.content.similar = []
-                stage.content.showsCreate = true
-            case 6:
-                history.append("expand")
-                stage.content.isMatchesExpanded.toggle()
-            case 7:
-                history.append("tag")
-                stage.content.tag = Bool.random(using: &dice) ? Sample.tags.randomElement(using: &dice) : nil
-            case 8:
-                history.append("select")
-                stage.content.selected = Bool.random(using: &dice) ? Set(shown.shuffled(using: &dice).prefix(5)) : []
-            case 9:
-                history.append("selecting")
-                stage.content.isSelecting.toggle()
-            case 10:
-                history.append("replace")
-                stage.content.entries = Sample.cards(next..<next + Int.random(in: 0...50, using: &dice), pins: next + 2)
-                next += 50
-            default:
-                history.append("scroll")
-                stage.scroll(to: CGFloat.random(in: 0...max(stage.list.frame.height, 1), using: &dice))
+        for _ in 0..<30 {
+            let changes = (0..<Int.random(in: 1...4, using: &dice)).map { _ in Change.allCases.randomElement(using: &dice)! }
+            history.append(changes.map(\.rawValue).joined(separator: " + "))
+            for change in changes {
+                make(change, on: stage, next: &next, dice: &dice)
             }
             stage.show()
             try await stage.settle(after: history)
+        }
+    }
+
+    private func make(_ change: Change, on stage: GridStage, next: inout Int, dice: inout Dice) {
+        let count = stage.content.entries.count
+        let shown = stage.expected.compactMap { if case .card(let card) = $0 { card.id } else { nil } }
+        func fresh(_ most: Int, prefix: String = "card", pins: Int = 0) -> [GridCard] {
+            defer { next += most }
+            return Sample.cards(next..<next + Int.random(in: 0...most, using: &dice), prefix: prefix, pins: next + pins)
+        }
+        switch change {
+        case .append:
+            stage.content.entries += fresh(20)
+        case .remove:
+            for _ in 0..<min(3, count) { stage.content.entries.remove(at: Int.random(in: 0..<stage.content.entries.count, using: &dice)) }
+        case .reorder where count > 1:
+            stage.content.entries.swapAt(Int.random(in: 0..<count, using: &dice), Int.random(in: 0..<count, using: &dice))
+        case .edit:
+            let visible = Set(stage.visibleCards.shuffled(using: &dice).prefix(4))
+            for index in stage.content.entries.indices where visible.contains(stage.content.entries[index].id) {
+                next += 1
+                stage.content.entries[index] = Sample.card(stage.content.entries[index].id, seed: next)
+            }
+        case .reorder:
+            break
+        case .replace:
+            stage.content.entries = fresh(50, pins: 2)
+        case .search:
+            stage.content.query = ["river", "note design", "日本", "speech", " a "].randomElement(using: &dice)!
+            stage.content.similar = []
+            stage.content.isSimilarLoading = true
+        case .results:
+            stage.content.similar += fresh(12, prefix: "similar")
+            stage.content.isSimilarLoading = false
+        case .clear:
+            stage.content.query = ["", "  "].randomElement(using: &dice)!
+        case .similar:
+            stage.content.similar = fresh(20, prefix: "similar") + stage.content.entries.prefix(Int.random(in: 0...2, using: &dice))
+        case .moreSimilar:
+            stage.content.similar += fresh(6, prefix: "similar")
+        case .similarLoading:
+            stage.content.isSimilarLoading.toggle()
+        case .expand:
+            stage.content.isMatchesExpanded.toggle()
+        case .tag:
+            stage.content.tag = Bool.random(using: &dice) ? Sample.tags.randomElement(using: &dice) : nil
+        case .loading:
+            stage.content.loading = Bool.random(using: &dice) ? Set(shown.prefix(20).shuffled(using: &dice).prefix(3)) : []
+        case .select:
+            stage.content.selected = Bool.random(using: &dice) ? Set(shown.shuffled(using: &dice).prefix(5)) : []
+        case .selecting:
+            stage.content.isSelecting.toggle()
+        case .userTags:
+            stage.content.userTags = Array(Sample.tags.shuffled(using: &dice).prefix(Int.random(in: 0...6, using: &dice)))
+        case .create:
+            stage.content.showsCreate.toggle()
+        case .more:
+            stage.content.moreTitle = [nil, "More in River", "See all"].randomElement(using: &dice)!
+        case .resize:
+            let width: CGFloat = stage.presentation.row == nil ? .random(in: 420...1300, using: &dice) : .random(in: 300...700, using: &dice)
+            stage.window.setContentSize(NSSize(width: width.rounded(), height: stage.window.frame.height))
+        case .scroll:
+            stage.scroll(to: CGFloat.random(in: 0...max(stage.list.frame.height, stage.list.frame.width, 1), using: &dice))
         }
     }
 

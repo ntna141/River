@@ -142,12 +142,13 @@ extension EditorSurface {
                 let cover = editor.cover
                 let title = editor.title
                 let text = editor.text
+                let joinsTitle = editor.joinsTitle
                 let bottomInset = editor.bottomInset
                 let loadImage = editor.loadImage
                 Task { @MainActor [weak self, weak view] in
                     guard let self, let view, self.view === view else { return }
                     await view.load(
-                        images: images, cover: cover, title: title, text: text,
+                        images: images, cover: cover, title: title, text: text, joinsTitle: joinsTitle,
                         bottomInset: bottomInset, loadImage: loadImage
                     )
                     guard self.view === view, view.isReady else { return }

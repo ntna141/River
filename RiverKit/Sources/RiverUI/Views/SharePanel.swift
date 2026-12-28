@@ -48,7 +48,7 @@ public struct SharePanel: View {
             if session.isSharing {
                 rows(for: session.shareContent)
                     .padding(Toolbar.padding)
-                    .frame(width: 216)
+                    .frame(width: 236)
                     .floating()
                     .padding(.bottom, Toolbar.gap)
                     .transition(.bar(from: edge == .leading ? .bottomLeading : .bottomTrailing))
@@ -76,6 +76,15 @@ public struct SharePanel: View {
                     toast.copyLink(link)
                 }
             }
+            if let export = content.export {
+                PanelRow(title: "Export PDF…", symbol: "doc.richtext") {
+                    toast.show("Making PDF", symbol: "doc.richtext")
+                    save { try await export.pdf() }
+                }
+                PanelRow(title: "Export Markdown…", symbol: "doc.plaintext") {
+                    save { try await export.markdown() }
+                }
+            }
             PanelRow(title: "Share…", symbol: "square.and.arrow.up") {
                 session.closeSharing()
                 Task {
@@ -86,6 +95,17 @@ public struct SharePanel: View {
                         session.shareSheet.present(items)
                     }
                 }
+            }
+        }
+    }
+
+    private func save(_ make: @escaping @MainActor () async throws -> ExportedFiles) {
+        session.closeSharing()
+        Task {
+            do {
+                session.shareSheet.export(try await make())
+            } catch {
+                toast.fail("Could not export")
             }
         }
     }

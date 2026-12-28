@@ -14,6 +14,7 @@ public struct PreparedCapture: Sendable {
     public let captured: [NoteBlock]
     public let files: [String: FileInfo]
     public let capturedText: String
+    let capturedMarkdown: String
     public let initial: (text: String, version: Data)?
     public let isGone: Bool
     public let opened: OpenedFile?
@@ -28,7 +29,7 @@ public struct PreparedCapture: Sendable {
         let (text, state) = await (parsed, loadedState)
         return await PreparedCapture(
             entry: entry, file: text.file, image: image, captured: text.captured, files: text.files,
-            capturedText: text.plain, initial: state.found, isGone: state.isGone, opened: original
+            capturedText: text.plain, capturedMarkdown: text.markdown, initial: state.found, isGone: state.isGone, opened: original
         )
     }
 
@@ -70,7 +71,7 @@ public struct PreparedCapture: Sendable {
     @concurrent
     private static func parse(
         _ entry: LibraryEntry, library: any NoteStore
-    ) async -> (file: FileID?, captured: [NoteBlock], files: [String: FileInfo], plain: String) {
+    ) async -> (file: FileID?, captured: [NoteBlock], files: [String: FileInfo], plain: String, markdown: String) {
         let attached = (try? await library.files(of: entry.id)) ?? []
         let files = Dictionary(attached.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         let text = try? await library.capturedText(of: entry.id, preferred: entry.picture?.file)
@@ -80,7 +81,7 @@ public struct PreparedCapture: Sendable {
             return file != shown
         }
         let plain = captured.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
-        return (text?.file, captured, files, plain)
+        return (text?.file, captured, files, plain, text?.text ?? "")
     }
 
     public static func isLong(_ aspect: Double) -> Bool {

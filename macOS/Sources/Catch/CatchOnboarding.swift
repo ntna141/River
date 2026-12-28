@@ -4,7 +4,7 @@ import RiverMacCapture
 import RiverUI
 import SwiftUI
 
-enum CatchStage: String {
+enum CatchStage: String, CaseIterable {
     case intro, read, capture, chrome, press, page, search, note, ready, finished
 
     var isOpen: Bool { self != .finished }

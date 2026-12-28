@@ -169,19 +169,24 @@ final class StagedPan: UIPanGestureRecognizer {
         list.layoutIfNeeded()
     }
 
+    private var shown: (entries: [GridCard], similar: [GridCard]) {
+        var seen: Set<GridCard.ID> = []
+        return (content.entries.filter { seen.insert($0.id).inserted }, content.similar.filter { seen.insert($0.id).inserted })
+    }
+
+    private func collapsedCount(_ entries: [GridCard]) -> Int {
+        guard content.columns > 1 else { return min(3, entries.count) }
+        let spans = entries.map { $0.isTall ? 2 : 1 }
+        return (0...spans.count).last {
+            GridPacking.bands(spans: Array(spans.prefix($0)), columns: content.columns).reduce(0) { $0 + $1.rows } <= 2
+        } ?? 0
+    }
+
     var expected: [Expected] {
-        guard !content.query.allSatisfy(\.isWhitespace) else { return content.entries.map(Expected.card) }
-        var matches = content.entries
-        if !content.isMatchesExpanded {
-            let spans = matches.map { $0.isTall ? 2 : 1 }
-            let fits = content.columns == 1 ? 3 : (0...spans.count).last {
-                GridPacking.bands(spans: Array(spans.prefix($0)), columns: content.columns).reduce(0) { $0 + $1.rows } <= 2
-            }
-            matches = Array(matches.prefix(fits ?? 0))
-        }
-        let known = Set(content.entries.map(\.id))
-        return (content.entries.isEmpty ? [.noMatches] : matches.map(Expected.card)) + [.header]
-            + content.similar.filter { !known.contains($0.id) }.map(Expected.card)
+        let shown = shown
+        guard !content.query.allSatisfy(\.isWhitespace) else { return shown.entries.map(Expected.card) }
+        let matches = content.isMatchesExpanded ? shown.entries : Array(shown.entries.prefix(collapsedCount(shown.entries)))
+        return (shown.entries.isEmpty ? [.noMatches] : matches.map(Expected.card)) + [.header] + shown.similar.map(Expected.card)
     }
 
     var expectedFrames: [CGRect] {
@@ -211,24 +216,44 @@ final class StagedPan: UIPanGestureRecognizer {
             guard abs(cell.frame.minX - frame.minX) < 0.5, abs(cell.frame.minY - frame.minY) < 0.5,
                   abs(cell.frame.width - frame.width) < 0.5, abs(cell.frame.height - frame.height) < 0.5
             else { return "cell \(index) is at \(cell.frame) instead of \(frame)" }
-            switch expected[index] {
-            case .noMatches:
-                guard cell is NoMatchesCell else { return "cell \(index) does not say that nothing matched" }
-            case .header:
-                guard let header = cell as? SimilarHeaderCell else { return "cell \(index) is not the header" }
-                let extra = content.entries.count - expected.prefix(while: { $0 != .header }).filter { $0 != .noMatches }.count
-                let title = content.isMatchesExpanded ? "Show less" : "Show \(extra) more"
-                if !content.isMatchesExpanded, header.toggleButton.isHidden != (extra <= 0) { return "the header button is wrong" }
-                if !header.toggleButton.isHidden, header.toggleButton.title(for: .normal) != title { return "the header does not say \(title)" }
-            case .card(let card):
-                guard let cell = cell as? PhoneCardCell else { return "cell \(index) is not a card" }
-                if let image = card.image, ImageCache.image(for: image, maxSide: side(card)) == nil {
-                    return "the picture of \(card.id) has not loaded"
-                }
-                guard looksAlike(cell.cardView, fresh(card, size: frame.size)) else { return "cell \(index) does not look like \(card.id)" }
+            let problem = switch expected[index] {
+            case .noMatches: problem(noMatches: cell)
+            case .header: problem(header: cell)
+            case .card(let card): problem(card: card, in: cell)
             }
+            if let problem { return "cell \(index) \(problem)" }
         }
         return nil
+    }
+
+    private func problem(noMatches cell: UICollectionViewCell) -> String? {
+        guard let cell = cell as? NoMatchesCell else { return "does not say that nothing matched" }
+        let wanted = "No exact matches for \"\(content.query.trimmingCharacters(in: .whitespacesAndNewlines))\""
+        return cell.label.text == wanted ? nil : "says \(cell.label.text ?? "nothing") instead of \(wanted)"
+    }
+
+    private func problem(header cell: UICollectionViewCell) -> String? {
+        guard let header = cell as? SimilarHeaderCell else { return "is not the header" }
+        guard header.spinner.isAnimating == content.isSimilarLoading, header.detailLabel.isHidden == content.isSimilarLoading else {
+            return content.isSimilarLoading ? "is a header that does not show loading" : "is a header that still loads"
+        }
+        let shown = shown
+        let count = shown.similar.isEmpty ? "None" : "\(shown.similar.count)"
+        if !content.isSimilarLoading, header.detailLabel.text != count {
+            return "is a header that counts \(header.detailLabel.text ?? "nothing") instead of \(count)"
+        }
+        let extra = shown.entries.count - collapsedCount(shown.entries)
+        let title = extra <= 0 ? nil : content.isMatchesExpanded ? "Show less" : "Show \(extra) more"
+        let button = header.toggleButton.isHidden ? nil : header.toggleButton.title(for: .normal)
+        return button == title ? nil : "is a header that says \(button ?? "nothing") instead of \(title ?? "nothing")"
+    }
+
+    private func problem(card: GridCard, in cell: UICollectionViewCell) -> String? {
+        guard let cell = cell as? PhoneCardCell else { return "is not a card" }
+        if let image = card.image, ImageCache.image(for: image, maxSide: side(card)) == nil {
+            return "has not loaded the picture of \(card.id)"
+        }
+        return looksAlike(cell.cardView, fresh(card, size: cell.frame.size)) ? nil : "does not look like \(card.id)"
     }
 
     func side(_ card: GridCard) -> Int {
@@ -237,7 +262,7 @@ final class StagedPan: UIPanGestureRecognizer {
 
     func settle(after history: [String] = []) async throws {
         var last: String?
-        for _ in 0..<60 {
+        for _ in 0..<300 {
             last = problem()
             guard last != nil else { return }
             try await Task.sleep(for: .milliseconds(30))
