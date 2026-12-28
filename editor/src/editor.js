@@ -16,6 +16,7 @@ import { endFind, find, findState } from "./find.js"
 import { bodyStart, heading, isInTitle, join, leaveTitle, moveToBody, split, titledMarkdown } from "./heading.js"
 import { pageStarts, webAddress } from "./pages.js"
 import { plainPunctuation } from "./punctuation.js"
+import { installListSwipe, swipes } from "./swipe.js"
 
 const post = (body) => window.webkit?.messageHandlers?.river?.postMessage(body)
 const report = (error) => post({ kind: "error", message: String(error?.stack ?? error) })
@@ -1514,6 +1515,7 @@ const extensions = (joinsTitle) => [
     return changed ? [tr, { selection: EditorSelection.create(ranges, tr.selection.mainIndex) }] : tr
   }),
   touchSelection(),
+  navigator.maxTouchPoints ? swipes : [],
   plainPunctuation(),
   EditorView.domEventHandlers({
     paste(event, view) {
@@ -1579,6 +1581,7 @@ view = new EditorView({
   state: createState(""),
 })
 installTouchFocus()
+if (navigator.maxTouchPoints) installListSwipe(view, () => post({ kind: "tick" }))
 
 const redraw = () => queueMicrotask(() => view.dispatch({ effects: refresh.of(null) }))
 view.contentDOM.addEventListener("focus", () => {

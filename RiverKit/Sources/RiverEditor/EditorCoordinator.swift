@@ -110,6 +110,10 @@ extension EditorSurface {
                     )
                 }
                 #endif
+            case "tick":
+                #if !os(macOS)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                #endif
             case "error":
                 log.error("the editor page failed: \(body["message"] as? String ?? "", privacy: .public)")
             default:
