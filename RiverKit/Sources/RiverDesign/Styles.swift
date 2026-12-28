@@ -39,6 +39,7 @@ public enum Palette {
     public static let good = color(dynamic(light: rgb(0x30, 0xA4, 0x6C), dark: rgb(0x3D, 0xD6, 0x8C)))
     public static let danger = color(dynamic(light: rgb(0xDC, 0x3E, 0x42), dark: rgb(0xE5, 0x48, 0x4D)))
     public static let knob = color(dynamic(light: gray(0xFF), dark: gray(0xFF, 0.16)))
+    public static let lit = color(dynamic(light: gray(0x00, 0.16), dark: gray(0xFF, 0.22)))
     public static let hover = color(dynamic(light: gray(0x00, 0.1), dark: gray(0xFF, 0.13)))
 
     private static func color(_ value: PlatformColor) -> Color {
@@ -303,16 +304,18 @@ public struct IconButtonStyle: ButtonStyle {
     public var font: Font = Control.symbol
     public var corner: CGFloat = Control.corner
     public var isWide = false
+    public var isOn = false
 
     public init(
         isFilled: Bool = true, size: CGFloat = Control.height, font: Font = Control.symbol, corner: CGFloat = Control.corner,
-        isWide: Bool = false
+        isWide: Bool = false, isOn: Bool = false
     ) {
         self.isFilled = isFilled
         self.size = size
         self.font = font
         self.corner = corner
         self.isWide = isWide
+        self.isOn = isOn
     }
 
     public func makeBody(configuration: Configuration) -> some View {
@@ -321,12 +324,12 @@ public struct IconButtonStyle: ButtonStyle {
             configuration.label
                 .labelStyle(.iconOnly)
                 .font(font)
-                .foregroundStyle(isHovered ? Palette.ink : Palette.body)
+                .foregroundStyle(isHovered || isOn ? Palette.ink : Palette.body)
                 .lineLimit(1)
                 .fixedSize(horizontal: isWide, vertical: false)
                 .padding(.horizontal, isWide ? 11 : 0)
                 .frame(width: isWide ? nil : size, height: size)
-                .background(isHovered ? Palette.hover : isFilled ? Palette.chip : .clear, in: shape)
+                .background(isOn ? Palette.lit : isHovered ? Palette.hover : isFilled ? Palette.chip : .clear, in: shape)
                 .opacity(configuration.isPressed ? 0.6 : 1)
                 .contentShape(shape)
         }
@@ -413,6 +416,8 @@ extension ButtonStyle where Self == DestructiveButtonStyle {
 
 extension ButtonStyle where Self == IconButtonStyle {
     public static var icon: IconButtonStyle { IconButtonStyle() }
+
+    public static func icon(isOn: Bool) -> IconButtonStyle { IconButtonStyle(isOn: isOn) }
 
     public static func icon(
         isFilled: Bool, size: CGFloat = Control.height, font: Font = Control.symbol, corner: CGFloat = Control.corner,

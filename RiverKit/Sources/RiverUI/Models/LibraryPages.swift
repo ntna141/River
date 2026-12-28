@@ -7,12 +7,14 @@ public enum LibraryPage {
     case prepared(PreparedArticle)
     case lazy(UUID, LibraryEntry)
     case new(UUID, initialTag: String?, editor: PreparedEditor?, created: LibraryEntry?)
+    case document(UUID, CaptureSession)
 
     public var id: UUID {
         switch self {
         case .prepared(let article): article.id
         case .lazy(let id, _): id
         case .new(let id, _, _, _): id
+        case .document(let id, _): id
         }
     }
 
@@ -21,6 +23,7 @@ public enum LibraryPage {
         case .prepared(let article): article.loaded.entry
         case .lazy(_, let entry): entry
         case .new(_, _, _, let created): created
+        case .document(_, let session): session.entry
         }
     }
 
@@ -31,9 +34,13 @@ public enum LibraryPage {
     public var editor: PreparedEditor? {
         switch self {
         case .prepared(let article): article.editor
-        case .lazy: nil
+        case .lazy, .document: nil
         case .new(_, _, let editor, _): editor
         }
+    }
+
+    public var document: CaptureSession? {
+        if case .document(_, let session) = self { session } else { nil }
     }
 
     public var initialTag: String? {
@@ -46,15 +53,20 @@ public struct LibraryPages {
     public struct Forward: Equatable {
         public let id: UUID
         public let entry: LibraryEntry
+        public let document: CaptureSession?
+
+        public static func == (one: Forward, other: Forward) -> Bool {
+            one.id == other.id && one.entry == other.entry && one.document === other.document
+        }
     }
 
     public enum Sheet: Identifiable {
-        case capture(PreparedCapture)
+        case capture(CaptureSession)
         case settings
 
         public var id: String {
             switch self {
-            case .capture(let prepared): "capture-\(prepared.entry.id.rawValue)"
+            case .capture(let session): "capture-\(session.prepared.entry.id.rawValue)"
             case .settings: "settings"
             }
         }
@@ -84,7 +96,9 @@ public struct LibraryPages {
     }
 
     public var forwardPage: LibraryPage? {
-        forward.map { .lazy($0.id, $0.entry) }
+        forward.map { ahead in
+            ahead.document.map { .document(ahead.id, $0) } ?? .lazy(ahead.id, ahead.entry)
+        }
     }
 
     public var canShowLoadedPage: Bool {
@@ -96,7 +110,7 @@ public struct LibraryPages {
     }
 
     public func isShowing(capture id: Item.ID) -> Bool {
-        if case .capture(let prepared) = sheet { prepared.entry.id == id } else { false }
+        if case .capture(let session) = sheet { session.entry.id == id } else { page?.document?.entry.id == id }
     }
 
     public mutating func load(_ work: @escaping @MainActor () async -> Void) {
@@ -114,13 +128,17 @@ public struct LibraryPages {
         place = .page(page)
     }
 
-    public mutating func showLoaded(_ capture: PreparedCapture, from origin: CaptureOrigin, isBeside: Bool) {
+    public func canShow(_ capture: CaptureSession, from origin: CaptureOrigin, isBeside: Bool) -> Bool {
         let isStillThere = switch origin {
         case .grid: page == nil
         case .page: page?.entry?.id == capture.entry.id
         case .beside: isBeside
         }
-        guard !Task.isCancelled, sheet == nil, isStillThere else { return }
+        return canReplacePage && isStillThere
+    }
+
+    public mutating func showLoaded(_ capture: CaptureSession, from origin: CaptureOrigin, isBeside: Bool) {
+        guard canShow(capture, from: origin, isBeside: isBeside) else { return }
         sheet = .capture(capture)
     }
 
@@ -139,13 +157,13 @@ public struct LibraryPages {
         stopLoading()
         place = .grid(forward: nil)
         if keepsForward, let entry = page.entry {
-            setForward(entry)
+            setForward(entry, document: page.document)
         }
     }
 
-    public mutating func setForward(_ entry: LibraryEntry) {
+    public mutating func setForward(_ entry: LibraryEntry, document: CaptureSession? = nil) {
         if page == nil {
-            place = .grid(forward: Forward(id: UUID(), entry: entry))
+            place = .grid(forward: Forward(id: UUID(), entry: entry, document: document))
         }
     }
 

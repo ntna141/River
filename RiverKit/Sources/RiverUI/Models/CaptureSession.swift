@@ -18,8 +18,14 @@ public final class CaptureSession: Shareable {
     public let note: OpenNote
     public let shareSheet = ShareSheet()
     public var showsText = false
+    #if os(macOS)
+    public var showsNotes = true
+    @ObservationIgnored public private(set) var reader: PDFReader?
+    @ObservationIgnored private var hasRead = false
+    #endif
     private var panel: Panel?
     private var step = Step.open
+    @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private let createNote: @MainActor (FileID) async throws -> Void
     @ObservationIgnored private let openEditor: @MainActor () async -> Bool
 
@@ -75,6 +81,45 @@ public final class CaptureSession: Shareable {
             title: entry.title.isEmpty ? captured.title : entry.title, body: captured.body, item: entry.id,
             cover: entry.picture.flatMap { picture in prepared.files.first { $0.value.id == picture.file }?.key }, store: library
         )
+    }
+
+    #if os(macOS)
+    public func openReader() -> PDFReader? {
+        guard let file = prepared.opened else { return nil }
+        reader?.close()
+        let places = ReadingPlaces()
+        let id = entry.id
+        let match = hasRead ? nil : entry.match
+        guard let opened = PDFReader(file: file, place: places.place(in: id), match: match, moved: { places.save($0, in: id) }) else {
+            return nil
+        }
+        reader = opened
+        hasRead = true
+        return opened
+    }
+
+    public func close(_ closed: PDFReader) {
+        closed.close()
+        if reader === closed {
+            reader = nil
+        }
+    }
+    #endif
+
+    public func follow() async {
+        let previous = following
+        previous?.cancel()
+        let next = Task {
+            await previous?.value
+            guard !Task.isCancelled else { return }
+            await note.follow()
+        }
+        following = next
+        await withTaskCancellationHandler {
+            await next.value
+        } onCancel: {
+            next.cancel()
+        }
     }
 
     public func toggleSharing() {

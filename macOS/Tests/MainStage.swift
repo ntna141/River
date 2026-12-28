@@ -2,6 +2,7 @@ import AppKit
 import RiverGrid
 import RiverHelperLink
 import RiverLibrary
+import RiverMacCapture
 import RiverPanes
 import RiverUI
 import SwiftUI
@@ -46,6 +47,7 @@ import SwiftUI
     init(onboarding stage: CatchStage = .finished, model: ModelSource = .missing, width: CGFloat = 1180) throws {
         prepareApp()
         PaneLayout(tokens: [], widths: []).save()
+        UserDefaults.standard.removeObject(forKey: PreferenceKey.besideDocuments)
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("river-\(UUID().uuidString.prefix(8))")
         river = try River(directory: directory, model: model)
         delegate = AppDelegate(river: .success(river), helper: HelperBridge(socketURL: directory.appendingPathComponent("h.sock")))
@@ -61,6 +63,11 @@ import SwiftUI
             throw MissingControl(wanted: "a sheet", shown: Screen.labels(in: window))
         }
         return sheet
+    }
+
+    func reopen() {
+        window.contentView = nil
+        window.contentView = NSHostingView(rootView: Root(delegate: delegate, onboarding: onboarding))
     }
 
     func open(_ id: Item.ID) {
@@ -110,6 +117,30 @@ struct MissingControl: Error {
             throw MissingControl(wanted: "a button \(label)", shown: labels(in: window))
         }
         try await Task.sleep(for: .milliseconds(50))
+    }
+
+    static func frame(of label: String, in window: NSWindow) async throws -> NSRect {
+        try await shows(label, in: window)
+        var last = NSRect.null
+        for _ in 0..<40 {
+            let next = ScreenControl.all(in: window).first { $0.isButton && $0.label == label }?.frame ?? .null
+            if next == last { return next.offsetBy(dx: -window.frame.maxX, dy: -window.frame.maxY) }
+            last = next
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw MissingControl(wanted: "\(label) at rest", shown: [])
+    }
+
+    static func splitKey(_ window: NSWindow) async throws {
+        guard try await eventually({
+            window.makeFirstResponder(nil)
+            let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: "\\", charactersIgnoringModifiers: "\\", isARepeat: false,
+                keyCode: 42
+            )
+            return event.map(window.performKeyEquivalent) ?? false
+        }) else { throw MissingControl(wanted: "a split shortcut", shown: labels(in: window)) }
     }
 
     static func popover(from window: NSWindow, _ open: () async throws -> Void) async throws -> NSWindow {

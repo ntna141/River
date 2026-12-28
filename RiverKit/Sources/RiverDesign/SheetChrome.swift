@@ -174,6 +174,7 @@ public struct DetailBar<Info: View, Actions: View>: View {
     public var isEscapeOn = true
     public var isBackOn = true
     public var horizontalPadding: CGFloat = 32
+    public var trailingPadding: CGFloat?
     @ViewBuilder public let info: Info
     @ViewBuilder public let actions: Actions
 
@@ -182,6 +183,7 @@ public struct DetailBar<Info: View, Actions: View>: View {
         isEscapeOn: Bool = true,
         isBackOn: Bool = true,
         horizontalPadding: CGFloat = 32,
+        trailingPadding: CGFloat? = nil,
         @ViewBuilder info: () -> Info,
         @ViewBuilder actions: () -> Actions
     ) {
@@ -189,6 +191,7 @@ public struct DetailBar<Info: View, Actions: View>: View {
         self.isEscapeOn = isEscapeOn
         self.isBackOn = isBackOn
         self.horizontalPadding = horizontalPadding
+        self.trailingPadding = trailingPadding
         self.info = info()
         self.actions = actions()
     }
@@ -209,7 +212,7 @@ public struct DetailBar<Info: View, Actions: View>: View {
             Spacer(minLength: 12)
             actions
         }
-        .padding(EdgeInsets(top: 16, leading: horizontalPadding, bottom: 12, trailing: horizontalPadding))
+        .padding(EdgeInsets(top: 16, leading: horizontalPadding, bottom: 12, trailing: trailingPadding ?? horizontalPadding))
         #if os(macOS)
         .background {
             Button("Back", action: close)

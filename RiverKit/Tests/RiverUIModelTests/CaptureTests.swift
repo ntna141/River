@@ -200,6 +200,31 @@ import UniformTypeIdentifiers
         }
     }
 
+    @Test func notesAreStillFollowedWhenAnotherViewTakesOver() async throws {
+        try await withLibrary { library, directory in
+            let (entry, _) = try await screenshot(library, try picture(300, 200, in: directory))
+            let prepared = await PreparedCapture.prepare(entry: entry, scale: 1, library: library)
+            let session = CaptureSession(library: library, prepared: prepared, createNote: { _ in })
+            let first = Task { await session.follow() }
+            try await Task.sleep(for: .milliseconds(100))
+            session.draft.body = "typed before"
+            let second = Task { await session.follow() }
+            await first.value
+            #expect(try await library.state(of: entry.id)?.text.contains("typed before") == true)
+            try await Task.sleep(for: .milliseconds(100))
+            let state = try #require(try await library.state(of: entry.id))
+            _ = try await library.save("# Rivers\n\nfrom elsewhere", of: entry.id, basedOn: state.version)
+            for _ in 0..<100 where session.draft.body != "from elsewhere" {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(session.draft.body == "from elsewhere")
+            session.draft.body = "typed after"
+            second.cancel()
+            await second.value
+            #expect(try await library.state(of: entry.id)?.text.contains("typed after") == true)
+        }
+    }
+
     @Test(arguments: Route.allCases) func aDeletedCaptureIsGone(route: Route) async throws {
         try await withLibrary { library, directory in
             let (entry, _) = try await screenshot(library, try picture(300, 200, in: directory))

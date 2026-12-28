@@ -55,6 +55,7 @@ extension PaneLayout {
 struct BesidePane: View {
     let library: Library
     let note: BesideNote
+    let document: CaptureSession?
     let tag: String?
     let chrome: ArticleView.Chrome
     let isKey: Bool
@@ -65,12 +66,22 @@ struct BesidePane: View {
     @State private var toast = Toast()
 
     var body: some View {
-        ArticleView(
-            library: library, entry: note.entry, tag: tag,
-            chrome: chrome, keepsEditor: true, isEscapeOn: isEscapeOn, isKey: isKey,
-            caret: note.caret, focusCount: focusCount,
-            pick: pick, openCapture: openCapture
-        )
+        Group {
+            if let document {
+                DocumentView(
+                    document, tag: tag, chrome: chrome, isKey: isKey, focusCount: focusCount,
+                    isEscapeOn: isEscapeOn, pick: pick
+                )
+                .id(ObjectIdentifier(document))
+            } else {
+                ArticleView(
+                    library: library, entry: note.entry, tag: tag,
+                    chrome: chrome, keepsEditor: true, isEscapeOn: isEscapeOn, isKey: isKey,
+                    caret: note.caret, focusCount: focusCount,
+                    pick: pick, openCapture: openCapture
+                )
+            }
+        }
         .environment(toast)
         .background(Palette.page.ignoresSafeArea())
     }

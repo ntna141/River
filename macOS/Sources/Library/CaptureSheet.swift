@@ -14,23 +14,21 @@ struct CaptureSheet: View {
     let tag: String?
     let close: () -> Void
     let pick: (String) -> Void
+    private let session: CaptureSession
     private let hasStage: Bool
     @Environment(Toast.self) private var toast
-    @State private var session: CaptureSession
     @State private var size: CGSize
     @FocusState private var focus: CaptureField?
 
     init(
-        library: Library, prepared: PreparedCapture, tag: String?, close: @escaping () -> Void,
-        pick: @escaping (String) -> Void, createNote: @escaping @MainActor (FileID) async throws -> Void,
-        openEditor: @escaping @MainActor () async -> Bool
+        _ session: CaptureSession, tag: String?, close: @escaping () -> Void,
+        pick: @escaping (String) -> Void
     ) {
+        let prepared = session.prepared
+        self.session = session
         self.tag = tag
         self.close = close
         self.pick = pick
-        _session = State(initialValue: CaptureSession(
-            library: library, prepared: prepared, createNote: createNote, openEditor: openEditor
-        ))
         hasStage = prepared.entry.kind != .link || prepared.image != nil || !prepared.captured.isEmpty
         if hasStage {
             let margin = Self.margin(hasToggle: prepared.canToggle)
@@ -70,7 +68,7 @@ struct CaptureSheet: View {
                     .background(Palette.well)
                     .overlay(alignment: .bottom) {
                         if prepared.canToggle {
-                            CaptureModePicker(showsText: $session.showsText)
+                            CaptureModePicker(showsText: Bindable(session).showsText)
                                 .frame(height: Self.footerHeight)
                         }
                     }
@@ -109,7 +107,7 @@ struct CaptureSheet: View {
             }
         })
         .task {
-            await session.note.follow()
+            await session.follow()
         }
     }
 
@@ -118,11 +116,8 @@ struct CaptureSheet: View {
     }
 
     @ViewBuilder private var stage: some View {
-        if session.showsText || (prepared.image == nil && prepared.opened == nil && !prepared.captured.isEmpty) {
+        if session.showsText || (prepared.image == nil && !prepared.captured.isEmpty) {
             capturedPage
-        } else if let opened = prepared.opened {
-            FileView(file: opened, match: entry.match)
-                .framed()
         } else if let image = prepared.image {
             if isLong {
                 ScrollView {
@@ -166,7 +161,7 @@ struct CaptureSheet: View {
             }
             ItemFacts(
                 library: session.library, entry: entry, tags: session.note.tags, picked: tag,
-                isAddingTag: $session.isAddingTag, pick: pick
+                isAddingTag: Bindable(session).isAddingTag, pick: pick
             )
                 .padding(.top, 14)
             Rectangle()
@@ -177,11 +172,6 @@ struct CaptureSheet: View {
                 .frame(maxHeight: .infinity)
             HStack(spacing: 8) {
                 ShareButton(session, in: .sheet)
-                if let opened = prepared.opened {
-                    Button("Open file", systemImage: "arrow.up.forward.app") { NSWorkspace.shared.open(opened.url) }
-                        .buttonStyle(.icon)
-                        .help("Open a copy in its own app")
-                }
                 Spacer(minLength: 0)
                 EditorButton(session)
             }

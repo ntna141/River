@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 public struct OpenedFile: Equatable, Sendable {
     public let url: URL
     public let isPDF: Bool
+    public let isBook: Bool
 
     @concurrent
     static func original(of entry: LibraryEntry, library: any NoteStore) async -> OpenedFile? {
@@ -15,6 +16,7 @@ public struct OpenedFile: Equatable, Sendable {
     static func open(_ file: FileInfo) throws -> OpenedFile? {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("river-files")
         guard let url = try file.copy(in: folder) else { return nil }
-        return OpenedFile(url: url, isPDF: UTType(file.type)?.conforms(to: .pdf) == true)
+        let type = UTType(file.type)
+        return OpenedFile(url: url, isPDF: type?.conforms(to: .pdf) == true, isBook: type?.conforms(to: .epub) == true)
     }
 }

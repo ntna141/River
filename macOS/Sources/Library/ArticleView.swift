@@ -1,8 +1,6 @@
 import RiverDesign
 import RiverEditor
 import RiverLibrary
-import RiverMacCapture
-import RiverPanes
 import RiverUI
 import SwiftUI
 
@@ -11,12 +9,23 @@ struct ArticleView: View {
         case detail(
             back: () -> Void,
             moveToSide: ((LibraryEntry, MarkdownEditor.Controller.Place?) -> Void)?,
-            closePane: (() -> Void)?
+            pane: PaneButtons?
         )
         case beside(
-            close: () -> Void,
+            pane: PaneButtons,
             showLibrary: (() -> Void)?
         )
+
+        var pane: PaneButtons? {
+            switch self {
+            case .detail(_, _, let pane): pane
+            case .beside(let pane, _): pane
+            }
+        }
+    }
+
+    static func gutter(in width: CGFloat) -> CGFloat {
+        width > 0 && width <= narrow ? 20 : 32
     }
 
     let library: Library
@@ -31,7 +40,6 @@ struct ArticleView: View {
     let openCapture: (() -> Void)?
     private let fallbackDay: String
     @Environment(Toast.self) private var toast
-    @AppStorage(PreferenceKey.librarySide) private var librarySide = PaneEdge.trailing
     @State private var session: NoteSession
     @State private var width: CGFloat = 0
 
@@ -107,7 +115,8 @@ struct ArticleView: View {
                 }
                 .frame(maxWidth: Self.column, alignment: .leading)
                 .frame(maxWidth: .infinity)
-                .padding(.horizontal, gutter)
+                .padding(.leading, gutter)
+                .padding(.trailing, chrome.pane?.corner?.inset ?? gutter)
                 page
             }
         }
@@ -141,40 +150,26 @@ struct ArticleView: View {
     }
 
     private var gutter: CGFloat {
-        width > 0 && width <= Self.narrow ? 20 : 32
+        Self.gutter(in: width)
     }
 
-    @ViewBuilder private var topBar: some View {
-        switch chrome {
-        case .detail(let back, let moveToSide, let closePane):
-            DetailBar(
-                close: back,
-                isEscapeOn: isEscapeOn && isKey && session.input == .writing,
-                isBackOn: isKey,
-                horizontalPadding: gutter
-            ) {
-                trail
-            } actions: {
-                if let moveToSide, let entry = note.entry, !draft.isGone {
-                    Button("Open library beside", systemImage: librarySide.panelSymbol) {
-                        Task {
-                            await draft.flush()
-                            moveToSide(entry, await controller.place())
-                        }
-                    }
-                    .buttonStyle(.icon)
-                    .keyboardShortcut(isKey ? KeyboardShortcut("\\") : nil)
-                    .help("Open library on the \(librarySide.title.lowercased()) (⌘\\)")
-                }
-                if let closePane {
-                    PaneGrip()
-                    Button("Close", systemImage: "xmark", action: closePane)
-                        .buttonStyle(.icon)
-                        .help("Close this pane")
-                }
+    private var topBar: some View {
+        PageBar(
+            chrome: chrome, width: width, gutter: gutter, column: Self.column, isKey: isKey,
+            isEscapeOn: isEscapeOn && isKey && session.input == .writing,
+            moveToSide: moveToSide, closeHelp: "Close this note"
+        ) {
+            trail
+        } tools: {}
+    }
+
+    private var moveToSide: (() -> Void)? {
+        guard case .detail(_, let moveToSide?, _) = chrome, let entry = note.entry, !draft.isGone else { return nil }
+        return {
+            Task {
+                await draft.flush()
+                moveToSide(entry, await controller.place())
             }
-        case .beside(let close, let showLibrary):
-            besideBar(close: close, showLibrary: showLibrary)
         }
     }
 
@@ -184,54 +179,6 @@ struct ArticleView: View {
         } else {
             Text(fallbackDay)
         }
-    }
-
-    @ViewBuilder private func besideBar(close: @escaping () -> Void, showLibrary: (() -> Void)?) -> some View {
-        if let showLibrary {
-            HStack(spacing: 8) {
-                if librarySide == .leading {
-                    libraryButton(showLibrary)
-                }
-                trail
-                    .font(.system(size: 12))
-                    .foregroundStyle(Palette.gray)
-                    .lineLimit(1)
-                    .padding(.leading, librarySide == .leading ? 5 : 0)
-                Spacer(minLength: 12)
-                if librarySide == .trailing {
-                    libraryButton(showLibrary)
-                }
-                PaneGrip()
-                Button("Close", systemImage: "xmark", action: close)
-                    .buttonStyle(.icon)
-                    .help("Close this note")
-            }
-            .padding(EdgeInsets(top: 16, leading: gutter, bottom: 12, trailing: gutter))
-        } else {
-            let spare = max(0, (width - gutter * 2 - Self.column) / 2)
-            trail
-                .font(.system(size: 12))
-                .foregroundStyle(Palette.gray)
-                .lineLimit(1)
-                .padding(.trailing, max(0, Control.height * 2 + 20 - spare))
-                .frame(maxWidth: Self.column, minHeight: Control.height, alignment: .leading)
-                .frame(maxWidth: .infinity)
-                .overlay(alignment: .trailing) {
-                    HStack(spacing: 8) {
-                        PaneGrip()
-                        Button("Close", systemImage: "xmark", action: close)
-                            .buttonStyle(.icon)
-                            .help("Close this note")
-                    }
-                }
-                .padding(EdgeInsets(top: 16, leading: gutter, bottom: 12, trailing: gutter))
-        }
-    }
-
-    private func libraryButton(_ showLibrary: @escaping () -> Void) -> some View {
-        Button("Library", systemImage: librarySide.sidebarSymbol, action: showLibrary)
-            .buttonStyle(.soft)
-            .help("Show library")
     }
 
     private var noteHeader: some View {

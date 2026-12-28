@@ -38,6 +38,8 @@ struct LibraryView: View {
     @State private var tagTarget = TagTarget()
     @State private var isDropping = false
     @State private var barWidth: CGFloat?
+    @State private var windowWidth: CGFloat = 0
+    @State private var besideDocuments: [Item.ID: CaptureSession] = [:]
     @State private var searchClicks = ClickAway()
     private var panes = PaneModel<BesideNote>()
     @AppStorage(PreferenceKey.librarySide) private var librarySide = PaneEdge.trailing
@@ -67,6 +69,8 @@ struct LibraryView: View {
             }
         }
         .animation(.easeOut(duration: 0.14), value: isConfirming)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
+        .background { closeSplitKey(isEnabled: pages.page == nil) }
         .task(id: model.request) {
             await model.watch(model.request)
         }
@@ -125,7 +129,11 @@ struct LibraryView: View {
             panes.moveHome(to: side)
         }
         .onChange(of: panes.layout) { _, layout in
+            besideDocuments = besideDocuments.filter { panes.contains($0.key) }
             layout.save()
+        }
+        .onChange(of: Set(besideDocuments.keys)) { _, ids in
+            UserDefaults.standard.set(ids.map(\.rawValue).sorted(), forKey: PreferenceKey.besideDocuments)
         }
         .onAppear {
             MarkdownEditor.warmUp()
@@ -169,32 +177,33 @@ struct LibraryView: View {
         switch pane.side {
         case nil:
             main
-        case let note? where !panes.isSplit:
-            BesidePane(
-                library: model.library, note: note, tag: model.picked,
-                chrome: .detail(
-                    back: { returnToLibrary(from: note) },
-                    moveToSide: { _, _ in showLibraryPane() },
-                    closePane: nil
-                ),
-                isKey: panes.isKey(pane.id), focusCount: pane.focusCount,
-                isEscapeOn: !isBlocked,
-                pick: closeAndShow(tagged:),
-                openCapture: captureOpener(for: note.entry, from: .beside)
-            )
         case let note?:
             BesidePane(
-                library: model.library, note: note, tag: model.picked,
-                chrome: .beside(
-                    close: { closePane(pane.id) },
-                    showLibrary: opensLibrary(at: index) ? { showLibraryPane() } : nil
-                ),
+                library: model.library, note: note, document: besideDocuments[note.id], tag: model.picked,
+                chrome: sideChrome(for: note, in: pane.id, at: index),
                 isKey: panes.isKey(pane.id), focusCount: pane.focusCount,
                 isEscapeOn: !isBlocked,
                 pick: closeAndShow(tagged:),
                 openCapture: captureOpener(for: note.entry, from: .beside)
             )
         }
+    }
+
+    private func sideChrome(for note: BesideNote, in pane: PaneID, at index: Int) -> ArticleView.Chrome {
+        if panes.isSplit {
+            .beside(pane: buttons(for: pane), showLibrary: opensLibrary(at: index) ? { showLibraryPane() } : nil)
+        } else {
+            .detail(back: { returnToLibrary(from: note) }, moveToSide: { _, _ in splitAgain() }, pane: nil)
+        }
+    }
+
+    private func buttons(for pane: PaneID) -> PaneButtons {
+        let isCorner = panes.ids.last == pane
+        let closesSplit = isCorner && pane == .home && panes.ids.count == 2
+        return PaneButtons(
+            close: closesSplit ? nil : { closePane(pane) },
+            corner: isCorner ? PaneButtons.Corner(inset: ArticleView.gutter(in: windowWidth), unsplit: closeSplit) : nil
+        )
     }
 
     private func opensLibrary(at index: Int) -> Bool {
@@ -432,12 +441,16 @@ struct LibraryView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 0) {
             if isCompact {
-                HStack(spacing: 6) {
-                    ForEach(LibraryTab.allCases) { tab($0.rawValue, kind: $0, tag: nil) }
-                    Spacer(minLength: 8)
+                HStack(spacing: 14) {
+                    ViewThatFits(in: .horizontal) {
+                        libraryTabs
+                        ScrollView(.horizontal, showsIndicators: false) { libraryTabs }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     headerButtons
                 }
-                .padding(.horizontal, margin)
+                .padding(.leading, margin)
+                .padding(.trailing, headerInset)
                 .padding(.top, 16)
                 tagRow
             } else {
@@ -445,10 +458,24 @@ struct LibraryView: View {
                     tagRow
                     headerButtons
                         .padding(.top, 16)
-                        .padding(.trailing, margin)
+                        .padding(.trailing, headerInset)
                 }
             }
         }
+    }
+
+    private var libraryTabs: some View {
+        HStack(spacing: 6) {
+            ForEach(LibraryTab.allCases) { tab($0.rawValue, kind: $0, tag: nil) }
+        }
+    }
+
+    private var homeButtons: PaneButtons? {
+        panes.isSplit ? buttons(for: .home) : nil
+    }
+
+    private var headerInset: CGFloat {
+        homeButtons?.corner?.inset ?? margin
     }
 
     private var headerButtons: some View {
@@ -458,11 +485,8 @@ struct LibraryView: View {
             }
             .buttonStyle(.icon(isFilled: false, font: .system(size: 14, weight: .medium)))
             .help("Settings (⌘,)")
-            if panes.isSplit {
-                PaneGrip()
-                Button("Close", systemImage: "xmark") { closePane(.home) }
-                    .buttonStyle(.icon)
-                    .help("Close library")
+            if let homeButtons {
+                PaneControls(buttons: homeButtons, closeHelp: "Close library")
             }
         }
     }
@@ -829,23 +853,42 @@ struct LibraryView: View {
     }
 
     private func detail(_ page: LibraryPage) -> some View {
-        ArticleView(
-            library: model.library, entry: page.entry, loaded: page.loaded,
-            preparedEditor: page.editor, initialTag: page.initialTag, tag: model.picked,
-            chrome: .detail(
-                back: goBack,
-                moveToSide: { entry, caret in keepBeside(entry, caret: caret) },
-                closePane: panes.isSplit ? { closePane(.home) } : nil
-            ),
-            isEscapeOn: pages.page != nil && !isBlocked,
-            isKey: isMainKey,
-            pick: closeAndShow(tagged:),
-            onCreated: { created in
-                pages.created(created, on: page.id)
-            },
-            openCapture: page.entry.flatMap { captureOpener(for: $0, from: .page) }
+        let chrome = ArticleView.Chrome.detail(
+            back: goBack,
+            moveToSide: { entry, caret in keepBeside(entry, caret: caret) },
+            pane: homeButtons
         )
+        return Group {
+            if let document = page.document {
+                DocumentView(
+                    document, tag: model.picked, chrome: chrome, isKey: isMainKey,
+                    isEscapeOn: pages.page != nil && !isBlocked, pick: closeAndShow(tagged:)
+                )
+            } else {
+                ArticleView(
+                    library: model.library, entry: page.entry, loaded: page.loaded,
+                    preparedEditor: page.editor, initialTag: page.initialTag, tag: model.picked,
+                    chrome: chrome,
+                    isEscapeOn: pages.page != nil && !isBlocked,
+                    isKey: isMainKey,
+                    pick: closeAndShow(tagged:),
+                    onCreated: { created in
+                        pages.created(created, on: page.id)
+                    },
+                    openCapture: page.entry.flatMap { captureOpener(for: $0, from: .page) }
+                )
+            }
+        }
+        .background { closeSplitKey(isEnabled: pages.page != nil) }
         .id(page.id)
+    }
+
+    private func closeSplitKey(isEnabled: Bool) -> some View {
+        Button("Close Split", action: closeSplit)
+            .keyboardShortcut("\\", modifiers: .command)
+            .disabled(!isEnabled || !panes.isSplit || isBlocked)
+            .opacity(0)
+            .accessibilityHidden(true)
     }
 
     private func closeAndShow(tagged tag: String) {
@@ -865,10 +908,28 @@ struct LibraryView: View {
     }
 
     private func openCapture(_ entry: LibraryEntry, from origin: LibraryPages.CaptureOrigin = .grid) {
+        if besideDocuments[entry.id] != nil, panes.focus(side: entry.id) {
+            pages.stopLoading()
+            return
+        }
         let scale = displayScale
         pages.load {
             let prepared = await PreparedCapture.prepare(entry: entry, scale: scale, library: model.library)
-            pages.showLoaded(prepared, from: origin, isBeside: isBeside(entry.id))
+            let session = session(for: prepared)
+            if prepared.opened == nil {
+                pages.showLoaded(session, from: origin, isBeside: isBeside(entry.id))
+            } else if pages.canShow(session, from: origin, isBeside: isBeside(entry.id)) {
+                showDocument(session)
+            }
+        }
+    }
+
+    private func showDocument(_ session: CaptureSession) {
+        if panes.contains(session.entry.id) {
+            besideDocuments[session.entry.id] = session
+            panes.focus(side: session.entry.id)
+        } else {
+            show(.document(UUID(), session))
         }
     }
 
@@ -889,6 +950,7 @@ struct LibraryView: View {
 
     private func keepBeside(_ entry: LibraryEntry, caret: MarkdownEditor.Controller.Place?) {
         guard pages.page?.entry?.id == entry.id, !isBlocked else { return }
+        besideDocuments[entry.id] = pages.page?.document
         closePage()
         panes.place(BesideNote(entry: entry, caret: caret), homeEdge: librarySide)
     }
@@ -903,8 +965,35 @@ struct LibraryView: View {
         panes.close(id)
     }
 
+    private func closeSplit() {
+        guard panes.isSplit, !isBlocked else { return }
+        let sides = panes.ids.filter { $0 != .home }
+        guard let kept = sides.first(where: panes.isKey) ?? sides.first else { return }
+        if panes.hasHome {
+            pages.stopLoading()
+            if pages.page == nil {
+                pages.clearForward()
+            } else {
+                closePage(keepsForward: true, duration: nil)
+            }
+        }
+        for pane in panes.ids where pane != kept {
+            panes.close(pane)
+        }
+    }
+
+    private func splitAgain() {
+        if let page = pages.forwardPage {
+            change(duration: nil) {
+                pages.show(page)
+                swipe.settle(open: true)
+            }
+        }
+        showLibraryPane()
+    }
+
     private func returnToLibrary(from note: BesideNote) {
-        pages.setForward(note.entry)
+        pages.setForward(note.entry, document: besideDocuments[note.id])
         panes.closeSides()
     }
 
@@ -930,11 +1019,21 @@ struct LibraryView: View {
         guard !ids.isEmpty else { return }
         let library = model.library
         let pictures = await LibraryModel.pictures(of: ids, in: library)
+        let documents = Set(UserDefaults.standard.stringArray(forKey: PreferenceKey.besideDocuments) ?? [])
+        var opened: [Item.ID: CaptureSession] = [:]
         var notes: [Item.ID: BesideNote] = [:]
         for id in ids {
             guard let item = try? await library.item(id) else { continue }
-            notes[id] = BesideNote(entry: LibraryEntry(item: item, snippet: "", picture: pictures[id]))
+            let entry = LibraryEntry(item: item, snippet: "", picture: pictures[id])
+            notes[id] = BesideNote(entry: entry)
+            if documents.contains(id.rawValue) {
+                let prepared = await PreparedCapture.prepare(entry: entry, scale: displayScale, library: library)
+                if prepared.opened != nil {
+                    opened[id] = session(for: prepared)
+                }
+            }
         }
+        besideDocuments = opened
         panes.restore(layout, homeEdge: librarySide) { id in
             id == pages.page?.entry?.id ? nil : notes[id]
         }
@@ -1006,7 +1105,11 @@ struct LibraryView: View {
     private func goForward() {
         guard !isBlocked, pages.page == nil else { return }
         if let forward = pages.forward {
-            edit(forward.entry)
+            if let document = forward.document {
+                show(.document(UUID(), document))
+            } else {
+                edit(forward.entry)
+            }
         } else {
             model.goForwardFilter()
         }
@@ -1182,51 +1285,63 @@ struct LibraryView: View {
         }
     }
 
+    private func session(for prepared: PreparedCapture) -> CaptureSession {
+        let entry = prepared.entry
+        let session = CaptureSession(
+            library: model.library, prepared: prepared,
+            createNote: { file in
+                model.holdUpdates()
+                do {
+                    let note = try await model.note(from: file, of: entry)
+                    guard pages.isShowing(capture: entry.id), let article = await prepareArticle(for: note) else {
+                        model.releaseUpdates()
+                        return
+                    }
+                    guard pages.isShowing(capture: entry.id) else {
+                        article.editor?.discard()
+                        model.releaseUpdates()
+                        return
+                    }
+                    pages.closeSheet()
+                    show(.prepared(article), duration: 0.18)
+                    model.releaseUpdates(after: .milliseconds(220))
+                    toast.show("Note created", symbol: "doc.text")
+                } catch {
+                    model.releaseUpdates()
+                    throw error
+                }
+            },
+            openEditor: {
+                if besideDocuments[entry.id] != nil, pages.sheet == nil {
+                    besideDocuments[entry.id] = nil
+                    return true
+                }
+                if (pages.page?.entry?.id == entry.id && pages.page?.document == nil) || isBeside(entry.id) {
+                    pages.closeSheet()
+                    return true
+                }
+                guard pages.isShowing(capture: entry.id), let article = await prepareArticle(for: entry) else { return false }
+                guard pages.isShowing(capture: entry.id) else {
+                    article.editor?.discard()
+                    return false
+                }
+                pages.closeSheet()
+                show(.prepared(article))
+                return true
+            }
+        )
+        session.showsText = prepared.opened?.isBook == true && prepared.canToggle
+        return session
+    }
+
     @ViewBuilder private func content(of sheet: LibraryPages.Sheet) -> some View {
         switch sheet {
-        case .capture(let prepared):
-            let entry = prepared.entry
+        case .capture(let session):
             CaptureSheet(
-                library: model.library, prepared: prepared, tag: model.picked, close: { pages.closeSheet() },
+                session, tag: model.picked, close: { pages.closeSheet() },
                 pick: { tag in
                     pages.closeSheet()
                     closeAndShow(tagged: tag)
-                },
-                createNote: { file in
-                    model.holdUpdates()
-                    do {
-                        let note = try await model.note(from: file, of: entry)
-                        guard pages.isShowing(capture: entry.id), let article = await prepareArticle(for: note) else {
-                            model.releaseUpdates()
-                            return
-                        }
-                        guard pages.isShowing(capture: entry.id) else {
-                            article.editor?.discard()
-                            model.releaseUpdates()
-                            return
-                        }
-                        pages.closeSheet()
-                        show(.prepared(article), duration: 0.18)
-                        model.releaseUpdates(after: .milliseconds(220))
-                        toast.show("Note created", symbol: "doc.text")
-                    } catch {
-                        model.releaseUpdates()
-                        throw error
-                    }
-                },
-                openEditor: {
-                    if pages.page?.entry?.id == entry.id || isBeside(entry.id) {
-                        pages.closeSheet()
-                        return true
-                    }
-                    guard pages.isShowing(capture: entry.id), let article = await prepareArticle(for: entry) else { return false }
-                    guard pages.isShowing(capture: entry.id) else {
-                        article.editor?.discard()
-                        return false
-                    }
-                    pages.closeSheet()
-                    show(.prepared(article))
-                    return true
                 }
             )
         case .settings:

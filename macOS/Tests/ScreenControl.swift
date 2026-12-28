@@ -13,6 +13,11 @@ import AppKit
         ["AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXDisclosureTriangle"].contains(text("accessibilityRole"))
     }
 
+    var frame: NSRect {
+        guard node.responds(to: NSSelectorFromString("accessibilityFrame")) else { return .null }
+        return node.value(forKey: "accessibilityFrame") as? NSRect ?? .null
+    }
+
     private func text(_ name: String) -> String {
         let selector = NSSelectorFromString(name)
         guard node.responds(to: selector) else { return "" }
