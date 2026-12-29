@@ -112,20 +112,30 @@ struct MissingControl: Error {
         }
     }
 
+    private static func button(_ label: String, in window: NSWindow) async throws -> ScreenControl {
+        var found: ScreenControl?
+        guard try await eventually({
+            found = ScreenControl.all(in: window).first { $0.isButton && $0.label == label }
+            return found != nil
+        }), let found else {
+            throw MissingControl(wanted: "a button \(label)", shown: labels(in: window))
+        }
+        return found
+    }
+
     static func press(_ label: String, in window: NSWindow) async throws {
-        try await shows(label, in: window)
-        guard let button = ScreenControl.all(in: window).first(where: { $0.isButton && $0.label == label }), button.press() else {
+        guard try await button(label, in: window).press() else {
             throw MissingControl(wanted: "a button \(label)", shown: labels(in: window))
         }
         try await Task.sleep(for: .milliseconds(50))
     }
 
     static func frame(of label: String, in window: NSWindow) async throws -> NSRect {
-        try await shows(label, in: window)
+        _ = try await button(label, in: window)
         var last = NSRect.null
         for _ in 0..<40 {
             let next = ScreenControl.all(in: window).first { $0.isButton && $0.label == label }?.frame ?? .null
-            if next == last { return next.offsetBy(dx: -window.frame.maxX, dy: -window.frame.maxY) }
+            if !next.isNull, next == last { return next.offsetBy(dx: -window.frame.maxX, dy: -window.frame.maxY) }
             last = next
             try await Task.sleep(for: .milliseconds(100))
         }
