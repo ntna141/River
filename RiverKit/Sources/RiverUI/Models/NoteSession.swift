@@ -3,9 +3,9 @@ import RiverEditor
 import SwiftUI
 
 @MainActor @Observable
-public final class NoteSession: Shareable {
+public final class NoteSession: ItemSession {
     public enum Input {
-        case writing, addingTag, finding, sharing
+        case writing, addingTag, finding, options, askingDelete
         #if !os(macOS)
         case left
         #endif
@@ -67,22 +67,28 @@ public final class NoteSession: Shareable {
         controller.endFind()
     }
 
-    public var isSharing: Bool { input == .sharing }
+    public var isShowingOptions: Bool { input == .options }
+    public var isAskingDelete: Bool { input == .askingDelete }
     public var canShare: Bool { note.draft.hasText && !note.draft.isGone }
-    public var shareContent: ShareContent { ShareContent(text: note.draft.text) }
+    public var shareContent: ShareContent { ShareContent(text: note.draft.text, export: note.export) }
 
-    public func toggleSharing() {
-        if isSharing {
-            closeSharing()
-        } else if canShare {
+    public func toggleOptions() {
+        if isUsingOptions {
+            closeOptions()
+        } else if hasOptions {
             closeFind()
-            withAnimation(.bar) { input = .sharing }
+            withAnimation(.bar) { input = .options }
         }
     }
 
-    public func closeSharing() {
-        guard isSharing else { return }
+    public func closeOptions() {
+        guard isUsingOptions else { return }
         withAnimation(.bar) { input = .writing }
+    }
+
+    public func askDelete() {
+        guard isShowingOptions, canDelete else { return }
+        withAnimation(.bar) { input = .askingDelete }
     }
 
     #if !os(macOS)

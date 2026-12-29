@@ -30,9 +30,9 @@ public enum WindowCapture {
     }
 
     @MainActor
-    public static func regionTarget() throws -> CatchTarget {
+    public static func regionTarget(inRiver: Bool = false) throws -> CatchTarget {
         guard let app = NSWorkspace.shared.frontmostApplication,
-              app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+              inRiver || app.processIdentifier != ProcessInfo.processInfo.processIdentifier
         else { throw Failure.noWindow }
         return target(of: app) ?? CatchTarget(
             pid: app.processIdentifier,

@@ -1,4 +1,3 @@
-import PhotosUI
 import RiverDesign
 import RiverLibrary
 import RiverUI
@@ -10,7 +9,6 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.importQueue) private var queue
     @State private var imports = ImportList()
-    @State private var picked: [PhotosPickerItem] = []
     @State private var isShowingTips = false
     @State private var isShowingActionButton = false
     @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
@@ -31,20 +29,15 @@ struct SettingsView: View {
                                 .frame(width: 124)
                         }
                     }
-                    SettingsGroup("Library", note: photos.note ?? river.searchModelFailure) {
+                    SettingsGroup("Library", note: river.searchModelFailure) {
                         SettingsRow("iCloud Sync", symbol: "icloud") {
                             SyncControl(river: river)
                         }
                         SearchModelsRow(river: river)
-                        SettingsRow("Photos", status: photos.status, symbol: "photo.on.rectangle") {
-                            if importer.isRunning {
+                        if case .running(let done, let total) = importer.state {
+                            SettingsRow("Photos", status: "\(done) of \(total)", symbol: "photo.on.rectangle") {
                                 Button("Stop", systemImage: "stop.fill") { importer.cancel() }
                                     .buttonStyle(.raised)
-                            } else {
-                                PhotosPicker(selection: $picked, matching: .images, preferredItemEncoding: .current) {
-                                    Label("Import", systemImage: "square.and.arrow.down")
-                                }
-                                .buttonStyle(.raised)
                             }
                         }
                         RecentlyDeletedRow(library: river.library)
@@ -71,43 +64,7 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.raised.ignoresSafeArea())
         .task { await imports.watch(queue) }
-        .task(id: importer.state) {
-            guard case .finished = importer.state else { return }
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled else { return }
-            importer.reset()
-        }
-        .onDisappear(perform: importer.reset)
         .sheet(isPresented: $isShowingTips) { SharingTips() }
         .sheet(isPresented: $isShowingActionButton) { ActionButtonSetup() }
-        .onChange(of: picked) {
-            guard !picked.isEmpty else { return }
-            importer.start(picked.map { photo in
-                {
-                    guard let data = try await photo.loadTransferable(type: Data.self) else {
-                        throw PhotoImport.Failure.unreadable
-                    }
-                    return data
-                }
-            })
-            picked = []
-        }
-    }
-
-    private var photos: (status: String?, note: String?) {
-        switch importer.state {
-        case .idle:
-            (nil, nil)
-        case .running(let done, let total):
-            ("\(done) of \(total)", nil)
-        case .finished(let imported, let skipped, let failed):
-            (
-                "\(imported) imported",
-                skipped + failed == 0 ? nil : [
-                    skipped > 0 ? "\(skipped) already in River." : nil,
-                    failed > 0 ? "\(failed) could not be read." : nil,
-                ].compactMap { $0 }.joined(separator: " ")
-            )
-        }
     }
 }

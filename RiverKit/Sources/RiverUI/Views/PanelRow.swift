@@ -13,6 +13,7 @@ struct PanelRow: View {
     let title: String
     let symbol: String
     var hint: String?
+    var isDestructive = false
     let action: () -> Void
 
     var body: some View {
@@ -20,11 +21,11 @@ struct PanelRow: View {
             HStack(spacing: 11) {
                 Image(systemName: symbol)
                     .font(.system(size: Self.fontSize, weight: .medium))
-                    .foregroundStyle(Palette.gray)
+                    .foregroundStyle(isDestructive ? Palette.danger : Palette.gray)
                     .frame(width: 22)
                 Text(title)
                     .font(.system(size: Self.fontSize, weight: .medium))
-                    .foregroundStyle(Palette.ink)
+                    .foregroundStyle(isDestructive ? Palette.danger : Palette.ink)
                 Spacer(minLength: 8)
                 #if os(macOS)
                 if let hint {

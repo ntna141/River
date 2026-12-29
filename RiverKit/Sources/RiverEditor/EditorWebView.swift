@@ -415,6 +415,7 @@ package final class EditorWebView: WKWebView {
         cover: String? = nil,
         title: String,
         text: String,
+        joinsTitle: Bool = false,
         bottomInset: CGFloat = 120,
         loadImage: EditorImageLoader? = nil
     ) async {
@@ -425,6 +426,7 @@ package final class EditorWebView: WKWebView {
             "cover": cover ?? "",
             "title": title,
             "text": text,
+            "joinsTitle": joinsTitle,
             "bottomInset": Double(bottomInset),
         ]
         let id = UUID()

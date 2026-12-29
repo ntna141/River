@@ -6,6 +6,7 @@ public struct MarkdownEditor: View {
     public init(
         text: Binding<String>,
         title: Binding<String>,
+        joinsTitle: Bool = false,
         isLoaded: Bool,
         areImagesLoaded: Bool,
         images: [String: EditorImage],
@@ -21,6 +22,7 @@ public struct MarkdownEditor: View {
         surface = EditorSurface(
             text: text,
             title: title,
+            joinsTitle: joinsTitle,
             isLoaded: isLoaded,
             areImagesLoaded: areImagesLoaded,
             images: images,

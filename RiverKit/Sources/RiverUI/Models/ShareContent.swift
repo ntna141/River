@@ -5,16 +5,6 @@ import UIKit
 #endif
 import RiverLibrary
 
-@MainActor
-public protocol Shareable: AnyObject {
-    var shareSheet: ShareSheet { get }
-    var shareContent: ShareContent { get }
-    var isSharing: Bool { get }
-    var canShare: Bool { get }
-    func toggleSharing()
-    func closeSharing()
-}
-
 public struct ShareContent {
     struct Picture {
         static let longestSide = 8192
@@ -44,6 +34,7 @@ public struct ShareContent {
     var image: Picture?
     var link: URL?
     var file: URL?
+    var export: NoteExport?
 
     var hasText: Bool { !text.allSatisfy(\.isWhitespace) }
     var isEmpty: Bool { !hasText && image == nil && link == nil && file == nil }

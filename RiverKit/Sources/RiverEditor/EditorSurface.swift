@@ -4,6 +4,7 @@ import SwiftUI
 struct EditorSurface {
     @Binding var text: String
     @Binding var title: String
+    let joinsTitle: Bool
     let isLoaded: Bool
     let areImagesLoaded: Bool
     let images: [String: EditorImage]

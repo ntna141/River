@@ -14,6 +14,7 @@ public struct GridContent: CardContent, Equatable {
     public var userTags: [String] = []
     public var showsCreate = false
     public var moreTitle: String?
+    public var pointed: GridCard.ID?
 
     public init() {}
 }
@@ -39,6 +40,7 @@ public struct GridActions: CardActions {
     public var toggleMatches: () -> Void = {}
     public var openMore: () -> Void = {}
     public var create: () -> Void = {}
+    public var movePointed: (CGRect?) -> Void = { _ in }
 
     public init() {}
 }

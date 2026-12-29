@@ -258,6 +258,7 @@ public enum HelperEvent: Codable, Equatable, Sendable {
     case openSettings
     case quitRiver
     case notchOpened(note: Bool)
+    case notchResumed
     case notchSearch(requestID: UUID, query: String, tag: String?, origin: String?, limit: Int)
     case notchThumbnail(requestID: UUID, fileID: String, maxSide: Int)
     case notchNote(requestID: UUID, HelperNoteRequest)

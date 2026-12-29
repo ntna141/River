@@ -6,6 +6,7 @@ import RiverImages
 @MainActor
 public final class GridController: NSViewController, NSCollectionViewDelegate {
     private static let animationDuration: CFTimeInterval = 0.25
+    private static let revealMargin: CGFloat = 80
     private static let prefetchLimit = 12
 
     private enum Cell: Hashable {
@@ -46,6 +47,9 @@ public final class GridController: NSViewController, NSCollectionViewDelegate {
     private var scheduledPrefetch: Task<Void, Never>?
     private var idleTrimTask: Task<Void, Never>?
     private var lastPrefetchOffset: CGFloat = -.greatestFiniteMagnitude
+    private var pointed: GridCard.ID?
+    private var pointedPlace: CGRect?
+    private var isPointedRevealed = false
     private var isLiveScrolling = false
     private weak var hoveredItem: GridCardItem?
     private var drag: Drag?
@@ -182,6 +186,7 @@ public final class GridController: NSViewController, NSCollectionViewDelegate {
             fitCards()
         }
         prefetchNeighbors()
+        placePointed()
     }
 
     public override func viewDidAppear() {
@@ -203,6 +208,11 @@ public final class GridController: NSViewController, NSCollectionViewDelegate {
     }
 
     public func update(_ content: GridContent) {
+        if content.pointed != pointed {
+            pointed = content.pointed
+            isPointedRevealed = false
+        }
+        defer { placePointedSoon() }
         var seen = Set<GridCard.ID>()
         let uniqueEntries = content.entries.filter { seen.insert($0.id).inserted }
         let uniqueSimilar = content.similar.filter { seen.insert($0.id).inserted }
@@ -410,6 +420,39 @@ public final class GridController: NSViewController, NSCollectionViewDelegate {
         return place
     }
 
+    private func placePointedSoon() {
+        guard pointed != nil || pointedPlace != nil else { return }
+        Task { [weak self] in
+            self?.collectionView.layoutSubtreeIfNeeded()
+            self?.placePointed()
+        }
+    }
+
+    private func placePointed() {
+        guard pointed != nil || pointedPlace != nil else { return }
+        let card = pointed.flatMap { dataSource?.indexPath(for: .entry($0)) }.flatMap(collectionView.layoutAttributesForItem)?.frame
+        if let card, !isPointedRevealed {
+            isPointedRevealed = true
+            collectionView.scrollToVisible(card.insetBy(dx: 0, dy: -Self.revealMargin))
+        }
+        let place = card.flatMap(windowPlace)
+        guard place != pointedPlace else { return }
+        pointedPlace = place
+        Task { [weak self] in
+            guard let self else { return }
+            self.actions.movePointed(self.pointedPlace)
+        }
+    }
+
+    private func windowPlace(of card: CGRect) -> CGRect? {
+        guard let content = view.window?.contentView else { return nil }
+        var place = collectionView.convert(card, to: content)
+        if !content.isFlipped {
+            place.origin.y = content.bounds.height - place.maxY
+        }
+        return place
+    }
+
     private var pinned: [GridCard] {
         Array(entries.prefix { $0.isPinned })
     }
@@ -595,6 +638,7 @@ public final class GridController: NSViewController, NSCollectionViewDelegate {
         layout.progress = min(max((CACurrentMediaTime() - animationStart) / Self.animationDuration, 0), 1)
         layout.invalidateLayout()
         scrollView.updateFade()
+        placePointed()
         if layout.progress >= 1 {
             displayLink?.invalidate()
             displayLink = nil
@@ -626,6 +670,7 @@ public final class GridController: NSViewController, NSCollectionViewDelegate {
 
     @objc private func scrollBoundsDidChange(_ notification: Notification) {
         scrollView.updateFade()
+        placePointed()
         let offset = presentation.row != nil ? scrollView.contentView.bounds.minX : scrollView.contentView.bounds.minY
         if abs(offset - lastPrefetchOffset) >= 240 {
             prefetchNeighbors()

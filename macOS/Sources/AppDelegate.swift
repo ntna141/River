@@ -11,16 +11,18 @@ import RiverWeb
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let river = Result { try River() }
+    let river: Result<River, any Error>
     lazy var imports = (try? river.get()).map { ImportQueue(library: $0.library) }
     let progress = CatchProgress()
     let settings = SettingsRequest()
     let request = LibraryRequest()
     let shortcuts = ShortcutStore()
-    let helper = HelperBridge()
+    let helper: HelperBridge
     let chrome = ChromeExtension()
     let commandLine = CommandLineTool()
     let trial = CatchTrial()
+    let practice = PracticeCaptures()
+    private(set) lazy var tour = CaptureTour(practice: practice)
     let updates = Updater()
     weak var mainWindow: NSWindow?
     var openMainWindow: (@MainActor () -> Void)?
@@ -29,7 +31,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var chords: CatchShortcut?
     private var notchService: NotchService?
     private var idleCleanup: Task<Void, Never>?
-    private var isOnboardingOpen = CatchStage.saved.isOpen
+    private var onboarding = CatchStage.saved
+
+    private var isOnboardingOpen: Bool { onboarding.isOpen }
+    private var selectsInRiver: Bool { tour.step == .capture }
+
+    init(river: Result<River, any Error>, helper: HelperBridge) {
+        self.river = river
+        self.helper = helper
+    }
+
+    override convenience init() {
+        self.init(river: Result { try River() }, helper: HelperBridge())
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Appearance.onApply = { [weak self] appearance in
@@ -95,13 +109,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         catcher.onOutcome = { [weak self] outcome, target in
             guard let self, self.isOnboardingOpen else { return }
+            if self.onboarding == .page, self.trial.caught == nil, case .caught(let id) = outcome {
+                self.practice.add(id)
+            }
             self.trial.tried(outcome, on: target)
+            guard case .caught(let id) = outcome else { return }
+            Task {
+                self.trial.saved(as: try? await river.library.item(id).kind)
+            }
         }
+        catcher.onSelecting = tour.selecting
+        catcher.onSelected = tour.selected
+        catcher.onRead = tour.read
         self.catcher = catcher
     }
 
     func setOnboarding(_ stage: CatchStage) {
-        isOnboardingOpen = stage.isOpen
+        onboarding = stage
+        tour.setOn(stage == .tour)
+        if stage == .finished, case .success(let river) = river {
+            Task {
+                await practice.delete(from: river.library)
+            }
+        }
         if stage.isSetup {
             helper.stop()
         } else {
@@ -211,12 +241,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func ignoresInRiver(_ action: ShortcutAction) -> Bool {
+        action == .capture || action == .region && !selectsInRiver
+    }
+
     private func pressed(_ action: ShortcutAction, inRiver: Bool) {
         guard !shortcuts.isRecording else { return }
-        if inRiver, isOnboardingOpen || action.isCapture { return }
+        if inRiver, ignoresInRiver(action) { return }
         switch action {
         case .capture: catcher?.catchNow()
-        case .region: catcher?.catchRegion()
+        case .region: catcher?.catchRegion(inRiver: selectsInRiver)
         case .notch: pressed(action, inLibrary: .reopenLast)
         case .search: pressed(action, inLibrary: .startSearch)
         case .note: pressed(action, inLibrary: .newNote)
@@ -230,6 +264,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             helper.press(action)
         }
+    }
+
+    func wrote(_ note: Item.ID) {
+        if onboarding == .note, !trial.isNoteWritten {
+            practice.add(note)
+        }
+        trial.wrote()
     }
 
     func importFiles() {
@@ -263,7 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .catchWindow:
             catcher?.catchNow()
         case .catchRegion:
-            catcher?.catchRegion()
+            catcher?.catchRegion(inRiver: selectsInRiver)
         case .regionSelected(let requestID, let rect):
             helper.handleRegionSelected(requestID: requestID, rect: rect)
         case .openSettings:
@@ -272,17 +313,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
         case .notchOpened(let note):
             trial.opened(note: note)
+        case .notchResumed:
+            trial.resumed()
         case .notchSearch(let requestID, let query, let tag, let origin, let limit):
             trial.searched(query)
             notchService?.search(requestID: requestID, query: query, tag: tag, origin: origin, limit: limit)
         case .notchThumbnail(let requestID, let fileID, let maxSide):
             notchService?.thumbnail(requestID: requestID, fileID: fileID, maxSide: maxSide)
         case .notchNote(let requestID, let request):
-            if case .create = request {
-                trial.wrote()
-            }
             if let notchService {
-                notchService.note(requestID: requestID, request)
+                notchService.note(requestID: requestID, request, created: wrote)
             } else {
                 helper.sendNotchNoteReply(requestID: requestID, .failed)
             }

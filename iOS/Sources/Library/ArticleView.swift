@@ -10,6 +10,7 @@ struct ArticleView: View {
     let activeTag: String?
     let focusTitle: Bool
     let pick: (String) -> Void
+    let delete: (Item.ID) async -> Bool
     private let fallbackDay: String
 
     @Environment(\.dismiss) private var dismiss
@@ -22,12 +23,14 @@ struct ArticleView: View {
         initialTag: String? = nil,
         activeTag: String?,
         focusTitle: Bool = false,
-        pick: @escaping (String) -> Void
+        pick: @escaping (String) -> Void,
+        delete: @escaping (Item.ID) async -> Bool
     ) {
         self.library = library
         self.activeTag = activeTag
         self.focusTitle = focusTitle
         self.pick = pick
+        self.delete = delete
         self.fallbackDay = Date().formatted(.dateTime.hour().minute())
         let note = if let entry {
             OpenNote(store: library, entry: entry)
@@ -63,7 +66,7 @@ struct ArticleView: View {
                         pick(tag)
                     }
                     .padding(.horizontal, 20)
-                    NotePage(session, library: library) { isFirst in
+                    NotePage(session, joinsTitle: focusTitle, library: library) { isFirst in
                         if focusTitle && isFirst && session.input == .writing {
                             session.controller.focusTitle()
                         }
@@ -72,13 +75,14 @@ struct ArticleView: View {
             }
             .ignoresSafeArea(.all, edges: .bottom)
 
-            ShareDismissArea(session)
+            OptionsDismissArea(session)
 
             if draft.isLoaded && !draft.isGone {
                 EditorTools(session: session, toast: toast)
             }
         }
         .background(Palette.page.ignoresSafeArea())
+        .deleteQuestion(session, delete: delete)
         .background(InteractivePopEnabler(onLeave: session.leave))
         .onAppear {
             session.comeBack()
@@ -121,7 +125,7 @@ private struct EditorTools: View {
         .confirming(toast)
         .padding(.horizontal, 16)
         .docked {
-            SharePanel(session, toast: toast)
+            OptionsPanel(session, toast: toast)
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.horizontal, 16)
         }
@@ -137,7 +141,7 @@ private struct KeyboardActionButton: View {
             if isKeyboardUp {
                 ToolButton(symbol: "keyboard.chevron.compact.down", help: "Hide keyboard", action: session.controller.endEditing)
             } else {
-                ShareButton(session)
+                OptionsButton(session)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in

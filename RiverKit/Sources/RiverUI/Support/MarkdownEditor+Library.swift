@@ -6,6 +6,7 @@ extension MarkdownEditor {
     public init(
         text: Binding<String>,
         title: Binding<String>,
+        joinsTitle: Bool = false,
         isLoaded: Bool,
         arePicturesLoaded: Bool,
         pictures: [String: EditorPicture],
@@ -22,6 +23,7 @@ extension MarkdownEditor {
         self.init(
             text: text,
             title: title,
+            joinsTitle: joinsTitle,
             isLoaded: isLoaded,
             areImagesLoaded: arePicturesLoaded,
             images: pictures.mapValues(\.image),

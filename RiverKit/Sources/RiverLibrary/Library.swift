@@ -908,6 +908,7 @@ public actor Library {
             return
         }
         await next.start(listeningTo: updates())
+        announce()
     }
 
     public nonisolated func releaseMemory() {
@@ -1470,7 +1471,7 @@ public actor Library {
         syncObserver?(changes)
     }
 
-    private func announce() {
+    func announce() {
         listeners.removeAll { listener in
             if case .terminated = listener.yield() { true } else { false }
         }

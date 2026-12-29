@@ -17,6 +17,7 @@ public struct CaptureModePicker: View {
         HStack(spacing: 0) {
             segment("Preview", systemImage: "photo", text: false)
             segment("Text", systemImage: "text.alignleft", text: true)
+                .anchorPreference(key: CaptureControlKey.self, value: .bounds) { [.text: $0] }
         }
         .background(alignment: (dragging ?? showsText) ? .trailing : .leading) {
             Control.chip

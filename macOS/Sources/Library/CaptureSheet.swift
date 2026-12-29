@@ -14,23 +14,26 @@ struct CaptureSheet: View {
     let tag: String?
     let close: () -> Void
     let pick: (String) -> Void
+    let delete: (Item.ID) async -> Bool
+    private let session: CaptureSession
     private let hasStage: Bool
     @Environment(Toast.self) private var toast
-    @State private var session: CaptureSession
+    @Environment(CaptureTour.self) private var tour
     @State private var size: CGSize
+    @State private var hasWritten: Bool
     @FocusState private var focus: CaptureField?
 
     init(
-        library: Library, prepared: PreparedCapture, tag: String?, close: @escaping () -> Void,
-        pick: @escaping (String) -> Void, createNote: @escaping @MainActor (FileID) async throws -> Void,
-        openEditor: @escaping @MainActor () async -> Bool
+        _ session: CaptureSession, tag: String?, close: @escaping () -> Void,
+        pick: @escaping (String) -> Void, delete: @escaping (Item.ID) async -> Bool
     ) {
+        let prepared = session.prepared
+        self.session = session
         self.tag = tag
         self.close = close
         self.pick = pick
-        _session = State(initialValue: CaptureSession(
-            library: library, prepared: prepared, createNote: createNote, openEditor: openEditor
-        ))
+        self.delete = delete
+        _hasWritten = State(initialValue: Self.hasWords(session.draft.body))
         hasStage = prepared.entry.kind != .link || prepared.image != nil || !prepared.captured.isEmpty
         if hasStage {
             let margin = Self.margin(hasToggle: prepared.canToggle)
@@ -70,10 +73,11 @@ struct CaptureSheet: View {
                     .background(Palette.well)
                     .overlay(alignment: .bottom) {
                         if prepared.canToggle {
-                            CaptureModePicker(showsText: $session.showsText)
+                            CaptureModePicker(showsText: Bindable(session).showsText)
                                 .frame(height: Self.footerHeight)
                         }
                     }
+                    .disabled(isOnTour && !tour.hasSeenEditor)
             }
             details
                 .frame(width: Self.side)
@@ -81,14 +85,20 @@ struct CaptureSheet: View {
                 .background(Palette.raised)
         }
         .frame(width: size.width, height: size.height)
-        .overlay { ShareDismissArea(session) }
+        .overlay { OptionsDismissArea(session) }
         .overlay(alignment: .bottomTrailing) {
-            SharePanel(session, toast: toast, edge: .leading)
+            OptionsPanel(session, toast: toast, edge: .leading)
                 .frame(width: Self.room, alignment: .leading)
                 .confirming(toast)
                 .padding(.bottom, bottomPadding + Control.height)
                 .padding(.trailing, Self.inset)
         }
+        .overlayPreferenceValue(CaptureControlKey.self) { controls in
+            if isOnTour {
+                CaptureTourTips(tour: tour, controls: controls, hasNotes: hasWritten, showsText: session.showsText)
+            }
+        }
+        .deleteQuestion(session, delete: delete)
         .background {
             Color.clear
                 .focusable()
@@ -102,27 +112,44 @@ struct CaptureSheet: View {
             }
         }
         .background(EscapeKey(isEnabled: !session.isAddingTag) {
-            if session.isSharing {
-                session.closeSharing()
+            if session.isUsingOptions {
+                session.closeOptions()
             } else {
                 close()
             }
         })
         .task {
-            await session.note.follow()
+            await session.follow()
+        }
+        .task(id: session.draft.body) {
+            guard Self.hasWords(session.draft.body) else {
+                hasWritten = false
+                return
+            }
+            guard !hasWritten else { return }
+            try? await Task.sleep(for: .seconds(0.8))
+            if !Task.isCancelled {
+                hasWritten = true
+            }
+        }
+        .onAppear {
+            if isOnTour, !tour.hasSeenEditor, !hasWritten {
+                focus = .notes
+            }
         }
     }
+
+    private static func hasWords(_ text: String) -> Bool { !text.allSatisfy(\.isWhitespace) }
+
+    private var isOnTour: Bool { tour.leads(to: entry.id) }
 
     private var isLong: Bool {
         PreparedCapture.isLong(entry.picture?.aspect ?? 1.5)
     }
 
     @ViewBuilder private var stage: some View {
-        if session.showsText || (prepared.image == nil && prepared.opened == nil && !prepared.captured.isEmpty) {
+        if session.showsText || (prepared.image == nil && !prepared.captured.isEmpty) {
             capturedPage
-        } else if let opened = prepared.opened {
-            FileView(file: opened, match: entry.match)
-                .framed()
         } else if let image = prepared.image {
             if isLong {
                 ScrollView {
@@ -161,12 +188,12 @@ struct CaptureSheet: View {
                         .padding(.top, 4)
                 }
                 Spacer(minLength: 0)
-                CloseButton(action: close, isEscapeOn: !session.isAddingTag && !session.isSharing, isFilled: false)
+                CloseButton(action: close, isEscapeOn: !session.isAddingTag && !session.isUsingOptions, isFilled: false)
                     .offset(y: -3)
             }
             ItemFacts(
                 library: session.library, entry: entry, tags: session.note.tags, picked: tag,
-                isAddingTag: $session.isAddingTag, pick: pick
+                isAddingTag: Bindable(session).isAddingTag, pick: pick
             )
                 .padding(.top, 14)
             Rectangle()
@@ -176,14 +203,11 @@ struct CaptureSheet: View {
             CaptureNotes(session, focus: $focus)
                 .frame(maxHeight: .infinity)
             HStack(spacing: 8) {
-                ShareButton(session, in: .sheet)
-                if let opened = prepared.opened {
-                    Button("Open file", systemImage: "arrow.up.forward.app") { NSWorkspace.shared.open(opened.url) }
-                        .buttonStyle(.icon)
-                        .help("Open a copy in its own app")
-                }
+                OptionsButton(session, in: .sheet)
+                    .disabled(isOnTour)
                 Spacer(minLength: 0)
                 EditorButton(session)
+                    .disabled(isOnTour && !hasWritten)
             }
             .padding(.top, 16)
         }

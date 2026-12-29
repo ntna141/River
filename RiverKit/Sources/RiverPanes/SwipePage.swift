@@ -159,6 +159,7 @@ final class PageContainer: NSView {
     init(rootView: AnyView) {
         hosting = NSHostingView(rootView: PageInsetView(insets: insets, content: rootView))
         hosting.sizingOptions = []
+        hosting.safeAreaRegions = []
         super.init(frame: .zero)
         wantsLayer = true
         clipsToBounds = true

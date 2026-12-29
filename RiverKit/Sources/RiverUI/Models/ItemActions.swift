@@ -78,17 +78,20 @@ public struct ItemActions<Store: ItemStore> {
 
     public func delete(_ ids: Set<Item.ID>, then cleanUp: @escaping () -> Void) {
         guard !ids.isEmpty else { return }
-        Task {
-            if await store.delete(ids) {
-                cleanUp()
-                toast.show(ids.count == 1 ? "Deleted" : "Deleted \(ids.count) items", symbol: "trash") { [store, weak toast] in
-                    guard let toast else { return }
-                    ItemActions(store: store, toast: toast).restore(ids)
-                }
-            } else {
-                toast.fail("Could not delete")
-            }
+        Task { _ = await remove(ids, then: cleanUp) }
+    }
+
+    public func remove(_ ids: Set<Item.ID>, then cleanUp: () -> Void) async -> Bool {
+        guard await store.delete(ids) else {
+            toast.fail("Could not delete")
+            return false
         }
+        cleanUp()
+        toast.show(ids.count == 1 ? "Deleted" : "Deleted \(ids.count) items", symbol: "trash") { [store, weak toast] in
+            guard let toast else { return }
+            ItemActions(store: store, toast: toast).restore(ids)
+        }
+        return true
     }
 
     private func restore(_ ids: Set<Item.ID>) {
@@ -168,6 +171,32 @@ extension ItemActions where Store == LibraryModel {
 
     public func importFiles(_ files: [URL], with queue: ImportQueue) {
         importFiles(files, tags: store.request.tag.map { [$0] } ?? [], with: queue)
+    }
+
+    public func importPhotos(_ photos: [PhotoImporter.Photo], with importer: PhotoImporter) {
+        guard !photos.isEmpty else { return }
+        guard !importer.isRunning else {
+            toast.fail("Still adding photos. Try again when that is done.")
+            return
+        }
+        toast.show(photos.count == 1 ? "Adding photo" : "Adding \(photos.count) photos", symbol: "square.and.arrow.down")
+        importer.start(photos, tags: Set(store.request.tag.map { [$0] } ?? []))
+        Task {
+            await importer.wait()
+            guard case .finished(let imported, let skipped, let failed) = importer.state else { return }
+            if failed > 0 {
+                toast.fail(
+                    photos.count == 1
+                        ? "Could not read the photo" : "Added \(imported) of \(photos.count). \(failed) could not be read."
+                )
+            } else if imported > 0 {
+                toast.show(imported == 1 ? "Added" : "Added \(imported) photos")
+            } else if skipped > 0 {
+                toast.show("Already in River")
+            } else {
+                toast.show("Import stopped", symbol: "stop.fill")
+            }
+        }
     }
 
     public func saveLink(_ url: URL, with queue: ImportQueue) {

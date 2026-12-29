@@ -87,9 +87,13 @@ final class NotchService {
         }
     }
 
-    func note(requestID: UUID, _ request: HelperNoteRequest) {
+    func note(requestID: UUID, _ request: HelperNoteRequest, created: @escaping @MainActor (Item.ID) -> Void = { _ in }) {
         Task {
-            helper.sendNotchNoteReply(requestID: requestID, await notes.answer(request))
+            let reply = await notes.answer(request)
+            if case .created(let entry, _, _) = reply {
+                created(Item.ID(rawValue: entry.id))
+            }
+            helper.sendNotchNoteReply(requestID: requestID, reply)
         }
     }
 

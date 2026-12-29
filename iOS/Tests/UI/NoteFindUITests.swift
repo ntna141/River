@@ -78,14 +78,14 @@ final class NoteFindUITests: XCTestCase {
     }
 
     func testShareOpensFromTheToolbar() {
-        app.buttons["Share"].tap()
+        app.buttons["Options"].tap()
         XCTAssertTrue(app.buttons["Copy text"].waitForExistence(timeout: 3), "The share panel did not open")
         Thread.sleep(forTimeInterval: 0.5)
         keep("share panel")
         app.buttons["Copy text"].tap()
         XCTAssertTrue(app.staticTexts["Text copied"].waitForExistence(timeout: 2))
         XCTAssertFalse(app.buttons["Copy text"].exists)
-        app.buttons["Share"].tap()
+        app.buttons["Options"].tap()
         app.buttons["Share…"].tap()
         let saving = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Save to Files'")).firstMatch
         XCTAssertTrue(saving.waitForExistence(timeout: 10), "The share sheet did not open")

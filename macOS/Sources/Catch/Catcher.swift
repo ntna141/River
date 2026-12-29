@@ -9,6 +9,9 @@ import RiverMacCapture
 final class Catcher {
     var needsSetup: @MainActor () -> Void = {}
     var onOutcome: @MainActor (WindowCatcher.Outcome, CatchTarget) -> Void = { _, _ in }
+    var onSelecting: @MainActor () -> Void = {}
+    var onSelected: @MainActor (Item.ID) -> Void = { _ in }
+    var onRead: @MainActor (_ item: Item.ID, _ hasText: Bool) -> Void = { _, _ in }
 
     private let catcher: WindowCatcher
     private let helper: HelperBridge
@@ -24,8 +27,8 @@ final class Catcher {
         start(catchFrontWindow)
     }
 
-    func catchRegion() {
-        start(catchSelectedRegion)
+    func catchRegion(inRiver: Bool) {
+        start { try await self.catchSelectedRegion(inRiver: inRiver) }
     }
 
     private func start(_ work: @escaping @MainActor () async throws -> Void) {
@@ -44,9 +47,10 @@ final class Catcher {
         }
     }
 
-    private func catchSelectedRegion() async throws {
+    private func catchSelectedRegion(inRiver: Bool) async throws {
         guard CGPreflightScreenCaptureAccess() else { throw WindowCapture.Failure.notAllowed }
-        let target = try WindowCapture.regionTarget()
+        let target = try WindowCapture.regionTarget(inRiver: inRiver)
+        onSelecting()
         let selected = OSAllocatedUnfairLock(initialState: CGRect.zero)
         let item = try await catcher.catchRegion(target) { [helper] in
             try await RegionCapture.picture {
@@ -60,8 +64,11 @@ final class Catcher {
                     return .fallback
                 }
             }
+        } didRead: { [weak self] in
+            await self?.onRead($0, $1)
         }
-        guard item != nil else { return }
+        guard let item else { return }
+        onSelected(item)
         helper.showPopup(over: selected.withLock { $0 }, .caught)
     }
 

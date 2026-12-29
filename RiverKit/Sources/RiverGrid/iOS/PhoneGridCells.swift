@@ -215,7 +215,7 @@ final class NoMatchesCell: UICollectionViewCell {
     static let reuseIdentifier = "NoMatchesCell"
 
     private let box = UIView()
-    private let label = UILabel()
+    let label = UILabel()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -265,7 +265,7 @@ final class SimilarHeaderCell: UICollectionViewCell {
     static let reuseIdentifier = "SimilarHeaderCell"
 
     private let titleLabel = UILabel()
-    private let detailLabel = UILabel()
+    let detailLabel = UILabel()
     let spinner = UIActivityIndicatorView(style: .medium)
     let toggleButton = UIButton(type: .system)
     private var onToggle: () -> Void = {}

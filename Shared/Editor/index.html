@@ -135,6 +135,9 @@ main {
   color: var(--gray);
   opacity: 0.6;
 }
+.joined #titleRow {
+  display: none;
+}
 #cover:empty {
   display: none;
 }
@@ -149,6 +152,13 @@ main {
   max-height: 460px;
   border-radius: 8px;
   cursor: pointer;
+}
+.paper main {
+  max-width: none;
+  padding: 0 78px;
+}
+.paper #titleRow:has(#title:placeholder-shown) {
+  display: none;
 }
 </style>
 </head>

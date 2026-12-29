@@ -45,13 +45,13 @@ struct EscapeKey: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Watcher {
         let watcher = Watcher()
-        watcher.isEnabled = isEnabled
+        watcher.isEnabled = isEnabled && context.environment.isEnabled
         watcher.action = action
         return watcher
     }
 
     func updateNSView(_ watcher: Watcher, context: Context) {
-        watcher.isEnabled = isEnabled
+        watcher.isEnabled = isEnabled && context.environment.isEnabled
         watcher.action = action
     }
 

@@ -101,7 +101,7 @@ actor Indexer {
         defer { active = nil }
         while dirty, !stopped, !Task.isCancelled {
             dirty = false
-            while !stopped, !Task.isCancelled, await embedPending(quiet: quiet) > 0 {}
+            await drain(quiet: quiet)
         }
     }
 
@@ -112,7 +112,17 @@ actor Indexer {
                 wakeUp()
             }
         }
-        while !stopped, !Task.isCancelled, await embedPending(quiet: 0, flushing: true) > 0 {}
+        await drain(quiet: 0, flushing: true)
+    }
+
+    private func drain(quiet: TimeInterval, flushing: Bool = false) async {
+        var isChanged = false
+        while !stopped, !Task.isCancelled, await embedPending(quiet: quiet, flushing: flushing) > 0 {
+            isChanged = true
+        }
+        if isChanged {
+            await library?.announce()
+        }
     }
 
     private func scheduleWakeUp(at deadline: Date?) {

@@ -174,6 +174,7 @@ public struct DetailBar<Info: View, Actions: View>: View {
     public var isEscapeOn = true
     public var isBackOn = true
     public var horizontalPadding: CGFloat = 32
+    public var trailingPadding: CGFloat?
     @ViewBuilder public let info: Info
     @ViewBuilder public let actions: Actions
 
@@ -182,6 +183,7 @@ public struct DetailBar<Info: View, Actions: View>: View {
         isEscapeOn: Bool = true,
         isBackOn: Bool = true,
         horizontalPadding: CGFloat = 32,
+        trailingPadding: CGFloat? = nil,
         @ViewBuilder info: () -> Info,
         @ViewBuilder actions: () -> Actions
     ) {
@@ -189,6 +191,7 @@ public struct DetailBar<Info: View, Actions: View>: View {
         self.isEscapeOn = isEscapeOn
         self.isBackOn = isBackOn
         self.horizontalPadding = horizontalPadding
+        self.trailingPadding = trailingPadding
         self.info = info()
         self.actions = actions()
     }
@@ -209,7 +212,7 @@ public struct DetailBar<Info: View, Actions: View>: View {
             Spacer(minLength: 12)
             actions
         }
-        .padding(EdgeInsets(top: 16, leading: horizontalPadding, bottom: 12, trailing: horizontalPadding))
+        .padding(EdgeInsets(top: 16, leading: horizontalPadding, bottom: 12, trailing: trailingPadding ?? horizontalPadding))
         #if os(macOS)
         .background {
             Button("Back", action: close)
@@ -300,19 +303,21 @@ public struct ConfirmDialog: View {
 
 public struct DeleteConfirmDialog: View {
     public let count: Int
+    public let name: String
     public let cancel: () -> Void
     public let confirm: () -> Void
 
-    public init(count: Int, cancel: @escaping () -> Void, confirm: @escaping () -> Void) {
+    public init(count: Int, name: String = "item", cancel: @escaping () -> Void, confirm: @escaping () -> Void) {
         self.count = count
+        self.name = name
         self.cancel = cancel
         self.confirm = confirm
     }
 
     public var body: some View {
         ConfirmDialog(
-            title: count == 1 ? "Delete item?" : "Delete \(count) items?",
-            detail: "You can restore them for 30 days from Recently Deleted in Settings.",
+            title: count == 1 ? "Delete \(name)?" : "Delete \(count) items?",
+            detail: "You can restore \(count == 1 ? "it" : "them") for 30 days from Recently Deleted in Settings.",
             confirmTitle: "Delete",
             isDestructive: true,
             cancel: cancel,

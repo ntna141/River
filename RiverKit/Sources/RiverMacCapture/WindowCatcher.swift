@@ -86,7 +86,8 @@ public struct WindowCatcher: Sendable {
 
     @concurrent
     public func catchRegion(
-        _ target: CatchTarget, picture: @Sendable () async throws -> CGImage? = RegionCapture.picture
+        _ target: CatchTarget, picture: @Sendable () async throws -> CGImage? = RegionCapture.picture,
+        didRead: @escaping @Sendable (_ item: Item.ID, _ hasText: Bool) async -> Void = { _, _ in }
     ) async throws -> Item.ID? {
         let clock = ContinuousClock()
         let open = startPageInfo(in: target)
@@ -105,20 +106,23 @@ public struct WindowCatcher: Sendable {
             "Caught a region \(image.width)x\(image.height), \(page == nil ? "no page" : "with its page", privacy: .public), saved in \((clock.now - captured).milliseconds) ms"
         )
         Task(priority: .utility) {
-            await recognize(image, for: added.file, record: record)
+            await didRead(added.item, recognize(image, for: added.file, record: record))
         }
         return added.item
     }
 
-    private func recognize(_ image: CGImage, for file: FileID, record: CatchRecord) async {
+    private func recognize(_ image: CGImage, for file: FileID, record: CatchRecord) async -> Bool {
         let text = await CatchEncoder.recognizeText(in: image)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty else { return false }
         do {
             try await library.setText(record.note(text), of: file)
             logger.notice("Read \(text.count) chars from a caught region")
+            return true
         } catch LibraryError.unknownFile {
+            return false
         } catch {
             logger.error("Could not save text of a caught region: \(String(describing: error), privacy: .public)")
+            return false
         }
     }
 

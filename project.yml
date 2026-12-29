@@ -201,6 +201,9 @@ targets:
   RiverMac:
     type: application
     platform: macOS
+    scheme:
+      testTargets:
+        - RiverMacTests
     sources:
       - macOS/Sources
       - macOS/Shared
@@ -260,3 +263,44 @@ targets:
         PRODUCT_NAME: River
         ENABLE_HARDENED_RUNTIME: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  RiverMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - macOS/Tests
+      - RiverKit/Tests/RiverUIModelTests/SearchFuzz.swift
+      - path: macOS/Sources
+        excludes: [RiverMacApp.swift]
+      - path: macOS/Helper
+        excludes: [RiverHelperApp.swift]
+      - macOS/Shared
+      - macOS/Resources/Assets.xcassets
+    dependencies:
+      - package: RiverKit
+        product: RiverUI
+      - package: RiverKit
+        product: RiverImages
+      - package: RiverKit
+        product: RiverGrid
+      - package: RiverKit
+        product: RiverPanes
+      - package: RiverKit
+        product: RiverEditor
+      - package: RiverKit
+        product: RiverDesign
+      - package: RiverKit
+        product: RiverLibrary
+      - package: RiverKit
+        product: RiverMacCapture
+      - package: RiverKit
+        product: RiverWeb
+      - package: RiverKit
+        product: RiverCLI
+      - package: RiverKit
+        product: RiverHelperLink
+      - package: Sparkle
+        product: Sparkle
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(RIVER_BUNDLE_PREFIX).river.mac.tests
+        GENERATE_INFOPLIST_FILE: YES

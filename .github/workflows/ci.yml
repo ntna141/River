@@ -48,6 +48,11 @@ jobs:
           xcodebuild -project River.xcodeproj -scheme RiverMac
           -destination 'platform=macOS,arch=arm64'
           -derivedDataPath build CODE_SIGNING_ALLOWED=NO -quiet build
+      - name: Test
+        run: >
+          xcodebuild -project River.xcodeproj -scheme RiverMac
+          -destination 'platform=macOS,arch=arm64'
+          -derivedDataPath build CODE_SIGNING_ALLOWED=NO test
       - name: Fuzz editor in WebKit
         run: swift script/fuzz_editor.swift
 
@@ -71,6 +76,15 @@ jobs:
           xcodebuild -project River.xcodeproj -scheme River
           -configuration Release -destination 'generic/platform=iOS'
           -derivedDataPath build CODE_SIGNING_ALLOWED=NO -quiet build
+      - name: Test
+        run: |
+          xcrun simctl list runtimes available | grep -q '^iOS' || xcodebuild -downloadPlatform iOS
+          phone=$(xcrun simctl create River 'iPhone 17 Pro')
+          xcrun simctl bootstatus "$phone" -b
+          xcodebuild -project River.xcodeproj -scheme River \
+            -destination "id=$phone" \
+            -only-testing:RiverTests -only-testing:RiverUITests/EditorFuzzUITests \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO test
       - name: Check iOS bundle
         run: |
           app=build/Build/Products/Release-iphoneos/River.app

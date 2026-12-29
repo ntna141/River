@@ -1,8 +1,38 @@
 import RiverDesign
 import RiverLibrary
 import SwiftUI
-import UniformTypeIdentifiers
 
+#if os(iOS)
+public struct AddPanel: View {
+    private let importFiles: () -> Void
+    private let importPhotos: () -> Void
+    private let newLink: () -> Void
+    private let newNote: () -> Void
+
+    public init(
+        importFiles: @escaping () -> Void, importPhotos: @escaping () -> Void, newLink: @escaping () -> Void,
+        newNote: @escaping () -> Void
+    ) {
+        self.importFiles = importFiles
+        self.importPhotos = importPhotos
+        self.newLink = newLink
+        self.newNote = newNote
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            PanelRow(title: "Import file", symbol: "doc", action: importFiles)
+            PanelRow(title: "Import photos", symbol: "photo.on.rectangle", action: importPhotos)
+            PanelRow(title: "New link", symbol: "link", action: newLink)
+            PanelRow(title: "New note", symbol: "square.and.pencil", action: newNote)
+        }
+        .padding(Toolbar.padding)
+        .frame(width: 216)
+        .clipShape(Toolbar.shape)
+        .floating()
+    }
+}
+#else
 public struct AddPanel: View {
     private let importFiles: () -> Void
     private let saveLink: (URL) -> Void
@@ -55,26 +85,12 @@ public struct AddPanel: View {
                     .font(.system(size: PanelRow.fontSize))
                     .foregroundStyle(Palette.ink)
                     .focused($isTyping)
-                    .submitLabel(.done)
                     .onSubmit(save)
-                    #if os(iOS)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    #else
                     .onExitCommand(perform: close)
-                    #endif
                     .accessibilityLabel("Link")
-                if typed.isEmpty {
-                    PasteButton(supportedContentTypes: [.url, .plainText], payloadAction: paste)
-                        .labelStyle(.titleOnly)
-                        .buttonBorderShape(.roundedRectangle(radius: Control.corner))
-                        .tint(Palette.ink)
-                        .fixedSize()
-                } else {
-                    Button("Save", action: save)
-                        .buttonStyle(.prominent)
-                        .disabled(WebAddress.url(from: typed) == nil)
-                }
+                Button("Save", action: save)
+                    .buttonStyle(.prominent)
+                    .disabled(WebAddress.url(from: typed) == nil)
             }
             .frame(height: PanelRow.height)
             if isRejected {
@@ -102,24 +118,8 @@ public struct AddPanel: View {
         }
         saveLink(url)
     }
-
-    private func paste(_ providers: [NSItemProvider]) {
-        guard let provider = providers.first else { return }
-        if provider.canLoadObject(ofClass: URL.self) {
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in fill(url?.absoluteString) }
-        } else {
-            _ = provider.loadObject(ofClass: String.self) { text, _ in fill(text) }
-        }
-    }
-
-    nonisolated private func fill(_ text: String?) {
-        guard let text else { return }
-        Task { @MainActor in
-            typed = WebAddress.url(from: text)?.absoluteString ?? text
-            isTyping = true
-        }
-    }
 }
+#endif
 
 #if os(iOS)
 public struct AddButton: View {

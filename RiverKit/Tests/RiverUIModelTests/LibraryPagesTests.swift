@@ -15,15 +15,16 @@ import Testing
         .prepared(PreparedArticle(LoadedNote(entry: entry(id), initial: nil), editor: nil))
     }
 
-    nonisolated private func capture(_ id: String) async throws -> PreparedCapture {
-        var made: PreparedCapture?
+    nonisolated private func capture(_ id: String) async throws -> CaptureSession {
+        var made: CaptureSession?
         try await withLibrary { library, _ in
-            made = await PreparedCapture.prepare(entry: entry(id), scale: 1, library: library)
+            let prepared = await PreparedCapture.prepare(entry: entry(id), scale: 1, library: library)
+            made = await CaptureSession(library: library, prepared: prepared, createNote: { _ in })
         }
         return try #require(made)
     }
 
-    private func isShown(_ capture: PreparedCapture, over pages: LibraryPages, from origin: LibraryPages.CaptureOrigin, isBeside: Bool = false) -> Bool {
+    private func isShown(_ capture: CaptureSession, over pages: LibraryPages, from origin: LibraryPages.CaptureOrigin, isBeside: Bool = false) -> Bool {
         var pages = pages
         pages.showLoaded(capture, from: origin, isBeside: isBeside)
         return pages.isShowing(capture: capture.entry.id)
@@ -91,6 +92,22 @@ import Testing
         #expect(isShown(shot, over: other, from: .beside, isBeside: true))
         #expect(!isShown(shot, over: settings, from: .grid))
         #expect(!isShown(shot, over: settings, from: .beside, isBeside: true))
+    }
+
+    @Test func aDocumentIsAheadAsADocument() async throws {
+        let shot = try await capture("a")
+        var pages = LibraryPages()
+        pages.showLoaded(shot, from: .grid, isBeside: false)
+        pages.closeSheet()
+        pages.show(.document(UUID(), shot))
+        #expect(pages.page?.document === shot && pages.page?.entry == shot.entry && pages.isShowing(capture: shot.entry.id))
+        pages.close(keepsForward: true)
+        #expect(!pages.isShowing(capture: shot.entry.id))
+        #expect(pages.forward?.document === shot && pages.forwardPage?.document === shot && pages.forwardPage?.id == pages.forward?.id)
+        pages.setForward(shot.entry)
+        #expect(pages.forward?.document == nil && pages.forwardPage?.document == nil && pages.forwardPage?.entry == shot.entry)
+        pages.show(note("a"))
+        #expect(!pages.isShowing(capture: shot.entry.id))
     }
 
     @Test func nothingLoadsInOverAPageOrASheet() {

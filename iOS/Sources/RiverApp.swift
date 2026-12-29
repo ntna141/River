@@ -81,7 +81,7 @@ private struct FuzzEditorRoot: View {
             }
             .navigationDestination(for: Int.self) { idx in
                 if let library, entries.indices.contains(idx) {
-                    ArticleView(library: library, entry: entries[idx], activeTag: nil, pick: { _ in })
+                    ArticleView(library: library, entry: entries[idx], activeTag: nil, pick: { _ in }, delete: { _ in false })
                         .environment(toast)
                 }
             }
@@ -94,6 +94,8 @@ private struct FuzzEditorRoot: View {
                 primaryText = "# Short Fuzz Note\n\nFirst line of text.\nSecond line of text.\nThird line of text."
             } else if mode == "blocks" {
                 primaryText = "Block Note\n\nFirst line of text.\n## Second heading\n### Third heading\nLast line of text."
+            } else if mode == "lists" {
+                primaryText = "List Note\n\nOpening words.\n- Apples\n- Pears\n    - Conference\n- [ ] Buy bread\n1. Wash\n2. Peel\n3. Slice\n\nLast line of text."
             } else {
                 var lines = ["# Editor Fuzz Audit", ""]
                 lines.append("Intro paragraph with **bold text**, *italic text*, `inline code`, and [a sample link](https://example.com) plus math $E = mc^2$.")

@@ -5,6 +5,7 @@ import SwiftUI
 
 public struct NotePage: View {
     private let session: NoteSession
+    private let joinsTitle: Bool
     private let bottomInset: CGFloat
     private let library: Library?
     private let loadThumbnail: EditorThumbnailLoader?
@@ -12,11 +13,12 @@ public struct NotePage: View {
     private let shown: (_ isFirst: Bool) -> Void
 
     public init(
-        _ session: NoteSession, bottomInset: CGFloat = 120, library: Library? = nil,
+        _ session: NoteSession, joinsTitle: Bool = false, bottomInset: CGFloat = 120, library: Library? = nil,
         loadThumbnail: EditorThumbnailLoader? = nil, openCover: (() -> Void)? = nil,
         shown: @escaping (_ isFirst: Bool) -> Void
     ) {
         self.session = session
+        self.joinsTitle = joinsTitle
         self.bottomInset = bottomInset
         self.library = library
         self.loadThumbnail = loadThumbnail
@@ -28,7 +30,7 @@ public struct NotePage: View {
         let note = session.note
         ZStack(alignment: .top) {
             MarkdownEditor(
-                text: Bindable(note.draft).body, title: Bindable(note.draft).title, isLoaded: note.draft.isLoaded,
+                text: Bindable(note.draft).body, title: Bindable(note.draft).title, joinsTitle: joinsTitle, isLoaded: note.draft.isLoaded,
                 arePicturesLoaded: note.arePicturesLoaded, pictures: note.pictures, coverPicture: note.cover,
                 openCover: openCover, bottomInset: bottomInset, library: library, loadThumbnail: loadThumbnail,
                 addPicture: { await note.addPicture($0) }, controller: session.controller, prepared: session.preparedEditor

@@ -104,6 +104,43 @@ extension MarkdownEditor {
             return Place(isInTitle: isInTitle, anchor: anchor, head: head, top: top)
         }
 
+        #if os(macOS)
+        public func revealText() async -> CGRect? {
+            guard let view, let content = view.window?.contentView else { return nil }
+            let script = """
+                const measure = () => {
+                    const words = document.createTreeWalker(river.view.contentDOM, NodeFilter.SHOW_TEXT)
+                    const range = document.createRange()
+                    let box = null
+                    while (words.nextNode()) {
+                        if (!words.currentNode.data.trim()) continue
+                        range.selectNodeContents(words.currentNode)
+                        for (const { left, top, right, bottom } of range.getClientRects()) {
+                            box = box ? {
+                                left: Math.min(box.left, left), top: Math.min(box.top, top),
+                                right: Math.max(box.right, right), bottom: Math.max(box.bottom, bottom),
+                            } : { left, top, right, bottom }
+                        }
+                    }
+                    return box
+                }
+                const found = measure()
+                if (!found) return null
+                window.scrollTo(0, Math.max(0, window.scrollY + found.top - window.innerHeight * 0.4))
+                const { left, top, right, bottom } = measure()
+                const shown = Math.min(bottom, window.innerHeight * 0.6)
+                return shown > top ? [left, top, right - left, shown - top] : [left, top, right - left, bottom - top]
+                """
+            let found = try? await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
+            guard let sides = found as? [Double], sides.count == 4 else { return nil }
+            var place = view.convert(CGRect(x: sides[0], y: sides[1], width: sides[2], height: sides[3]), to: content)
+            if !content.isFlipped {
+                place.origin.y = content.bounds.height - place.maxY
+            }
+            return place
+        }
+        #endif
+
         public func focus(at place: Place) {
             guard let view else { return }
             #if os(macOS)

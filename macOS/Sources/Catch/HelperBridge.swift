@@ -184,6 +184,7 @@ final class HelperBridge {
                     return
                 }
                 regionSelection = (requestID, continuation)
+                yieldToHelper()
                 send(.selectRegion(requestID: requestID))
             }
         } onCancel: {
@@ -216,11 +217,15 @@ final class HelperBridge {
     }
 
     func press(_ action: ShortcutAction) {
-        if NSApp.isActive, !action.isCapture, let pid = process?.processIdentifier,
-           let helper = NSRunningApplication(processIdentifier: pid) {
-            NSApp.yieldActivation(to: helper)
+        if !action.isCapture {
+            yieldToHelper()
         }
         send(.press(action))
+    }
+
+    private func yieldToHelper() {
+        guard NSApp.isActive, let pid = process?.processIdentifier, let helper = NSRunningApplication(processIdentifier: pid) else { return }
+        NSApp.yieldActivation(to: helper)
     }
 
     func setShortcutPaused(_ paused: Bool) {
