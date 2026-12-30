@@ -164,9 +164,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
         default:
             break
         }
-        Task {
-            await client.send(event)
-        }
+        client.enqueue(event)
     }
 
     private func handle(_ command: HelperCommand) {

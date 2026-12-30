@@ -15,7 +15,7 @@ import Testing
         } catch {
             result = .failure(error)
         }
-        for window in NSApp.windows where window.className.contains("NotchWindow") {
+        for window in NSApp.windows where window.className.contains("NotchWindow") || window.className.contains("Popover") {
             window.contentView = nil
             window.close()
         }

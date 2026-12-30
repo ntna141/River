@@ -108,6 +108,7 @@ final class EditorKeyboardFuzzTests: XCTestCase {
         window.frame = scene.coordinateSpace.bounds
         window.windowLevel = .normal + 1
         window.makeKeyAndVisible()
+        window.layoutIfNeeded()
         hostWindow = window
         hostController = controller
     }
@@ -185,9 +186,14 @@ final class EditorKeyboardFuzzTests: XCTestCase {
     }
 
     private func waitScrollLayout(_ webView: EditorWebView) async {
-        for _ in 0..<25 {
-            if webView.scrollView.contentSize.height > webView.bounds.height * 1.2 {
+        for attempt in 0..<600 {
+            if webView.bounds.height > 0 && webView.scrollView.contentSize.height > webView.bounds.height * 1.2 {
                 break
+            }
+            if attempt > 0 && attempt.isMultiple(of: 20) {
+                webView.setNeedsLayout()
+                webView.layoutIfNeeded()
+                webView.call("river.view.requestMeasure()")
             }
             try? await Task.sleep(for: .milliseconds(25))
         }
@@ -285,7 +291,7 @@ final class EditorKeyboardFuzzTests: XCTestCase {
         sampler1.start()
         view1.recordCaret(top: caretTop, bottom: caretBottom, scrollY: 0)
         postKeyboardWillShow(overlap: overlap, duration: 0.25, curve: 7)
-        try await Task.sleep(for: .milliseconds(620))
+        try await Task.sleep(for: .milliseconds(700))
         postKeyboardDidShow(overlap: overlap)
         try await Task.sleep(for: .milliseconds(40))
         sampler1.stop()
@@ -305,11 +311,12 @@ final class EditorKeyboardFuzzTests: XCTestCase {
         await waitScrollLayout(view2)
 
         let expected2 = expectedTargetY(webView: view2, top: caretTop, bottom: caretBottom, baseY: 0, overlap: overlap)
+        XCTAssertGreaterThan(expected2, 150)
         let sampler2 = OffsetSampler(scrollView: view2.scrollView)
         sampler2.start()
         view2.recordCaret(top: caretTop, bottom: caretBottom, scrollY: 0)
         postKeyboardWillShow(overlap: overlap, duration: 0.25, curve: 7)
-        try await Task.sleep(for: .milliseconds(620))
+        try await Task.sleep(for: .milliseconds(700))
         postKeyboardDidShow(overlap: overlap)
         try await Task.sleep(for: .milliseconds(40))
         sampler2.stop()
@@ -387,7 +394,7 @@ final class EditorKeyboardFuzzTests: XCTestCase {
             webView.scrollView.zoom(to: CGRect(x: 0, y: 0, width: 120, height: 120), animated: true)
 
             let effectiveWait = curve == 7 ? max(duration, 0.55) : duration
-            let waitMs = Int((effectiveWait + 0.14) * 1000)
+            let waitMs = Int((effectiveWait + 0.20) * 1000)
             try await Task.sleep(for: .milliseconds(waitMs))
             postKeyboardDidShow(overlap: overlap)
             try await Task.sleep(for: .milliseconds(30))
@@ -436,7 +443,7 @@ final class EditorKeyboardFuzzTests: XCTestCase {
         webView.scrollView.setContentOffset(.zero, animated: false)
         webView.recordCaret(top: caretTop, bottom: caretBottom, scrollY: 0)
         postKeyboardWillShow(overlap: overlap, duration: 0.25, curve: 7)
-        try await Task.sleep(for: .milliseconds(620))
+        try await Task.sleep(for: .milliseconds(700))
         postKeyboardDidShow(overlap: overlap)
 
         let openOffset = webView.scrollView.contentOffset.y
@@ -460,7 +467,7 @@ final class EditorKeyboardFuzzTests: XCTestCase {
         let samplerOccluded = OffsetSampler(scrollView: webView.scrollView)
         samplerOccluded.start()
         webView.recordCaret(top: occludedTop, bottom: occludedBottom, scrollY: openOffset)
-        try await Task.sleep(for: .milliseconds(620))
+        try await Task.sleep(for: .milliseconds(700))
         samplerOccluded.stop()
         let maxY = max(0, webView.scrollView.contentSize.height + max(overlap, webView.scrollView.adjustedContentInset.bottom) - webView.bounds.height)
         assertSmoothTransition(

@@ -2,6 +2,77 @@
 import Foundation
 import Network
 import OSLog
+import Synchronization
+
+private final class Outbox<Item: Sendable>: Sendable {
+    private struct State: Sendable {
+        var pending: [Item] = []
+        var isDraining = false
+    }
+
+    private let state = Mutex(State())
+
+    func enqueue(_ item: Item, drain: @escaping @Sendable () async -> Void) {
+        let shouldStart = state.withLock { state in
+            state.pending.append(item)
+            if state.isDraining { return false }
+            state.isDraining = true
+            return true
+        }
+        if shouldStart {
+            Task { await drain() }
+        }
+    }
+
+    func drain(_ deliver: (Item) -> Void) {
+        while true {
+            let batch = state.withLock { state -> [Item] in
+                if state.pending.isEmpty {
+                    state.isDraining = false
+                    return []
+                }
+                let items = state.pending
+                state.pending.removeAll(keepingCapacity: true)
+                return items
+            }
+            if batch.isEmpty { return }
+            for item in batch {
+                deliver(item)
+            }
+        }
+    }
+
+    func clear() {
+        state.withLock { $0.pending.removeAll() }
+    }
+}
+
+private struct Delivery<Item: Sendable> {
+    private var continuation: AsyncStream<Item>.Continuation?
+    private var task: Task<Void, Never>?
+
+    mutating func start(_ handle: @escaping @Sendable (Item) async -> Void) {
+        stop()
+        let (stream, continuation) = AsyncStream.makeStream(of: Item.self)
+        self.continuation = continuation
+        task = Task {
+            for await item in stream {
+                await handle(item)
+            }
+        }
+    }
+
+    func yield(_ item: Item) {
+        continuation?.yield(item)
+    }
+
+    mutating func stop() {
+        continuation?.finish()
+        continuation = nil
+        task?.cancel()
+        task = nil
+    }
+}
 
 public actor HelperServer {
     public static let socket = URL.applicationSupportDirectory.appendingPathComponent("River/helper.sock")
@@ -12,9 +83,11 @@ public actor HelperServer {
     private let onConnect: @Sendable () async -> Void
     private let onDisconnect: @Sendable () async -> Void
     private let onEvent: @Sendable (HelperEvent) async -> Void
+    private let outbox = Outbox<HelperCommand>()
     private var listener: NWListener?
     private var connection: NWConnection?
     private var buffer = Data()
+    private var delivery = Delivery<HelperEvent>()
 
     public init(
         socket: URL = HelperServer.socket,
@@ -28,8 +101,13 @@ public actor HelperServer {
         self.onEvent = onEvent
     }
 
+    deinit {
+        delivery.stop()
+    }
+
     public func start() throws {
         listener?.cancel()
+        delivery.start(onEvent)
         try FileManager.default.createDirectory(at: socket.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: socket)
         let parameters = NWParameters.tcp
@@ -48,10 +126,25 @@ public actor HelperServer {
         connection?.cancel()
         connection = nil
         buffer.removeAll()
+        outbox.clear()
+        delivery.stop()
         try? FileManager.default.removeItem(at: socket)
     }
 
+    public nonisolated func enqueue(_ command: HelperCommand) {
+        outbox.enqueue(command) { await self.drainOutbox() }
+    }
+
     public func send(_ command: HelperCommand) {
+        drainOutbox()
+        write(command)
+    }
+
+    private func drainOutbox() {
+        outbox.drain(write)
+    }
+
+    private func write(_ command: HelperCommand) {
         guard let connection else { return }
         guard let framed = try? HelperFrame.encode(command) else { return }
         connection.send(content: framed, completion: .contentProcessed { [weak self] error in
@@ -111,8 +204,7 @@ public actor HelperServer {
             buffer.append(data)
             while let payload = HelperFrame.take(from: &buffer) {
                 if let event = try? JSONDecoder().decode(HelperEvent.self, from: payload) {
-                    let onEvent = self.onEvent
-                    Task { await onEvent(event) }
+                    delivery.yield(event)
                 }
             }
         }
@@ -133,9 +225,11 @@ public actor HelperClient {
     private let queue = DispatchQueue(label: "app.river.helper-client")
     private let onCommand: @Sendable (HelperCommand) async -> Void
     private let onDisconnect: @Sendable () async -> Void
+    private let outbox = Outbox<HelperEvent>()
     private var connection: NWConnection?
     private var buffer = Data()
     private var isStopped = false
+    private var delivery = Delivery<HelperCommand>()
 
     public init(
         socket: URL = HelperServer.socket,
@@ -147,8 +241,13 @@ public actor HelperClient {
         self.onDisconnect = onDisconnect
     }
 
+    deinit {
+        delivery.stop()
+    }
+
     public func connect() {
         isStopped = false
+        delivery.start(onCommand)
         let connection = NWConnection(to: .unix(path: socket.path), using: .tcp)
         self.connection = connection
         buffer.removeAll()
@@ -160,12 +259,27 @@ public actor HelperClient {
 
     public func disconnect() {
         isStopped = true
+        outbox.clear()
         connection?.cancel()
         connection = nil
         buffer.removeAll()
+        delivery.stop()
+    }
+
+    public nonisolated func enqueue(_ event: HelperEvent) {
+        outbox.enqueue(event) { await self.drainOutbox() }
     }
 
     public func send(_ event: HelperEvent) {
+        drainOutbox()
+        write(event)
+    }
+
+    private func drainOutbox() {
+        outbox.drain(write)
+    }
+
+    private func write(_ event: HelperEvent) {
         guard let connection else { return }
         guard let framed = try? HelperFrame.encode(event) else { return }
         connection.send(content: framed, completion: .contentProcessed { _ in })
@@ -200,8 +314,7 @@ public actor HelperClient {
             buffer.append(data)
             while let payload = HelperFrame.take(from: &buffer) {
                 if let command = try? JSONDecoder().decode(HelperCommand.self, from: payload) {
-                    let onCommand = self.onCommand
-                    Task { await onCommand(command) }
+                    delivery.yield(command)
                 }
             }
         }
