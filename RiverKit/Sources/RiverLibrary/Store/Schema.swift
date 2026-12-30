@@ -246,6 +246,27 @@ enum Schema {
                 }
             }
         }
+        migrator.registerMigration("20261229120000_edited") { db in
+            try db.execute(sql: """
+                ALTER TABLE items ADD COLUMN edited INTEGER NOT NULL DEFAULT 0;
+                UPDATE items SET edited = max(
+                    created, coalesce((SELECT max(undoable_edits.edited) FROM undoable_edits WHERE item_id = items.id), created)
+                );
+                DROP INDEX items_by_place;
+                DROP INDEX items_by_origin;
+                CREATE INDEX items_by_place ON items(pin, edited DESC, id DESC);
+                CREATE INDEX items_by_origin ON items(origin, pin, edited DESC, id DESC);
+                """)
+            let update = try db.makeStatement(sql: "UPDATE items SET edited = max(edited, ?) WHERE id = ?")
+            for id in try String.fetchAll(db, sql: "SELECT id FROM items") {
+                do {
+                    guard let edited = try Docs.load(db, Item.ID(rawValue: id), author: 0).doc.edited else { continue }
+                    try update.execute(arguments: [edited.milliseconds, id])
+                } catch LibraryError.corrupt {
+                    continue
+                }
+            }
+        }
         return migrator
     }
 

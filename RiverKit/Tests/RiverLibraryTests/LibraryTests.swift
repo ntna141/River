@@ -106,7 +106,7 @@ import Testing
             try await library.setText("the signed copy", of: id)
             let reopened = try Library(directory: directory)
             #expect(try await reopened.item(id).source == safari)
-            #expect(try await reopened.items().map(\.source) == [unnamed, safari])
+            #expect(try await reopened.items().map(\.source) == [safari, unnamed])
         }
     }
 
@@ -449,6 +449,92 @@ import Testing
             #expect(Set(listed.map(\.id)) == ids)
             #expect(listed.map(\.createdAt) == listed.map(\.createdAt).sorted(by: >))
             #expect(listed.allSatisfy { $0.createdAt >= before.addingTimeInterval(-0.001) && $0.createdAt <= after.addingTimeInterval(0.001) })
+        }
+    }
+
+    static let past = Date(timeIntervalSince1970: 1_700_000_000)
+
+    func fillPast(_ library: Library, _ count: Int) async throws -> [Item.ID] {
+        var ids: [Item.ID] = []
+        for index in 0..<count {
+            ids.append(try await library.add("item \(index)", tags: ["old"], at: Self.past.addingTimeInterval(Double(index))))
+        }
+        return ids
+    }
+
+    @Test func editingMovesAnItemToTheTop() async throws {
+        try await withLibrary { library, directory in
+            let ids = try await fillPast(library, 4)
+            try await library.setText("changed", of: ids[1])
+            let order = [ids[1], ids[3], ids[2], ids[0]]
+            #expect(try await library.items().map(\.id) == order)
+            #expect(try await library.items(tagged: "old").map(\.id) == order)
+            let item = try await library.item(ids[1])
+            #expect(item.createdAt == Self.past.addingTimeInterval(1))
+            #expect(item.editedAt > item.createdAt)
+
+            let first = try await library.items(limit: 2)
+            #expect(try await library.items(before: first.last, limit: 2).map(\.id) == [ids[2], ids[0]])
+            #expect(try await Library(directory: directory).items().map(\.id) == order)
+        }
+    }
+
+    @Test func onlyAChangeToTheTextCountsAsAnEdit() async throws {
+        try await withLibrary { library, _ in
+            let ids = try await fillPast(library, 3)
+            try await library.setText("item 0", of: ids[0])
+            try await library.tag(ids[0], "new")
+            try await library.pin(ids[0])
+            try await library.unpin(ids[0])
+            try await library.setKind(.note, of: ids[0])
+            try await library.trash([ids[0]])
+            try await library.restore([ids[0]])
+            #expect(try await library.items().map(\.id) == ids.reversed())
+            #expect(try await library.item(ids[0]).editedAt == Self.past)
+        }
+    }
+
+    @Test func listingDoesNotSortTheWholeLibrary() async throws {
+        try await withLibrary { library, directory in
+            _ = try await fillPast(library, 3)
+            for filter in ["", "AND origin = 'a'"] {
+                let plan = try await database(directory).read { db in
+                    try Row.fetchAll(db, sql: """
+                        EXPLAIN QUERY PLAN SELECT id FROM items WHERE trashed IS NULL AND pin IS NULL \(filter)
+                        ORDER BY edited DESC, id DESC LIMIT 5
+                        """).map { $0["detail"] as String }
+                }
+                #expect(plan.contains { $0.contains(filter.isEmpty ? "items_by_place" : "items_by_origin") })
+                #expect(!plan.contains { $0.contains("TEMP B-TREE") })
+            }
+        }
+    }
+
+    @Test func upgradeKeepsTheOrderAndTheEditsItKnowsAbout() throws {
+        let pool = try DatabaseQueue()
+        try Schema.migrator.migrate(pool, upTo: "20261226190000_app_icons")
+        let (undoable, sent, plain, newest, broken) = (Item.ID(), Item.ID(), Item.ID(), Item.ID(), Item.ID())
+        let ids = [undoable, sent, plain, newest, broken]
+        func day(_ number: Int) -> Date { Self.past.addingTimeInterval(Double(number) * 86_400) }
+        try pool.write { db in
+            for (index, id) in ids.enumerated() {
+                let doc = try ItemDoc(id, author: 1)
+                try doc.fill(text: "note", source: nil, at: day(index))
+                if id == sent { try doc.edit("changed", at: day(20)) }
+                try Items.insert(db, id, snapshot: id == broken ? Data("garbage".utf8) : doc.snapshot(), version: doc.version)
+                try db.execute(
+                    sql: "UPDATE items SET created = ?, modified = ? WHERE id = ?",
+                    arguments: [day(index).milliseconds, day(30 - index).milliseconds, id.rawValue]
+                )
+            }
+            try UndoableEdits.add(db, undoable, before: "", versionBefore: Data(), versionAfter: Data(), at: day(10))
+        }
+        try Schema.migrator.migrate(pool)
+        try pool.read { db in
+            let listed = try Items.list(db, before: nil, limit: 10, filter: ItemFilter())
+            #expect(listed.map(\.id) == [sent, undoable, broken, newest, plain])
+            #expect(listed.map(\.editedAt) == [day(20), day(10), day(4), day(3), day(2)])
+            #expect(try Cloud.pending(db) == CloudChanges())
         }
     }
 

@@ -406,7 +406,7 @@ struct LibraryView: View {
 
                     if let source = activeSource {
                         Button(source) {
-                            selectTab(.source(source))
+                            selectTab(activeTab == .source(source) ? .primary(.all) : .source(source))
                         }
                         .buttonStyle(.tab(isOn: activeTab == .source(source)))
                         .id(TabItem.source(source))
@@ -475,7 +475,13 @@ struct LibraryView: View {
                     refresh: { model.refreshAutoTag(tag) },
                     performUndo: { model.undoTagAction() }
                 ) {
-                    TagName(tag)
+                    Button {
+                        selectTab(.primary(.all))
+                    } label: {
+                        TagName(tag)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(.isSelected)
                 }
             } else {
                 Button("#\(tag)") {

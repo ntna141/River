@@ -129,6 +129,7 @@ struct TagBar: View {
                 coordinateSpace: Self.space,
                 dragSlack: Self.dragSlack,
                 pillFrame: frames[tag] ?? .zero,
+                onUnselect: { select(tag) },
                 beginRename: { beginRename(tag) },
                 commitRename: { commitRename(tag, $0) },
                 cancelRename: cancelRename,
@@ -457,6 +458,7 @@ private struct ActiveTagPill: View {
     let coordinateSpace: String
     let dragSlack: CGFloat
     let pillFrame: CGRect
+    let onUnselect: () -> Void
     let beginRename: () -> Void
     let commitRename: (String) -> Void
     let cancelRename: () -> Void
@@ -514,11 +516,16 @@ private struct ActiveTagPill: View {
                                     onDragEnded()
                                     return
                                 }
-                                if pillFrame.contains(value.location), NSApp.currentEvent?.clickCount == 2 {
+                                guard pillFrame.contains(value.location) else { return }
+                                if NSApp.currentEvent?.clickCount == 2 {
                                     beginRename()
+                                } else {
+                                    onUnselect()
                                 }
                             }
                     )
+                    .accessibilityAddTraits([.isButton, .isSelected])
+                    .accessibilityAction(.default, onUnselect)
             }
         }
     }

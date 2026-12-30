@@ -51,6 +51,57 @@ import Testing
         #expect(try await a.library.item(id) == (try await b.library.item(id)))
     }
 
+    @Test func theLastEditTravels() async throws {
+        let (cloud, a, b) = try await pair()
+        let past = Date(timeIntervalSince1970: 1_700_000_000)
+        let first = try await a.library.add("first", at: past)
+        let second = try await a.library.add("second", at: past.addingTimeInterval(1))
+        try await settle([a, b])
+        #expect(try await b.library.items().map(\.id) == [second, first])
+
+        try await a.library.setText("first, changed", of: first)
+        try await settle([a, b])
+        let fresh = try await Device(cloud)
+        try await settle([a, b, fresh])
+        let listed = try await a.library.items()
+        #expect(listed.map(\.id) == [first, second])
+        #expect(listed == (try await b.library.items()))
+        #expect(listed == (try await fresh.library.items()))
+    }
+
+    @Test func editsMadeOfflineOnTwoDevicesAgreeOnTheLaterTime() async throws {
+        for round in 0..<6 {
+            let (_, a, b) = try await pair()
+            let id = try await a.library.add("shared middle", at: Date(timeIntervalSince1970: 1_700_000_000))
+            try await settle([a, b])
+            try await a.library.setText("from a. shared middle", of: id)
+            try await Task.sleep(for: .milliseconds(5))
+            try await b.library.setText("shared middle. from b", of: id)
+            let latest = try await b.library.item(id).editedAt
+            try await settle(round.isMultiple(of: 2) ? [a, b] : [b, a])
+            #expect(try await a.library.item(id).editedAt == latest)
+            #expect(try await b.library.item(id).editedAt == latest)
+            #expect(try await a.isIdle())
+            #expect(try await b.isIdle())
+        }
+    }
+
+    @Test func anEditFromAnOlderVersionStillMovesTheItem() async throws {
+        let (_, a, b) = try await pair()
+        let past = Date(timeIntervalSince1970: 1_700_000_000)
+        let first = try await a.library.add("first", at: past)
+        let second = try await a.library.add("second", at: past.addingTimeInterval(1))
+        try await settle([a, b])
+
+        try await a.library.change(first) { try $0.setText("first, changed") }
+        try await settle([a, b])
+        #expect(try await b.library.items().map(\.id) == [first, second])
+        try await b.library.tag(first, "seen")
+        try await b.library.pin(second)
+        try await b.library.unpin(second)
+        #expect(try await b.library.items().map(\.id) == [first, second])
+    }
+
     @Test func pinsTravelAndKeepTheirOrder() async throws {
         let (_, a, b) = try await pair()
         let first = try await a.library.add("first")

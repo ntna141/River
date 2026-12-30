@@ -390,6 +390,23 @@ import Testing
         }
     }
 
+    @Test func pressingATagAgainShowsTheWholeLibrary() async throws {
+        try await withStage { stage in
+            try await stage.library.add("Tagged", tags: ["one"])
+            try await stage.library.add("Plain", tags: ["two"])
+            @MainActor func shown() -> Int { Screen.cards(in: stage.window).count { !$0.isHiddenOrHasHiddenAncestor } }
+            #expect(try await eventually { shown() == 2 })
+            for _ in 0..<2 {
+                try await Screen.press("#one", in: stage.window)
+                try await Screen.shows("Rename", in: stage.window)
+                #expect(try await eventually { shown() == 1 })
+                try await Screen.press("#one", in: stage.window)
+                try await Screen.hides("Rename", in: stage.window)
+                #expect(try await eventually { shown() == 2 })
+            }
+        }
+    }
+
     @Test func settingsOpenAndCoverRecentlyDeleted() async throws {
         try await withStage { stage in
             let id = try await stage.library.add("# Gone")

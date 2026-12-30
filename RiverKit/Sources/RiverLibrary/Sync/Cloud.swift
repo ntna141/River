@@ -305,13 +305,16 @@ enum Cloud {
             } catch {
                 return
             }
+            let seen = local.doc.document.oplogVv()
+            let received = record.modificationDate ?? Date()
             if try !local.doc.merge(remote) {
-                try Docs.replace(db, with: remote)
+                let isUndated = try remote.edited == local.doc.edited && remote.item.text != local.doc.item.text
+                try Docs.replace(db, with: remote, undatedEdit: isUndated ? received : nil)
                 mergedVersion = remote.version
                 outcome.touched = true
             } else {
                 if local.doc.version != local.stored.version {
-                    try Docs.save(db, local.doc, over: local.stored)
+                    try Docs.save(db, local.doc, over: local.stored, undatedEdit: remote.hasUndatedEdit(since: seen) ? received : nil)
                     outcome.touched = true
                 }
                 mergedVersion = local.doc.version
