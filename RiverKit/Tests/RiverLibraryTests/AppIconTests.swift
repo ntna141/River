@@ -98,7 +98,10 @@ import Testing
                 try doc.fill(text: "note", source: source(app), at: start)
                 if id == sent { try doc.setAppIcon(icon) }
                 try Items.insert(db, id, snapshot: id == broken ? Data("garbage".utf8) : doc.snapshot(), version: doc.version)
-                try Items.update(db, doc.item, at: start)
+                try db.execute(
+                    sql: "UPDATE items SET created = ?, modified = ?, bundle_id = ? WHERE id = ?",
+                    arguments: [start.milliseconds, start.milliseconds, "test.\(app)", id.rawValue]
+                )
             }
         }
         try Schema.migrator.migrate(pool)

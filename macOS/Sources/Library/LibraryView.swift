@@ -553,7 +553,7 @@ struct LibraryView: View {
                         tagUndo: model.tagUndo,
                         isModelReady: river.model == .ready,
                         tagInfo: { model.tagInfo($0) },
-                        select: { navigate(kind: nil, tag: $0) },
+                        select: togglePick,
                         beginRename: startRenaming,
                         commitRename: { tag, next in
                             screen.naming = nil
@@ -813,7 +813,11 @@ struct LibraryView: View {
                 startRenaming(tag)
                 return
             }
-            navigate(kind: kind.kind, tag: tag)
+            if let tag {
+                togglePick(tag)
+            } else {
+                navigate(kind: kind.kind, tag: nil)
+            }
         }
         .buttonStyle(.tab(isOn: shown == kind && model.picked == tag))
     }

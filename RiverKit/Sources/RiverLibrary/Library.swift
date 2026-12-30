@@ -225,7 +225,7 @@ public actor Library {
     }
 
     public func setText(_ text: String, of id: Item.ID) throws {
-        try change(id) { try $0.setText(text) }
+        try change(id) { try $0.edit(text) }
     }
 
     public func tag(_ id: Item.ID, _ tag: String, at date: Date = Date()) throws {
@@ -632,10 +632,10 @@ public actor Library {
         let (doc, stored) = try Docs.load(db, id, author: author)
         let typedVersion: Data
         if version != stored.version, let fork = doc.fork(at: version) {
-            try fork.setText(text)
+            try fork.edit(text)
             typedVersion = try doc.merge(fork) ? fork.version : doc.version
         } else {
-            try doc.setText(text)
+            try doc.edit(text)
             typedVersion = doc.version
         }
         if doc.version != stored.version {

@@ -45,8 +45,13 @@ struct ItemDoc {
     @discardableResult
     func merge(_ other: ItemDoc) throws -> Bool {
         do {
+            let latest = [edited, other.edited].compactMap(\.self).max()
             let changes = try other.document.export(mode: .updates(from: document.oplogVv()))
-            return try document.import(bytes: changes).pending == nil
+            guard try document.import(bytes: changes).pending == nil else { return false }
+            if let latest, edited ?? .distantPast < latest {
+                try setEdited(latest)
+            }
+            return true
         } catch LoroError.ImportUpdatesThatDependsOnOutdatedVersion {
             return false
         }
@@ -65,11 +70,11 @@ struct ItemDoc {
 
     func undo(_ edit: UndoableEdits.Edit, from version: Data) throws -> Bool {
         if version == edit.versionAfter {
-            try setText(edit.before)
+            try self.edit(edit.before)
             return true
         }
         guard let fork = fork(at: edit.versionAfter) else { return false }
-        try fork.setText(edit.before)
+        try fork.edit(edit.before)
         return try merge(fork)
     }
 
@@ -144,6 +149,32 @@ struct ItemDoc {
     var appIcon: Data? {
         guard case let .binary(icon)? = document.getMap(id: "item").get(key: "appIcon")?.asValue() else { return nil }
         return icon
+    }
+
+    private func setEdited(_ date: Date) throws {
+        try document.getMap(id: "item").insert(key: "edited", v: date.milliseconds)
+    }
+
+    var edited: Date? {
+        guard case let .i64(date)? = document.getMap(id: "item").get(key: "edited")?.asValue() else { return nil }
+        return Date(milliseconds: date)
+    }
+
+    func hasUndatedEdit(since seen: VersionVector) -> Bool {
+        seen.getMissingSpan(target: document.oplogVv()).contains { span in
+            let changed = document.getChangedContainersIn(
+                id: Id(peer: span.peer, counter: span.counter.start), len: UInt32(span.counter.end - span.counter.start)
+            )
+            return changed.contains(.root(name: "note", containerType: .text)) && !changed.contains(.root(name: "item", containerType: .map))
+        }
+    }
+
+    func edit(_ text: String, at date: Date = Date()) throws {
+        let before = version
+        try setText(text)
+        if version != before {
+            try setEdited(max(date, edited ?? date))
+        }
     }
 
     func setText(_ text: String) throws {
@@ -228,8 +259,9 @@ struct ItemDoc {
                 if case let .string(stored)? = fields.get(key: key)?.asValue() { stored } else { nil }
             }
             let pin: Double? = if case let .double(place)? = fields.get(key: "pin")?.asValue(), place > 0 { place } else { nil }
+            let createdAt = Date(milliseconds: created)
             return Item(
-                id: id, createdAt: Date(milliseconds: created), text: document.getText(id: "note").description, tags: [],
+                id: id, createdAt: createdAt, editedAt: max(createdAt, edited ?? createdAt), text: document.getText(id: "note").description, tags: [],
                 source: Item.Source(.init(link: string("link"), app: string("app"), bundleID: string("bundleID"), window: string("window"))),
                 origin: Tags.origin(link: string("link"), app: string("app")),
                 kind: string("kind").flatMap(Item.Kind.init(rawValue:)), pin: pin, asset: string("asset"),

@@ -47,7 +47,7 @@ public struct CLICommand: Sendable {
               Find items that contain exactly this text, ignoring case, newest first. Also
               looks in links and captured text. Use it for names, numbers and URLs.
           river list [filters] [--limit <n>] [--before <id>]
-              List items, pinned first, then newest. Shows 20 unless you set a limit.
+              List items, pinned first, then last edited. Shows 20 unless you set a limit.
           river list --trashed
               List what is in Recently Deleted.
           river show <id> [--from <n>] [--all] [--raw]

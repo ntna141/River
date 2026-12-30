@@ -23,7 +23,7 @@ func copy(_ library: Library, _ id: Item.ID) async throws -> ItemDoc {
 func saved(_ library: Library, _ id: Item.ID) async throws -> Item {
     let item = try await copy(library, id).item
     return Item(
-        id: item.id, createdAt: item.createdAt, text: item.text, tags: try await library.item(id).tags, source: item.source,
+        id: item.id, createdAt: item.createdAt, editedAt: item.editedAt, text: item.text, tags: try await library.item(id).tags, source: item.source,
         origin: item.origin, kind: item.kind, pin: item.pin, asset: item.asset,
         cloudAsset: item.cloudAsset, trashed: item.trashed
     )

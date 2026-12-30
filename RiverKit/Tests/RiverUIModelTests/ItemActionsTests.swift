@@ -141,6 +141,22 @@ import Testing
         }
     }
 
+    @Test func pickingTheSameTagAgainShowsEverything() async throws {
+        try await withLibrary { library, _ in
+            let model = LibraryModel(library: library)
+            try await library.add("a", tags: ["one", "two"])
+            let watching = Task { await model.watch(model.request) }
+            defer { watching.cancel() }
+            #expect(try await eventually { model.tabs.count == 2 })
+            model.togglePick("one")
+            #expect(model.request.tag == "one")
+            model.togglePick("two")
+            #expect(model.request.tag == "two")
+            model.togglePick("two")
+            #expect(model.currentFilter == LibraryModel.Filter())
+        }
+    }
+
     @Test func docsHoldFilesNextToCapturedPages() async throws {
         try await withLibrary { library, directory in
             let page = try await library.add("Captured page", kind: .doc)

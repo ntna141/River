@@ -26,7 +26,7 @@ enum Docs {
         }
     }
 
-    static func save(_ db: Database, _ doc: ItemDoc, over stored: Stored?) throws {
+    static func save(_ db: Database, _ doc: ItemDoc, over stored: Stored?, undatedEdit: Date? = nil) throws {
         let item = try doc.item
         if let stored {
             let edit = try doc.changesSinceLoaded()
@@ -39,16 +39,16 @@ enum Docs {
         } else {
             try Items.insert(db, doc.id, snapshot: doc.snapshot(), version: doc.version)
         }
-        try Items.update(db, item, at: Date())
+        try Items.update(db, item, at: Date(), undatedEdit: undatedEdit)
         try AppIconStore.copy(db, from: doc)
         try copyFileText(db, from: doc)
     }
 
-    static func replace(_ db: Database, with doc: ItemDoc) throws {
+    static func replace(_ db: Database, with doc: ItemDoc, undatedEdit: Date? = nil) throws {
         let item = try doc.item
         try Items.compact(db, doc.id, snapshot: doc.snapshot())
         try Items.setVersion(db, doc.id, doc.version)
-        try Items.update(db, item, at: Date())
+        try Items.update(db, item, at: Date(), undatedEdit: undatedEdit)
         try AppIconStore.copy(db, from: doc)
         try copyFileText(db, from: doc)
     }

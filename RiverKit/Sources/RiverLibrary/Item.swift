@@ -28,6 +28,7 @@ public struct Item: Identifiable, Equatable, Sendable {
 
     public let id: ID
     public let createdAt: Date
+    public let editedAt: Date
     public let text: String
     public let tags: Set<String>
     public let source: Source?

@@ -7,7 +7,7 @@ enum Items {
 
     private static func columns(text: String) -> String {
         """
-        id, created, link, app, bundle_id, window_title, kind, origin, \(text) AS text, pin, asset, cloud_asset, trashed,
+        id, created, edited, link, app, bundle_id, window_title, kind, origin, \(text) AS text, pin, asset, cloud_asset, trashed,
         (SELECT json_group_array(tags.name) FROM item_tags JOIN tags ON tags.id = item_tags.tag_id
             WHERE item_tags.item_id = items.id AND item_tags.kind != 2) AS tags
         """
@@ -28,19 +28,19 @@ enum Items {
         return try Data.fetchOne(statement, arguments: [id.rawValue])
     }
 
-    static func update(_ db: Database, _ item: Item, at now: Date) throws {
+    static func update(_ db: Database, _ item: Item, at now: Date, undatedEdit: Date? = nil) throws {
         let statement = try db.cachedStatement(
             sql: """
                 UPDATE items SET created = :created, link = :link, app = :app, bundle_id = :bundleID, window_title = :window,
                     kind = :kind, origin = :origin, text = :text, preview = substr(:text, 1, :previewLength), pin = :pin,
-                    asset = :asset, cloud_asset = :cloudAsset, trashed = :trashed,
+                    asset = :asset, cloud_asset = :cloudAsset, trashed = :trashed, edited = max(edited, :edited),
                     modified = CASE WHEN text IS NOT :text OR modified = 0 THEN :now ELSE modified END,
                     embedded_model = CASE WHEN text IS NOT :text OR window_title IS NOT :window THEN NULL ELSE embedded_model END
                 WHERE id = :id AND (
                     created IS NOT :created OR link IS NOT :link OR app IS NOT :app OR bundle_id IS NOT :bundleID
                     OR window_title IS NOT :window OR kind IS NOT :kind OR origin IS NOT :origin OR text IS NOT :text
                     OR pin IS NOT :pin OR asset IS NOT :asset OR cloud_asset IS NOT :cloudAsset
-                    OR trashed IS NOT :trashed
+                    OR trashed IS NOT :trashed OR edited < :edited
                     OR modified = 0
                 )
                 """
@@ -51,6 +51,7 @@ enum Items {
             "bundleID": source?.bundleID, "window": source?.window, "kind": item.kind?.rawValue, "text": item.text,
             "pin": item.pin, "now": now.milliseconds, "previewLength": Item.previewLength, "origin": item.origin,
             "asset": item.asset, "cloudAsset": item.cloudAsset, "trashed": item.trashed?.milliseconds,
+            "edited": max(item.editedAt, undatedEdit ?? item.editedAt).milliseconds,
         ])
     }
 
@@ -211,7 +212,7 @@ enum Items {
         let shown = previewOnly ? previewColumns : columns
         let conditions = listed(before: before, filter: filter, &arguments)
         let statement = try db.cachedStatement(
-            sql: "SELECT \(shown) FROM items WHERE \(conditions) ORDER BY pin NULLS LAST, created DESC, id DESC LIMIT :limit"
+            sql: "SELECT \(shown) FROM items WHERE \(conditions) ORDER BY pin NULLS LAST, edited DESC, id DESC LIMIT :limit"
         )
         return try Row.fetchAll(statement, arguments: StatementArguments(arguments)).map(item)
     }
@@ -229,12 +230,12 @@ enum Items {
         var conditions = ["trashed IS NULL"] + filter.conditions(&arguments)
         if let before {
             if let pin = before.pin {
-                conditions.append("(pin IS NULL OR pin > :pin OR (pin = :pin AND (created, id) < (:created, :id)))")
+                conditions.append("(pin IS NULL OR pin > :pin OR (pin = :pin AND (edited, id) < (:edited, :id)))")
                 arguments["pin"] = pin
             } else {
-                conditions.append("pin IS NULL AND (created, id) < (:created, :id)")
+                conditions.append("pin IS NULL AND (edited, id) < (:edited, :id)")
             }
-            arguments["created"] = before.createdAt.milliseconds
+            arguments["edited"] = before.editedAt.milliseconds
             arguments["id"] = before.id.rawValue
         }
         return conditions.joined(separator: " AND ")
@@ -311,7 +312,7 @@ enum Items {
     private static func item(_ row: Row) throws -> Item {
         let tags: String = row["tags"]
         return Item(
-            id: Item.ID(rawValue: row["id"]), createdAt: Date(milliseconds: row["created"]),
+            id: Item.ID(rawValue: row["id"]), createdAt: Date(milliseconds: row["created"]), editedAt: Date(milliseconds: row["edited"]),
             text: row["text"], tags: Set(try JSONDecoder().decode([String].self, from: Data(tags.utf8))),
             source: Item.Source(.init(link: row["link"], app: row["app"], bundleID: row["bundle_id"], window: row["window_title"])),
             origin: row["origin"], kind: (row["kind"] as String?).flatMap(Item.Kind.init(rawValue:)), pin: row["pin"],
