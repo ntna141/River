@@ -73,6 +73,44 @@ import Testing
         await server.stop()
     }
 
+    @Test func messagesArriveInTheOrderTheyWereSent() async throws {
+        let socket = FileManager.default.temporaryDirectory.appendingPathComponent("river-order-\(UUID().uuidString.prefix(8)).sock")
+        let (connectedStream, connected) = AsyncStream.makeStream(of: Void.self)
+        let (eventStream, events) = AsyncStream.makeStream(of: HelperEvent.self)
+        let (commandStream, commands) = AsyncStream.makeStream(of: HelperCommand.self)
+
+        let server = HelperServer(socket: socket, onConnect: { connected.yield(()) }, onEvent: { events.yield($0) })
+        try await server.start()
+        let client = HelperClient(socket: socket, onCommand: { commands.yield($0) })
+        await client.connect()
+        for await _ in connectedStream { break }
+
+        let queries = (0..<200).map { "q-\($0)" }
+        for query in queries {
+            client.enqueue(.notchSearch(requestID: UUID(), query: query, tag: nil, origin: nil, limit: 30))
+        }
+        var gotQueries: [String] = []
+        for await event in eventStream {
+            if case .notchSearch(_, let query, _, _, _) = event { gotQueries.append(query) }
+            if gotQueries.count == queries.count { break }
+        }
+        #expect(gotQueries == queries)
+
+        let ids = (0..<200).map { _ in UUID() }
+        for id in ids {
+            server.enqueue(.notchSearchResults(requestID: id, matches: [], isSearchingMeaning: false))
+        }
+        var gotIDs: [UUID] = []
+        for await command in commandStream {
+            if case .notchSearchResults(let id, _, _) = command { gotIDs.append(id) }
+            if gotIDs.count == ids.count { break }
+        }
+        #expect(gotIDs == ids)
+
+        await client.disconnect()
+        await server.stop()
+    }
+
     @Test func notchSearchAndNotePayloadsRoundTrip() throws {
         let requestID = UUID()
         let entry = HelperEntry(

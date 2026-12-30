@@ -292,10 +292,7 @@ final class HelperBridge {
     }
 
     private func send(_ command: HelperCommand) {
-        guard let server else { return }
-        Task {
-            await server.send(command)
-        }
+        server?.enqueue(command)
     }
 
     private func launchHelper() {

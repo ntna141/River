@@ -171,7 +171,7 @@ struct MissingControl: Error {
     }
 
     static func popover(from window: NSWindow, _ open: () async throws -> Void) async throws -> NSWindow {
-        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let before = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
         try await open()
         var found: NSWindow?
         guard try await eventually({

@@ -33,7 +33,7 @@ import RiverUI
         }
         self.client = client
         bridge = NotchBridge { event in
-            Task { await client.send(event) }
+            client.enqueue(event)
         }
         await client.connect()
         for await _ in connections { break }

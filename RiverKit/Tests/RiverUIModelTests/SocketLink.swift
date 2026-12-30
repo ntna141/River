@@ -48,7 +48,7 @@ final class SocketLink {
         let id = UUID()
         return await withCheckedContinuation { continuation in
             replies[id] = continuation
-            Task { await client?.send(.notchNote(requestID: id, request)) }
+            client?.enqueue(.notchNote(requestID: id, request))
         }
     }
 
@@ -56,7 +56,7 @@ final class SocketLink {
         let id = UUID()
         let data = await withCheckedContinuation { continuation in
             pictures[id] = continuation
-            Task { await client?.send(.notchThumbnail(requestID: id, fileID: file.rawValue, maxSide: maxSide)) }
+            client?.enqueue(.notchThumbnail(requestID: id, fileID: file.rawValue, maxSide: maxSide))
         }
         guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
