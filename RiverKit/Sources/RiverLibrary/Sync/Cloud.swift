@@ -52,6 +52,16 @@ enum Cloud {
         return outcome
     }
 
+    static func missingFiles(_ db: Database, _ modified: [CKRecord]) throws -> [(id: FileID, contents: URL)] {
+        try modified.compactMap { record in
+            guard record.recordID.zoneID == Records.zone, let remote = Records.remoteFile(record), let contents = remote.contents,
+                  try !Files.exists(db, remote.id),
+                  try !isBlockedByDelete(db, .file(remote.id), parent: .item(remote.item))
+            else { return nil }
+            return (remote.id, contents)
+        }
+    }
+
     static func outdated(_ db: Database, _ listed: [CloudTag]) throws -> [CKRecord.ID] {
         try listed.compactMap { record in
             guard let key = CloudKey(record.id) else { return nil }
@@ -439,14 +449,11 @@ enum Cloud {
             }
             return
         }
-        guard let contents = remote.contents else {
+        guard remote.contents != nil else {
             log.error("file record \(record.recordID.recordName, privacy: .public) arrived without its contents")
             return
         }
-        let destination = location(remote.id)
-        try? FileManager.default.removeItem(at: destination)
-        try FileManager.default.copyItem(at: contents, to: destination)
-        let size = (try destination.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+        let size = (try location(remote.id).resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
         try attachFileOrWait(db, remote, size: size, cloud: cloud, author: author, pictures: pictures, &outcome)
     }
 

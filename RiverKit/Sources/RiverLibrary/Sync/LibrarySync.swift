@@ -21,6 +21,7 @@ extension Library {
     func cloudReceived(modified: [CKRecord], deleted: [CKRecord.ID]) throws -> CloudChanges {
         let model = embeddingModel
         let pictures = embedsPictures
+        try copyMissingFiles(modified)
         return try applyFromCloud {
             try Cloud.received(
                 $0, modified: modified, deleted: deleted, author: author, model: model, pictures: pictures, location: location

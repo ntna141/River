@@ -1,3 +1,4 @@
+import CloudKit
 public import CoreGraphics
 public import Foundation
 import GRDB
@@ -926,14 +927,14 @@ public actor Library {
 
     public func syncNow() async throws {
         guard let sync else { return }
-        try await ExpiringActivity.run("Syncing the library") { try await sync.syncNow() }
+        try await keepAwake("Syncing the library") { try await sync.syncNow() }
     }
 
     package func pushChanges() async throws -> Bool {
         guard let sync else { return false }
-        return try await ExpiringActivity.run("Uploading changes") {
+        return try await keepAwake("Uploading changes") {
             try await sync.sendNow()
-            return try await self.cloudPending() == CloudChanges()
+            return try await cloudPending() == CloudChanges()
         }
     }
 
@@ -1463,6 +1464,14 @@ public actor Library {
 
     func observeSync(_ observer: (@Sendable (CloudChanges) -> Void)?) {
         syncObserver = observer
+    }
+
+    func copyMissingFiles(_ records: [CKRecord]) throws {
+        for file in try database.read({ try Cloud.missingFiles($0, records) }) {
+            let destination = location(file.id)
+            remove(destination)
+            try FileManager.default.copyItem(at: file.contents, to: destination)
+        }
     }
 
     func applyFromCloud(_ body: (Database) throws -> Cloud.Outcome) throws -> CloudChanges {

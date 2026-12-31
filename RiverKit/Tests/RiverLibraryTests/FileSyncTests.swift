@@ -1,6 +1,7 @@
 import CloudKit
 import CoreGraphics
 import Foundation
+import GRDB
 import ImageIO
 import Testing
 import UniformTypeIdentifiers
@@ -106,6 +107,35 @@ import UniformTypeIdentifiers
         try await b.library.cloudReceived(modified: [itemRecord], deleted: [])
         #expect(try await b.library.files(of: item).map(\.id) == [file])
         #expect(try await contents(b, item) == ["pixels"])
+    }
+
+    @Test func arrivingFilesAreCopiedBeforeTheDatabaseIsLocked() async throws {
+        let (cloud, a, b) = try await pair()
+        let (item, file) = try await catchOn(a)
+        try await settle([a])
+        let records = cloud.records
+        let library = b.library
+        let copied = library.location(file)
+        var configuration = Configuration()
+        configuration.allowsUnsafeTransactions = true
+        let other = try DatabaseQueue(path: b.directory.appendingPathComponent("store.sqlite").path, configuration: configuration)
+        try await other.writeWithoutTransaction { try $0.execute(sql: "BEGIN IMMEDIATE") }
+        let receiving = Task { _ = try await library.cloudReceived(modified: records, deleted: []) }
+        let arrived = try await eventually { FileManager.default.fileExists(atPath: copied.path) }
+        try await other.writeWithoutTransaction { try $0.execute(sql: "ROLLBACK") }
+        try await receiving.value
+        #expect(arrived)
+        #expect(try await contents(b, item) == ["pixels"])
+    }
+
+    @Test func aFileOfADeletedItemIsNotCopied() async throws {
+        let (cloud, a, b) = try await pair()
+        let (item, file) = try await catchOn(a)
+        try await settle([a, b])
+        let fileRecord = try #require(cloud.records.first { $0.recordType == RecordKind.file.rawValue })
+        try await b.library.delete(item)
+        try await b.library.cloudReceived(modified: [fileRecord], deleted: [])
+        #expect(!FileManager.default.fileExists(atPath: b.library.location(file).path))
     }
 
     func catchPage(on device: Device, saying text: String) async throws -> (item: Item.ID, file: FileID) {

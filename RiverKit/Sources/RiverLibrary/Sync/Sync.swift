@@ -106,7 +106,6 @@ actor SyncDelegate: CKSyncEngineDelegate {
                     failure = error
                 }
             }
-            try Task.checkCancellation()
             try await library.cloudReceived(
                 modified: modified,
                 deleted: page.deletions.filter { Records.types.contains($0.recordType) }.map(\.recordID)
@@ -147,7 +146,6 @@ actor SyncDelegate: CKSyncEngineDelegate {
                 }
             }
         }
-        try Task.checkCancellation()
         try await library.cloudReceived(modified: modified, deleted: [])
         if let token {
             try await save(token, in: library)
@@ -173,7 +171,7 @@ actor SyncDelegate: CKSyncEngineDelegate {
     }
 
     func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async {
-        try? await ExpiringActivity.run("Saving synced changes") { await self.save(event) }
+        await keepAwake("Saving synced changes") { await save(event) }
     }
 
     private func save(_ event: CKSyncEngine.Event) async {
