@@ -38,8 +38,12 @@ jobs:
           PLATFORM: ${{ inputs.platform }}
         run: python3 script/release_revisions.py >> "$GITHUB_OUTPUT"
 
-  ios:
+  tests:
     needs: commits
+    uses: ./.github/workflows/ci.yml
+
+  ios:
+    needs: [commits, tests]
     if: needs.commits.outputs.ios != '[]'
     strategy:
       fail-fast: false
@@ -123,7 +127,7 @@ jobs:
           fi
 
   mac:
-    needs: commits
+    needs: [commits, tests]
     if: needs.commits.outputs.mac != '[]'
     strategy:
       fail-fast: false

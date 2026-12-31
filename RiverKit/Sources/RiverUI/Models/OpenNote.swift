@@ -76,6 +76,7 @@ public final class OpenNote {
 
     public func reportFailures(to toast: Toast) {
         self.toast = toast
+        draft.onFailure = { [weak toast] in toast?.fail("Could not save the note. River will keep trying.") }
         tags.reportFailures(to: toast)
     }
 
@@ -114,6 +115,15 @@ public final class OpenNote {
         let name = await draft.addPicture(data)
         if name == nil {
             toast?.fail("Could not add image")
+        }
+        await loadPictures()
+        return name
+    }
+
+    public func copyPicture(_ key: String) async -> String? {
+        let name = await draft.copyPicture(EditorPicture.file(ofKey: key))
+        if name == nil {
+            toast?.fail("Could not copy image")
         }
         await loadPictures()
         return name

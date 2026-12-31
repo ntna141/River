@@ -103,6 +103,18 @@ import Testing
         #expect(!screen.isSelecting && screen.question == .delete([a, b]))
     }
 
+    @Test func aTagIsDeletedOnlyOnceConfirmed() {
+        var screen = LibraryScreen()
+        screen.open(.add)
+        screen.requestDelete(tag: "trip")
+        #expect(screen.question == .deleteTag("trip") && screen.confirmDelete().isEmpty)
+        screen.dismissQuestion()
+        #expect(screen.confirmTagDelete() == nil)
+        screen.requestDelete(tag: "trip")
+        #expect(screen.confirmTagDelete() == "trip")
+        #expect(screen.confirmTagDelete() == nil && screen.question == nil)
+    }
+
     @Test func confirmingADiscardQuestionAsADeleteDoesNothing() {
         var screen = selecting(ids(5))
         screen.leave()

@@ -51,7 +51,7 @@ private final class FakePhotos: Sendable {
         try await withLibrary { library, _ in
             let photos = FakePhotos()
             let (first, second) = (try picture(0.2), try picture(0.8))
-            let importer = await PhotoImporter(library: library)
+            let importer = await PhotoImporter(queue: ImportQueue(library: library, links: NoLinks()))
             #expect(await importer.state == .idle)
 
             let state = await run(importer, [photos.photo("one", first), photos.photo("two", second)])
@@ -67,7 +67,7 @@ private final class FakePhotos: Sendable {
 
     @Test func pickingNothingStartsNothing() async throws {
         try await withLibrary { library, _ in
-            let importer = await PhotoImporter(library: library)
+            let importer = await PhotoImporter(queue: ImportQueue(library: library, links: NoLinks()))
             #expect(await run(importer, []) == .idle)
         }
     }
@@ -76,10 +76,10 @@ private final class FakePhotos: Sendable {
         try await withLibrary { library, _ in
             let photos = FakePhotos()
             let (known, fresh) = (try picture(0.2), try picture(0.8))
-            let importer = await PhotoImporter(library: library)
+            let importer = await PhotoImporter(queue: ImportQueue(library: library, links: NoLinks()))
             #expect(await run(importer, [photos.photo("here", known)]) == .finished(imported: 1, skipped: 0, failed: 0))
 
-            let other = await PhotoImporter(library: library)
+            let other = await PhotoImporter(queue: ImportQueue(library: library, links: NoLinks()))
             let again = [photos.photo("there", known), photos.photo("new", fresh)]
             #expect(await run(other, again) == .finished(imported: 1, skipped: 1, failed: 0))
             #expect(try await library.items().count == 2)
@@ -90,7 +90,7 @@ private final class FakePhotos: Sendable {
         try await withLibrary { library, _ in
             let photos = FakePhotos()
             let same = try picture(0.2)
-            let importer = await PhotoImporter(library: library)
+            let importer = await PhotoImporter(queue: ImportQueue(library: library, links: NoLinks()))
             let state = await run(importer, ["one", "two", "three", "four"].map { photos.photo($0, same) })
             #expect(state == .finished(imported: 1, skipped: 3, failed: 0))
             #expect(try await library.items().count == 1)
@@ -105,7 +105,7 @@ private final class FakePhotos: Sendable {
                 photos.photo("broken", Data("not a picture".utf8)),
                 photos.photo("fine", try picture(0.2)),
             ]
-            let importer = await PhotoImporter(library: library, concurrency: 1)
+            let importer = await PhotoImporter(queue: ImportQueue(library: library, links: NoLinks()), concurrency: 1)
             #expect(await run(importer, picked) == .finished(imported: 1, skipped: 0, failed: 2))
 
             #expect(await run(importer, picked) == .finished(imported: 0, skipped: 1, failed: 2))
@@ -120,7 +120,7 @@ private final class FakePhotos: Sendable {
                 photos.photo(id, try picture(Double(index) / 10))
             }
             photos.stick()
-            let importer = await PhotoImporter(library: library, concurrency: 2)
+            let importer = await PhotoImporter(queue: ImportQueue(library: library, links: NoLinks()), concurrency: 2)
             await importer.start(picked)
             #expect(await importer.isRunning)
             await importer.start(picked)
@@ -130,6 +130,28 @@ private final class FakePhotos: Sendable {
             #expect(await importer.state == .finished(imported: 0, skipped: 0, failed: 0))
             #expect(photos.loaded.count == 2)
             #expect(try await library.items().isEmpty)
+        }
+    }
+
+    @Test func photosWaitingWhenTheAppDiesAreImportedNextTime() async throws {
+        try await withLibrary { library, directory in
+            let photos = FakePhotos()
+            let picked = try (0..<4).map { photos.photo("\($0)", try picture(Double($0) / 10)) }
+            let stopped = ImportQueue(library: library, links: NoLinks(), processFile: { _, _ in
+                try await Task.sleep(for: .seconds(60))
+                return false
+            })
+            let importer = await PhotoImporter(queue: stopped)
+            await importer.start(picked, tags: ["trip"])
+            #expect(try await eventually { try await stopped.jobs().count == 4 })
+            #expect(try await library.items().isEmpty)
+
+            let reopened = try Library(directory: directory)
+            #expect(try await ImportQueue(library: reopened, links: NoLinks()).processFiles() == 4)
+            let items = try await reopened.items()
+            #expect(items.count == 4)
+            #expect(items.allSatisfy { $0.tags == ["trip"] })
+            await importer.cancel()
         }
     }
 }

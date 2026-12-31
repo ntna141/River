@@ -30,7 +30,7 @@ struct LibraryView: View {
     private enum ActiveSheet: Identifiable {
         case capture(PreparedCapture)
         case settings
-        case actionButton
+        case sharingTips
         case tagOrder
         case link
         case tags(Set<Item.ID>, startsTyping: Bool)
@@ -39,7 +39,7 @@ struct LibraryView: View {
             switch self {
             case .capture(let prepared): "capture-\(prepared.entry.id.rawValue)"
             case .settings: "settings"
-            case .actionButton: "action-button"
+            case .sharingTips: "sharing-tips"
             case .tagOrder: "tag-order"
             case .link: "link"
             case .tags: "tags"
@@ -52,10 +52,10 @@ struct LibraryView: View {
     private static let barHeight: CGFloat = 48
 
     let river: River
+    let importer: PhotoImporter?
     @Environment(\.displayScale) private var displayScale
     @Environment(\.importQueue) private var imports
     @State private var model: LibraryModel
-    @State private var importer: PhotoImporter
     @State private var pickedPhotos: [PhotosPickerItem] = []
     @State private var toast = Toast()
     @State private var path: [OpenArticle] = []
@@ -67,13 +67,14 @@ struct LibraryView: View {
     @State private var isHeaderHidden = false
     @State private var pull = PullRefresh()
     @AppStorage(LibraryLayout.storageKey) private var layout = LibraryLayout.grid
-    @AppStorage("sharingTipsSeen") private var hasSeenSharingTips = false
+    @AppStorage(SharingTips.seenKey) private var hasSeenSharingTips = false
+    @AppStorage(SharingTips.downloadKey) private var hasStartedDownload = false
     @FocusState private var isSearching: Bool
 
-    init(river: River) {
+    init(river: River, importer: PhotoImporter?) {
         self.river = river
+        self.importer = importer
         _model = State(initialValue: LibraryModel(library: river.library))
-        _importer = State(initialValue: PhotoImporter(library: river.library))
     }
 
     var body: some View {
@@ -109,14 +110,10 @@ struct LibraryView: View {
                     .opacity(isHeaderHidden ? 0 : 1)
                     .animation(.easeOut(duration: 0.22), value: isHeaderHidden)
 
-                if case .delete(let ids) = screen.question {
-                    DeleteConfirmDialog(
-                        count: ids.count,
-                        cancel: { screen.dismissQuestion() },
-                        confirm: { deleteItems(screen.confirmDelete()) }
-                    )
-                    .transition(.opacity)
-                    .zIndex(2)
+                if let question = screen.question {
+                    dialog(question)
+                        .transition(.opacity)
+                        .zIndex(2)
                 }
             }
             .animation(.easeOut(duration: 0.14), value: screen.question != nil)
@@ -202,7 +199,7 @@ struct LibraryView: View {
             isPresented: $screen[isShowing: .photos], selection: $pickedPhotos, matching: .images, preferredItemEncoding: .current
         )
         .onChange(of: pickedPhotos) {
-            guard !pickedPhotos.isEmpty else { return }
+            guard !pickedPhotos.isEmpty, let importer else { return }
             actions.importPhotos(pickedPhotos.map { photo in
                 {
                     guard let data = try await photo.loadTransferable(type: Data.self) else {
@@ -212,10 +209,31 @@ struct LibraryView: View {
                 }
             }, with: importer)
             pickedPhotos = []
+            UIApplication.shared.finishInBackground("River.importPhotos") { await importer.wait() }
+            Task { await ShareSync.scheduleImports() }
         }
         .onAppear {
-            guard ActionButton.isAvailable, !hasSeenSharingTips, sheet == nil else { return }
-            sheet = .actionButton
+            guard !hasSeenSharingTips, sheet == nil else { return }
+            sheet = .sharingTips
+        }
+    }
+
+    @ViewBuilder private func dialog(_ question: LibraryScreen.Question) -> some View {
+        switch question {
+        case .delete(let ids):
+            DeleteConfirmDialog(
+                count: ids.count,
+                cancel: { screen.dismissQuestion() },
+                confirm: { deleteItems(screen.confirmDelete()) }
+            )
+        case .deleteTag(let tag):
+            TagDeleteDialog(tag: tag, cancel: { screen.dismissQuestion() }) {
+                if let tag = screen.confirmTagDelete() {
+                    model.remove(tag)
+                }
+            }
+        case .discard:
+            EmptyView()
         }
     }
 
@@ -262,6 +280,7 @@ struct LibraryView: View {
             bottomInset: 68,
             canHideHeader: canHideHeader,
             isHeaderHidden: isHeaderHidden,
+            select: { screen.select($0) },
             newTag: { entry in
                 sheet = .tags(screen.targets(of: [entry.id]), startsTyping: true)
             },
@@ -340,6 +359,13 @@ struct LibraryView: View {
             .frame(height: 40)
 
             tagRow
+
+            FailedImports(insets: EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0)) {
+                prepareForNavigation()
+                sheet = .settings
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Self.margin)
 
             if let failure = model.failure {
                 LoadFailure(failure)
@@ -518,7 +544,8 @@ struct LibraryView: View {
             prepareForNavigation()
             sheet = .tagOrder
         case .delete:
-            model.remove(tag)
+            prepareForNavigation()
+            screen.requestDelete(tag: tag)
         }
     }
 
@@ -595,12 +622,9 @@ struct LibraryView: View {
                 .foregroundStyle(Palette.ink)
                 .focused($isSearching)
             } status: {
-                SearchStatus(
-                    readiness: SearchReadiness(river.model),
-                    count: model.request.isSearch ? model.entries.count + model.similar.count : nil
-                ) {
-                    Task { await river.prepareModel() }
-                }
+                LibrarySearchStatus(
+                    river: river, count: model.request.isSearch ? model.entries.count + model.similar.count : nil
+                )
             }
 
             AddButton(
@@ -654,9 +678,9 @@ struct LibraryView: View {
             }
         case .settings:
             SettingsView(river: river, importer: importer)
-                .presentationDetents([.medium])
-        case .actionButton:
-            ActionButtonSetup()
+                .presentationDetents([.medium, .large])
+        case .sharingTips:
+            SharingTips(startDownload: hasStartedDownload ? nil : { hasStartedDownload = true })
                 .onDisappear { hasSeenSharingTips = true }
         case .tagOrder:
             TagOrderSheet(model: model)

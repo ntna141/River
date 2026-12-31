@@ -95,7 +95,7 @@ public final class River {
             isSyncStarted = true
             sync = .active
         } catch {
-            sync = .failed(error.localizedDescription)
+            sync = .failed(SyncFailure.reason(for: error))
             Self.log.error("could not start iCloud sync: \(String(describing: error), privacy: .public)")
         }
     }
@@ -145,7 +145,7 @@ public final class River {
             }
         } catch {
             if !quietly {
-                sync = .failed(error.localizedDescription)
+                sync = .failed(SyncFailure.reason(for: error))
             }
             Self.log.error("iCloud sync failed: \(String(describing: error), privacy: .public)")
         }

@@ -20,6 +20,7 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
     private(set) lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
     private var dataSource: UICollectionViewDiffableDataSource<Int, Cell>?
     let horizontalSwipe = UIPanGestureRecognizer()
+    let selectPan = UIPanGestureRecognizer()
 
     private var columns = 2
     private var entries: [GridCard] = []
@@ -48,6 +49,11 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
     private var canHideHeader = true
     private var hasAppeared = false
     private weak var openSwipeCell: PhoneCardCell?
+    private var dragSelection: DragSelection?
+    private var dragTarget: GridCard.ID?
+    private var dragStart: CGFloat = 0
+    private var dragScroll: CADisplayLink?
+    private let dragFeedback = UISelectionFeedbackGenerator()
 
     private struct PrefetchKey: Hashable {
         let image: String
@@ -91,6 +97,11 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
         horizontalSwipe.delegate = self
         collectionView.addGestureRecognizer(horizontalSwipe)
 
+        selectPan.maximumNumberOfTouches = 1
+        selectPan.addTarget(self, action: #selector(handleSelectPan(_:)))
+        selectPan.delegate = self
+        collectionView.addGestureRecognizer(selectPan)
+
         view.addSubview(collectionView)
 
         dataSource = UICollectionViewDiffableDataSource<Int, Cell>(collectionView: collectionView) { [unowned self] collectionView, indexPath, cell in
@@ -125,6 +136,7 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         closeOpenSwipe(animated: false)
+        endDragSelection()
         idleTrimTask?.cancel()
         idleTrimTask = nil
         if isActivelyScrolling {
@@ -188,6 +200,9 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
             map.reserveCapacity(uniqueEntries.count + uniqueSimilar.count)
             for entry in uniqueEntries { map[entry.id] = entry }
             for entry in uniqueSimilar { map[entry.id] = entry }
+            if dragSelection != nil, byID.keys.contains(where: { map[$0] == nil }) {
+                cancelDragSelection()
+            }
             byID = map
         } else {
             uniqueEntries = entries
@@ -204,6 +219,9 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
         contextKey = content.contextKey
         if !sameContext {
             lastLoadMoreCount = -1
+        }
+        if !sameContext || layoutChanged {
+            cancelDragSelection()
         }
         applyGrid(sameContext: sameContext, layoutChanged: layoutChanged)
     }
@@ -355,6 +373,7 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
             isSelected: selected.contains(id),
             hasSelection: !selected.isEmpty,
             allowsSwipeDelete: !isCompact && selected.isEmpty,
+            spokenActions: { [weak self] in self?.spokenActions(for: id) ?? [] },
             delete: { [weak self, weak cell] in
                 guard let self else { return }
                 if self.openSwipeCell === cell {
@@ -500,6 +519,22 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
                 }
             })
         })
+    }
+
+    private func spokenActions(for id: GridCard.ID) -> [UIAccessibilityCustomAction] {
+        guard let entry = byID[id] else { return [] }
+        let card = CardMenu(for: entry, selected: selected, byID: byID, activeTag: activeTag, userTags: [])
+        return card.sections.joined().flatMap { element in
+            switch element {
+            case .item(let item): [item]
+            case .submenu(_, _, let sections): Array(sections.joined())
+            }
+        }.map { item in
+            UIAccessibilityCustomAction(name: item.title) { [weak self] _ in
+                self?.perform(item.action, on: id)
+                return true
+            }
+        }
     }
 
     private func menuAction(_ item: CardMenu.Item, on id: GridCard.ID) -> UIAction {
@@ -742,6 +777,9 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
     }
 
     public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === selectPan {
+            return canBeginDragSelection
+        }
         guard gestureRecognizer === horizontalSwipe else { return true }
         guard isCompact, selected.isEmpty else { return false }
         let velocity = horizontalSwipe.velocity(in: collectionView)
@@ -752,6 +790,120 @@ public final class PhoneGridController: UIViewController, UICollectionViewDelega
         guard gesture.state == .ended else { return }
         let translation = gesture.translation(in: collectionView)
         actions.swiped(CGSize(width: translation.x, height: translation.y))
+    }
+
+    public func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
+    ) -> Bool {
+        gestureRecognizer === selectPan && other === collectionView.panGestureRecognizer && !selected.isEmpty
+    }
+
+    private var canBeginDragSelection: Bool {
+        guard !selected.isEmpty else { return false }
+        let velocity = selectPan.velocity(in: collectionView)
+        guard abs(velocity.x) > abs(velocity.y) * 1.2 else { return false }
+        let point = selectPan.location(in: collectionView)
+        guard let path = collectionView.indexPathForItem(at: point),
+              let cell = collectionView.cellForItem(at: path) as? PhoneCardCell
+        else { return true }
+        return !cell.cardView.canHandleHorizontalTagPan(at: selectPan.location(in: cell.cardView))
+    }
+
+    @objc func handleSelectPan(_ gesture: UIPanGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            beginDragSelection()
+        case .changed:
+            extendDragSelection()
+            updateDragScroll()
+        case .ended, .cancelled, .failed:
+            endDragSelection()
+        default:
+            break
+        }
+    }
+
+    private func beginDragSelection() {
+        let travel = selectPan.translation(in: collectionView)
+        let point = selectPan.location(in: collectionView)
+        let start = CGPoint(x: point.x - travel.x, y: point.y - travel.y)
+        collectionView.layoutIfNeeded()
+        guard let anchor = layout.card(near: start) else { return }
+        dragSelection = DragSelection(from: anchor, selected: selected)
+        dragTarget = nil
+        dragStart = start.y - collectionView.contentOffset.y
+        beginScrollActivity()
+        dragFeedback.prepare()
+        extendDragSelection()
+    }
+
+    private func extendDragSelection() {
+        guard let dragSelection else { return }
+        collectionView.layoutIfNeeded()
+        guard let target = layout.card(near: selectPan.location(in: collectionView)), target != dragTarget,
+              let selection = dragSelection.selection(to: target, in: layout.cardOrder)
+        else { return }
+        dragTarget = target
+        dragFeedback.selectionChanged()
+        dragFeedback.prepare()
+        actions.select(selection)
+    }
+
+    private var dragScrollSpeed: CGFloat {
+        let insets = collectionView.adjustedContentInset
+        return DragSelection.scrollSpeed(
+            at: selectPan.location(in: collectionView).y - collectionView.contentOffset.y,
+            from: dragStart,
+            top: reportedHeaderHidden ? collectionView.safeAreaInsets.top : insets.top,
+            bottom: collectionView.bounds.height - insets.bottom
+        )
+    }
+
+    private func updateDragScroll() {
+        guard dragSelection != nil, dragScrollSpeed != 0 else {
+            stopDragScroll()
+            return
+        }
+        guard dragScroll == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(stepDragScroll(_:)))
+        link.add(to: .main, forMode: .common)
+        dragScroll = link
+    }
+
+    @objc private func stepDragScroll(_ link: CADisplayLink) {
+        scrollDragSelection(for: link.targetTimestamp - link.timestamp)
+    }
+
+    func scrollDragSelection(for seconds: CFTimeInterval) {
+        guard dragSelection != nil else { return }
+        let insets = collectionView.adjustedContentInset
+        let top = -insets.top
+        let end = max(top, collectionView.contentSize.height + insets.bottom - collectionView.bounds.height)
+        let offset = collectionView.contentOffset.y
+        let next = min(max(offset + dragScrollSpeed * seconds, top), end)
+        guard next != offset else { return }
+        collectionView.contentOffset.y = next
+        extendDragSelection()
+    }
+
+    private func stopDragScroll() {
+        dragScroll?.invalidate()
+        dragScroll = nil
+    }
+
+    private func cancelDragSelection() {
+        guard dragSelection != nil else { return }
+        endDragSelection()
+        selectPan.isEnabled = false
+        selectPan.isEnabled = true
+    }
+
+    private func endDragSelection() {
+        stopDragScroll()
+        guard dragSelection != nil else { return }
+        dragSelection = nil
+        dragTarget = nil
+        endScrollActivity()
     }
 }
 #endif

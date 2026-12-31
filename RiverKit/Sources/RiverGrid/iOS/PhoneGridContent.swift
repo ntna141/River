@@ -24,6 +24,7 @@ public struct PhoneGridContent: CardContent {
 public struct PhoneGridActions: CardActions {
     public var open: (GridCard.ID) -> Void = { _ in }
     public var toggleSelect: (GridCard.ID) -> Void = { _ in }
+    public var select: (Set<GridCard.ID>) -> Void = { _ in }
     public var pick: (String) -> Void = { _ in }
     public var pin: (GridCard.ID) -> Void = { _ in }
     public var delete: (GridCard.ID) -> Void = { _ in }

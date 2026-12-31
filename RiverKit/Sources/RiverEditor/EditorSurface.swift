@@ -13,6 +13,7 @@ struct EditorSurface {
     let bottomInset: CGFloat
     let loadImage: EditorImageLoader?
     let addImage: EditorImageAdder
+    let copyImage: EditorImageCopier?
     let controller: MarkdownEditor.Controller
     let prepared: PreparedEditor?
     let shown: () -> Void

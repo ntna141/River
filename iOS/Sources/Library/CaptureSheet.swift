@@ -248,36 +248,91 @@ private struct FileViewer: View {
 private struct ZoomableImageViewer: View {
     let image: CGImage
     @Environment(\.dismiss) private var dismiss
-    @State private var scale: CGFloat = 1
-    @State private var lastScale: CGFloat = 1
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Color.black.ignoresSafeArea()
-            ScrollView([.horizontal, .vertical], showsIndicators: false) {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .containerRelativeFrame(.horizontal)
-                    .scaleEffect(scale)
-                    .gesture(
-                        MagnifyGesture()
-                            .onChanged { value in
-                                scale = min(max(lastScale * value.magnification, 1), 5)
-                            }
-                            .onEnded { _ in
-                                lastScale = scale
-                            }
-                    )
-                    .onTapGesture(count: 2) {
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            scale = scale > 1 ? 1 : 2.5
-                            lastScale = scale
-                        }
-                    }
-            }
-            CloseButton(action: { dismiss() })
-                .padding(18)
+            ZoomingImage(image: image)
+                .ignoresSafeArea()
+                .accessibilityLabel("Image")
+            Button("Close", systemImage: "xmark") { dismiss() }
+                .labelStyle(.iconOnly)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 34, height: 34)
+                .background(.black.opacity(0.62), in: Circle())
+                .overlay(Circle().strokeBorder(.white.opacity(0.28)))
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
+                .padding(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 12))
         }
+        .statusBarHidden()
+    }
+}
+
+private struct ZoomingImage: UIViewRepresentable {
+    let image: CGImage
+
+    func makeUIView(context: Context) -> ZoomingImageView { ZoomingImageView(image) }
+
+    func updateUIView(_ view: ZoomingImageView, context: Context) {}
+}
+
+final class ZoomingImageView: UIScrollView, UIScrollViewDelegate {
+    private static let closest: CGFloat = 5
+    private static let doubleTap: CGFloat = 2.5
+    private let picture: UIImageView
+    private var laidOut = CGSize.zero
+
+    init(_ image: CGImage) {
+        picture = UIImageView(image: UIImage(cgImage: image))
+        super.init(frame: .zero)
+        delegate = self
+        maximumZoomScale = Self.closest
+        showsHorizontalScrollIndicator = false
+        showsVerticalScrollIndicator = false
+        contentInsetAdjustmentBehavior = .never
+        picture.contentMode = .scaleAspectFill
+        picture.accessibilityIgnoresInvertColors = true
+        addSubview(picture)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        tap.numberOfTapsRequired = 2
+        addGestureRecognizer(tap)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if laidOut != bounds.size, bounds.width > 0, let image = picture.image {
+            laidOut = bounds.size
+            setZoomScale(1, animated: false)
+            let size = CGSize(width: bounds.width, height: bounds.width * image.size.height / max(1, image.size.width))
+            picture.frame = CGRect(origin: .zero, size: size)
+            contentSize = size
+            contentOffset = .zero
+        }
+        center()
+    }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { picture }
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) { center() }
+
+    private func center() {
+        picture.center = CGPoint(
+            x: max(contentSize.width, bounds.width) / 2, y: max(contentSize.height, bounds.height) / 2
+        )
+    }
+
+    @objc private func tapped(_ tap: UITapGestureRecognizer) {
+        guard zoomScale <= 1.01 else {
+            setZoomScale(1, animated: true)
+            return
+        }
+        let point = tap.location(in: picture)
+        let size = CGSize(width: bounds.width / Self.doubleTap, height: bounds.height / Self.doubleTap)
+        zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height), animated: true)
     }
 }

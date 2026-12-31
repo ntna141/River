@@ -6,19 +6,64 @@ import UIKit
 
 struct SharingTips: View {
     private enum Page {
-        case pin, save
+        case download, links, pin
+
+        var title: String {
+            switch self {
+            case .download: "Set up search"
+            case .links: "Share to River"
+            case .pin: "Put River first"
+            }
+        }
     }
 
+    static let seenKey = "sharingTipsSeen"
+    static let downloadKey = "searchDownloadStarted"
+
+    private let startDownload: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
-    @State private var page = Page.pin
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var page: Page
     @State private var isTrying = false
     @State private var hasTried = false
 
+    init(startDownload: (() -> Void)? = nil) {
+        self.startDownload = startDownload
+        _page = State(initialValue: startDownload == nil ? .links : .download)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            SheetHeader(title: page == .pin ? "Put River first" : "Save to River", close: { dismiss() })
+            SheetHeader(title: page.title, close: page == .download ? nil : { dismiss() })
             Group {
                 switch page {
+                case .download:
+                    ScrollView {
+                        SearchDownloadFacts()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(EdgeInsets(top: 12, leading: 24, bottom: 12, trailing: 24))
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                case .links:
+                    VStack(spacing: 16) {
+                        Text("**Sharing** sends a page to another app.")
+                            .font(.system(size: 15))
+                            .foregroundStyle(Palette.body)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 24)
+                        TipDemo(
+                            steps: [
+                                Text("Tap **Share** \(Image(systemName: "square.and.arrow.up")) on a page you want to keep"),
+                                Text("Tap **River**, then **Save**"),
+                                Text("Open **River** and tap the page you saved"),
+                                Text("See its **preview** and any **text** River could read"),
+                            ],
+                            isPaused: reduceMotion, startAt: reduceMotion ? .text : .page
+                        ) { (beat: LinkBeat) in
+                            LinkScene(beat: beat)
+                        }
+                    }
                 case .pin:
                     TipDemo(
                         steps: [
@@ -31,22 +76,14 @@ struct SharingTips: View {
                     ) { (beat: PinBeat) in
                         PinScene(beat: beat)
                     }
-                case .save:
-                    TipDemo(
-                        steps: [
-                            Text("Tap **Share** \(Image(systemName: "square.and.arrow.up")) in any app"),
-                            Text("Tap **River**"),
-                            Text("Add a note or tags, then tap **Save**"),
-                        ],
-                        isPaused: isTrying
-                    ) { (beat: SaveBeat) in
-                        SaveScene(beat: beat)
-                    }
                 }
             }
             .transition(.crossfade)
             VStack(spacing: 4) {
-                if hasTried {
+                if page != .pin {
+                    Button(advanceTitle, action: advance)
+                        .buttonStyle(WideButtonStyle(tone: .filled))
+                } else if hasTried {
                     Button(advanceTitle, action: advance)
                         .buttonStyle(WideButtonStyle(tone: .filled))
                     Button("Try again", action: tryIt)
@@ -63,9 +100,16 @@ struct SharingTips: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.raised.ignoresSafeArea())
+        .interactiveDismissDisabled(page == .download)
     }
 
-    private var advanceTitle: String { page == .pin ? "Next" : "Done" }
+    private var advanceTitle: String {
+        switch page {
+        case .download: "Download"
+        case .links: "Next"
+        case .pin: "Done"
+        }
+    }
 
     private static var doneName: Text {
         if #available(iOS 26.0, *) {
@@ -76,10 +120,14 @@ struct SharingTips: View {
     }
 
     private func advance() {
-        guard page == .pin else { return dismiss() }
-        withAnimation(.bar) {
-            page = .save
-            hasTried = false
+        switch page {
+        case .download:
+            startDownload?()
+            withAnimation(.bar) { page = .links }
+        case .links:
+            withAnimation(.bar) { page = .pin }
+        case .pin:
+            dismiss()
         }
     }
 

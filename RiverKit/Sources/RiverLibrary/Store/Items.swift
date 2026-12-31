@@ -149,7 +149,7 @@ enum Items {
             AND (:pictures OR kind IS NOT 'picture')
             AND (kind IS NOT 'file' OR NOT EXISTS (
                 SELECT 1 FROM files WHERE item_id = items.id AND size IS NOT NULL AND name != '\(FileImport.coverName)'
-                    AND id NOT IN (SELECT file_id FROM file_reading)
+                    AND id NOT IN (SELECT file_id FROM file_reading WHERE attempts = 0 OR attempts >= \(UnreadFile.maxAttempts))
             ))
         ORDER BY modified DESC, row DESC
         """

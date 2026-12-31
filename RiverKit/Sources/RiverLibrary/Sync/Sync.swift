@@ -171,6 +171,10 @@ actor SyncDelegate: CKSyncEngineDelegate {
     }
 
     func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async {
+        await keepAwake("Saving synced changes") { await save(event) }
+    }
+
+    private func save(_ event: CKSyncEngine.Event) async {
         guard let library else { return }
         do {
             switch event {

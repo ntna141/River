@@ -60,6 +60,13 @@ actor FileReader {
             return false
         }
         do {
+            try await library.beginReading(unread)
+        } catch {
+            self.skipped.insert(unread.file)
+            log.error("could not record a file read attempt: \(error.localizedDescription, privacy: .public)")
+            return true
+        }
+        do {
             let read: ReadPages
             do {
                 read = try await unread.read(at: library.location(unread.file), recognize: recognize)
@@ -73,6 +80,7 @@ actor FileReader {
             try Task.checkCancellation()
             try await library.save(read, of: unread)
         } catch is CancellationError {
+            try? await library.cancelReading(unread)
             return false
         } catch {
             self.skipped.insert(unread.file)

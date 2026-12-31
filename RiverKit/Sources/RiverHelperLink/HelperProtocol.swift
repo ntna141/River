@@ -192,6 +192,7 @@ public enum HelperNoteRequest: Codable, Equatable, Sendable {
     case create(text: String, tags: [String])
     case save(itemID: String, text: String, version: Data)
     case addPicture(itemID: String, path: String, type: String)
+    case copyPicture(itemID: String, fileID: String)
     case pictures(itemID: String)
     case files(itemID: String)
     case capturedText(itemID: String, preferredFileID: String?)

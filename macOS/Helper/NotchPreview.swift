@@ -127,6 +127,10 @@ final class NotchPreview {
         case .save(let id, let text, _):
             notes[id] = text
             return .saved(text, version: version, typedVersion: version)
+        case .copyPicture(let id, let file):
+            guard let picture = pictures.values.joined().first(where: { $0.file.id == file }) else { return .failed }
+            pictures[id, default: []].append(picture)
+            return .addedPicture(name: picture.file.name)
         case .addPicture(let id, let path, let type):
             let kept = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try? FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: kept)

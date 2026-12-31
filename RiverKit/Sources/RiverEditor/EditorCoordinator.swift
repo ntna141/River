@@ -87,6 +87,10 @@ extension EditorSurface {
                 EditorImagePicker.pick(from: view) { [weak self] images in
                     self?.add(images, pastedAs: id)
                 }
+            case "copyImages":
+                guard let id = body["id"] as? Int, let text = body["text"] as? String, let images = body["images"] as? [String: String]
+                else { return }
+                copy(images, in: Self.native(text), pastedAs: id)
             case "context":
                 editor.controller.show(
                     isInTable: body["isInTable"] as? Bool ?? false,
@@ -207,6 +211,40 @@ extension EditorSurface {
             }
         }
 
+        private func copy(_ images: [String: String], in text: String, pastedAs id: Int) {
+            Task {
+                var names: [String: String] = [:]
+                for (name, image) in images.sorted(by: { $0.key < $1.key }) {
+                    names[name] = await editor.copyImage?(image)
+                }
+                guard let view, isShown else { return append([Self.renamed(names, in: text)]) }
+                view.callAsyncJavaScript(
+                    "return river.insertCopy(id, text, names)", arguments: ["id": id, "text": text, "names": names], in: nil, in: .page
+                ) { result in
+                    if (try? result.get()) as? Bool != true {
+                        self.append([Self.renamed(names, in: text)])
+                    }
+                }
+            }
+        }
+
+        private static func renamed(_ names: [String: String], in text: String) -> String {
+            var pieces = text.components(separatedBy: "](")
+            for index in pieces.indices.dropFirst() {
+                for (old, new) in names {
+                    for address in [old, Self.address(old)] where pieces[index].hasPrefix("\(address))") {
+                        pieces[index] = Self.address(new) + pieces[index].dropFirst(address.count)
+                        break
+                    }
+                }
+            }
+            return pieces.joined(separator: "](")
+        }
+
+        private static func address(_ name: String) -> String {
+            name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
+        }
+
         func placePasted() {
             guard let view else {
                 for paste in pasted {
@@ -237,7 +275,7 @@ extension EditorSurface {
         }
 
         private static func lines(_ names: [String]) -> [String] {
-            names.map { "![](\($0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? $0))" }
+            names.map { "![](\(address($0)))" }
         }
 
         private func restart() {

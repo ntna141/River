@@ -365,6 +365,87 @@ import UIKit
         #expect(!swipe(CGPoint(x: 120, y: 8)))
     }
 
+    @Test func draggingSidewaysWhileSelectingTicksEveryCardOnTheWay() async throws {
+        let stage = try PhoneGridStage()
+        defer { stage.close() }
+        stage.content.entries = (0..<40).map { Sample.note("\($0)") }
+        stage.show()
+        let path = [stage.center(0), stage.center(1), stage.center(4), stage.center(2)]
+        #expect(!stage.dragSelection(through: path))
+
+        stage.content.selected = ["0"]
+        stage.show()
+        var steps: [Set<String>] = []
+        #expect(stage.dragSelection(through: path) { _ in steps.append(stage.content.selected) })
+        #expect(steps == [["0", "1"], ["0", "1", "2", "3", "4"], ["0", "1", "2"]])
+        #expect(stage.dragSelection(through: [stage.center(2), stage.center(1)]))
+        #expect(stage.content.selected == ["0"])
+        try await stage.settle()
+    }
+
+    @Test func aDragFollowsWhatIsSeenAroundTallCards() async throws {
+        let stage = try PhoneGridStage()
+        defer { stage.close() }
+        stage.content.entries = (0..<8).map { index in
+            GridCard(
+                id: "\(index)", title: "Title", excerpt: "Words", image: index == 1 ? "tall" : nil, isTall: index == 1, tags: [], topics: [],
+                appID: nil, hasLink: false, isSnippet: false, isPinned: false
+            )
+        }
+        stage.content.selected = ["7"]
+        stage.show()
+        let tall = stage.center(1)
+        #expect(stage.dragSelection(through: [stage.center(0), CGPoint(x: tall.x, y: tall.y + 60)]))
+        #expect(stage.content.selected == ["0", "1", "7"])
+        #expect(stage.dragSelection(through: [stage.center(3), stage.center(2)]))
+        #expect(stage.content.selected == ["0", "1", "2", "3", "7"])
+    }
+
+    @Test func holdingADragAtTheEdgeScrollsAndKeepsTicking() async throws {
+        let stage = try PhoneGridStage()
+        defer { stage.close() }
+        stage.content.entries = (0..<60).map { Sample.note("\($0)") }
+        stage.content.selected = ["0"]
+        stage.show()
+        stage.calls = []
+        let start = stage.center(0)
+        let bottom = CGPoint(x: start.x, y: stage.list.bounds.height - stage.list.adjustedContentInset.bottom - 5)
+        let dragged = stage.dragSelection(through: [start, bottom]) { _ in
+            let before = stage.content.selected.count
+            for _ in 0..<60 { stage.controller.scrollDragSelection(for: 1.0 / 60) }
+            #expect(stage.list.contentOffset.y > stage.top + 800)
+            #expect(stage.content.selected.count >= before + 8)
+            for _ in 0..<1200 { stage.controller.scrollDragSelection(for: 1.0 / 60) }
+            #expect(stage.content.selected.count == 59)
+        }
+        #expect(dragged)
+        #expect(stage.calls.first == "scrolling true" && stage.calls.last == "scrolling false")
+        let offset = stage.list.contentOffset.y
+        stage.controller.scrollDragSelection(for: 1)
+        #expect(stage.list.contentOffset.y == offset)
+    }
+
+    @Test func aDragEndsWhenItsCardsGoAway() async throws {
+        let stage = try PhoneGridStage()
+        defer { stage.close() }
+        stage.content.entries = (0..<20).map { Sample.note("\($0)") }
+        stage.content.selected = ["0"]
+        stage.show()
+        #expect(stage.dragSelection(through: [stage.center(0), stage.center(1), stage.center(3)]) { step in
+            guard step == 1 else { return }
+            stage.content.entries += [Sample.note("new")]
+            stage.show()
+        })
+        #expect(stage.content.selected == ["0", "1", "2", "3"])
+        #expect(stage.dragSelection(through: [stage.center(4), stage.center(5), stage.center(7)]) { step in
+            guard step == 1 else { return }
+            stage.content.entries.removeFirst()
+            stage.content.selected.remove("0")
+            stage.show()
+        })
+        #expect(stage.content.selected == ["1", "2", "3", "4", "5"])
+    }
+
     @Test func scrollingHidesTheHeaderAndComingBackShowsIt() async throws {
         let stage = try PhoneGridStage()
         defer { stage.close() }

@@ -140,6 +140,10 @@ final class StagedPan: UIPanGestureRecognizer {
         var actions = PhoneGridActions()
         actions.open = { [weak self] in self?.calls.append("open \($0)") }
         actions.toggleSelect = { [weak self] in self?.calls.append("select \($0)") }
+        actions.select = { [weak self] in
+            self?.content.selected = $0
+            self?.show()
+        }
         actions.pick = { [weak self] in self?.calls.append("pick \($0)") }
         actions.pin = { [weak self] in self?.calls.append("pin \($0)") }
         actions.delete = { [weak self] in self?.calls.append("delete \($0)") }
@@ -373,5 +377,34 @@ final class StagedPan: UIPanGestureRecognizer {
         guard let cell = cell(index) else { return false }
         let place = cell.cardView.convert(CGPoint(x: 60, y: y), to: nil)
         return drag(cell.swipePan, from: place, by: CGPoint(x: distance, y: 0), speed: CGPoint(x: speed, y: 0), end: end) { cell.handleSwipePan($0) }
+    }
+
+    func dragSelection(through places: [CGPoint], ending: UIGestureRecognizer.State? = .ended, along: (Int) -> Void = { _ in }) -> Bool {
+        let pan = controller.selectPan
+        if !(pan is StagedPan) {
+            object_setClass(pan, StagedPan.self)
+        }
+        defer { StagedPan.finger = StagedPan.Finger() }
+        StagedPan.finger = StagedPan.Finger(place: places[0], speed: CGPoint(x: 100, y: 0))
+        guard controller.gestureRecognizerShouldBegin(pan) else { return false }
+        StagedPan.finger.state = .began
+        controller.handleSelectPan(pan)
+        for (index, place) in places.enumerated().dropFirst() {
+            StagedPan.finger.state = .changed
+            StagedPan.finger.place = place
+            StagedPan.finger.travel = CGPoint(x: place.x - places[0].x, y: place.y - places[0].y)
+            controller.handleSelectPan(pan)
+            along(index)
+        }
+        if let ending {
+            StagedPan.finger.state = ending
+            controller.handleSelectPan(pan)
+        }
+        return true
+    }
+
+    func center(_ index: Int) -> CGPoint {
+        let frame = list.layoutAttributesForItem(at: IndexPath(item: index, section: 0))!.frame
+        return list.convert(CGPoint(x: frame.midX, y: frame.midY), to: nil)
     }
 }

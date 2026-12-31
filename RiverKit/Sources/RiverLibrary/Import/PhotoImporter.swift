@@ -14,8 +14,9 @@ public final class PhotoImporter {
         case finished(imported: Int, skipped: Int, failed: Int)
     }
 
-    private enum Outcome: Sendable {
-        case imported, skipped, failed, cancelled
+    private enum Staged: Sendable {
+        case queued(UUID)
+        case duplicate, failed, cancelled
     }
 
     public private(set) var state = State.idle
@@ -24,13 +25,12 @@ public final class PhotoImporter {
         if case .running = state { true } else { false }
     }
 
-    private let library: Library
+    private let queue: ImportQueue
     private let concurrency: Int
     private var running: Task<Void, Never>?
-    private var claimed: Set<String> = []
 
-    public init(library: Library, concurrency: Int = 3) {
-        self.library = library
+    public init(queue: ImportQueue, concurrency: Int = 3) {
+        self.queue = queue
         self.concurrency = max(1, concurrency)
     }
 
@@ -38,7 +38,7 @@ public final class PhotoImporter {
         guard running == nil, !photos.isEmpty else { return }
         state = .running(done: 0, total: photos.count)
         running = Task {
-            await run(photos, tags: tags)
+            await run(photos, tags: tags.sorted())
             running = nil
         }
     }
@@ -53,46 +53,67 @@ public final class PhotoImporter {
         }
     }
 
-    private func run(_ photos: [Photo], tags: Set<String>) async {
+    private func run(_ photos: [Photo], tags: [String]) async {
         var waiting = photos.makeIterator()
         var (imported, skipped, failed) = (0, 0, 0)
+        var jobs: [UUID] = []
+        var importing: Task<Void, Never>?
 
-        await withTaskGroup(of: Outcome.self) { group in
+        func show() {
+            state = .running(done: imported + skipped + failed, total: photos.count)
+        }
+
+        await withTaskGroup(of: Staged.self) { group in
             for _ in 0..<concurrency {
                 guard let next = waiting.next() else { break }
-                group.addTask { await self.bring(next, tags: tags) }
+                group.addTask { await self.stage(next, tags: tags) }
             }
-            for await outcome in group {
-                switch outcome {
-                case .imported: imported += 1
-                case .skipped: skipped += 1
+            for await staged in group {
+                switch staged {
+                case .queued(let id):
+                    jobs.append(id)
+                    if importing == nil {
+                        importing = Task { [queue] in await queue.resumeFiles() }
+                    }
+                case .duplicate: skipped += 1
                 case .failed: failed += 1
                 case .cancelled: break
                 }
-                state = .running(done: imported + skipped + failed, total: photos.count)
+                show()
                 if !Task.isCancelled, let next = waiting.next() {
-                    group.addTask { await self.bring(next, tags: tags) }
+                    group.addTask { await self.stage(next, tags: tags) }
                 }
             }
         }
-        claimed = []
+
+        await withTaskCancellationHandler {
+            let rest = Task { [queue] in await queue.resumeFiles() }
+            for id in jobs {
+                switch try? await queue.outcome(of: id) {
+                case .saved: imported += 1
+                case .failed, nil: failed += Task.isCancelled ? 0 : 1
+                case .cancelled: break
+                }
+                show()
+            }
+            await rest.value
+            await importing?.value
+        } onCancel: { [queue, jobs] in
+            Task {
+                for id in jobs { try? await queue.cancel(id) }
+            }
+        }
         photoLog.info("imported \(imported) photos, skipped \(skipped), failed \(failed)")
         state = .finished(imported: imported, skipped: skipped, failed: failed)
     }
 
-    private func claim(_ asset: String) -> Bool {
-        claimed.insert(asset).inserted
-    }
-
     @concurrent
-    private nonisolated func bring(_ photo: Photo, tags: Set<String>) async -> Outcome {
+    private nonisolated func stage(_ photo: Photo, tags: [String]) async -> Staged {
         do {
             try Task.checkCancellation()
             let original = try await photo()
             try Task.checkCancellation()
-            let asset = PhotoImport.key(of: original)
-            guard await claim(asset) else { return .skipped }
-            return try await PhotoImport.bring(original, asset: asset, into: library, tags: tags) ? .imported : .skipped
+            return try await queue.stage(original, tags: tags).map(Staged.queued) ?? .duplicate
         } catch is CancellationError {
             return .cancelled
         } catch {

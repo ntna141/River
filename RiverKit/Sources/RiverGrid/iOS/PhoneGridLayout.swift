@@ -73,7 +73,7 @@ final class PhoneGridLayout: UICollectionViewLayout {
             if frame.height > maxSpan { maxSpan = frame.height }
             indexed.append((frame.minY, index))
         }
-        indexed.sort { $0.start < $1.start }
+        indexed.sort { ($0.start, frames[$0.index].minX) < ($1.start, frames[$1.index].minX) }
         sortedByAxis = indexed
         maxItemSpan = maxSpan
     }
@@ -93,6 +93,30 @@ final class PhoneGridLayout: UICollectionViewLayout {
                 ))
             }
         }
+    }
+
+    var cardOrder: [GridCard.ID] {
+        sortedByAxis.compactMap { card(at: $0.index) }
+    }
+
+    func card(near point: CGPoint) -> GridCard.ID? {
+        let inset = PhoneGridPlacement.horizontalPadding
+        let x = min(max(point.x, inset), max(inset, contentSize.width - inset))
+        var first: GridCard.ID?
+        var last: GridCard.ID?
+        for (_, index) in sortedByAxis {
+            guard let id = card(at: index) else { continue }
+            let frame = frames[index]
+            if frame.contains(CGPoint(x: x, y: point.y)) { return id }
+            if first == nil { first = id }
+            if frame.maxY <= point.y || (frame.minY <= point.y && frame.minX <= x) { last = id }
+        }
+        return last ?? first
+    }
+
+    private func card(at index: Int) -> GridCard.ID? {
+        guard items.indices.contains(index), case .entry(let card) = items[index] else { return nil }
+        return card.id
     }
 
     override var collectionViewContentSize: CGSize {

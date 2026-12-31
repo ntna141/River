@@ -6,16 +6,18 @@ import RiverUI
 import SwiftUI
 
 enum CatchStage: String, CaseIterable {
-    case intro, read, capture, chrome, page, tour, sorting, search, note, resume, ready, finished
+    case intro, download, read, capture, chrome, page, tour, sorting, search, note, resume, ready, finished
 
     var isOpen: Bool { self != .finished }
 
     var isSetup: Bool {
         switch self {
-        case .intro, .read, .capture, .chrome: true
+        case .intro, .download, .read, .capture, .chrome: true
         case .page, .tour, .sorting, .search, .note, .resume, .ready, .finished: false
         }
     }
+
+    var preparesSearch: Bool { self != .intro && self != .download }
 
     static let trials: [CatchStage] = [.page, .tour, .sorting, .search, .note, .resume]
 
@@ -110,7 +112,16 @@ struct CatchOnboarding: View {
                 Text("Press \(key) anywhere.")
             } footer: {
                 Spacer()
-                Button("Set up") { stage = .read }.buttonStyle(.raised).keyboardShortcut(.defaultAction)
+                Button("Set up") { stage = .download }.buttonStyle(.raised).keyboardShortcut(.defaultAction)
+            }
+        case .download:
+            Card(title: "Download") {
+                EmptyView()
+            } status: {
+                SearchDownloadFacts()
+            } footer: {
+                Spacer()
+                next(trial.passed.contains(.download) ? "Continue" : "Download", to: .read, when: true)
             }
         case .read:
             Card(title: "Read", step: "1/\(setupSteps)") {
@@ -199,7 +210,7 @@ struct CatchOnboarding: View {
             }
         case .note:
             Card(title: "Note", step: stage.progress) {
-                Text("Saved as you type.")
+                EmptyView()
             } status: {
                 VStack(alignment: .leading, spacing: 20) {
                     Steps(rows: [
@@ -314,7 +325,7 @@ struct CatchOnboarding: View {
     private var setupSteps: Int { chrome.hasBrowser ? 3 : 2 }
 
     private var order: [CatchStage] {
-        [.intro, .read, .capture] + (chrome.hasBrowser ? [.chrome] : []) + CatchStage.trials + [.ready]
+        [.intro, .download, .read, .capture] + (chrome.hasBrowser ? [.chrome] : []) + CatchStage.trials + [.ready]
     }
 
     private var previous: CatchStage? {

@@ -51,6 +51,11 @@ struct RiverMacApp: App {
                 .keyboardShortcut(",", modifiers: .command)
                 .disabled(catchStage.isOpen)
             }
+            CommandGroup(replacing: .help) {
+                ForEach(RiverLink.allCases) { link in
+                    Link(link.title, destination: link.url)
+                }
+            }
         }
 
         Settings {

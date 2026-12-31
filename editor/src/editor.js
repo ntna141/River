@@ -8,11 +8,14 @@ import { HighlightStyle, forceParsing, indentUnit, syntaxHighlighting, syntaxTre
 import { tags as t } from "@lezer/highlight"
 import katex from "katex"
 import { mathSyntax } from "./math.js"
-import { closeTag, drawingSize, hiddenToEnd, inlineTags, mapPaste, palette, pastedLines, picturesToPaste, readTag } from "./markup.js"
+import {
+  closeTag, closesMark, copiedPictures, drawingSize, hiddenToEnd, inlineTags, mapPaste, palette, pastedLines, picturesToPaste, readTag, renamePictures,
+} from "./markup.js"
 import { changeTable, crossesCells, enterCell, eraseBack, goAlong, goDown, leaveAbove, leaveBelow, nearestCell, tableAt, tableState, tables } from "./tables.js"
 import { blockChange, blockOptions, insertBlock, markLines, matchingBlocks, slashChange, slashQuery } from "./blocks.js"
 import { colorTransaction, highlightSyntax } from "./colors.js"
 import { endFind, find, findState } from "./find.js"
+import { readHTML } from "./html.js"
 import { bodyStart, heading, isInTitle, join, leaveTitle, moveToBody, split, titledMarkdown } from "./heading.js"
 import { pageStarts, webAddress } from "./pages.js"
 import { plainPunctuation } from "./punctuation.js"
@@ -865,6 +868,9 @@ function wrap(mark) {
       selection: EditorSelection.range(range.from - size, range.to - size),
       userEvent: "input",
     })
+  } else if (range.empty && leaveMark(mark)) {
+    view.focus()
+    return true
   } else {
     view.dispatch({
       changes: { from: range.from, to: range.to, insert: mark + state.sliceDoc(range.from, range.to) + mark },
@@ -873,6 +879,23 @@ function wrap(mark) {
     })
   }
   view.focus()
+  return true
+}
+
+function leaveMark(mark) {
+  const { state } = view
+  const { head } = state.selection.main
+  const line = state.doc.lineAt(head)
+  const before = state.sliceDoc(line.from, head)
+  if (!closesMark(before, state.sliceDoc(head, line.to), mark)) return false
+  const spaces = /[ \t]*$/.exec(before)[0]
+  const end = head + mark.length
+  view.dispatch({
+    changes: spaces ? { from: head - spaces.length, to: end, insert: mark + spaces } : undefined,
+    selection: EditorSelection.cursor(end),
+    scrollIntoView: true,
+    userEvent: "input",
+  })
   return true
 }
 
@@ -1245,6 +1268,65 @@ function pastePictures(event, place) {
   return true
 }
 
+const picturesType = "application/x-river-pictures"
+let copying = []
+
+function noteCopied() {
+  const { state } = view
+  const picked = state.selection.ranges.map((range) => (range.empty ? state.doc.lineAt(range.head).text : state.sliceDoc(range.from, range.to)))
+  copying = copiedPictures(picked.join("\n"), known).map(([name, picture]) => [name, picture.id])
+}
+
+function markCopied(event) {
+  if (copying.length) event.clipboardData?.setData(picturesType, JSON.stringify(Object.fromEntries(copying)))
+  copying = []
+}
+
+function pasteCopied(event, place) {
+  const text = event.clipboardData?.getData("text/plain")
+  const copied = event.clipboardData?.getData(picturesType)
+  if (!text || !copied) return false
+  const pictures = Object.fromEntries(Object.entries(JSON.parse(copied)).filter(([name, id]) => known.get(name)?.id !== id))
+  if (!Object.keys(pictures).length) return false
+  event.preventDefault()
+  const id = ++pasteCount
+  pastes.set(id, place)
+  post({ kind: "copyImages", id, text, images: pictures })
+  return true
+}
+
+function pasteFormatted(event) {
+  const html = event.clipboardData?.getData("text/html")
+  if (!html || event.clipboardData.getData(picturesType)) return false
+  const { main } = view.state.selection
+  for (let node = syntaxTree(view.state).resolveInner(main.from, -1); node; node = node.parent) {
+    if (/Code/.test(node.name)) return false
+  }
+  const text = readHTML(new DOMParser().parseFromString(html, "text/html").body)
+  if (!text) return false
+  event.preventDefault()
+  insertCopied({ from: main.from, to: main.to }, text)
+  return true
+}
+
+function insertCopied({ from, to }, text) {
+  const { doc } = view.state
+  const line = doc.lineAt(from)
+  const isBlock = /^(#{1,6} |> |\||`{3}|- |\d+\. |---)/.test(text)
+  const insert = (isBlock && doc.sliceString(line.from, from).trim() ? "\n" : "") + text
+  view.dispatch({
+    changes: { from, to, insert }, selection: EditorSelection.cursor(from + insert.length), scrollIntoView: true, userEvent: "input.paste",
+  })
+}
+
+function insertCopy(id, text, names) {
+  const place = pastes.get(id)
+  if (!place) return false
+  pastes.delete(id)
+  insertCopied(place, renamePictures(text, names))
+  return true
+}
+
 function insertPictures(id, lines) {
   const place = pastes.get(id)
   if (!place) return false
@@ -1522,7 +1604,8 @@ const extensions = (joinsTitle) => [
       const { from, to } = view.state.selection.main
       if (isInTitle(view.state, to)) return pastePictures(event, { from, to: from, inTitle: true })
       const isBlock = Boolean(tableAtCaret(view.state))
-      return pastePictures(event, { from: isBlock ? to : from, to, inTitle: false, isBlock })
+      if (pastePictures(event, { from: isBlock ? to : from, to, inTitle: false, isBlock })) return true
+      return !isBlock && (pasteCopied(event, { from, to, inTitle: false }) || pasteFormatted(event))
     },
     beforeinput(event, view) {
       if (navigator.maxTouchPoints || !/^insert(LineBreak|Paragraph)$/.test(event.inputType)) return false
@@ -1650,6 +1733,10 @@ title.addEventListener("keydown", (event) => {
   }
 })
 title.addEventListener("paste", (event) => pastePictures(event, { from: 0, to: 0, inTitle: true }))
+document.addEventListener("copy", noteCopied, true)
+document.addEventListener("cut", noteCopied, true)
+document.addEventListener("copy", markCopied)
+document.addEventListener("cut", markCopied)
 title.addEventListener("focus", reportHistory)
 title.addEventListener("touchend", () => {
   if (navigator.maxTouchPoints > 0) postCaretRect(title.getBoundingClientRect())
@@ -1885,7 +1972,7 @@ function run(command) {
 }
 
 window.river = {
-  load, reset, set, setTitle, wrap, color, link, prefix, insert, table, focus, show, insertPictures, painted, paginate, view,
+  load, reset, set, setTitle, wrap, color, link, prefix, insert, table, focus, show, insertPictures, insertCopy, painted, paginate, view,
   allowImages: (isAllowed) => { canPickImages = isAllowed },
   focusContent: () => {
     if (document.activeElement === view.contentDOM) view.contentDOM.blur()

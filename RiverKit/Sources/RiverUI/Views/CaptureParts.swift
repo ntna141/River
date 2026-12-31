@@ -44,12 +44,6 @@ public struct CaptureTitle: View {
 }
 
 public struct CaptureNotes: View {
-    #if os(macOS)
-    private static let inset: CGFloat = 0
-    #else
-    private static let inset: CGFloat = 8
-    #endif
-
     private let session: CaptureSession
     private let focus: FocusState<CaptureField?>.Binding
 
@@ -63,28 +57,50 @@ public struct CaptureNotes: View {
             Text("Notes")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Palette.gray)
-            TextEditor(text: Bindable(session.draft).body)
+            field
                 .font(.system(size: 14))
                 .lineSpacing(5)
                 .foregroundStyle(Palette.body)
                 .focused(focus, equals: .notes)
-                .scrollContentBackground(.hidden)
-                .scrollIndicators(.never)
                 .disabled(!session.canEdit)
                 .accessibilityLabel("Notes")
-                .padding(.horizontal, -5)
-                .overlay(alignment: .topLeading) {
-                    if session.draft.body.isEmpty {
-                        Text("Add a note")
-                            .font(.system(size: 14))
-                            .foregroundStyle(Palette.gray.opacity(0.6))
-                            .padding(.top, Self.inset)
-                            .allowsHitTesting(false)
-                    }
-                }
         }
         .anchorPreference(key: CaptureControlKey.self, value: .bounds) { [.notes: $0] }
     }
+
+    private var prompt: Text {
+        Text("Add a note").foregroundStyle(Palette.gray.opacity(0.6))
+    }
+
+    #if os(macOS)
+    private var field: some View {
+        TextEditor(text: Bindable(session.draft).body)
+            .scrollContentBackground(.hidden)
+            .scrollIndicators(.never)
+            .padding(.horizontal, -5)
+            .overlay(alignment: .topLeading) {
+                if session.draft.body.isEmpty {
+                    prompt
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+    #else
+    private var field: some View {
+        TextField("Notes", text: Bindable(session.draft).body, prompt: prompt, axis: .vertical)
+            .lineLimit(5...)
+            .onChange(of: session.draft.body) {
+                if focus.wrappedValue == .notes {
+                    CaretScroll.reveal(after: .milliseconds(30))
+                }
+            }
+            .onChange(of: focus.wrappedValue) { _, field in
+                if field == .notes {
+                    CaretScroll.reveal(after: .milliseconds(400))
+                }
+            }
+    }
+    #endif
 }
 
 public struct CaptureMissing: View {

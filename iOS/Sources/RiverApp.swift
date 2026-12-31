@@ -14,6 +14,8 @@ import UIKit
 struct RiverApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
+    @AppStorage(SharingTips.seenKey) private var hasSeenTips = false
+    @AppStorage(SharingTips.downloadKey) private var hasStartedDownload = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
@@ -32,8 +34,8 @@ struct RiverApp: App {
     }
 
     private var mainRoot: some View {
-        RiverRoot(appDelegate.river) { river in
-            LibraryView(river: river)
+        RiverRoot(appDelegate.river, preparesSearch: hasSeenTips || hasStartedDownload) { river in
+            LibraryView(river: river, importer: appDelegate.photos)
                 .environment(\.importQueue, appDelegate.imports)
                 .environment(\.iconLibrary, river.library)
                 .task(id: scenePhase) {
@@ -149,6 +151,7 @@ private struct FuzzEditorRoot: View {
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
     let river = Result { try River() }
+    lazy var photos = imports.map { PhotoImporter(queue: $0) }
     lazy var imports = try? river.map { river in
         ImportQueue(library: river.library) {
             await AppDelegate.saved(in: river)

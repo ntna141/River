@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct UnreadFile: Sendable {
     static let batch = 8
     static let maxRecognized = 200
+    static let maxAttempts = 3
     static let pictureSide: CGFloat = 3000
     private static let enoughText = 40
 
@@ -16,7 +17,22 @@ struct UnreadFile: Sendable {
     let isNew: Bool
     let next: Int
     let recognized: Int
+    let attempts: Int
     let saved: [Int: String]
+
+    init(
+        item: Item.ID, file: FileID, type: UTType, isNew: Bool, next: Int, recognized: Int, attempts: Int = 0,
+        saved: [Int: String]
+    ) {
+        self.item = item
+        self.file = file
+        self.type = type
+        self.isNew = isNew
+        self.next = next
+        self.recognized = recognized
+        self.attempts = attempts
+        self.saved = saved
+    }
 
     @concurrent
     func read(at url: URL, recognize: @Sendable (CGImage) async throws -> String) async throws -> ReadPages {
@@ -82,32 +98,60 @@ extension UnreadFile {
     static func first(_ db: Database, skipping failed: Set<FileID>) throws -> UnreadFile? {
         let statement = try db.cachedStatement(
             sql: """
-                SELECT files.id, files.item_id, files.type, file_reading.next, file_reading.recognized
+                SELECT files.id, files.item_id, files.type, file_reading.next, file_reading.recognized, file_reading.attempts
                 FROM files JOIN items ON items.id = files.item_id LEFT JOIN file_reading ON file_reading.file_id = files.id
                 WHERE items.kind = 'file' AND items.trashed IS NULL AND files.size IS NOT NULL AND files.name != ?
                     AND file_reading.finished IS NOT 1
+                    AND coalesce(file_reading.attempts, 0) < ?
                 ORDER BY file_reading.file_id IS NOT NULL, items.created DESC, files.rowid
                 """
         )
-        let rows = try Row.fetchCursor(statement, arguments: [FileImport.coverName])
+        let rows = try Row.fetchCursor(statement, arguments: [FileImport.coverName, maxAttempts])
         while let row = try rows.next() {
             let file = FileID(rawValue: row["id"])
             guard !failed.contains(file) else { continue }
-            let next: Int? = row["next"]
+            let storedAttempts: Int? = row["attempts"]
+            let next: Int = row["next"] ?? 0
+            let recognized: Int = row["recognized"] ?? 0
+            let isNew = storedAttempts == nil || (storedAttempts! > 0 && next == 0 && recognized == 0)
             return UnreadFile(
-                item: Item.ID(rawValue: row["item_id"]), file: file, type: UTType(row["type"]) ?? .data, isNew: next == nil,
-                next: next ?? 0, recognized: row["recognized"] ?? 0, saved: try Files.text(db, of: file)
+                item: Item.ID(rawValue: row["item_id"]), file: file, type: UTType(row["type"]) ?? .data, isNew: isNew,
+                next: next, recognized: recognized, attempts: storedAttempts ?? 0, saved: try Files.text(db, of: file)
             )
         }
         return nil
     }
 
+    func begin(_ db: Database) throws {
+        let statement = try db.cachedStatement(
+            sql: """
+                INSERT INTO file_reading (file_id, next, recognized, finished, attempts) VALUES (?, ?, ?, 0, 1)
+                ON CONFLICT (file_id) DO UPDATE SET attempts = file_reading.attempts + 1
+                """
+        )
+        try statement.execute(arguments: [file.rawValue, next, recognized])
+    }
+
+    func cancel(_ db: Database) throws {
+        if isNew, attempts == 0 {
+            let statement = try db.cachedStatement(
+                sql: "DELETE FROM file_reading WHERE file_id = ? AND next = 0 AND recognized = 0 AND finished = 0 AND attempts <= 1"
+            )
+            try statement.execute(arguments: [file.rawValue])
+        } else {
+            let statement = try db.cachedStatement(
+                sql: "UPDATE file_reading SET attempts = max(0, attempts - 1) WHERE file_id = ?"
+            )
+            try statement.execute(arguments: [file.rawValue])
+        }
+    }
+
     func save(_ db: Database, _ read: ReadPages) throws {
         let statement = try db.cachedStatement(
             sql: """
-                INSERT INTO file_reading (file_id, next, recognized, finished) VALUES (?, ?, ?, ?)
+                INSERT INTO file_reading (file_id, next, recognized, finished, attempts) VALUES (?, ?, ?, ?, 0)
                 ON CONFLICT (file_id) DO UPDATE SET
-                    next = excluded.next, recognized = excluded.recognized, finished = excluded.finished
+                    next = excluded.next, recognized = excluded.recognized, finished = excluded.finished, attempts = 0
                 """
         )
         try statement.execute(arguments: [file.rawValue, read.next, read.recognized, read.isFinished])

@@ -408,4 +408,31 @@ import UniformTypeIdentifiers
             #expect(await library.openItems().isEmpty)
         } }
     }
+
+    @Test @MainActor func aFailedSaveIsReportedOnceAndRetriedAfterTheNoteCloses() async throws {
+        try await withLibrary { library, _ in
+            let id = try await library.add("one")
+            let wire = NoteWire(library)
+            var failures = 0
+            var isFailing = true
+            wire.intercept = { request in
+                if isFailing, case .save = request { .failed } else { nil }
+            }
+            let state = try #require(try await wire.notes.state(of: id))
+            let draft = Draft(library: wire.notes, id: id, initial: state, quiet: .milliseconds(10), retryDelay: .milliseconds(50))
+            draft.onFailure = { failures += 1 }
+            let following = Task { await draft.follow() }
+            draft.text = "one two"
+            #expect(try await eventually { failures == 1 })
+            following.cancel()
+            await following.value
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(failures == 1)
+            #expect(try await library.item(id).text == "one")
+            isFailing = false
+            #expect(try await eventually { try await library.item(id).text == "one two" })
+            #expect(draft.isSettled)
+        }
+    }
+
 }

@@ -96,7 +96,7 @@ package struct ImportJob: Sendable {
     }
 
     func finish(_ db: Database) throws {
-        let change = step == .saving ? "UPDATE link_downloads SET state = 'pending'" : "DELETE FROM link_downloads"
+        let change = step == .saving ? "UPDATE link_downloads SET state = 'pending', attempts = 0" : "DELETE FROM link_downloads"
         try db.execute(
             sql: "\(change) WHERE id = ? AND ticket = ? AND state = 'processing' AND updated = ?",
             arguments: [id.uuidString, ticket.uuidString, updated.milliseconds]

@@ -430,7 +430,7 @@ import Testing
 
     @Test func everyStepOfOnboardingOpens() async throws {
         try await withStage(onboarding: .intro) { stage in
-            let ways: Set = ["Set up", "Continue", "Drag over some text", "Done"]
+            let ways: Set = ["Set up", "Download", "Continue", "Drag over some text", "Done"]
             for step in CatchStage.allCases where step.isOpen {
                 stage.onboarding.stage = step
                 #expect(try await eventually { !ways.isDisjoint(with: Screen.labels(in: stage.window)) })

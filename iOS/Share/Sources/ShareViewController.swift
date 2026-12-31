@@ -34,13 +34,18 @@ private struct ShareForm: View {
     @State private var isPickingTags = false
     @State private var link: SharedLink?
     @State private var files: SharedFiles?
+    @State private var text: SharedText?
     @State private var duplicates = 0
     @State private var attempt = 0
     @State private var error: String?
     @State private var saving = false
     @FocusState private var editing: Bool
 
-    private var hasContent: Bool { link != nil || files != nil }
+    private var hasContent: Bool { link != nil || files != nil || text != nil }
+
+    private var canSave: Bool {
+        hasContent && !saving && (text == nil || !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
 
     private var isUnreadable: Bool {
         !hasContent && error != nil
@@ -96,13 +101,13 @@ private struct ShareForm: View {
             Button("Retry", systemImage: "arrow.clockwise") { attempt += 1 }
         } else {
             Button(saving ? "Saving…" : "Save", systemImage: "bookmark", action: save)
-                .disabled(!hasContent || saving)
+                .disabled(!canSave)
         }
     }
 
     private var source: some View {
         HStack(spacing: 12) {
-            IconTile(symbol: isUnreadable ? "exclamationmark.triangle" : (files.map { $0.areImages ? "photo" : "doc" } ?? "link"), tint: isUnreadable ? .orange : .blue)
+            IconTile(symbol: sourceSymbol, tint: isUnreadable ? .orange : .blue)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.system(size: 14, weight: .medium))
@@ -126,13 +131,22 @@ private struct ShareForm: View {
         }
     }
 
+    private var sourceSymbol: String {
+        if isUnreadable { return "exclamationmark.triangle" }
+        if let files { return files.areImages ? "photo" : "doc" }
+        if text != nil { return "doc.text" }
+        return "link"
+    }
+
     private var notesField: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Notes")
+            Text(text != nil ? "Note" : "Notes")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Palette.gray)
             TextField(
-                "Notes", text: $notes, prompt: Text("Add a note").foregroundStyle(Palette.gray.opacity(0.6)), axis: .vertical
+                text != nil ? "Note" : "Notes", text: $notes,
+                prompt: Text(text != nil ? "Write a note" : "Add a note").foregroundStyle(Palette.gray.opacity(0.6)),
+                axis: .vertical
             )
             .plainTextInput(autocorrection: true)
             .font(.system(size: 14))
@@ -171,6 +185,7 @@ private struct ShareForm: View {
             let noun = files.areImages ? "image" : "file"
             return files.count == 1 ? (files.areImages ? nil : files.name) ?? "1 \(noun)" : "\(files.count) \(noun)s"
         }
+        if text != nil { return "New note" }
         guard let link else { return isUnreadable ? "Cannot read shared content" : "Reading shared content…" }
         let title = link.page?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return title.isEmpty ? host : title
@@ -181,6 +196,7 @@ private struct ShareForm: View {
             if duplicates > 0 { return "\(duplicates) already in River or queued." }
             return files.count == 1 ? "River will import this \(files.areImages ? "image" : "file")." : "Notes apply to each new \(files.areImages ? "image" : "file")."
         }
+        if text != nil { return "Saves as a note in your library." }
         guard let link else { return error }
         let address = link.url.absoluteString.replacing(/^https?:\/\/(www\.)?/, with: "").replacing(/\/$/, with: "")
         if link.page?.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false { return host }
@@ -198,10 +214,14 @@ private struct ShareForm: View {
         let found = SharedFiles(items)
         if let shared = await SharedLink.read(items, includeText: found == nil) {
             link = shared
+            if notes.isEmpty, !shared.notes.isEmpty { notes = shared.notes }
         } else if let found {
             files = found
+        } else if let shared = await SharedText.read(items) {
+            text = shared
+            if notes.isEmpty { notes = shared.text }
         } else {
-            error = "Share a web link, an image or a file with River."
+            error = "Share a web link, text, an image or a file with River."
         }
     }
 
@@ -210,17 +230,18 @@ private struct ShareForm: View {
     }
 
     private func save() {
-        guard hasContent, !saving else { return }
+        guard canSave else { return }
         editing = false
         saving = true
         error = nil
         Task {
             do {
-                let queue = try await ShareImports.shared.open()
                 if let link {
+                    let queue = try await ShareImports.shared.open()
                     let id = try await queue.enqueue(link, notes: notes, tags: tags)
                     keepRunning { try await queue.waitForLink(id) }
                 } else if let files {
+                    let queue = try await ShareImports.shared.open()
                     let added = try await files.enqueue(in: queue, notes: notes, tags: tags)
                     if added > 0 {
                         await ShareSync.scheduleImports()
@@ -232,6 +253,10 @@ private struct ShareForm: View {
                         saving = false
                         return
                     }
+                } else if text != nil {
+                    let body = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+                    try await ShareImports.shared.saveNote(body, tags: Set(tags))
+                    await ShareSync.schedule()
                 }
                 context.completeRequest(returningItems: nil)
             } catch {
@@ -279,6 +304,10 @@ private actor ShareImports {
 
     func tags() async throws -> [String] {
         try await openLibrary().createdTags()
+    }
+
+    func saveNote(_ text: String, tags: Set<String>) async throws {
+        try await openLibrary().add(text, tags: tags, kind: .note)
     }
 
     func open() throws -> ImportQueue {

@@ -429,4 +429,17 @@ import Testing
         try await queue.cancel(id)
         #expect(try await queue.outcome(of: id) == .cancelled)
     }
+
+    @Test func aLinkStuckInProcessingFailsAfterThreeAttempts() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try Library(directory: root)
+        var job = ImportJob(url: URL(string: "https://example.invalid/crash")!, page: nil, notes: "")
+        job.state = .processing
+        job.attempts = 3
+        try await library.enqueueDownload(job)
+        let queue = ImportQueue(library: library)
+        await queue.resume()
+        let saved = try #require(try await library.downloads().first)
+        #expect(saved.state == .failed)
+    }
 }

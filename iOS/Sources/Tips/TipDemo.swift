@@ -236,3 +236,60 @@ struct ShareRowMock: View {
         .position(x: Self.tileX(index, isScrolled: isScrolled) - 10, y: (Self.height - 59) / 2)
     }
 }
+
+struct ShareButtonMock: View {
+    var body: some View {
+        Image(systemName: "square.and.arrow.up")
+            .font(.system(size: 16, weight: .medium))
+            .foregroundStyle(Palette.ink)
+            .frame(width: 40, height: 40)
+            .background(Palette.raised, in: Circle())
+            .overlay { Circle().strokeBorder(Palette.edge) }
+    }
+}
+
+struct SaveFormMock: View {
+    private static let height: CGFloat = 220
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Save to River")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Palette.ink)
+            HStack(spacing: 10) {
+                Image(systemName: "link")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.gray)
+                    .frame(width: 28, height: 28)
+                    .background(Palette.chip, in: Control.shape)
+                VStack(alignment: .leading, spacing: 6) {
+                    PlaceholderBar(width: 116)
+                    PlaceholderBar(width: 70, height: 5)
+                }
+            }
+            .padding(.top, 14)
+            Rectangle().fill(Palette.line).frame(height: 1).padding(.vertical, 12)
+            Text("Notes")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Palette.gray)
+            Text("Add a note")
+                .font(.system(size: 13))
+                .foregroundStyle(Palette.gray.opacity(0.6))
+                .padding(.top, 6)
+            Spacer(minLength: 0)
+            Label("Save", systemImage: "bookmark")
+                .labelStyle(ActionLabelStyle())
+                .font(Control.strong)
+                .foregroundStyle(Palette.ink)
+                .frame(maxWidth: .infinity)
+                .frame(height: 36)
+                .overlay { Toolbar.shape.strokeBorder(Palette.edge) }
+        }
+        .padding(16)
+        .frame(width: TipStage.size.width, height: Self.height, alignment: .topLeading)
+        .background(Palette.raised)
+        .clipShape(TipStage.shape)
+        .shadow(color: Palette.float, radius: 12, y: 4)
+        .position(x: TipStage.size.width / 2, y: TipStage.size.height - Self.height / 2)
+    }
+}

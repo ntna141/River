@@ -40,6 +40,33 @@ export function picturesToPaste(files, words) {
   return files.filter((file) => file.type.startsWith("image/") && file.type !== "image/svg+xml")
 }
 
+export function isMarkOpen(before, mark) {
+  const text = before.replace(/^\s*(?:>\s?)*(?:[*+-]\s+)?/, "")
+  let isOpen = false
+  for (const [run] of text.matchAll(mark[0] === "*" ? /(?<!\\)\*+/g : mark === "~~" ? /~~/g : /`+/g)) {
+    const isHeld = mark === "**" ? run.length >= 2 : mark === "*" ? run.length % 2 === 1 : run === mark
+    if (isHeld) isOpen = !isOpen
+  }
+  return isOpen
+}
+
+export function closesMark(before, after, mark) {
+  if (!isMarkOpen(before, mark)) return false
+  const run = new RegExp(`^\\${mark[0]}*`).exec(after)[0].length
+  return mark === "**" ? run >= 2 : mark === "*" ? run % 2 === 1 : run === mark.length
+}
+
+export function copiedPictures(text, known) {
+  return [...known].filter(([name]) => pictureAddresses(name).some((address) => text.includes(`](${address})`)))
+}
+
+export function renamePictures(text, names) {
+  const addresses = new Map(Object.entries(names).flatMap(([old, name]) => pictureAddresses(old).map((address) => [address, encodeURI(name)])))
+  return text.replace(/\]\(([^()\s]+)\)/g, (whole, address) => (addresses.has(address) ? `](${addresses.get(address)})` : whole))
+}
+
+const pictureAddresses = (name) => [...new Set([name, encodeURI(name)])]
+
 export function pastedLines(lines, before) {
   return `${before.trim() ? "\n" : ""}${lines.join("\n")}\n`
 }
