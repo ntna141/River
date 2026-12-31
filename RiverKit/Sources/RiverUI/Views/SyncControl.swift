@@ -2,6 +2,18 @@ import RiverDesign
 import RiverLibrary
 import SwiftUI
 
+extension River {
+    public var settingsNote: String? {
+        let notes = [syncFailure, searchModelFailure].compactMap { $0 }
+        return notes.isEmpty ? nil : notes.joined(separator: "\n")
+    }
+
+    private var syncFailure: String? {
+        guard case .failed(let reason) = sync else { return nil }
+        return "iCloud is not syncing. \(reason)"
+    }
+}
+
 public struct SyncControl: View {
     private let river: River
 

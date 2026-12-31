@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { ChangeSet, RangeSetBuilder, RangeValue } from "@codemirror/state"
-import { closeTag, drawingSize, hiddenToEnd, mapPaste, parseTable, pastedLines, picturesToPaste, readTag } from "../src/markup.js"
+import {
+  closeTag, closesMark, copiedPictures, drawingSize, hiddenToEnd, mapPaste, parseTable, pastedLines, picturesToPaste, readTag, renamePictures,
+} from "../src/markup.js"
 
 test("takes the images of a paste unless it also holds words", () => {
   const files = [{ type: "image/png" }, { type: "image/svg+xml" }, { type: "application/pdf" }, { type: "image/jpeg" }]
@@ -127,4 +129,27 @@ test("detects hidden trailing syntax reaching the end of a line", () => {
   const mixed = build([[10, 12, other], [12, 14, hidden]])
   assert.equal(hiddenToEnd(mixed, 10, 0, 14, (v) => v === hidden), false)
   assert.equal(hiddenToEnd(mixed, 12, 0, 14, (v) => v === hidden), true)
+})
+
+test("knows when the caret can leave a mark", () => {
+  assert.equal(closesMark("a **bold", "**", "**"), true)
+  assert.equal(closesMark("a **bold ", "** rest", "**"), true)
+  assert.equal(closesMark("a ", "**bold**", "**"), false)
+  assert.equal(closesMark("**bold", "**", "*"), false)
+  assert.equal(closesMark("***both", "***", "*"), true)
+  assert.equal(closesMark("***both", "***", "**"), true)
+  assert.equal(closesMark("* item *slanted", "*", "*"), true)
+  assert.equal(closesMark("* item ", "*slanted*", "*"), false)
+  assert.equal(closesMark("a `code", "`", "`"), true)
+  assert.equal(closesMark("plain", "", "**"), false)
+})
+
+test("finds the pictures in copied words and gives them new names", () => {
+  const known = new Map([["image-1.png", { id: "a" }], ["my photo.png", { id: "b" }], ["image-2.png", { id: "c" }]])
+  const text = "Trip\n![](image-1.png)\n![x](my%20photo.png)"
+  assert.deepEqual(copiedPictures(text, known).map(([name]) => name), ["image-1.png", "my photo.png"])
+  assert.equal(
+    renamePictures(text, { "image-1.png": "image-9.png", "my photo.png": "image-1.png" }),
+    "Trip\n![](image-9.png)\n![x](image-1.png)",
+  )
 })

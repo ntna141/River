@@ -267,6 +267,9 @@ enum Schema {
                 }
             }
         }
+        migrator.registerMigration("20261230173000_file_reading_attempts") { db in
+            try db.execute(sql: "ALTER TABLE file_reading ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
+        }
         return migrator
     }
 

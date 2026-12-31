@@ -69,6 +69,8 @@ public final class NoteHost {
         case .addPicture(let id, let path, let type):
             let picture = EncodedCatch(file: URL(fileURLWithPath: path), type: UTType(type) ?? .heic)
             return .addedPicture(name: try await library.addPicture(picture, to: Item.ID(rawValue: id)))
+        case .copyPicture(let id, let file):
+            return .addedPicture(name: try await library.copyPicture(FileID(rawValue: file), to: Item.ID(rawValue: id)))
         case .pictures(let id):
             return .pictures(try await library.pictures(of: Item.ID(rawValue: id)).values.map(\.helperPicture))
         case .files(let id):

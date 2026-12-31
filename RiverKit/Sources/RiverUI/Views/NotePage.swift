@@ -33,7 +33,8 @@ public struct NotePage: View {
                 text: Bindable(note.draft).body, title: Bindable(note.draft).title, joinsTitle: joinsTitle, isLoaded: note.draft.isLoaded,
                 arePicturesLoaded: note.arePicturesLoaded, pictures: note.pictures, coverPicture: note.cover,
                 openCover: openCover, bottomInset: bottomInset, library: library, loadThumbnail: loadThumbnail,
-                addPicture: { await note.addPicture($0) }, controller: session.controller, prepared: session.preparedEditor
+                addPicture: { await note.addPicture($0) },
+                copyPicture: { await note.copyPicture($0) }, controller: session.controller, prepared: session.preparedEditor
             ) {
                 let isFirst = !session.isEditorShown
                 session.editorShown()

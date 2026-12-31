@@ -107,7 +107,13 @@ actor LinkDownloads: LinkProcessing {
                             scheduleRecovery(at: deadline)
                         }
                     }
-                case .processing, .waitingForForeground:
+                case .processing:
+                    if job.attempts >= 3 {
+                        await fail(job)
+                    } else {
+                        await process(job, downloaded: try? DownloadedPage(in: directory(job.ticket)), countAttempt: true)
+                    }
+                case .waitingForForeground:
                     await process(job, downloaded: try? DownloadedPage(in: directory(job.ticket)))
                 case .failed:
                     break
@@ -247,12 +253,15 @@ actor LinkDownloads: LinkProcessing {
         }
     }
 
-    private func process(_ job: ImportJob, downloaded: DownloadedPage?, previewOnly: Bool = false) async {
+    private func process(
+        _ job: ImportJob, downloaded: DownloadedPage?, previewOnly: Bool = false, countAttempt: Bool = false
+    ) async {
         guard processing[job.id] == nil else { return }
         let task = Task<ImportJob?, Never> {
             var active = job
             active.updated = max(Date(), job.updated.addingTimeInterval(0.001))
             active.state = .processing
+            if countAttempt { active.attempts = job.attempts + 1 }
             do {
                 try await library.updateDownload(active, replacing: job)
                 let link = try link(for: active)

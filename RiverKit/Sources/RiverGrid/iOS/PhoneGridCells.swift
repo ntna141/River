@@ -17,6 +17,8 @@ final class PhoneCardCell: UICollectionViewCell, UIGestureRecognizerDelegate {
     private var swipeOffset: CGFloat = 0
     private var panStartOffset: CGFloat = 0
     private var crossedFullSwipe = false
+    private var spokenActions: () -> [UIAccessibilityCustomAction] = { [] }
+    private var isPicked = false
     private var onDelete: () -> Void = {}
     private var onSwipeOpened: (PhoneCardCell) -> Void = { _ in }
     private var onSwipeClosed: (PhoneCardCell) -> Void = { _ in }
@@ -68,6 +70,21 @@ final class PhoneCardCell: UICollectionViewCell, UIGestureRecognizerDelegate {
         layoutDeleteButton()
     }
 
+    override var isAccessibilityElement: Bool {
+        get { swipeOffset == 0 }
+        set {}
+    }
+
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get { isPicked ? [.button, .selected] : .button }
+        set {}
+    }
+
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get { spokenActions() }
+        set {}
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         allowsSwipeDelete = false
@@ -93,11 +110,15 @@ final class PhoneCardCell: UICollectionViewCell, UIGestureRecognizerDelegate {
         isSelected: Bool,
         hasSelection: Bool,
         allowsSwipeDelete: Bool,
+        spokenActions: @escaping () -> [UIAccessibilityCustomAction],
         delete: @escaping () -> Void,
         onSwipeOpened: @escaping (PhoneCardCell) -> Void,
         onSwipeClosed: @escaping (PhoneCardCell) -> Void
     ) {
         self.allowsSwipeDelete = allowsSwipeDelete
+        self.spokenActions = spokenActions
+        isPicked = isSelected
+        accessibilityLabel = entry.spokenName
         onDelete = delete
         self.onSwipeOpened = onSwipeOpened
         self.onSwipeClosed = onSwipeClosed

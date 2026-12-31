@@ -84,14 +84,6 @@ import Vision
         #expect(prepared.text == "Morning harbour\nEvening lantern")
     }
 
-    private actor NoLinks: LinkProcessing {
-        func start(_ job: ImportJob) async {}
-        func cancel(_ job: ImportJob) async {}
-        func resume() async {}
-        func enteredBackground() {}
-        func handleBackgroundEvents(forSession id: String, completionHandler: @escaping @Sendable () -> Void) -> Bool { false }
-    }
-
     @Test(.enabled("Vision could not read the control image on this machine") { try await visionAvailable() })
     func theShareSheetReadsSmallPicturesAndLeavesBigOnesToTheApp() async throws {
         try await withLibrary { library, directory in
@@ -403,4 +395,12 @@ import Vision
         #expect(try opened.read(Items.assets) == ["asset-1", "asset-2"])
         #expect(try opened.read(Items.cloudAssets) == ["cloud-1"])
     }
+}
+
+actor NoLinks: LinkProcessing {
+    func start(_ job: ImportJob) async {}
+    func cancel(_ job: ImportJob) async {}
+    func resume() async {}
+    func enteredBackground() {}
+    func handleBackgroundEvents(forSession id: String, completionHandler: @escaping @Sendable () -> Void) -> Bool { false }
 }

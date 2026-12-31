@@ -13,6 +13,7 @@ struct LibraryGrid: UIViewControllerRepresentable {
     let bottomInset: CGFloat
     let canHideHeader: Bool
     let isHeaderHidden: Bool
+    let select: (Set<Item.ID>) -> Void
     let newTag: (LibraryEntry) -> Void
     let onHeaderHiddenChange: (Bool) -> Void
     let onPullOffset: (CGFloat) -> Void
@@ -50,6 +51,7 @@ struct LibraryGrid: UIViewControllerRepresentable {
     private func gridActions(for cards: EntryCards) -> PhoneGridActions {
         var grid = PhoneGridActions()
         cards.connect(actions, to: &grid)
+        grid.select = { select(Set($0.map(Item.ID.init(rawValue:)))) }
         grid.newTag = cards.act(newTag)
         grid.headerHidden = onHeaderHiddenChange
         grid.pulled = onPullOffset

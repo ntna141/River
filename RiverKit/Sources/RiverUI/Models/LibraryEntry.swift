@@ -107,7 +107,7 @@ public struct LibraryEntry: Identifiable, Equatable, Sendable {
         } else if kind == .link {
             title = item.sourceName ?? "Link"
         } else if kind == .screen {
-            title = item.sourceName ?? "Screenshot"
+            title = item.sourceName ?? "Image"
         } else {
             title = "Untitled"
         }

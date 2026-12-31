@@ -24,6 +24,10 @@ public struct EditorPicture: Equatable, Sendable {
         return file.id.rawValue
     }
 
+    static func file(ofKey key: String) -> FileID {
+        FileID(rawValue: String(key.prefix(UUID().uuidString.count)))
+    }
+
     @concurrent
     public static func pictures(of item: Item.ID, in library: Library) async -> [String: EditorPicture] {
         let files = (try? await library.files(of: item)) ?? []

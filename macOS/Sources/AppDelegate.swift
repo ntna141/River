@@ -87,9 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NSApp.registerForRemoteNotifications()
             }
         }
-        Task {
-            await river.prepareModel()
-        }
+        prepareSearch(at: .saved)
         Task {
             await imports?.resume()
         }
@@ -124,8 +122,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.catcher = catcher
     }
 
+    private func prepareSearch(at stage: CatchStage) {
+        guard stage.preparesSearch, case .success(let river) = river, river.model == .idle else { return }
+        Task {
+            await river.prepareModel()
+        }
+    }
+
     func setOnboarding(_ stage: CatchStage) {
         onboarding = stage
+        prepareSearch(at: stage)
         tour.setOn(stage == .tour)
         if stage == .finished, case .success(let river) = river {
             Task {

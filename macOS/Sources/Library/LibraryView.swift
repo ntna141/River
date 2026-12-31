@@ -181,6 +181,12 @@ struct LibraryView: View {
                 cancel: { screen.dismissQuestion() },
                 confirm: { deleteItems(screen.confirmDelete()) }
             )
+        case .deleteTag(let tag):
+            TagDeleteDialog(tag: tag, cancel: { screen.dismissQuestion() }) {
+                if let tag = screen.confirmTagDelete() {
+                    model.remove(tag)
+                }
+            }
         case .discard:
             ConfirmDialog(
                 title: "Discard selection?",
@@ -571,7 +577,7 @@ struct LibraryView: View {
                         removeAutoTags: { model.removeAutoTags(from: $0) },
                         undoTagAction: { model.undoTagAction() },
                         hoverUndo: { model.setUndoHovered($0) },
-                        deleteTag: { model.remove($0) },
+                        deleteTag: { screen.requestDelete(tag: $0) },
                         move: actions.moveTag,
                         dragging: { $0 ? model.holdUpdates() : model.releaseUpdates() }
                     )
@@ -666,6 +672,7 @@ struct LibraryView: View {
 
     private var bottomBar: some View {
         VStack(spacing: Toolbar.gap) {
+            FailedImports { pages.showSettings() }
             if screen.panel == .selectionTags {
                 SelectionTagPicker(
                     tags: model.userTags,
@@ -692,11 +699,7 @@ struct LibraryView: View {
                         SearchGroup(isEmpty: model.request.query.isEmpty, clear: { model.search("") }, focus: startSearch) {
                             searchField
                         } status: {
-                            SearchStatus(
-                                readiness: SearchReadiness(river.model), count: model.request.isSearch ? entries.count + similar.count : nil
-                            ) {
-                                Task { await river.prepareModel() }
-                            }
+                            LibrarySearchStatus(river: river, count: model.request.isSearch ? entries.count + similar.count : nil)
                         }
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
                     }

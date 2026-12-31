@@ -6,8 +6,6 @@ import RiverLibrary
 import UniformTypeIdentifiers
 
 struct NoteExport {
-    private static let longestName = 80
-
     let title: String
     let body: String
     let item: Item.ID?
@@ -40,9 +38,7 @@ struct NoteExport {
     }
 
     var name: String {
-        let clean = title.components(separatedBy: .controlCharacters.union(.newlines).union(CharacterSet(charactersIn: "/\\:")))
-            .joined(separator: " ").trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: ".")))
-        return clean.isEmpty ? "Note" : String(clean.prefix(Self.longestName)).trimmingCharacters(in: .whitespaces)
+        LibraryExport.fileName(for: title)
     }
 
     private func pictures() async throws -> [String: EditorPicture] {
@@ -92,6 +88,13 @@ struct ExportedFiles {
             urls.append(url)
         }
         self.urls = urls
+    }
+
+    init(archive: String) throws {
+        name = (archive as NSString).deletingPathExtension
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("river-exports/\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        urls = [folder.appendingPathComponent(archive)]
     }
 
     var single: URL? { urls.count == 1 ? urls[0] : nil }

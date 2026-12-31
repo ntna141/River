@@ -18,7 +18,7 @@ Downloads stay on the device until River saves the captured page in **Links**. S
 
 River tries to upload completed downloads to iCloud in the background. If the share extension saves a page itself, it requests a background refresh. iOS decides when River can run. If the upload does not finish, the next sync includes the saved page and its notes.
 
-GitHub Actions checks the unsigned iOS app on pull requests and pushes to `main`. The Release workflow checks the files in each commit on `main`. Changes to iOS or RiverWeb go to TestFlight. Changes to macOS, RiverMacCapture, RiverHelperLink, or RiverCLI publish the Mac download and Sparkle update. Changes to shared sources, bundled editor files, or shared build settings release both apps. The workflow checks file paths, so platform-specific code inside a shared file still releases both apps. Changes to tests or documentation alone skip both releases.
+GitHub Actions tests pull requests. The Release workflow runs the same tests on `main`, on tags and for manual releases, and releases only if they pass. It then checks the files in each commit on `main`. Changes to iOS or RiverWeb go to TestFlight. Changes to macOS, RiverMacCapture, RiverHelperLink, or RiverCLI publish the Mac download and Sparkle update. Changes to shared sources, bundled editor files, or shared build settings release both apps. The workflow checks file paths, so platform-specific code inside a shared file still releases both apps. Changes to tests or documentation alone skip both releases.
 
 For a push with several commits, each platform builds its commits in order. A merge counts as one commit. If GitHub has no previous commit to compare, or the push replaces the branch history, the workflow releases both apps at the new branch tip.
 
@@ -34,6 +34,10 @@ The iOS job uses the repository secret `APPLE_TEAM_ID`. Allow the `testflight` G
 The local CloudKit schema is in [iOS/River.ckdb](iOS/River.ckdb). River uses the private database in `iCloud.app.syncedvector.river`. Compare the schema with the live development schema and [Records.swift](RiverKit/Sources/RiverLibrary/Sync/Records.swift) before deployment. Check `File.crop` for image crops and `Item.file` for documents larger than 500,000 bytes.
 
 For TestFlight, the app needs an App Store Connect record and the production CloudKit schema. Sign in to Xcode with the same team. Run `./script/testflight.sh --upload` to archive, sign, and upload the current checkout. Xcode manages the build number. To distribute the build to external testers, add it to the external group in App Store Connect and submit it for TestFlight review if required.
+
+## Export
+
+**Settings → Export Library** saves everything outside Recently Deleted as a zip. Each item is a Markdown file with its dates, tags and source at the top. Items with pictures or files get a folder that holds them. Pages saved from links include the text River captured. If iCloud has not finished bringing a file to the device, the zip lists it in `Not on this device.txt`.
 
 ## Command line
 
@@ -95,3 +99,7 @@ It stops if the tests or benchmarks have changed, so a change cannot pass by wea
 | `⌘Z` | Undo delete or auto-tag |
 | `⌘,` | Settings |
 | `Esc` | Clear selection / close |
+
+## License
+
+River is available under the [MIT license](LICENSE). Gemmbeddings has its own [Apache 2.0 license](https://github.com/ntna141/Gemmbeddings/blob/main/LICENSE).

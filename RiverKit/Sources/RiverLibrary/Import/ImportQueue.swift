@@ -63,6 +63,8 @@ public actor ImportQueue {
         }
     }
 
+    package static let maxFileAttempts = 3
+
     package let library: Library
     package let links: any LinkProcessing
     private let processFile: @Sendable (ImportJob, Library) async throws -> Bool
@@ -92,10 +94,14 @@ public actor ImportQueue {
     }
 
     public func enqueueImage(_ image: Data) async throws -> Bool {
+        try await stage(image, tags: []) != nil
+    }
+
+    func stage(_ image: Data, tags: [String]) async throws -> UUID? {
         let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
         try image.write(to: file)
-        return try await !enqueueFiles([Original(file: file)]).isEmpty
+        return try await enqueueFiles([Original(file: file)], tags: tags).first
     }
 
     public func add(_ files: [URL], tags: [String]) async -> Added {
@@ -195,7 +201,7 @@ public actor ImportQueue {
         await downloads
     }
 
-    private func resumeFiles() async {
+    func resumeFiles() async {
         do {
             if try await processFiles() > 0 { await onSaved() }
         } catch is CancellationError {
@@ -255,9 +261,19 @@ public actor ImportQueue {
     }
 
     private func process(_ job: ImportJob) async throws -> Bool {
+        if job.attempts >= Self.maxFileAttempts {
+            guard job.step == .everything else { return false }
+            var failed = job
+            failed.state = .failed
+            failed.updated = max(Date(), job.updated.addingTimeInterval(0.001))
+            try await library.updateDownload(failed, replacing: job)
+            log.error("Stopped importing a file after \(job.attempts) interrupted attempts")
+            return false
+        }
         var active = job
         active.updated = max(Date(), job.updated.addingTimeInterval(0.001))
         active.state = .processing
+        active.attempts = job.attempts + 1
         try await library.updateDownload(active, replacing: job)
         do {
             try Task.checkCancellation()
@@ -267,12 +283,14 @@ public actor ImportQueue {
         } catch is CancellationError {
             var pending = active
             pending.state = .pending
+            pending.attempts = job.attempts
             pending.updated = Date()
             try? await library.updateDownload(pending, replacing: active)
             throw CancellationError()
         } catch {
             var failed = active
             failed.state = job.step == .everything ? .failed : .pending
+            if job.step != .everything { failed.attempts = job.attempts }
             failed.updated = Date()
             try await library.updateDownload(failed, replacing: active)
             log.error("Cannot import a file: \(error.localizedDescription)")

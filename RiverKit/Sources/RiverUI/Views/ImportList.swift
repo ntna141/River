@@ -50,7 +50,7 @@ public struct ImportRows: View {
         SettingsGroup("Imports", note: list.problem) {
             ForEach(list.jobs) { job in
                 SettingsRow(
-                    job.url?.host() ?? job.url?.absoluteString ?? job.name ?? "Shared image", status: status(of: job),
+                    job.url?.host() ?? job.url?.absoluteString ?? job.name ?? "Image", status: status(of: job),
                     symbol: job.url != nil ? "link" : job.name == nil ? "photo" : "doc"
                 ) {
                     HStack {

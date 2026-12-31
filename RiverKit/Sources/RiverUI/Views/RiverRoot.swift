@@ -6,11 +6,15 @@ import UIKit
 
 public struct RiverRoot<Content: View>: View {
     private let river: Result<River, any Error>
+    private let preparesSearch: Bool
     private let content: (River) -> Content
     @Environment(\.scenePhase) private var scenePhase
 
-    public init(_ river: Result<River, any Error>, @ViewBuilder content: @escaping (River) -> Content) {
+    public init(
+        _ river: Result<River, any Error>, preparesSearch: Bool = true, @ViewBuilder content: @escaping (River) -> Content
+    ) {
         self.river = river
+        self.preparesSearch = preparesSearch
         self.content = content
     }
 
@@ -18,10 +22,11 @@ public struct RiverRoot<Content: View>: View {
         switch river {
         case .success(let river):
             content(river)
-                .task {
-                    async let sync: Void = river.syncNow()
-                    async let model: Void = river.prepareModel()
-                    _ = await (sync, model)
+                .task { await river.syncNow() }
+                .task(id: preparesSearch) {
+                    if preparesSearch {
+                        await river.prepareModel()
+                    }
                 }
                 .task(priority: .background) {
                     await river.cleanUpDaily()

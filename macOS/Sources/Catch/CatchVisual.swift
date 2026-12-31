@@ -16,6 +16,10 @@ struct CatchVisual: View {
     var body: some View {
         ZStack {
             switch stage {
+            case .download:
+                Image(systemName: "arrow.down.circle")
+                    .font(.system(size: 88, weight: .medium))
+                    .pulsing(from: 0.35, every: 1.2)
             case .read:
                 WindowShape(text: .reading, outline: Self.faint)
             case .capture:

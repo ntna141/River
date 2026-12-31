@@ -164,7 +164,9 @@ public struct ToolButton: View {
 public struct SearchGroup<Field: View, Status: View>: View {
     #if os(macOS)
     private static var widest: CGFloat { 238 * Toolbar.scale }
+    private static var narrowest: CGFloat { 130 }
     #else
+    private static var narrowest: CGFloat { 70 }
     private static var widest: CGFloat { .infinity }
     #endif
     private let isEmpty: Bool
@@ -202,7 +204,7 @@ public struct SearchGroup<Field: View, Status: View>: View {
                         .buttonStyle(.icon(isFilled: true, size: 22, font: .system(size: 10, weight: .bold), corner: 11))
                 }
             }
-            .frame(minWidth: 130, idealWidth: 238 * Toolbar.scale, maxWidth: Self.widest)
+            .frame(minWidth: isEmpty ? Self.narrowest : 130, idealWidth: 238 * Toolbar.scale, maxWidth: Self.widest)
             .frame(height: height - Toolbar.padding * 2)
             status
                 .font(Toolbar.status)
@@ -210,6 +212,9 @@ public struct SearchGroup<Field: View, Status: View>: View {
                 .lineLimit(1)
                 .padding(.leading, isEmpty ? 0 : 5)
                 .padding(.trailing, 11 * Toolbar.scale)
+                #if os(iOS)
+                .layoutPriority(1)
+                #endif
         }
         .background {
             Color.clear
@@ -258,9 +263,12 @@ public struct SearchStatus: View {
             let percent = Int(fraction * 100)
             ViewThatFits(in: .horizontal) {
                 Text("Downloading the search model \(percent)%")
+                Text("Setting up search \(percent)%")
+                Text("Setting up \(percent)%")
                 Text("\(percent)%")
                     .help("Downloading the search model")
             }
+            .monospacedDigit()
         case .failed:
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {

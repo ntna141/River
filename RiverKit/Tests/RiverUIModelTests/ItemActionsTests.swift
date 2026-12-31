@@ -200,7 +200,7 @@ import Testing
             let model = LibraryModel(library: library)
             model.request.tag = "harbour"
             let actions = ItemActions(store: model, toast: toast)
-            let importer = PhotoImporter(library: library)
+            let importer = PhotoImporter(queue: ImportQueue(library: library))
             actions.importPhotos([{ png }], with: importer)
             #expect(toast.text == "Adding photo")
             #expect(try await shows("Added", "checkmark", after: 1))
@@ -215,7 +215,7 @@ import Testing
     @Test func pickingPhotosWhileSomeAreStillBeingAddedSaysSo() async throws {
         try await withLibrary { library, _ in
             let actions = ItemActions(store: LibraryModel(library: library), toast: toast)
-            let importer = PhotoImporter(library: library)
+            let importer = PhotoImporter(queue: ImportQueue(library: library))
             let stuck: PhotoImporter.Photo = {
                 try await Task.sleep(for: .seconds(60))
                 return Data()

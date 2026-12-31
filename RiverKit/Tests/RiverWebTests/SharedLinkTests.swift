@@ -177,4 +177,54 @@ struct SharedLinkTests {
         #expect(SharedLink(text: "mailto:me@example.org") == nil)
         #expect(SharedLink(results: ["url": "https://user:secret@example.org/"]) == nil)
     }
+
+    @Test func keepsSurroundingTextAsNotesWhenALinkIsSharedInText() async throws {
+        let cases: [(String, String, String)] = [
+            ("Great essay on memory\n\nhttps://example.org/post", "https://example.org/post", "Great essay on memory"),
+            ("Check this out: https://example.org/post", "https://example.org/post", "Check this out"),
+            ("https://example.org/post — great diagrams", "https://example.org/post", "great diagrams"),
+            ("Read https://example.org/a before Friday", "https://example.org/a", "Read before Friday"),
+            ("https://example.org/bare", "https://example.org/bare", ""),
+            ("(https://example.org/wrapped).", "https://example.org/wrapped", ""),
+        ]
+        for (input, expectedURL, expectedNotes) in cases {
+            let link = try #require(SharedLink(text: input))
+            #expect(link.url.absoluteString == expectedURL)
+            #expect(link.notes == expectedNotes)
+        }
+        let item = NSExtensionItem()
+        item.attachments = [
+            NSItemProvider(object: "Extra words https://example.org/b" as NSString),
+            NSItemProvider(object: URL(string: "https://example.org/a")! as NSURL),
+        ]
+        let explicit = try #require(await SharedLink.read([item]))
+        #expect(explicit.url.absoluteString == "https://example.org/a")
+        #expect(explicit.notes.isEmpty)
+    }
+
+    @Test func readsPlainSharedTextAndIgnoresWhitespace() async throws {
+        let providerItem = NSExtensionItem()
+        providerItem.attachments = [NSItemProvider(object: "  First line\r\nSecond line  " as NSString)]
+        #expect(await SharedText.read([providerItem]) == SharedText(text: "First line\nSecond line"))
+
+        let attributed = NSExtensionItem()
+        attributed.attributedContentText = NSAttributedString(string: "From reminder")
+        #expect(await SharedText.read([attributed]) == SharedText(text: "From reminder"))
+
+        let combined = try #require(await SharedText.read([providerItem, attributed]))
+        #expect(combined.text == "First line\nSecond line\n\nFrom reminder")
+
+        let dataItem = NSExtensionItem()
+        let dataProvider = NSItemProvider()
+        dataProvider.registerDataRepresentation(forTypeIdentifier: UTType.plainText.identifier, visibility: .all) { done in
+            done(Data("Encoded words".utf8), nil)
+            return nil
+        }
+        dataItem.attachments = [dataProvider]
+        #expect(await SharedText.read([dataItem]) == SharedText(text: "Encoded words"))
+
+        let blank = NSExtensionItem()
+        blank.attachments = [NSItemProvider(object: "  \n\t  " as NSString)]
+        #expect(await SharedText.read([blank]) == nil)
+    }
 }

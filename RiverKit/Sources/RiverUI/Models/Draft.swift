@@ -76,15 +76,18 @@ public final class Draft {
     public private(set) var createdEntry: LibraryEntry?
     public var pendingTags: [String] = []
     @ObservationIgnored var isBeingDeleted = false
+    @ObservationIgnored public var onFailure: (() -> Void)?
     public private(set) var isSettled = true
     public private(set) var hasText = false
 
     private let library: any NoteStore
     private let quiet: Duration
+    private let retryDelay: Duration
     private let onCreated: ((LibraryEntry) -> Void)?
     private var phase: Phase
     private var timer: Task<Void, Never>?
     private var active: Task<Void, Never>?
+    private var retrying: Task<Void, Never>?
     private var isShowing = false
     private var isEditing = false
     private var isFollowing = false
@@ -94,10 +97,11 @@ public final class Draft {
 
     public init(
         library: any NoteStore, id: Item.ID, initial: (text: String, version: Data)? = nil, isGone: Bool = false,
-        quiet: Duration = .milliseconds(600)
+        quiet: Duration = .milliseconds(600), retryDelay: Duration = .seconds(5)
     ) {
         self.library = library
         self.quiet = quiet
+        self.retryDelay = retryDelay
         self.onCreated = nil
         phase = if let initial { .open(id, version: initial.version) } else if isGone { .gone(id) } else { .loading(id) }
         if let initial {
@@ -106,11 +110,12 @@ public final class Draft {
     }
 
     public init(
-        library: any NoteStore, initialTags: [String] = [], quiet: Duration = .milliseconds(600),
+        library: any NoteStore, initialTags: [String] = [], quiet: Duration = .milliseconds(600), retryDelay: Duration = .seconds(5),
         onCreated: ((LibraryEntry) -> Void)? = nil
     ) {
         self.library = library
         self.quiet = quiet
+        self.retryDelay = retryDelay
         self.onCreated = onCreated
         phase = .new
         pendingTags = initialTags
@@ -153,10 +158,18 @@ public final class Draft {
     public func addPicture(_ data: Data) async -> String? {
         guard let picture = try? await CatchEncoder.encode(picture: data) else { return nil }
         defer { try? FileManager.default.removeItem(at: picture.file) }
+        return await add { [library] in try await library.addPicture(picture, to: $0) }
+    }
+
+    func copyPicture(_ file: FileID) async -> String? {
+        await add { [library] in try await library.copyPicture(file, to: $0) }
+    }
+
+    private func add(_ picture: (Item.ID) async throws -> String) async -> String? {
         timer?.cancel()
         await serialize { await self.save(evenIfEmpty: true) }
         guard let id, !isGone else { return nil }
-        let name = try? await library.addPicture(picture, to: id)
+        let name = try? await picture(id)
         if !isFollowing {
             await stopEditing()
         }
@@ -178,6 +191,18 @@ public final class Draft {
             if !Task.isCancelled {
                 await flush()
             }
+        }
+    }
+
+    private func saveLater() {
+        guard retrying == nil else { return }
+        onFailure?()
+        retrying = Task {
+            while !isSettled, !isGone, !isBeingDeleted {
+                try? await Task.sleep(for: retryDelay)
+                await flush()
+            }
+            retrying = nil
         }
     }
 
@@ -209,7 +234,7 @@ public final class Draft {
                     return
                 }
             } catch {
-                return
+                return saveLater()
             }
         }
         while case .open(let id, let base) = phase, !isSettled {
@@ -226,7 +251,7 @@ public final class Draft {
             } catch LibraryError.unknownItem {
                 return markGone()
             } catch {
-                return
+                return saveLater()
             }
         }
     }

@@ -93,6 +93,12 @@ public final class RemoteNotes: NoteStore {
         return name
     }
 
+    public func copyPicture(_ file: FileID, to item: Item.ID) async throws -> String {
+        let request = HelperNoteRequest.copyPicture(itemID: item.rawValue, fileID: file.rawValue)
+        guard case .addedPicture(let name) = await ask(request) else { throw Failure() }
+        return name
+    }
+
     public func pictures(of id: Item.ID) async throws -> [String: EditorPicture] {
         guard case .pictures(let pictures) = await ask(.pictures(itemID: id.rawValue)) else { throw Failure() }
         return Self.named(pictures, of: id)

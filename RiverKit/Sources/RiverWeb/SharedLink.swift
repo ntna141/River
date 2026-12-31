@@ -4,11 +4,13 @@ import UniformTypeIdentifiers
 public struct SharedLink: Sendable {
     public let url: URL
     public let page: ExtractedPage?
+    public let notes: String
 
-    init?(_ url: URL, page: ExtractedPage? = nil) {
+    init?(_ url: URL, page: ExtractedPage? = nil, notes: String = "") {
         guard url.isWebURL else { return nil }
         self.url = url
         self.page = SocialPost(url) == nil ? page : nil
+        self.notes = notes
     }
 
     init?(text: String) {
@@ -18,10 +20,35 @@ public struct SharedLink: Sendable {
             return
         }
         guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue),
-              let url = detector.matches(in: text, range: NSRange(text.startIndex..., in: text))
-                .compactMap(\.url).first(where: \.isWebURL)
+              let match = detector.matches(in: text, range: NSRange(text.startIndex..., in: text))
+                .first(where: { $0.url?.isWebURL == true }),
+              let url = match.url
         else { return nil }
-        self.init(url)
+        self.init(url, notes: Self.surroundingNotes(in: text, removing: match.range))
+    }
+
+    private static func surroundingNotes(in text: String, removing range: NSRange) -> String {
+        guard let swiftRange = Range(range, in: text) else { return "" }
+        var remainder = text
+        remainder.removeSubrange(swiftRange)
+        let lines = remainder
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { line -> String in
+                String(line)
+                    .replacing(#/[ \t]{2,}/#, with: " ")
+                    .replacing(#/[ \t]+([.,;!?])/#) { String($0.output.1) }
+                    .trimmingCharacters(in: .whitespaces)
+            }
+        let collapsed = lines.joined(separator: "\n")
+            .replacing(#/\n{3,}/#, with: "\n\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacing(#/^[—–\-:]+\s*/#, with: "")
+            .replacing(#/\s*[—–\-:]+$/#, with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard collapsed.contains(where: { $0.isLetter || $0.isNumber }) else { return "" }
+        return collapsed
     }
 
     init?(results: [String: Any]) {

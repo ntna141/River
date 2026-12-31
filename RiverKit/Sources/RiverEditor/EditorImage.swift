@@ -15,4 +15,6 @@ public struct EditorImage: Equatable, Sendable {
 
 public typealias EditorImageAdder = @MainActor (Data) async -> String?
 
+public typealias EditorImageCopier = @MainActor (_ id: String) async -> String?
+
 public typealias EditorImageLoader = @Sendable (_ name: String, _ maxSide: Int) async -> (data: Data, type: String)?

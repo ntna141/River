@@ -17,6 +17,8 @@ extension EditorPageTests {
         var shownCount = 0
         var added: [Data] = []
         var addImage: @MainActor (Data) async -> String? = { _ in nil }
+        var copied: [String] = []
+        var copyImage: @MainActor (String) async -> String? = { _ in nil }
         let controller = MarkdownEditor.Controller()
         let stage = EditorStage()
     }
@@ -34,6 +36,10 @@ extension EditorPageTests {
                         addImage: { data in
                             desk.added.append(data)
                             return await desk.addImage(data)
+                        },
+                        copyImage: { image in
+                            desk.copied.append(image)
+                            return await desk.copyImage(image)
                         },
                         controller: desk.controller, prepared: desk.prepared
                     ) { desk.shownCount += 1 }
@@ -104,6 +110,69 @@ extension EditorPageTests {
             """,
             arguments: ["contents": contents, "words": words], in: nil, contentWorld: .page
         )
+    }
+
+    private func paste(_ types: [String: String], in view: EditorWebView) async throws {
+        _ = try await view.callAsyncJavaScript(
+            """
+            const data = new DataTransfer()
+            for (const [type, text] of Object.entries(types)) data.setData(type, text)
+            river.view.contentDOM.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))
+            """,
+            arguments: ["types": types], in: nil, contentWorld: .page
+        )
+    }
+
+    @Test func aPictureCopiedFromOneNoteIsCopiedIntoTheNext() async throws {
+        let first = Desk()
+        first.text = "Look\n\n![](image-1.png)"
+        first.images = ["image-1.png": EditorImage(id: "picture-one", size: nil)]
+        let from = try await openNote(first)
+        let taken = try #require(try await from.callAsyncJavaScript(
+            """
+            river.view.focus()
+            river.view.dispatch({ selection: { anchor: 0, head: river.view.state.doc.length } })
+            await new Promise((done) => setTimeout(done, 100))
+            getSelection().selectAllChildren(river.view.contentDOM)
+            const data = new DataTransfer()
+            const event = new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true })
+            river.view.contentDOM.dispatchEvent(event)
+            return Object.fromEntries(data.types.map((type) => [type, data.getData(type)]))
+            """, in: nil, contentWorld: .page
+        ) as? [String: String])
+        try await finish(first)
+
+        let second = Desk()
+        second.text = ""
+        second.copyImage = { _ in "image-2.png" }
+        let view = try await openNote(second)
+        try await paste(taken, in: view)
+        #expect(try await eventually { second.text == "Look\n\n![](image-2.png)" }, "\(taken) \(second.text)")
+        #expect(second.copied == ["picture-one"])
+        try await finish(second)
+    }
+
+    @Test func formattedTextIsPastedAsMarkdown() async throws {
+        let desk = Desk()
+        desk.text = ""
+        let view = try await openNote(desk)
+        try await paste([
+            "text/plain": "Plan Eggs and milk", "text/html": "<h2>Plan</h2><ul><li><b>Eggs</b> and <a href='https://a.com'>milk</a></li></ul>",
+        ], in: view)
+        #expect(try await eventually { desk.text == "## Plan\n\n- **Eggs** and [milk](https://a.com)" }, "\(desk.text)")
+        try await finish(desk)
+    }
+
+    @Test func turningBoldOffLeavesNoMarks() async throws {
+        let desk = Desk()
+        desk.text = ""
+        let view = try await openNote(desk)
+        for step in ["river.wrap('**')", "river.view.dispatch(river.view.state.replaceSelection('loud'))", "river.wrap('**')",
+                     "river.view.dispatch(river.view.state.replaceSelection(' quiet'))"] {
+            _ = try await view.callAsyncJavaScript(step, in: nil, contentWorld: .page)
+        }
+        #expect(try await eventually { desk.text == "**loud** quiet" }, "\(desk.text)")
+        try await finish(desk)
     }
 
     @Test func pastedImagesAppearWhereTheyWerePastedOnceTheyAreKnown() async throws {

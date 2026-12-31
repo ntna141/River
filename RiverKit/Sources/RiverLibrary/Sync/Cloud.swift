@@ -84,8 +84,13 @@ enum Cloud {
             }
             outcome.changes.saveRecords += confirmed.unblocked.map(\.recordID)
         }
+        let isReset = failedSaves.contains { isDataReset($0.1) }
+        if isReset {
+            outcome.changes = try dataReset(db).changes
+        }
         for (recordID, error) in failedSaves {
             guard let key = CloudKey(recordID) else { continue }
+            if isReset, error.code == .zoneNotFound { continue }
             let info = try CloudStore.info(db, key)
             switch error.code {
             case .serverRecordChanged:
@@ -150,6 +155,10 @@ enum Cloud {
         var outcome = Outcome()
         try zoneDeleted(db, &outcome)
         return outcome
+    }
+
+    private static func isDataReset(_ error: CKError) -> Bool {
+        error.code == .zoneNotFound && (error.userInfo[CKErrorUserDidResetEncryptedDataKey] as? NSNumber)?.boolValue == true
     }
 
     static func dataReset(_ db: Database) throws -> Outcome {

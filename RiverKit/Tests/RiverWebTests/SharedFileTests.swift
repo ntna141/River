@@ -187,7 +187,7 @@ import UniformTypeIdentifiers
         let pending = job
         job.state = .processing
         try await library.updateDownload(job, replacing: pending)
-        let picker = await PhotoImporter(library: library)
+        let picker = await PhotoImporter(queue: queue)
         await picker.start([{ data }])
         await picker.wait()
         #expect(try await queue.processFiles() == 0)
@@ -357,4 +357,64 @@ import UniformTypeIdentifiers
         #expect(try await queue.jobs().map(\.id) == [link.id])
         #expect(try await library.items().map(\.kind) == [.picture])
     }
+
+    @Test func aFileThatCrashesRepeatedlyFailsInsteadOfLooping() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try Library(directory: root)
+        let poisoned = try image(300)
+        let healthy = try image(600)
+        let ids = try await ImportQueue(library: library).enqueueFiles([.init(file: staged(poisoned)), .init(file: staged(healthy))])
+        let poisonedID = try #require(ids.first)
+        let counter = Counter()
+        let crashing = ImportQueue(library: library, links: LinkDownloads(library: library), processFile: { job, library in
+            if job.id == poisonedID {
+                await counter.increment()
+                return false
+            }
+            return try await FileImport.process(job, in: library)
+        })
+
+        for _ in 0..<ImportQueue.maxFileAttempts {
+            #expect(try await crashing.processFiles(limit: 1) == 0)
+        }
+        #expect(await counter.value == ImportQueue.maxFileAttempts)
+        #expect(try await crashing.processFiles() == 1)
+        #expect(await counter.value == ImportQueue.maxFileAttempts)
+        #expect(try await library.items().count == 1)
+        #expect(try await crashing.jobs().map(\.failed) == [true])
+
+        let recovered = ImportQueue(library: library)
+        try await recovered.retry(poisonedID)
+        #expect(try await library.items().count == 2)
+        #expect(try await recovered.jobs().isEmpty)
+    }
+
+    @Test func cancellingAFileImportDoesNotBurnCrashAttempts() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try Library(directory: root)
+        try await ImportQueue(library: library).enqueueFiles([.init(file: staged(image()))])
+
+        for _ in 0..<(ImportQueue.maxFileAttempts + 1) {
+            let (started, signal) = AsyncStream.makeStream(of: Void.self)
+            let queue = ImportQueue(library: library, links: LinkDownloads(library: library), processFile: { _, _ in
+                signal.yield()
+                try await Task.sleep(for: .seconds(30))
+                return false
+            })
+            let work = Task { try await queue.processFiles() }
+            var iterator = started.makeAsyncIterator()
+            _ = await iterator.next()
+            work.cancel()
+            await #expect(throws: CancellationError.self) { try await work.value }
+        }
+
+        let resumed = ImportQueue(library: library)
+        #expect(try await resumed.processFiles() == 1)
+        #expect(try await library.items().count == 1)
+    }
+}
+
+private actor Counter {
+    var value = 0
+    func increment() { value += 1 }
 }

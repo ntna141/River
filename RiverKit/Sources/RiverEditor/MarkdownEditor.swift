@@ -15,6 +15,7 @@ public struct MarkdownEditor: View {
         bottomInset: CGFloat = 120,
         loadImage: EditorImageLoader? = nil,
         addImage: @escaping EditorImageAdder,
+        copyImage: EditorImageCopier? = nil,
         controller: Controller,
         prepared: PreparedEditor? = nil,
         shown: @escaping () -> Void
@@ -31,6 +32,7 @@ public struct MarkdownEditor: View {
             bottomInset: bottomInset,
             loadImage: loadImage,
             addImage: addImage,
+            copyImage: copyImage,
             controller: controller,
             prepared: prepared,
             shown: shown

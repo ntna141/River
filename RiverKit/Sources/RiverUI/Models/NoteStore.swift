@@ -10,6 +10,7 @@ public protocol NoteStore: AnyObject, Sendable {
     ) async throws -> (text: String, version: Data, typedVersion: Data)
     func addNote(_ text: String, tags: Set<String>) async throws -> (entry: LibraryEntry, text: String, version: Data)
     func addPicture(_ picture: EncodedCatch, to item: Item.ID) async throws -> String
+    func copyPicture(_ file: FileID, to item: Item.ID) async throws -> String
     func pictures(of id: Item.ID) async throws -> [String: EditorPicture]
     func files(of id: Item.ID) async throws -> [FileInfo]
     func capturedText(of id: Item.ID, preferred: FileID?) async throws -> (file: FileID, text: String)?

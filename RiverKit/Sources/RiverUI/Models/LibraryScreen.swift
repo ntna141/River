@@ -3,6 +3,7 @@ import RiverLibrary
 public struct LibraryScreen: Equatable {
     public enum Question: Hashable, Sendable {
         case delete(Set<Item.ID>)
+        case deleteTag(String)
         case discard
     }
 
@@ -54,7 +55,7 @@ public struct LibraryScreen: Equatable {
         switch next {
         case .selectionTags, .question(.discard):
             guard isSelecting else { return }
-        case .add, .importing, .photos, .cardTags, .question(.delete):
+        case .add, .importing, .photos, .cardTags, .question(.delete), .question(.deleteTag):
             break
         }
         panel = next
@@ -138,6 +139,17 @@ public struct LibraryScreen: Equatable {
         guard case .question(.delete(let ids)) = panel else { return [] }
         panel = nil
         return ids
+    }
+
+    public mutating func requestDelete(tag: String) {
+        closePanel()
+        panel = .question(.deleteTag(tag))
+    }
+
+    public mutating func confirmTagDelete() -> String? {
+        guard case .question(.deleteTag(let tag)) = panel else { return nil }
+        panel = nil
+        return tag
     }
 
     public mutating func dismissQuestion() {

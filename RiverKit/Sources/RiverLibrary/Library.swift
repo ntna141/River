@@ -2,6 +2,7 @@ public import CoreGraphics
 public import Foundation
 import GRDB
 import os
+import UniformTypeIdentifiers
 
 let log = Logger(subsystem: "River", category: "Library")
 
@@ -924,13 +925,16 @@ public actor Library {
     }
 
     public func syncNow() async throws {
-        try await sync?.syncNow()
+        guard let sync else { return }
+        try await ExpiringActivity.run("Syncing the library") { try await sync.syncNow() }
     }
 
     package func pushChanges() async throws -> Bool {
         guard let sync else { return false }
-        try await sync.sendNow()
-        return try await cloudPending() == CloudChanges()
+        return try await ExpiringActivity.run("Uploading changes") {
+            try await sync.sendNow()
+            return try await self.cloudPending() == CloudChanges()
+        }
     }
 
     private static func version(_ database: DatabasePool) throws -> Int64 {
@@ -1012,6 +1016,18 @@ public actor Library {
         return name
     }
 
+    public func copyPicture(_ file: FileID, to item: Item.ID) async throws -> String {
+        guard let stored = try await database.read({ try Files.file($0, file) }) else { throw LibraryError.unknownFile(file) }
+        guard let source = try await files(of: stored.item).first(where: { $0.id == file }) else { throw LibraryError.unknownFile(file) }
+        let contents: URL? = if case .local(let url, _) = source.contents { url } else { nil }
+        let name = try NotePicture.name(for: UTType(stored.type) ?? .heic, besides: fileNames(of: item))
+        let copy = try addFile(to: item, name: name, type: stored.type, contents: contents, preview: source.preview)
+        if let crop = stored.crop {
+            try setCrop(crop, of: copy)
+        }
+        return name
+    }
+
     public nonisolated func files(of item: Item.ID) async throws -> [FileInfo] {
         try await database.read { try Files.of($0, item: item, location: self.location) }
     }
@@ -1048,6 +1064,20 @@ public actor Library {
                 throw LibraryError.unknownFile(file)
             }
             try change(db, stored.item) { try $0.setFileText(text, of: file, page: page) }
+        }
+    }
+
+    func beginReading(_ unread: UnreadFile) throws {
+        try write(announcing: false, syncing: false) { db in
+            guard try Files.exists(db, unread.file) else { return }
+            try unread.begin(db)
+        }
+    }
+
+    func cancelReading(_ unread: UnreadFile) throws {
+        try write(announcing: false, syncing: false) { db in
+            guard try Files.exists(db, unread.file) else { return }
+            try unread.cancel(db)
         }
     }
 

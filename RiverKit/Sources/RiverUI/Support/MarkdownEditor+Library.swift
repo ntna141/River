@@ -16,6 +16,7 @@ extension MarkdownEditor {
         library: Library? = nil,
         loadThumbnail: EditorThumbnailLoader? = nil,
         addPicture: @escaping EditorImageAdder,
+        copyPicture: EditorImageCopier? = nil,
         controller: Controller,
         prepared: PreparedEditor? = nil,
         shown: @escaping () -> Void
@@ -32,6 +33,7 @@ extension MarkdownEditor {
             bottomInset: bottomInset,
             loadImage: EditorPicture.loader(for: pictures, library: library, loadThumbnail: loadThumbnail),
             addImage: addPicture,
+            copyImage: copyPicture,
             controller: controller,
             prepared: prepared,
             shown: shown

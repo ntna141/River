@@ -23,10 +23,10 @@ public struct CloseButton: View {
 
 public struct SheetHeader: View {
     public let title: String
-    public let close: () -> Void
+    public let close: (() -> Void)?
     public var isEscapeOn = true
 
-    public init(title: String, close: @escaping () -> Void, isEscapeOn: Bool = true) {
+    public init(title: String, close: (() -> Void)?, isEscapeOn: Bool = true) {
         self.title = title
         self.close = close
         self.isEscapeOn = isEscapeOn
@@ -40,7 +40,9 @@ public struct SheetHeader: View {
                 .foregroundStyle(Palette.ink)
                 .lineLimit(1)
             Spacer(minLength: 12)
-            CloseButton(action: close, isEscapeOn: isEscapeOn)
+            if let close {
+                CloseButton(action: close, isEscapeOn: isEscapeOn)
+            }
         }
         .padding(EdgeInsets(top: 20, leading: 24, bottom: 12, trailing: 24))
     }
@@ -298,6 +300,29 @@ public struct ConfirmDialog: View {
                 isShown = true
             }
         }
+    }
+}
+
+public struct TagDeleteDialog: View {
+    private let tag: String
+    private let cancel: () -> Void
+    private let confirm: () -> Void
+
+    public init(tag: String, cancel: @escaping () -> Void, confirm: @escaping () -> Void) {
+        self.tag = tag
+        self.cancel = cancel
+        self.confirm = confirm
+    }
+
+    public var body: some View {
+        ConfirmDialog(
+            title: "Delete #\(tag)?",
+            detail: "It comes off every item that has it. The items stay in your library. This cannot be undone.",
+            confirmTitle: "Delete",
+            isDestructive: true,
+            cancel: cancel,
+            confirm: confirm
+        )
     }
 }
 

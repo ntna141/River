@@ -223,4 +223,68 @@ import Testing
         #expect(again.text.isEmpty)
         #expect(await seen.all == ["page", "page"])
     }
+
+    @Test func aFileThatCrashesRepeatedlyIsSkippedAndStillEmbedded() async throws {
+        try await withLibrary { library, directory in
+            let poisoned = try await FileImport.store(try pdf([.scan("poison")], in: directory), in: library)
+            let healthy = try await FileImport.store(try pdf([.scan("healthy")], in: directory), in: library)
+            let poisonedFile = try #require(try await library.files(of: poisoned).original?.id)
+
+            for _ in 0..<UnreadFile.maxAttempts {
+                let next = try #require(try await library.read { try UnreadFile.first($0, skipping: []) })
+                let target = next.file == poisonedFile
+                    ? next
+                    : UnreadFile(
+                        item: poisoned, file: poisonedFile, type: .pdf, isNew: true, next: 0, recognized: 0, saved: [:]
+                    )
+                try await library.beginReading(target)
+            }
+
+            let seen = Embedded()
+            await library.startReading { _ in
+                await seen.add(["page"])
+                return "Lantern"
+            }
+            #expect(try await eventually { try await library.search("lantern").map(\.id) == [healthy] })
+            #expect(try await isRead(library))
+            #expect(await seen.all == ["page"])
+
+            await library.startEmbedding(with: fakeEmbedder())
+            await library.flushEmbedding()
+            #expect(try await library.waiting(model: "fake") == 0)
+        }
+    }
+
+    @Test func cancellingAFileReadDoesNotBurnCrashAttempts() async throws {
+        try await withLibrary { library, directory in
+            try await FileImport.store(try pdf([.scan("words")], in: directory), in: library)
+            for _ in 0..<(UnreadFile.maxAttempts + 1) {
+                let (started, signal) = AsyncStream.makeStream(of: Void.self)
+                let reader = FileReader(library: library) { _ in
+                    signal.yield()
+                    try await Task.sleep(for: .seconds(30))
+                    return "Never"
+                }
+                await reader.start(listeningTo: library.updates())
+                var iterator = started.makeAsyncIterator()
+                _ = await iterator.next()
+                await reader.stop()
+            }
+            await library.startReading { _ in "Lantern" }
+            #expect(try await eventually { try await library.search("lantern").count == 1 })
+        }
+    }
+
+    @Test func theAttemptsUpgradeKeepsExistingFileReadingRows() throws {
+        let queue = try DatabaseQueue()
+        try Schema.migrator.migrate(queue, upTo: "20261229120000_edited")
+        try queue.write { db in
+            try db.execute(sql: "PRAGMA defer_foreign_keys = ON; INSERT INTO items (id, snapshot, version) VALUES ('item', x'', x'')")
+            try db.execute(sql: "INSERT INTO files (id, item_id, name, type) VALUES ('f', 'item', 'a.pdf', 'com.adobe.pdf')")
+            try db.execute(sql: "INSERT INTO file_reading (file_id, next, recognized, finished) VALUES ('f', 2, 1, 0)")
+        }
+        try Schema.migrator.migrate(queue)
+        let attempts = try queue.read { try Int.fetchOne($0, sql: "SELECT attempts FROM file_reading WHERE file_id = 'f'") }
+        #expect(attempts == 0)
+    }
 }

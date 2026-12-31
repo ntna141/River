@@ -37,12 +37,19 @@ struct SettingsView: View {
     @AppStorage(PreferenceKey.librarySide) private var librarySide = PaneEdge.trailing
     @State private var permissions = Permissions()
 
+    private static var tallest: CGFloat { max(320, (NSScreen.main?.visibleFrame.height ?? 900) - 160) }
+
     var body: some View {
         VStack(spacing: 0) {
             if let close {
                 SheetHeader(title: "Settings", close: close, isEscapeOn: !shortcuts.isRecording)
             }
-            rows
+            ScrollView {
+                rows
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: Self.tallest)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .frame(width: 520)
         .background(Palette.raised)
@@ -54,7 +61,10 @@ struct SettingsView: View {
 
     private var rows: some View {
         VStack(alignment: .leading, spacing: 22) {
-            SettingsGroup(note: river?.searchModelFailure) {
+            if let queue, !imports.jobs.isEmpty {
+                ImportRows(imports, queue: queue)
+            }
+            SettingsGroup(note: river?.settingsNote) {
                 SettingsRow("Appearance", symbol: "circle.lefthalf.filled") {
                     Segments(options: Appearance.allCases.map { ($0, $0.title) }, selection: $appearance)
                         .frame(width: 204)
@@ -71,6 +81,7 @@ struct SettingsView: View {
                     .help("Keeps your library in sync across devices")
                     SearchModelsRow(river: river)
                     RecentlyDeletedRow(library: river.library)
+                    ExportRow(library: river.library)
                     SettingsRow("Command Line", status: commandLine.failure, symbol: "terminal") {
                         Toggle("Command Line", isOn: Binding(get: { commandLine.isOn }, set: { commandLine.turn(on: $0) }))
                             .toggleStyle(.switch)
@@ -87,9 +98,6 @@ struct SettingsView: View {
                             .disabled(!updates.canCheck)
                     }
                 }
-            }
-            if let queue, !imports.jobs.isEmpty {
-                ImportRows(imports, queue: queue)
             }
             SettingsGroup("Shortcuts") {
                 SettingsRow("Capture Window", symbol: "viewfinder") {
@@ -140,6 +148,7 @@ struct SettingsView: View {
                     }
                 }
             }
+            AboutLinks()
         }
         .padding(EdgeInsets(top: close == nil ? 24 : 10, leading: 24, bottom: 24, trailing: 24))
         .fixedSize(horizontal: false, vertical: true)
