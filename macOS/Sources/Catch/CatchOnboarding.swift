@@ -93,15 +93,15 @@ struct CatchOnboarding: View {
             }
         }
         .onChange(of: trial.caught) { _, caught in
-            guard caught != nil, stage == .page else { return }
-            comeBackSoon()
-        }
-    }
-
-    private func comeBackSoon() {
-        Task {
-            try? await Task.sleep(for: .seconds(1.4))
-            comeBack()
+            guard let caught, stage == .page else { return }
+            Task {
+                try? await Task.sleep(for: .seconds(1.4))
+                if !caught.isPage {
+                    comeBack()
+                } else if stage == .page {
+                    stage = stage.following
+                }
+            }
         }
     }
 
@@ -171,14 +171,16 @@ struct CatchOnboarding: View {
                     Text("Press \(key) outside River.")
                 }
             } status: {
-                VStack(alignment: .leading, spacing: 10) {
-                    caught
-                    if trial.caught == nil {
-                        ShortcutRecorder(shortcuts: shortcuts, target: .capture, title: "Change shortcut")
-                    }
-                }
+                caught
             } footer: {
-                goOn(when: trial.caught != nil)
+                if chrome.hasBrowser, trial.caught == nil, !trial.passed.contains(.page) {
+                    Spacer()
+                    Button("Open Chrome") { chrome.open(ChromeExtension.example) }
+                        .buttonStyle(.raised)
+                        .keyboardShortcut(.defaultAction)
+                } else {
+                    goOn(when: trial.caught != nil)
+                }
             }
         case .sorting:
             Card(title: "Sorting", step: stage.progress) {
@@ -196,15 +198,10 @@ struct CatchOnboarding: View {
             Card(title: "Search", step: stage.progress) {
                 EmptyView()
             } status: {
-                VStack(alignment: .leading, spacing: 20) {
-                    Steps(rows: [
-                        Step(Text("Press \(bold(shortcuts[.search].label))"), isDone: trial.isSearchOpen),
-                        Step(Text("Type a few words"), isDone: trial.hasSearched),
-                    ])
-                    if !trial.isSearchOpen {
-                        ShortcutRecorder(shortcuts: shortcuts, target: .search, title: "Change shortcut")
-                    }
-                }
+                Steps(rows: [
+                    Step(Text("Press \(bold(shortcuts[.search].label))"), isDone: trial.isSearchOpen),
+                    Step(Text("Type a few words"), isDone: trial.hasSearched),
+                ])
             } footer: {
                 goOn(when: trial.hasSearched)
             }
@@ -212,15 +209,10 @@ struct CatchOnboarding: View {
             Card(title: "Note", step: stage.progress) {
                 EmptyView()
             } status: {
-                VStack(alignment: .leading, spacing: 20) {
-                    Steps(rows: [
-                        Step(Text("Press \(bold(shortcuts[.note].label))"), isDone: trial.isNoteOpen),
-                        Step(Text("Write something"), isDone: trial.isNoteWritten),
-                    ])
-                    if !trial.isNoteOpen {
-                        ShortcutRecorder(shortcuts: shortcuts, target: .note, title: "Change shortcut")
-                    }
-                }
+                Steps(rows: [
+                    Step(Text("Press \(bold(shortcuts[.note].label))"), isDone: trial.isNoteOpen),
+                    Step(Text("Write something"), isDone: trial.isNoteWritten),
+                ])
             } footer: {
                 goOn(when: trial.isNoteWritten)
             }
@@ -228,12 +220,7 @@ struct CatchOnboarding: View {
             Card(title: "Continue", step: stage.progress) {
                 Text("Reopen what you left.")
             } status: {
-                VStack(alignment: .leading, spacing: 20) {
-                    Steps(rows: [Step(Text("Press \(bold(shortcuts[.notch].label))"), isDone: trial.hasResumed)])
-                    if !trial.hasResumed {
-                        ShortcutRecorder(shortcuts: shortcuts, target: .notch, title: "Change shortcut")
-                    }
-                }
+                Steps(rows: [Step(Text("Press \(bold(shortcuts[.notch].label))"), isDone: trial.hasResumed)])
             } footer: {
                 goOn(when: trial.hasResumed)
             }
@@ -272,19 +259,11 @@ struct CatchOnboarding: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
-        } else {
-            VStack(alignment: .leading, spacing: 10) {
-                if chrome.hasBrowser {
-                    Button("Open an example", systemImage: "arrow.up.right") { chrome.open(ChromeExtension.example) }
-                        .buttonStyle(.raised)
-                }
-                if let miss = trial.miss {
-                    Text(miss == .pageNotRead ? "Couldn't read it. Try again." : "Still getting ready.")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+        } else if let miss = trial.miss {
+            Text(miss == .pageNotRead ? "Couldn't read it. Try again." : "Still getting ready.")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

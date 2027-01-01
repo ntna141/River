@@ -8,7 +8,6 @@ import SwiftUI
 struct ShortcutRecorder: View {
     let shortcuts: ShortcutStore
     let target: ShortcutAction
-    var title: String?
     @State private var monitor = ShortcutMonitor()
 
     private var current: HotKey {
@@ -47,7 +46,7 @@ struct ShortcutRecorder: View {
                     .help("Press a shortcut, hold and let go of two or more modifier keys, tap one of them twice, or press Esc to cancel")
             } else {
                 Button(action: start) {
-                    Text(title ?? current.label)
+                    Text(current.label)
                         .font(Control.strong)
                         .foregroundStyle(Palette.body)
                         .lineLimit(1)

@@ -95,7 +95,7 @@ struct CaptureSheet: View {
         }
         .overlayPreferenceValue(CaptureControlKey.self) { controls in
             if isOnTour {
-                CaptureTourTips(tour: tour, controls: controls, hasNotes: hasWritten, showsText: session.showsText)
+                CaptureTourRing(tour: tour, controls: controls, hasNotes: hasWritten, showsText: session.showsText)
             }
         }
         .deleteQuestion(session, delete: delete)

@@ -62,9 +62,9 @@ struct LibraryView: View {
                 paneContent(for: pane, at: index)
             }
             .background(Palette.page.ignoresSafeArea())
-            .disabled(isCovered)
-            .allowsHitTesting(!isConfirming && !isCovered)
-            .accessibilityHidden(isConfirming || isCovered)
+            .disabled(isOutOfReach)
+            .allowsHitTesting(!isConfirming && !isOutOfReach)
+            .accessibilityHidden(isConfirming || isOutOfReach)
             if let question = screen.question {
                 dialogView(question)
                     .background(EscapeKey(isEnabled: true) { screen.dismissQuestion() })
@@ -125,7 +125,7 @@ struct LibraryView: View {
             }
         }
         .onChange(of: tour.step) { old, step in
-            guard step != .made, step != .editor else { return }
+            guard tour.writing == nil else { return }
             showWholeLibrary()
             if old == .editor, step == .open, let item = tour.item {
                 openItem(item)
@@ -666,6 +666,10 @@ struct LibraryView: View {
         screen.question != nil
     }
 
+    private var isOutOfReach: Bool {
+        isCovered && tour.writing == nil
+    }
+
     private var isBlocked: Bool {
         pages.sheet != nil || isConfirming || isCovered
     }
@@ -912,7 +916,7 @@ struct LibraryView: View {
             }
         }
         .background { closeSplitKey(isEnabled: pages.page != nil) }
-        .disabled(isCovered)
+        .disabled(isOutOfReach)
         .id(page.id)
     }
 
@@ -1357,7 +1361,7 @@ struct LibraryView: View {
                         model.releaseUpdates()
                         return
                     }
-                    tour.madeNote(from: entry.id)
+                    tour.madeNote(note.id, from: entry.id)
                     pages.closeSheet()
                     show(.prepared(article), duration: 0.18)
                     model.releaseUpdates(after: .milliseconds(220))

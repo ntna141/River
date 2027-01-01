@@ -44,6 +44,7 @@ struct ArticleView: View {
     @Environment(CaptureTour.self) private var tour
     @State private var session: NoteSession
     @State private var width: CGFloat = 0
+    @State private var pageFrame = CGRect.zero
 
     private static let column: CGFloat = 660
     private static let narrow: CGFloat = 600
@@ -106,6 +107,7 @@ struct ArticleView: View {
     var body: some View {
         VStack(spacing: 0) {
             topBar
+                .disabled(isOnTour)
             if draft.isGone {
                 ContentUnavailableView("This note is gone", systemImage: "trash")
                     .frame(maxHeight: .infinity)
@@ -121,7 +123,9 @@ struct ArticleView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.leading, gutter)
                 .padding(.trailing, chrome.pane?.corner?.inset ?? gutter)
+                .disabled(isOnTour)
                 page
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pageFrame = $0 }
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -139,6 +143,7 @@ struct ArticleView: View {
         .overlay(alignment: .bottom) {
             if draft.isLoaded && !draft.isGone && isKey {
                 tools
+                    .disabled(isOnTour)
                     .transition(.bar())
             }
         }
@@ -152,15 +157,25 @@ struct ArticleView: View {
         .onAppear { note.reportFailures(to: toast) }
         .task { await note.follow() }
         .task { await note.loadSources() }
-        .task(id: tour.step) { await pointAtWords() }
+        .onChange(of: isOnTour ? pageFrame : nil, initial: true) { _, frame in
+            if let frame {
+                tour.page = frame
+            }
+        }
+        .task(id: isOnTour) { await startWriting() }
     }
 
-    private func pointAtWords() async {
+    private var isOnTour: Bool {
+        tour.writing != nil && note.entry?.id == tour.writing
+    }
+
+    private func startWriting() async {
         var last: CGRect?
-        while !Task.isCancelled, tour.step == .editor, let item = tour.item, note.entry?.id == item {
+        while !Task.isCancelled, isOnTour {
             let words = await controller.revealText()
-            if !Task.isCancelled, words == last, words != tour.words {
-                tour.words = words
+            if words != nil, words == last {
+                controller.focus()
+                return
             }
             last = words
             try? await Task.sleep(for: .milliseconds(150))
@@ -213,7 +228,7 @@ struct ArticleView: View {
     private var page: some View {
         NotePage(
             session, library: library,
-            openCover: openCapture.map { open in
+            openCover: isOnTour ? nil : openCapture.map { open in
                 {
                     Task {
                         await draft.flush()
