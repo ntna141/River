@@ -51,7 +51,7 @@ struct MainHost: View {
                     OnboardingCover(size: CatchOnboarding.size) {
                         CatchOnboarding(
                             stage: $catchStage, chrome: appDelegate.chrome, trial: appDelegate.trial, practice: appDelegate.practice,
-                            shortcuts: appDelegate.shortcuts,
+                            shortcuts: appDelegate.shortcuts, commandLine: appDelegate.commandLine,
                             comeBack: appDelegate.showWindow
                         )
                     }

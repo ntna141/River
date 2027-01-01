@@ -37,24 +37,21 @@ public struct OptionsButton: View {
 public struct OptionsPanel: View {
     private let session: any ItemSession
     private let toast: Toast
-    private let edge: HorizontalEdge
 
-    public init(_ session: any ItemSession, toast: Toast, edge: HorizontalEdge = .trailing) {
+    public init(_ session: any ItemSession, toast: Toast) {
         self.session = session
         self.toast = toast
-        self.edge = edge
     }
 
     public var body: some View {
-        let corner = edge == .leading ? Alignment.bottomLeading : .bottomTrailing
-        ZStack(alignment: corner) {
+        ZStack(alignment: .bottomTrailing) {
             if session.isShowingOptions {
                 rows(for: session.shareContent)
                     .padding(Toolbar.padding)
                     .frame(width: 236)
                     .floating()
                     .padding(.bottom, Toolbar.gap)
-                    .transition(.bar(from: edge == .leading ? .bottomLeading : .bottomTrailing))
+                    .transition(.bar(from: .bottomTrailing))
             }
         }
     }

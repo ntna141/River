@@ -639,11 +639,6 @@ struct LibraryView: View {
                     sheet = nil
                     path.append(OpenArticle(id: UUID(), entry: note, initialTag: nil, focusTitle: false))
                     toast.show("Note created", symbol: "doc.text")
-                },
-                openEditor: {
-                    sheet = nil
-                    path.append(OpenArticle(id: UUID(), entry: entry, initialTag: nil, focusTitle: false))
-                    return true
                 }
             )
             .environment(toast)

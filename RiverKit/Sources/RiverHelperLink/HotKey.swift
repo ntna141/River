@@ -88,6 +88,11 @@ public struct HotKey: Codable, Equatable, Sendable {
             if contains(.command) { text += "⌘" }
             return text
         }
+
+        public var name: String {
+            [(Modifiers.control, "Control"), (.option, "Option"), (.shift, "Shift"), (.command, "Command")]
+                .filter { contains($0.0) }.map(\.1).joined(separator: " ")
+        }
     }
 
     public static let preferenceKey = "openShortcut"
@@ -130,11 +135,11 @@ public struct HotKey: Codable, Equatable, Sendable {
     }
 
     private var modifierSymbols: String {
-        doubleTap.map { $0.held + $0.tapped } ?? modifiers.symbols
+        doubleTap.map { $0.held + $0.tapped + $0.tapped } ?? modifiers.symbols
     }
 
-    public var doubleTap: (held: String, tapped: String)? {
-        doubled.map { (modifiers.subtracting($0).symbols, $0.symbols + $0.symbols) }
+    public var doubleTap: (held: String, tapped: String, name: String)? {
+        doubled.map { (modifiers.subtracting($0).symbols, $0.symbols, $0.name) }
     }
 
     public var keyLabel: String {

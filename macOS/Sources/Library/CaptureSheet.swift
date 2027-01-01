@@ -77,7 +77,7 @@ struct CaptureSheet: View {
                                 .frame(height: Self.footerHeight)
                         }
                     }
-                    .disabled(isOnTour && !tour.hasSeenEditor)
+                    .disabled(isOnTour && !hasWritten)
             }
             details
                 .frame(width: Self.side)
@@ -87,15 +87,15 @@ struct CaptureSheet: View {
         .frame(width: size.width, height: size.height)
         .overlay { OptionsDismissArea(session) }
         .overlay(alignment: .bottomTrailing) {
-            OptionsPanel(session, toast: toast, edge: .leading)
-                .frame(width: Self.room, alignment: .leading)
+            OptionsPanel(session, toast: toast)
+                .frame(width: Self.room, alignment: .trailing)
                 .confirming(toast)
                 .padding(.bottom, bottomPadding + Control.height)
                 .padding(.trailing, Self.inset)
         }
         .overlayPreferenceValue(CaptureControlKey.self) { controls in
             if isOnTour {
-                CaptureTourRing(tour: tour, controls: controls, hasNotes: hasWritten, showsText: session.showsText)
+                CaptureTourTips(controls: controls, hasNotes: hasWritten, showsText: session.showsText)
             }
         }
         .deleteQuestion(session, delete: delete)
@@ -133,7 +133,7 @@ struct CaptureSheet: View {
             }
         }
         .onAppear {
-            if isOnTour, !tour.hasSeenEditor, !hasWritten {
+            if isOnTour, !hasWritten {
                 focus = .notes
             }
         }
@@ -202,14 +202,10 @@ struct CaptureSheet: View {
                 .padding(.vertical, 24)
             CaptureNotes(session, focus: $focus)
                 .frame(maxHeight: .infinity)
-            HStack(spacing: 8) {
-                OptionsButton(session, in: .sheet)
-                    .disabled(isOnTour)
-                Spacer(minLength: 0)
-                EditorButton(session)
-                    .disabled(isOnTour && !hasWritten)
-            }
-            .padding(.top, 16)
+            OptionsButton(session, in: .sheet)
+                .disabled(isOnTour)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.top, 16)
         }
         .padding([.top, .horizontal], Self.inset)
         .padding(.bottom, bottomPadding)

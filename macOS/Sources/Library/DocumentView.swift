@@ -188,10 +188,10 @@ struct DocumentView: View {
                 .frame(maxHeight: .infinity)
                 .padding(.top, 24)
             HStack(spacing: 8) {
-                fileButtons
-                Spacer(minLength: 0)
-                EditorButton(session)
+                openButton
+                OptionsButton(session, in: .sheet)
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.top, 16)
         }
         .padding(EdgeInsets(top: 0, leading: 24, bottom: Self.footer, trailing: gutter))
@@ -206,8 +206,8 @@ struct DocumentView: View {
                 Spacer(minLength: 8)
                 if session.showsNotes {
                     Group {
-                        fileButtons
-                        EditorButton(session)
+                        OptionsButton(session, in: .sheet)
+                        openButton
                     }
                     .transition(.opacity)
                 }
@@ -235,8 +235,7 @@ struct DocumentView: View {
         )
     }
 
-    @ViewBuilder private var fileButtons: some View {
-        OptionsButton(session, in: .sheet)
+    @ViewBuilder private var openButton: some View {
         if let file = session.prepared.opened {
             Button("Open file", systemImage: "arrow.up.forward.app") { NSWorkspace.shared.open(file.url) }
                 .buttonStyle(.icon)
@@ -247,8 +246,8 @@ struct DocumentView: View {
     private var options: some View {
         OptionsDismissArea(session)
             .overlay(alignment: .bottomTrailing) {
-                OptionsPanel(session, toast: toast, edge: hasNotesBelow ? .trailing : .leading)
-                    .frame(width: Self.side - gutter - 24, alignment: hasNotesBelow ? .trailing : .leading)
+                OptionsPanel(session, toast: toast)
+                    .frame(width: Self.side - gutter - 24, alignment: .trailing)
                     .confirming(toast)
                     .padding(.bottom, hasNotesBelow ? notesHeight - 8 : Self.footer + Control.height)
                     .padding(.trailing, gutter)

@@ -22,7 +22,7 @@ enum Launch {
 
 struct RiverMacApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @AppStorage(PreferenceKey.catchOnboarding) private var catchStage = CatchStage.intro
+    @AppStorage(PreferenceKey.catchOnboarding) private var catchStage = CatchStage.download
 
     var body: some Scene {
         Window("River", id: "main") {

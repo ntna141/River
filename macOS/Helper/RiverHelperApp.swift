@@ -19,7 +19,7 @@ enum RiverHelperLaunch {
 final class HelperAppDelegate: NSObject, NSApplicationDelegate {
     private let frame = CatchFrame()
     private let popup = CatchPopup()
-    private lazy var tip = CatchTip { [weak self] in self?.send($0) }
+    private let tip = CatchTip()
     private let region = RegionOverlay()
     private var hotKeys = Dictionary(uniqueKeysWithValues: ShortcutAction.allCases.map { ($0, HotKey.load(for: $0)) })
     private var shortcut: WindowShortcut?

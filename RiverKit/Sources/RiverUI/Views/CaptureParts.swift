@@ -160,33 +160,30 @@ public struct CreateNoteButton: View {
     }
 
     public var body: some View {
+        #if os(macOS)
+        failure
+        Spacer(minLength: 12)
+        button
+        #else
+        button
+        failure
+        #endif
+    }
+
+    @ViewBuilder private var failure: some View {
         if let failure = session.failure {
             Text(failure)
                 .font(.system(size: 12))
                 .foregroundStyle(Palette.danger)
                 .lineLimit(1)
         }
-        Spacer(minLength: 12)
+    }
+
+    private var button: some View {
         Button("Turn into note", systemImage: "square.and.pencil", action: session.makeNote)
             .buttonStyle(.soft)
             .disabled(!session.canMakeNote)
             .help("Make a new note from this text")
             .anchorPreference(key: CaptureControlKey.self, value: .bounds) { [.note: $0] }
-    }
-}
-
-public struct EditorButton: View {
-    private let session: CaptureSession
-
-    public init(_ session: CaptureSession) {
-        self.session = session
-    }
-
-    public var body: some View {
-        Button("Expand notes", systemImage: "arrow.up.left.and.arrow.down.right", action: session.leaveForEditor)
-            .buttonStyle(.soft)
-            .disabled(!session.canEdit)
-            .help("Write these notes on a full page")
-            .anchorPreference(key: CaptureControlKey.self, value: .bounds) { [.editor: $0] }
     }
 }

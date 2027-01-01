@@ -150,10 +150,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func tip(at stage: CatchStage) -> HelperTip? {
-        switch (front.app, stage) {
-        case (.chrome, .page): trial.caught == nil ? .capture : nil
-        case (.chrome, .tour): tour.selectTip
-        case (.river, .tour): tour.tip
+        guard front.app == .chrome else { return nil }
+        return switch stage {
+        case .page: trial.caught == nil ? .capture : nil
+        case .tour: tour.tip
         default: nil
         }
     }
@@ -357,10 +357,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         case .retryModel:
             notchService?.retryModel()
-        case .tipBack:
-            tour.back()
-        case .tipNext:
-            tour.next()
         }
     }
 }

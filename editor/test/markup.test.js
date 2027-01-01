@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { ChangeSet, RangeSetBuilder, RangeValue } from "@codemirror/state"
+import { ChangeSet, RangeSetBuilder, RangeValue, Text } from "@codemirror/state"
 import {
-  closeTag, closesMark, copiedPictures, drawingSize, hiddenToEnd, mapPaste, parseTable, pastedLines, picturesToPaste, readTag, renamePictures,
+  closeTag, closesMark, copiedPictures, drawingSize, firstWords, hiddenToEnd, mapPaste, parseTable, pastedLines, picturesToPaste, readTag, renamePictures,
 } from "../src/markup.js"
 
 test("takes the images of a paste unless it also holds words", () => {
@@ -152,4 +152,17 @@ test("finds the pictures in copied words and gives them new names", () => {
     renamePictures(text, { "image-1.png": "image-9.png", "my photo.png": "image-1.png" }),
     "Trip\n![](image-9.png)\n![x](image-1.png)",
   )
+})
+
+test("starts writing below the pictures at the top", () => {
+  const isPicture = (text) => text.startsWith("![")
+  const start = (lines, from = 0) => firstWords(Text.of(lines), from, isPicture)
+  assert.equal(start(["words", "![](a)"]), 0)
+  assert.equal(start(["", "![](a)", "words"]), 0)
+  assert.equal(start(["![](a)", "", "words", "more"]), 8)
+  assert.equal(start(["![](a)", "![](b)", "words"]), 14)
+  assert.equal(start(["Title", "![](a)", "words"], 6), 13)
+  assert.equal(start(["![](a)", ""]), 7)
+  assert.equal(start(["![](a)"]), 0)
+  assert.equal(start([""]), 0)
 })

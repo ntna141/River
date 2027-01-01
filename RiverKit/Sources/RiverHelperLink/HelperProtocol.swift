@@ -30,13 +30,6 @@ public enum HelperTip: String, Codable, Equatable, Sendable {
     case capture
     case select
     case selectAgain
-    case open
-    case write
-    case expand
-    case edit
-    case readText
-    case makeNote
-    case made
 }
 
 public enum HelperModelStatus: Codable, Equatable, Sendable {
@@ -280,8 +273,6 @@ public enum HelperEvent: Codable, Equatable, Sendable {
     case notchChange(requestID: UUID, HelperChange)
     case notchImport(requestID: UUID, paths: [String], tags: [String])
     case retryModel
-    case tipBack
-    case tipNext
 }
 
 public enum HelperFrame {

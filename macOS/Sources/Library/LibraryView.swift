@@ -124,11 +124,9 @@ struct LibraryView: View {
                 screen.closePanel()
             }
         }
-        .onChange(of: tour.step) { old, step in
-            guard tour.writing == nil else { return }
-            showWholeLibrary()
-            if old == .editor, step == .open, let item = tour.item {
-                openItem(item)
+        .onChange(of: tour.step) {
+            if tour.writing == nil {
+                showWholeLibrary()
             }
         }
         .onChange(of: pages.page?.id) { screen.closePanel() }
@@ -1372,25 +1370,6 @@ struct LibraryView: View {
                     model.releaseUpdates()
                     throw error
                 }
-            },
-            openEditor: {
-                if besideDocuments[entry.id] != nil, pages.sheet == nil {
-                    besideDocuments[entry.id] = nil
-                    return true
-                }
-                if (pages.page?.entry?.id == entry.id && pages.page?.document == nil) || isBeside(entry.id) {
-                    pages.closeSheet()
-                    return true
-                }
-                guard pages.isShowing(capture: entry.id), let article = await prepareArticle(for: entry) else { return false }
-                guard pages.isShowing(capture: entry.id) else {
-                    article.editor?.discard()
-                    return false
-                }
-                tour.openedEditor(of: entry.id)
-                pages.closeSheet()
-                show(.prepared(article))
-                return true
             }
         )
         session.showsText = prepared.opened?.isBook == true && prepared.canToggle
