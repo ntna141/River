@@ -83,16 +83,6 @@ import WebKit
         }
     }
 
-    @Test func aCaptureOpensInTheEditorAndBack() async throws {
-        try await withStage { stage in
-            let id = try await Capture.picture.add(to: stage.library, in: stage.directory)
-            stage.open(id)
-            try await Screen.press("Expand notes", in: stage.sheet())
-            #expect(try await stage.sheetCloses())
-            try await Screen.shows("Find in note", in: stage.window)
-        }
-    }
-
     @Test func aNoteOpensWithEveryPanel() async throws {
         try await withStage { stage in
             let id = try await stage.library.add("# A note\n\nwords", tags: ["one"])
@@ -186,7 +176,7 @@ import WebKit
             try await Screen.shows("Page 3 of 6", in: window)
             #expect(window.attachedSheet == nil)
             try await Screen.shows("Open library beside", in: window)
-            try await Screen.shows("Expand notes", in: window)
+            try await Screen.shows("Open file", in: window)
             #expect(!Screen.labels(in: window).contains("Hide notes"))
             try await Screen.press("Find in document", in: window)
             try await Screen.shows("Next match", in: window)
@@ -196,9 +186,6 @@ import WebKit
             try await Screen.hides("Page 3 of 6", in: window)
             stage.delegate.request.ask(.reopenLast)
             try await Screen.shows("Page 3 of 6", in: window)
-            try await Screen.press("Expand notes", in: window)
-            try await Screen.shows("Find in note", in: window)
-            try await Screen.hides("Page 3 of 6", in: window)
         }
     }
 
@@ -260,12 +247,10 @@ import WebKit
             try await Screen.shows("Page 1 of 6", in: window)
             #expect(window.attachedSheet == nil)
             try await Screen.press("Hide notes", in: window)
-            try await Screen.hides("Expand notes", in: window)
+            try await Screen.hides("Open file", in: window)
             try await Screen.shows("Page 1 of 6", in: window)
             try await Screen.press("Show notes", in: window)
-            try await Screen.press("Expand notes", in: window)
-            try await Screen.hides("Hide notes", in: window)
-            #expect(try await eventually { UserDefaults.standard.stringArray(forKey: PreferenceKey.besideDocuments) == [] })
+            try await Screen.shows("Open file", in: window)
         }
     }
 
@@ -274,9 +259,9 @@ import WebKit
             let window = stage.window
             stage.open(try await addPDF("Walden", to: stage))
             try await Screen.press("Hide notes", in: window)
-            try await Screen.hides("Expand notes", in: window)
+            try await Screen.hides("Open file", in: window)
             window.setContentSize(NSSize(width: 1180, height: 760))
-            try await Screen.shows("Expand notes", in: window)
+            try await Screen.shows("Open file", in: window)
             #expect(!Screen.labels(in: window).contains("Show notes"))
         }
     }
@@ -430,8 +415,10 @@ import WebKit
     }
 
     @Test func everyStepOfOnboardingOpens() async throws {
-        try await withStage(onboarding: .intro) { stage in
-            let ways: Set = ["Set up", "Download", "Open Chrome", "Continue", "Drag over some text", "Done"]
+        try await withStage(onboarding: .download) { stage in
+            try await Screen.shows("On device embedding model powers smart semantic search", in: stage.window)
+            #expect(!Screen.labels(in: stage.window).contains("Back"))
+            let ways: Set = ["Download", "Open Chrome", "Continue", "Drag over some text", "Done"]
             for step in CatchStage.allCases where step.isOpen {
                 stage.onboarding.stage = step
                 #expect(try await eventually { !ways.isDisjoint(with: Screen.labels(in: stage.window)) })
@@ -440,6 +427,28 @@ import WebKit
             }
             stage.onboarding.stage = .finished
             #expect(try await eventually { ways.isDisjoint(with: Screen.labels(in: stage.window)) })
+        }
+    }
+
+    @Test(arguments: [nil, "intro"] as [String?]) func onboardingStartsAtTheDownload(saved: String?) {
+        let before = UserDefaults.standard.string(forKey: PreferenceKey.catchOnboarding)
+        defer { UserDefaults.standard.set(before, forKey: PreferenceKey.catchOnboarding) }
+        UserDefaults.standard.set(saved, forKey: PreferenceKey.catchOnboarding)
+        #expect(CatchStage.saved == .download)
+    }
+
+    @Test(arguments: [false, true]) func onboardingOffersTheLibraryToAgents(isOn: Bool) async throws {
+        let before = UserDefaults.standard.object(forKey: PreferenceKey.commandLine)
+        defer { UserDefaults.standard.set(before, forKey: PreferenceKey.commandLine) }
+        UserDefaults.standard.set(isOn, forKey: PreferenceKey.commandLine)
+        try await withStage(onboarding: .agents) { stage in
+            try await Screen.shows("Let Claude Code and Codex search, read and edit your library.", in: stage.window)
+            try await Screen.shows("Command Line", in: stage.window)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(Screen.labels(in: stage.window).contains("Turned on") == isOn)
+            try await Screen.press("Continue", in: stage.window)
+            #expect(stage.onboarding.stage == .ready)
+            #expect(stage.delegate.commandLine.isOn == isOn)
         }
     }
 
@@ -482,15 +491,18 @@ import WebKit
             trial.wrote()
             try await goesOn(to: .resume)
             trial.resumed()
+            try await goesOn(to: .agents)
             try await goesOn(to: .ready)
             try await Screen.shows("Capture selection", in: window)
         }
     }
 
-    private func shows(_ tip: HelperTip, over stage: MainStage) async throws {
-        guard try await eventually({ stage.delegate.helper.tip == tip }) else {
-            throw MissingControl(wanted: "the tip \(tip)", shown: [stage.delegate.helper.tip?.rawValue ?? "no tip"])
-        }
+    private enum Words {
+        static let open = "Open your screenshot"
+        static let write = "Write a note"
+        static let text = "Click here to view the text captured in the screenshot"
+        static let note = "Turn the text found on the website into a note"
+        static let made = "Useful if you need to get a recipe, address, or quote out of a screenshot"
     }
 
     @Test func theTourTurnsACaptureIntoANote() async throws {
@@ -517,7 +529,7 @@ import WebKit
             tour.selecting()
             tour.read(id, hasText: true)
             tour.selected(id)
-            try await shows(.open, over: stage)
+            try await Screen.shows(Words.open, in: window)
             #expect(stage.delegate.ignoresInRiver(.region))
             #expect(try await eventually {
                 guard let place = tour.place, let size = window.contentView?.bounds.size else { return false }
@@ -525,32 +537,41 @@ import WebKit
             })
             try await Screen.press("Open your screenshot", in: window)
             let first = try await stage.sheet()
-            try await shows(.expand, over: stage)
+            try await Screen.shows(Words.text, in: first)
+            #expect(!Screen.labels(in: first).contains("Expand notes"))
             try await Screen.shows("Notes", in: first)
             #expect(try await eventually { Self.notes(in: first) != nil })
             let field = try #require(Self.notes(in: first))
             first.makeFirstResponder(field)
             field.selectAll(nil)
             field.insertText("", replacementRange: field.selectedRange())
-            try await shows(.write, over: stage)
-            try? await Screen.press("Expand notes", in: first)
+            try await Screen.shows(Words.write, in: first)
+            try? await Screen.press("Text", in: first)
             field.insertText("  ", replacementRange: field.selectedRange())
             try await Task.sleep(for: .seconds(1))
-            try? await Screen.press("Expand notes", in: first)
+            try? await Screen.press("Text", in: first)
             #expect(stage.window.attachedSheet === first && tour.step == .open)
-            #expect(stage.delegate.helper.tip == .write)
+            #expect(Screen.labels(in: first).contains(Words.write))
+            #expect(!Screen.labels(in: first).contains("Turn into note"))
             field.insertText("From the tour", replacementRange: field.selectedRange())
-            try await shows(.expand, over: stage)
+            try await Screen.shows(Words.text, in: first)
             try await Screen.press("Close", in: first)
             #expect(try await stage.sheetCloses())
+            let isSaved = try await eventually { try await stage.library.item(id).text.contains("From the tour") }
+            #expect(isSaved)
             try await Screen.press("Open your screenshot", in: window)
-            let unread = try await stage.sheet(besides: first)
-            try? await Screen.press("Text", in: unread)
-            #expect(!Screen.labels(in: unread).contains("Turn into note"))
-            try await Screen.press("Expand notes", in: unread)
+            let sheet = try await stage.sheet(besides: first)
+            try await Screen.shows(Words.text, in: sheet)
+            try await Screen.press("Text", in: sheet)
+            try await Screen.shows(Words.note, in: sheet)
+            try await Screen.press("Preview", in: sheet)
+            try await Screen.shows(Words.text, in: sheet)
+            try await Screen.press("Text", in: sheet)
+            try await Screen.press("Turn into note", in: sheet)
             #expect(try await stage.sheetCloses())
-            try await shows(.edit, over: stage)
-            #expect(try await stage.library.item(id).text.contains("From the tour"))
+            try await Screen.shows(Words.made, in: window)
+            let note = try #require(tour.writing)
+            #expect(note != id)
             let content = try #require(window.contentView)
             @MainActor func view(at spot: CGPoint) -> NSView? {
                 let inside = CGPoint(x: spot.x, y: content.isFlipped ? spot.y : content.bounds.height - spot.y)
@@ -561,52 +582,22 @@ import WebKit
                 return view(at: CGPoint(x: page.midX, y: page.midY)) is WKWebView && !(view(at: CGPoint(x: page.midX, y: page.minY - 20)) is WKWebView)
             })
             #expect(try await eventually { window.firstResponder is WKWebView })
-            let editor = try #require(window.firstResponder as? WKWebView)
-            _ = try await editor.evaluateJavaScript("document.execCommand('insertText', false, 'Typed on the page ')")
-            let isSaved = try await eventually { try await stage.library.item(id).text.contains("Typed on the page") }
-            #expect(isSaved)
-            Screen.type("\r", keyCode: 36, in: window)
-            try await Task.sleep(for: .milliseconds(300))
-            for (key, code) in [("n", 45), ("[", 33), ("]", 30), ("\\", 42)] as [(String, UInt16)] {
-                _ = Screen.command(key, keyCode: code, in: window)
-            }
-            #expect(tour.step == .editor && window.attachedSheet == nil)
-            #expect(window.firstResponder === editor)
-            tour.back()
-            let again = try await stage.sheet()
-            try await shows(.expand, over: stage)
-            try await Screen.press("Expand notes", in: again)
-            #expect(try await stage.sheetCloses())
-            try await shows(.edit, over: stage)
-            tour.next()
-            let sheet = try await stage.sheet(besides: again)
-            try await shows(.readText, over: stage)
-            try await Screen.press("Text", in: sheet)
-            try await shows(.makeNote, over: stage)
-            try await Screen.press("Preview", in: sheet)
-            try await shows(.readText, over: stage)
-            try await Screen.press("Text", in: sheet)
-            try await Screen.press("Turn into note", in: sheet)
-            #expect(try await stage.sheetCloses())
-            try await shows(.made, over: stage)
-            let note = try #require(tour.writing)
-            #expect(note != id)
-            #expect(try await eventually {
-                guard let page = tour.page, page.width > 0 else { return false }
-                return view(at: CGPoint(x: page.midX, y: page.midY)) is WKWebView && !(view(at: CGPoint(x: page.midX, y: page.minY - 20)) is WKWebView)
-            })
-            #expect(try await eventually { window.firstResponder is WKWebView })
             let written = try #require(window.firstResponder as? WKWebView)
             _ = try await written.evaluateJavaScript("document.execCommand('insertText', false, 'Typed in the note ')")
             let isKept = try await eventually { try await stage.library.item(note).text.contains("Typed in the note") }
             #expect(isKept)
             Screen.type("\r", keyCode: 36, in: window)
+            for (key, code) in [("n", 45), ("[", 33), ("]", 30), ("\\", 42)] as [(String, UInt16)] {
+                _ = Screen.command(key, keyCode: code, in: window)
+            }
             try await Task.sleep(for: .seconds(2))
+            #expect(window.firstResponder === written && window.attachedSheet == nil)
             #expect(tour.step == .made && stage.onboarding.stage == .tour)
-            #expect(stage.delegate.helper.tip == .made)
-            tour.next()
+            #expect(Screen.labels(in: window).contains(Words.made))
+            #expect(stage.delegate.helper.tip == nil)
+            try await Screen.press("Continue", in: window)
             #expect(try await stage.library.item(id).kind == .picture)
-            #expect(try await eventually { stage.onboarding.stage == .sorting && stage.delegate.helper.tip == nil })
+            #expect(try await eventually { stage.onboarding.stage == .sorting })
             let made = stage.delegate.practice.ids
             #expect(made.count == 3 && made.contains(blank) && made.contains(id))
             #expect(PracticeCaptures().ids == made)
@@ -726,40 +717,42 @@ import WebKit
             tour.read(id, hasText: true)
             #expect(try await eventually { helper.tip == nil })
             stage.delegate.front.app = .river
-            #expect(try await eventually { helper.tip == .open })
-            stage.delegate.front.app = .other
-            #expect(try await eventually { helper.tip == nil })
+            try await Screen.shows(Words.open, in: stage.window)
+            #expect(helper.tip == nil)
         }
     }
 
-    @Test func theButtonsOfATipAnswerAClick() async throws {
+    @Test func aTipOverChromeNamesTheKeyToTapTwice() async throws {
         prepareApp()
-        var sent: [HelperEvent] = []
-        let tip = CatchTip { sent.append($0) }
-        tip.show(.edit, hotKeys: [:])
-        let panel = try #require(tip.panel)
-        try await Screen.shows("Next", in: panel)
-        try await Task.sleep(for: .milliseconds(700))
-        for (label, event) in [("Next", HelperEvent.tipNext), ("Back", .tipBack)] {
-            let button = try #require(ScreenControl.all(in: panel).first { $0.isButton && $0.label == label })
-            let spot = panel.convertPoint(fromScreen: NSPoint(x: button.frame.midX, y: button.frame.midY))
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let click = NSEvent.mouseEvent(
-                    with: type, location: spot, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-                )
-                panel.sendEvent(try #require(click))
-            }
-            #expect(try await eventually { sent.last == event })
+        let tip = CatchTip()
+        for (shown, last) in [(HelperTip.select, "then drag over some text"), (.selectAgain, "to try again")] {
+            tip.show(shown, hotKeys: [:])
+            let panel = try #require(tip.panel)
+            try await Screen.shows(last, in: panel)
+            try await Screen.shows("and tap Control", in: panel)
+            try await Screen.shows("twice (⌃⌃)", in: panel)
+            #expect(panel.ignoresMouseEvents)
         }
-        #expect(!panel.ignoresMouseEvents)
-        tip.show(.made, hotKeys: [:])
-        try await Screen.shows("Continue", in: panel)
-        #expect(!panel.ignoresMouseEvents)
-        tip.show(.capture, hotKeys: [:])
-        #expect(panel.ignoresMouseEvents)
+        let panel = try #require(tip.panel)
         tip.show(nil, hotKeys: [:])
         #expect(try await eventually { !panel.isVisible })
+    }
+
+    @Test func aTipStaysInTheWindowAndOffItsTarget() {
+        let space = CGSize(width: 900, height: 600)
+        let tip = CGSize(width: 300, height: 90)
+        for target in [
+            CGRect(x: 20, y: 80, width: 200, height: 160), CGRect(x: 680, y: 420, width: 200, height: 160),
+            CGRect(x: 40, y: 20, width: 820, height: 300), CGRect(x: 400, y: 250, width: 96, height: 28),
+        ] {
+            let origin = TipPlacement.origin(of: tip, in: space, target: target, edges: [.trailing, .leading, .bottom, .top], rest: .center)
+            let placed = CGRect(origin: origin, size: tip)
+            #expect(CGRect(origin: .zero, size: space).contains(placed))
+            #expect(!placed.intersects(target))
+            let point = TipPlacement.point(from: placed, to: target)
+            #expect([placed.minX, placed.maxX].contains(point.x) != [placed.minY, placed.maxY].contains(point.y))
+            #expect(placed.insetBy(dx: -1, dy: -1).contains(point))
+        }
     }
 
     @Test func theOnboardingCardStaysPutOnTheTour() async throws {

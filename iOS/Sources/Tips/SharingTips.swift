@@ -38,12 +38,19 @@ struct SharingTips: View {
             Group {
                 switch page {
                 case .download:
-                    ScrollView {
-                        SearchDownloadFacts()
+                    VStack(spacing: 0) {
+                        Text("On device embedding model powers smart semantic search")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(EdgeInsets(top: 12, leading: 24, bottom: 12, trailing: 24))
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 88, weight: .medium))
+                            .foregroundStyle(Palette.ink)
+                            .frame(maxHeight: .infinity)
+                            .accessibilityHidden(true)
                     }
-                    .scrollBounceBehavior(.basedOnSize)
+                    .padding(EdgeInsets(top: 12, leading: 24, bottom: 12, trailing: 24))
                 case .links:
                     VStack(spacing: 16) {
                         Text("**Sharing** sends a page to another app.")

@@ -1,7 +1,7 @@
 import SwiftUI
 
 public enum CaptureControl: Hashable, Sendable {
-    case notes, editor, text, note
+    case notes, text, note
 }
 
 public struct CaptureControlKey: PreferenceKey {

@@ -36,6 +36,13 @@ struct TourCover: View {
                         .frame(width: target.width, height: target.height)
                         .offset(x: target.minX, y: target.minY)
                     }
+                    if !tour.isItemOpen {
+                        TipSpot(target: target, edges: [.trailing, .leading, .bottom, .top], rest: UnitPoint(x: 0.5, y: 0.86)) {
+                            tip
+                        }
+                        .id(tour.step)
+                        .transition(.opacity)
+                    }
                 }
             }
             .ignoresSafeArea()
@@ -48,20 +55,9 @@ struct TourCover: View {
             if tour.writing == nil {
                 KeyboardHold()
             }
-            if tour.step == .open, !tour.isItemOpen {
-                Button("Back", action: tour.back)
-                    .keyboardShortcut("[", modifiers: .command)
-                    .opacity(0)
-                    .accessibilityHidden(true)
-            }
         }
         .animation(.easeOut(duration: 0.2), value: tour.step)
         .animation(.easeOut(duration: 0.2), value: tour.isItemOpen)
-        .onChange(of: tour.isFinished) { _, isFinished in
-            if isFinished {
-                stage = CatchStage.tour.following
-            }
-        }
         .onChange(of: tour.item) { _, item in
             guard let item else { return }
             Task {
@@ -132,6 +128,24 @@ struct TourCover: View {
         .frame(width: CatchOnboarding.size.width, height: CatchOnboarding.size.height)
     }
 
+    @ViewBuilder private var tip: some View {
+        switch tour.step {
+        case .off, .capture:
+            EmptyView()
+        case .open:
+            TourTip("Open your screenshot") {
+                Button("Back", action: tour.back)
+                    .buttonStyle(TipButtonStyle(isQuiet: true))
+                    .keyboardShortcut("[", modifiers: .command)
+                    .help("Back (⌘[)")
+            }
+        case .made:
+            TourTip("Useful if you need to get a recipe, address, or quote out of a screenshot") {
+                Button("Continue") { stage = CatchStage.tour.following }.buttonStyle(TipButtonStyle())
+            }
+        }
+    }
+
     private var note: String? {
         guard tour.item != nil else { return nil }
         return tour.hasText == false ? "No text found. Try again." : "Reading the text…"
@@ -139,8 +153,8 @@ struct TourCover: View {
 
     private var press: Text {
         let hotKey = shortcuts[.region]
-        guard let (held, tapped) = hotKey.doubleTap else { return Text("Press \(bold(hotKey.label))") }
-        return Text("Hold \(bold(held)), tap \(bold(tapped))")
+        guard let (held, tapped, name) = hotKey.doubleTap else { return Text("Press \(bold(hotKey.label))") }
+        return Text("Hold \(bold(held)), tap \(name) \(bold(tapped)) twice (\(bold(tapped + tapped)))")
     }
 
     private func bold(_ text: String) -> Text {
@@ -170,15 +184,14 @@ private struct Shade: Shape {
     }
 }
 
-struct CaptureTourRing: View {
-    let tour: CaptureTour
+struct CaptureTourTips: View {
     let controls: [CaptureControl: Anchor<CGRect>]
     let hasNotes: Bool
     let showsText: Bool
 
     private var control: CaptureControl {
-        if !tour.hasSeenEditor {
-            hasNotes ? .editor : .notes
+        if !hasNotes {
+            .notes
         } else if showsText {
             .note
         } else {
@@ -196,13 +209,26 @@ struct CaptureTourRing: View {
                     .frame(width: target.width, height: target.height)
                     .offset(x: target.minX, y: target.minY)
                     .allowsHitTesting(false)
-                    .id(control)
-                    .transition(.opacity)
+                TipSpot(target: control == .notes ? top(of: target) : target, edges: control == .notes ? [.leading] : [.top, .leading], rest: .center) {
+                    TourTip(words)
+                }
+                .allowsHitTesting(false)
+                .id(control)
+                .transition(.opacity)
             }
         }
         .animation(.easeOut(duration: 0.2), value: control)
-        .onChange(of: control, initial: true) { _, control in
-            tour.control = control
+    }
+
+    private func top(of target: CGRect) -> CGRect {
+        CGRect(x: target.minX, y: target.minY, width: target.width, height: min(target.height, 80))
+    }
+
+    private var words: String {
+        switch control {
+        case .notes: "Write a note"
+        case .text: "Click here to view the text captured in the screenshot"
+        case .note: "Turn the text found on the website into a note"
         }
     }
 }

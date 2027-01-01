@@ -160,28 +160,6 @@ import UniformTypeIdentifiers
         }
     }
 
-    @Test(arguments: [true, false]) func aCaptureStaysUsableWhenTheEditorCannotOpen(opens: Bool) async throws {
-        try await withLibrary { library, directory in
-            let (entry, _) = try await screenshot(library, try picture(300, 200, in: directory))
-            let capture = await PreparedCapture.prepare(entry: entry, scale: 2, library: library)
-            var asked = 0
-            let session = CaptureSession(library: library, prepared: capture, createNote: { _ in }, openEditor: {
-                asked += 1
-                return opens
-            })
-            session.draft.body = "Read again"
-            session.leaveForEditor()
-            #expect(!session.canEdit && !session.canMakeNote)
-            session.leaveForEditor()
-            session.makeNote()
-            #expect(try await eventually { asked == 1 })
-            #expect(try await library.item(entry.id).text == "# Rivers\n\nRead again")
-            try await Task.sleep(for: .milliseconds(20))
-            #expect(session.canEdit == !opens && session.canMakeNote == !opens)
-            #expect(asked == 1 && session.failure == nil)
-        }
-    }
-
     @Test(arguments: Route.allCases) func theTitleAndNotesOfACaptureAreSaved(route: Route) async throws {
         try await withLibrary { library, directory in
             let (entry, _) = try await screenshot(library, try picture(300, 200, in: directory))

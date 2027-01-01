@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		00C5EB8C2C535D461601080A /* StatusItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0AE0BEDC29A86F6FA6418E4 /* StatusItem.swift */; };
+		012473F0182C88295B24DB72 /* TourTip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FC064CEC786D370A90E0978 /* TourTip.swift */; };
 		0134807ED1C0A630DC95B725 /* CatchVisual.swift in Sources */ = {isa = PBXBuildFile; fileRef = B799BFC5B03CCB8B7419C0E8 /* CatchVisual.swift */; };
 		034B93DC35C69A5E862C213B /* ExportUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 065730D5A23A058D43B5A074 /* ExportUITests.swift */; };
 		0427BDCC0DD1D3A2DC96A9EC /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BBD0C053D3196225132D2ADC /* Assets.xcassets */; };
@@ -130,6 +131,7 @@
 		8757C562B643E3B284F5D1CE /* CaptureSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9868DDB32FD62D3E22C4D4EB /* CaptureSheet.swift */; };
 		893086577833C6547B5999FF /* CaptureSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49FC455FBBB9F6390AEC4FF4 /* CaptureSheet.swift */; };
 		8BF7908788A675124014EFB8 /* LibraryGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AB199464E98DCBF8CD29C9B /* LibraryGrid.swift */; };
+		8CABC12389B23B3215CAF681 /* TourTip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FC064CEC786D370A90E0978 /* TourTip.swift */; };
 		8CC26E514F63AA477EB2313B /* WindowShortcut.swift in Sources */ = {isa = PBXBuildFile; fileRef = 289831931FB408854DA4DFAD /* WindowShortcut.swift */; };
 		8FAE1979058E5F9C596B2353 /* PinScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB672CD87B57120C4D5DBD03 /* PinScene.swift */; };
 		9308615DD1B8CE01A94203AD /* RiverLibrary in Frameworks */ = {isa = PBXBuildFile; productRef = 2FCADF475648F93EA293CADB /* RiverLibrary */; };
@@ -297,6 +299,7 @@
 		51C9C0D0D6AA8719F1A7C2DD /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		54383C3F4DE012A864A49CEA /* AppIconTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIconTests.swift; sourceTree = "<group>"; };
 		587B6DF774278F071C9EC7DE /* Appearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Appearance.swift; sourceTree = "<group>"; };
+		5FC064CEC786D370A90E0978 /* TourTip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TourTip.swift; sourceTree = "<group>"; };
 		63CB422B5984C744FC31FA82 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		6507A5893C4927E64F974F78 /* SaveScreenshotIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaveScreenshotIntent.swift; sourceTree = "<group>"; };
 		66740829813F1A24104DDE23 /* RiverUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = RiverUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -477,6 +480,7 @@
 				1FDB011F524BC4F38E417CE9 /* PracticeCaptures.swift */,
 				135009AC65BCED19C0FF089E /* TourCover.swift */,
 				488E7AB32BDEE968793D9EE8 /* TourRing.swift */,
+				5FC064CEC786D370A90E0978 /* TourTip.swift */,
 			);
 			path = Tour;
 			sourceTree = "<group>";
@@ -1164,6 +1168,7 @@
 				5CA5EAC1D63D6571F2DD91D5 /* TagBar.swift in Sources */,
 				CE46EBF9AE9902107645CEAD /* TourCover.swift in Sources */,
 				75514695152F63F668352565 /* TourRing.swift in Sources */,
+				012473F0182C88295B24DB72 /* TourTip.swift in Sources */,
 				33D1FF76FC9BDDD8E65D048C /* Updater.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1222,6 +1227,7 @@
 				3B377FF3B8DC4FD0ADA7BEEC /* TagBar.swift in Sources */,
 				0F7EBDEC9D1EE661F759E542 /* TourCover.swift in Sources */,
 				3786FF525D85D036C4B8B0B7 /* TourRing.swift in Sources */,
+				8CABC12389B23B3215CAF681 /* TourTip.swift in Sources */,
 				15D97D5EB11594CDAD5D3CC2 /* Updater.swift in Sources */,
 				0470D97F5BE7EB36DD182819 /* WindowShortcut.swift in Sources */,
 			);

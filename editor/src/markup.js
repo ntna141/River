@@ -173,3 +173,16 @@ export function hiddenToEnd(decorations, pos, lineFrom, lineTo, isHidden) {
   }
   return covered >= lineTo
 }
+
+export function firstWords(doc, start, isPicture) {
+  const first = doc.lineAt(start)
+  if (!isPicture(first.text)) return start
+  let place = start
+  for (let number = first.number + 1; number <= doc.lines; number++) {
+    const line = doc.line(number)
+    if (isPicture(line.text)) continue
+    place = line.from
+    if (line.text.trim()) break
+  }
+  return place
+}

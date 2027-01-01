@@ -6,20 +6,20 @@ import RiverUI
 import SwiftUI
 
 enum CatchStage: String, CaseIterable {
-    case intro, download, read, capture, chrome, page, tour, sorting, search, note, resume, ready, finished
+    case download, read, capture, chrome, page, tour, sorting, search, note, resume, agents, ready, finished
 
     var isOpen: Bool { self != .finished }
 
     var isSetup: Bool {
         switch self {
-        case .intro, .download, .read, .capture, .chrome: true
-        case .page, .tour, .sorting, .search, .note, .resume, .ready, .finished: false
+        case .download, .read, .capture, .chrome: true
+        case .page, .tour, .sorting, .search, .note, .resume, .agents, .ready, .finished: false
         }
     }
 
-    var preparesSearch: Bool { self != .intro && self != .download }
+    var preparesSearch: Bool { self != .download }
 
-    static let trials: [CatchStage] = [.page, .tour, .sorting, .search, .note, .resume]
+    static let trials: [CatchStage] = [.page, .tour, .sorting, .search, .note, .resume, .agents]
 
     var following: CatchStage {
         Self.trials.firstIndex(of: self).flatMap { Self.trials.dropFirst($0 + 1).first } ?? .ready
@@ -30,7 +30,7 @@ enum CatchStage: String, CaseIterable {
     }
 
     static var saved: CatchStage {
-        UserDefaults.standard.string(forKey: PreferenceKey.catchOnboarding).flatMap(CatchStage.init) ?? .intro
+        UserDefaults.standard.string(forKey: PreferenceKey.catchOnboarding).flatMap(CatchStage.init) ?? .download
     }
 }
 
@@ -42,13 +42,14 @@ struct CatchOnboarding: View {
     let trial: CatchTrial
     let practice: PracticeCaptures
     let shortcuts: ShortcutStore
+    let commandLine: CommandLineTool
     let comeBack: @MainActor () -> Void
     @AppStorage(PreferenceKey.catchPracticed) private var hasPracticed = false
     @State private var permissions = Permissions()
 
     var body: some View {
         HStack(spacing: 0) {
-            CatchVisual(stage: stage, chrome: chrome, trial: trial, shortcuts: shortcuts)
+            CatchVisual(stage: stage, chrome: chrome, trial: trial, shortcuts: shortcuts, hasAgents: commandLine.isOn)
                 .frame(width: 592)
                 .frame(maxHeight: .infinity)
                 .background(Color.primary.opacity(0.04))
@@ -107,18 +108,9 @@ struct CatchOnboarding: View {
 
     @ViewBuilder private var card: some View {
         switch stage {
-        case .intro:
-            Card(title: "Capture") {
-                Text("Press \(key) anywhere.")
-            } footer: {
-                Spacer()
-                Button("Set up") { stage = .download }.buttonStyle(.raised).keyboardShortcut(.defaultAction)
-            }
         case .download:
             Card(title: "Download") {
-                EmptyView()
-            } status: {
-                SearchDownloadFacts()
+                Text("On device embedding model powers smart semantic search")
             } footer: {
                 Spacer()
                 next(trial.passed.contains(.download) ? "Continue" : "Download", to: .read, when: true)
@@ -224,6 +216,28 @@ struct CatchOnboarding: View {
             } footer: {
                 goOn(when: trial.hasResumed)
             }
+        case .agents:
+            Card(title: "Agents", step: stage.progress) {
+                Text("Let Claude Code and Codex search, read and edit your library.")
+            } status: {
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle(isOn: Binding(get: { commandLine.isOn }, set: { commandLine.turn(on: $0) })) {
+                        Label("Command Line", systemImage: "terminal")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .toggleStyle(.switch)
+                    .padding(.horizontal, 14)
+                    .frame(height: 48)
+                    .background(Palette.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    Text(commandLine.failure ?? "You can change this in Settings.")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } footer: {
+                goOn(when: true)
+            }
         case .tour, .ready, .finished:
             Card(title: "Ready") {
                 Text("Check the \(bold("menu bar")).")
@@ -304,7 +318,7 @@ struct CatchOnboarding: View {
     private var setupSteps: Int { chrome.hasBrowser ? 3 : 2 }
 
     private var order: [CatchStage] {
-        [.intro, .download, .read, .capture] + (chrome.hasBrowser ? [.chrome] : []) + CatchStage.trials + [.ready]
+        [.download, .read, .capture] + (chrome.hasBrowser ? [.chrome] : []) + CatchStage.trials + [.ready]
     }
 
     private var previous: CatchStage? {

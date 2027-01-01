@@ -9,6 +9,7 @@ struct CatchVisual: View {
     let chrome: ChromeExtension
     let trial: CatchTrial
     let shortcuts: ShortcutStore
+    let hasAgents: Bool
 
     static let red = Color(red: 0.93, green: 0.35, blue: 0.29)
     private static let faint = Color.secondary.opacity(0.35)
@@ -44,12 +45,14 @@ struct CatchVisual: View {
                 NotchScene(
                     symbol: "square.and.pencil", keys: shortcuts[.notch], typed: "Call Ben about Friday", isDone: trial.hasResumed, examples: []
                 )
-            case .intro, .tour, .ready, .finished:
+            case .agents:
+                TerminalScene(isOn: hasAgents)
+            case .tour, .ready, .finished:
                 Keys(text: shortcuts[.capture].spacedLabel)
             }
         }
         .transition(.opacity)
-        .id(stage == .ready || stage == .finished ? .intro : stage)
+        .id(stage == .finished ? .ready : stage)
     }
 
     private var extensionScene: some View {
@@ -279,6 +282,54 @@ private struct NotchScene: View {
             .overlay(Self.shape.strokeBorder(.white.opacity(0.1)))
             .animation(.easeOut(duration: 0.2), value: isDone)
         }
+    }
+}
+
+private struct TerminalScene: View {
+    let isOn: Bool
+
+    private static let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                ForEach(0..<3, id: \.self) { _ in
+                    Circle()
+                        .fill(.white.opacity(0.22))
+                        .frame(width: 9, height: 9)
+                }
+            }
+            .padding(.bottom, 30)
+            HStack(spacing: 10) {
+                Text(">")
+                    .foregroundStyle(.white.opacity(0.45))
+                Typing(examples: ["find my notes about Ben", "what did that article say?", "save this plan to River"])
+            }
+            .font(.system(size: 16, weight: .medium, design: .monospaced))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .padding(.bottom, 24)
+            VStack(alignment: .leading, spacing: 15) {
+                ForEach([262, 224, 150] as [CGFloat], id: \.self) { width in
+                    Capsule()
+                        .fill(.white.opacity(0.14))
+                        .frame(width: width, height: 9)
+                }
+            }
+            .padding(.leading, 20)
+        }
+        .padding(EdgeInsets(top: 18, leading: 20, bottom: 0, trailing: 20))
+        .frame(width: 380, height: 230, alignment: .topLeading)
+        .background(.black, in: Self.shape)
+        .overlay(Self.shape.strokeBorder(.white.opacity(0.1)))
+        .overlay(alignment: .bottom) {
+            if isOn {
+                Pill(symbol: "checkmark", title: "Turned on")
+                    .offset(y: 16)
+                    .transition(.scale(scale: 0.92, anchor: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(duration: 0.35, bounce: 0.2), value: isOn)
     }
 }
 

@@ -7,7 +7,7 @@ import RiverUI
 @MainActor @Observable
 final class CaptureTour {
     enum Step {
-        case off, capture, open, editor, made
+        case off, capture, open, made
     }
 
     private struct Reading {
@@ -20,20 +20,10 @@ final class CaptureTour {
     private(set) var item: Item.ID?
     private var isOn = false
     private var reading: Reading?
-    private(set) var hasSeenEditor = false
-    private var isInEditor = false
     private var note: Item.ID?
-    private(set) var isFinished = false
     var place: CGRect?
     var page: CGRect?
-    var control: CaptureControl?
-    var isItemOpen = false {
-        didSet {
-            if !isItemOpen {
-                control = nil
-            }
-        }
-    }
+    var isItemOpen = false
 
     init(practice: PracticeCaptures) {
         self.practice = practice
@@ -44,8 +34,6 @@ final class CaptureTour {
             .off
         } else if note != nil {
             .made
-        } else if isInEditor {
-            .editor
         } else if hasText == true {
             .open
         } else {
@@ -53,13 +41,7 @@ final class CaptureTour {
         }
     }
 
-    var writing: Item.ID? {
-        switch step {
-        case .off, .capture, .open: nil
-        case .editor: item
-        case .made: note
-        }
-    }
+    var writing: Item.ID? { step == .made ? note : nil }
 
     var hasText: Bool? {
         guard let reading, reading.item == item else { return nil }
@@ -68,27 +50,10 @@ final class CaptureTour {
 
     var hasCaptured: Bool { item != nil && hasText != false }
 
-    var selectTip: HelperTip? {
+    var tip: HelperTip? {
         guard step == .capture else { return nil }
         if hasText == false { return .selectAgain }
         return item == nil ? .select : nil
-    }
-
-    var tip: HelperTip? {
-        switch step {
-        case .off, .capture: nil
-        case .open where isItemOpen:
-            switch control {
-            case .notes: .write
-            case .editor: .expand
-            case .text: .readText
-            case .note: .makeNote
-            case nil: nil
-            }
-        case .open: .open
-        case .editor: isItemOpen ? nil : .edit
-        case .made: isItemOpen ? nil : .made
-        }
     }
 
     func setOn(_ isOn: Bool) {
@@ -101,10 +66,7 @@ final class CaptureTour {
         isSelecting = false
         item = nil
         reading = nil
-        hasSeenEditor = false
-        isInEditor = false
         note = nil
-        isFinished = false
         place = nil
         page = nil
     }
@@ -127,28 +89,9 @@ final class CaptureTour {
         reading = Reading(item: item, hasText: hasText)
     }
 
-    func openedEditor(of item: Item.ID) {
-        guard leads(to: item) else { return }
-        page = nil
-        isInEditor = true
-    }
-
     func back() {
-        switch step {
-        case .off, .capture, .made: break
-        case .open: restart()
-        case .editor: isInEditor = false
-        }
-    }
-
-    func next() {
-        switch step {
-        case .off, .capture, .open: break
-        case .editor:
-            hasSeenEditor = true
-            isInEditor = false
-        case .made: isFinished = true
-        }
+        guard step == .open else { return }
+        restart()
     }
 
     func created(_ note: Item.ID, from item: Item.ID) {

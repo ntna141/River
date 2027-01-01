@@ -19,7 +19,7 @@ enum CatchOverlay {
         panel.canHide = false
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        let hosting = OverlayHost(rootView: content.environment(\.isFloatingSolid, true))
+        let hosting = NSHostingView(rootView: content.environment(\.isFloatingSolid, true))
         hosting.sizingOptions = []
         hosting.frame = NSRect(origin: .zero, size: frame.size)
         panel.contentView = hosting
@@ -50,10 +50,6 @@ enum CatchOverlay {
     private static func area(_ rect: NSRect) -> CGFloat {
         rect.isNull || rect.isEmpty ? 0 : rect.width * rect.height
     }
-}
-
-private final class OverlayHost<Content: View>: NSHostingView<Content> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 private final class OverlayPanel: NSPanel {

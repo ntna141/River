@@ -27,17 +27,14 @@ public final class CaptureSession: ItemSession {
     private var step = Step.open
     @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private let createNote: @MainActor (FileID) async throws -> Void
-    @ObservationIgnored private let openEditor: @MainActor () async -> Bool
 
     public init(
         library: any NoteStore, prepared: PreparedCapture,
-        createNote: @escaping @MainActor (FileID) async throws -> Void,
-        openEditor: @escaping @MainActor () async -> Bool = { false }
+        createNote: @escaping @MainActor (FileID) async throws -> Void
     ) {
         self.library = library
         self.prepared = prepared
         self.createNote = createNote
-        self.openEditor = openEditor
         note = prepared.initial != nil || prepared.isGone
             ? OpenNote(store: library, loaded: LoadedNote(entry: prepared.entry, initial: prepared.initial))
             : OpenNote(store: library, entry: prepared.entry)
@@ -139,17 +136,6 @@ public final class CaptureSession: ItemSession {
     public func askDelete() {
         guard isShowingOptions, canDelete else { return }
         withAnimation(.bar) { panel = .deleting }
-    }
-
-    public func leaveForEditor() {
-        guard step != .leaving else { return }
-        step = .leaving
-        Task {
-            await draft.flush()
-            if await !openEditor() {
-                step = .open
-            }
-        }
     }
 
     public func makeNote() {

@@ -9,7 +9,7 @@ import { tags as t } from "@lezer/highlight"
 import katex from "katex"
 import { mathSyntax } from "./math.js"
 import {
-  closeTag, closesMark, copiedPictures, drawingSize, hiddenToEnd, inlineTags, mapPaste, palette, pastedLines, picturesToPaste, readTag, renamePictures,
+  closeTag, closesMark, copiedPictures, drawingSize, firstWords, hiddenToEnd, inlineTags, mapPaste, palette, pastedLines, picturesToPaste, readTag, renamePictures,
 } from "./markup.js"
 import { changeTable, crossesCells, enterCell, eraseBack, goAlong, goDown, leaveAbove, leaveBelow, nearestCell, tableAt, tableState, tables } from "./tables.js"
 import { blockChange, blockOptions, insertBlock, markLines, matchingBlocks, slashChange, slashQuery } from "./blocks.js"
@@ -688,10 +688,14 @@ function pictureName(text) {
 
 const isDrawing = (text) => /^\s*<svg[\s>]/.test(text) && /<\/svg>\s*$/.test(text)
 
+const isShownPicture = (text) => isDrawing(text) || known.has(pictureName(text))
+
+const isWriting = () => hasCaret || document.activeElement === view?.contentDOM
+
 function pictureDecorations(state) {
   const found = []
   const ranges = []
-  const { lines } = cursors(state)
+  const lines = isWriting() ? cursors(state).lines : new Set()
   for (let number = isInTitle(state, 0) ? 2 : 1; number <= state.doc.lines; number++) {
     const line = state.doc.line(number)
     if (line.text.startsWith("<svg") || line.text.trimStart().startsWith("<svg")) {
@@ -721,6 +725,10 @@ const pictures = StateField.define({
   update(value, tr) {
     if (tr.docChanged || tr.effects.some((effect) => effect.is(setPictures))) {
       return pictureDecorations(tr.state)
+    }
+    if (isRefresh(tr)) {
+      const { lines } = cursors(tr.state)
+      return value.lines.some((number) => lines.has(number)) ? pictureDecorations(tr.state) : value
     }
     if (tr.selection || isHoldChange(tr)) {
       if (!value.lines.length) return value
@@ -1772,7 +1780,8 @@ function set(text, basedOn) {
 function focus(atStart) {
   view.focus()
   if (atStart) {
-    const start = Math.min(bodyStart(view.state), view.state.doc.length)
+    const { doc } = view.state
+    const start = firstWords(doc, Math.min(bodyStart(view.state), doc.length), isShownPicture)
     view.dispatch({ selection: EditorSelection.cursor(start), scrollIntoView: false })
   }
 }

@@ -208,6 +208,44 @@ extension EditorPageTests {
         try await finish(desk)
     }
 
+    @Test(arguments: [false, true])
+    func aNoteThatStartsWithAPictureOpensWithoutItsSource(joinsTitle: Bool) async throws {
+        let desk = Desk()
+        desk.joinsTitle = joinsTitle
+        desk.images = ["z.png": EditorImage(id: "z", size: nil)]
+        desk.text = "![](z.png)\n\nbuy milk"
+        let view = try await openNote(desk)
+        let sources = "return String(document.querySelectorAll('.cm-picture-source').length)"
+        let pictures = "return String(document.querySelectorAll('.cm-picture').length)"
+        #expect(try await value(pictures, in: view) == "1")
+        #expect(try await value(sources, in: view) == "0")
+
+        view.call("river.focus(true)")
+        #expect(try await eventually {
+            try await value("return river.view.state.sliceDoc(river.view.state.selection.main.head)", in: view) == "buy milk"
+        })
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(try await value(pictures, in: view) == "1")
+        #expect(try await value(sources, in: view) == "0")
+
+        view.call("river.view.dispatch({ selection: { anchor: river.view.state.doc.toString().indexOf('![') } })")
+        #expect(try await eventually { try await value(sources, in: view) == "1" })
+        #expect(desk.text == "![](z.png)\n\nbuy milk")
+        try await finish(desk)
+    }
+
+    @Test func aNoteThatIsOnlyAPictureShowsItsSourceOnceItIsBeingWritten() async throws {
+        let desk = Desk()
+        desk.images = ["z.png": EditorImage(id: "z", size: nil)]
+        desk.text = "![](z.png)"
+        let view = try await openNote(desk)
+        let sources = "return String(document.querySelectorAll('.cm-picture-source').length)"
+        #expect(try await value(sources, in: view) == "0")
+        view.call("river.focus(true)")
+        #expect(try await eventually { try await value(sources, in: view) == "1" })
+        try await finish(desk)
+    }
+
     private func type(_ text: String, in view: EditorWebView) {
         view.call(
             "const { from, to } = river.view.state.selection.main; river.view.dispatch({ changes: { from, to, insert: text }, "

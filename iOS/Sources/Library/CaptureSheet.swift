@@ -23,14 +23,13 @@ struct CaptureSheet: View {
         activeTag: String?,
         pick: @escaping (String) -> Void,
         delete: @escaping (Item.ID) async -> Bool,
-        createNote: @escaping @MainActor (FileID) async throws -> Void,
-        openEditor: @escaping @MainActor () async -> Bool
+        createNote: @escaping @MainActor (FileID) async throws -> Void
     ) {
         self.activeTag = activeTag
         self.pick = pick
         self.delete = delete
         _session = State(initialValue: CaptureSession(
-            library: library, prepared: prepared, createNote: createNote, openEditor: openEditor
+            library: library, prepared: prepared, createNote: createNote
         ))
     }
 
@@ -65,9 +64,9 @@ struct CaptureSheet: View {
         }
         .background((isReading ? Palette.well : Palette.raised).ignoresSafeArea())
         .overlay { OptionsDismissArea(session) }
-        .overlay(alignment: .bottomLeading) {
-            OptionsPanel(session, toast: toast, edge: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottomTrailing) {
+            OptionsPanel(session, toast: toast)
+                .frame(maxWidth: .infinity, alignment: .trailing)
                 .confirming(toast)
                 .padding(.horizontal, 20)
                 .padding(.bottom, Self.footerBottom + Control.height)
@@ -123,19 +122,24 @@ struct CaptureSheet: View {
     private var stage: some View {
         Group {
             if let image = prepared.image {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: .infinity, maxHeight: PreparedCapture.isLong(entry.picture?.aspect ?? 1.5) ? nil : 400)
-                    .clipShape(.rect(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.edge))
-                    .onTapGesture {
-                        if prepared.opened != nil {
-                            isFileOpen = true
-                        } else {
-                            isZoomed = true
-                        }
-                    }
+                Button(action: openStage) {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: .infinity, maxHeight: PreparedCapture.isLong(entry.picture?.aspect ?? 1.5) ? nil : 400)
+                        .clipShape(.rect(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.edge))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(prepared.opened == nil ? "Open image" : "Open file")
+            } else if prepared.opened != nil {
+                Button(action: openStage) {
+                    ContentUnavailableView("Tap to open", systemImage: "doc")
+                        .frame(height: 220)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open file")
             } else {
                 CaptureMissing(prepared)
                     .frame(height: 220)
@@ -148,6 +152,14 @@ struct CaptureSheet: View {
             Rectangle()
                 .fill(Palette.line)
                 .frame(height: 1)
+        }
+    }
+
+    private func openStage() {
+        if prepared.opened != nil {
+            isFileOpen = true
+        } else {
+            isZoomed = true
         }
     }
 
@@ -196,17 +208,11 @@ struct CaptureSheet: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            OptionsButton(session, in: .sheet)
             if isReading {
                 CreateNoteButton(session)
-            } else {
-                Spacer(minLength: 12)
-                if let opened = prepared.opened {
-                    let page = opened.isPDF ? entry.match?.page : nil
-                    Button(page.map { "Open page \($0 + 1)" } ?? "Open file", systemImage: "doc") { isFileOpen = true }
-                }
-                EditorButton(session)
             }
+            Spacer(minLength: 0)
+            OptionsButton(session, in: .sheet)
         }
         .buttonStyle(.soft)
         .padding(EdgeInsets(top: 12, leading: 20, bottom: Self.footerBottom, trailing: 20))
