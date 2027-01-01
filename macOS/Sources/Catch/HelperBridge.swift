@@ -96,6 +96,7 @@ final class HelperBridge {
     private var appearance = Appearance.saved.rawValue
     private var modelStatus = HelperModelStatus.preparing
     private var userTags: [String] = []
+    private(set) var tip: HelperTip?
 
     init(socketURL: URL = HelperServer.socket) {
         self.socketURL = socketURL
@@ -171,6 +172,12 @@ final class HelperBridge {
 
     func showPopup(over rect: CGRect, _ message: HelperPopupMessage = .caught) {
         send(.showPopup(HelperRect(rect), message))
+    }
+
+    func showTip(_ tip: HelperTip?) {
+        guard tip != self.tip else { return }
+        self.tip = tip
+        send(.showTip(tip))
     }
 
     func selectRegion() async -> RegionSelection {
@@ -289,6 +296,7 @@ final class HelperBridge {
         send(.setAppearance(appearance))
         send(.setModelStatus(modelStatus))
         send(.setUserTags(userTags))
+        send(.showTip(tip))
     }
 
     private func send(_ command: HelperCommand) {

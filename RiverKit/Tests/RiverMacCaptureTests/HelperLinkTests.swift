@@ -61,6 +61,11 @@ import Testing
         await server.send(.selectRegion(requestID: requestID))
         #expect(await commandIterator.next() == .selectRegion(requestID: requestID))
 
+        for tip in [HelperTip.selectAgain, nil] {
+            await server.send(.showTip(tip))
+            #expect(await commandIterator.next() == .showTip(tip))
+        }
+
         await client.send(.regionSelected(requestID: requestID, rect: HelperRect(CGRect(x: 10, y: 20, width: 300, height: 200))))
 
         var eventIterator = eventStream.makeAsyncIterator()

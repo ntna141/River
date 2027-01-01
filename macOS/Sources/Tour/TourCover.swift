@@ -8,22 +8,24 @@ struct TourCover: View {
     let tour: CaptureTour
     let trial: CatchTrial
     let chrome: ChromeExtension
+    let front: FrontApp
     let shortcuts: ShortcutStore
     let request: LibraryRequest
     let comeBack: @MainActor () -> Void
 
     private static let cardRadius: CGFloat = 14
-    private static let roomBelow: CGFloat = 190
-
-    @State private var hasWaited = false
 
     var body: some View {
         ZStack {
             GeometryReader { space in
-                let target = target(in: space.frame(in: .global))
-                let words = words(in: space.frame(in: .global))
+                let frame = space.frame(in: .global)
+                let target = target(in: frame)
                 ZStack(alignment: .topLeading) {
-                    shade(around: target)
+                    if tour.writing != nil {
+                        shade(around: tour.page?.offsetBy(dx: -frame.minX, dy: -frame.minY), radius: 0)
+                    } else {
+                        shade(around: target, radius: Self.cardRadius)
+                    }
                     if let target, let item = tour.item {
                         Button { request.ask(.open(item)) } label: {
                             TourRing(radius: Self.cardRadius)
@@ -34,13 +36,6 @@ struct TourCover: View {
                         .frame(width: target.width, height: target.height)
                         .offset(x: target.minX, y: target.minY)
                     }
-                    if tour.step != .capture, !tour.isItemOpen, tour.step != .editor || words != nil || hasWaited {
-                        TipPlacement(target: words ?? target, edges: edges(around: words, in: space.size), rest: isOverPage ? UnitPoint(x: 0.5, y: 0.86) : .center) {
-                            tip
-                        }
-                        .id(tour.step)
-                        .transition(.opacity)
-                    }
                 }
             }
             .ignoresSafeArea()
@@ -49,46 +44,44 @@ struct TourCover: View {
                     .transition(.opacity)
             }
         }
-        .background(KeyboardHold())
+        .background {
+            if tour.writing == nil {
+                KeyboardHold()
+            }
+            if tour.step == .open, !tour.isItemOpen {
+                Button("Back", action: tour.back)
+                    .keyboardShortcut("[", modifiers: .command)
+                    .opacity(0)
+                    .accessibilityHidden(true)
+            }
+        }
         .animation(.easeOut(duration: 0.2), value: tour.step)
         .animation(.easeOut(duration: 0.2), value: tour.isItemOpen)
-        .task(id: tour.step) {
-            hasWaited = false
-            try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled {
-                hasWaited = true
+        .onChange(of: tour.isFinished) { _, isFinished in
+            if isFinished {
+                stage = CatchStage.tour.following
             }
         }
         .onChange(of: tour.item) { _, item in
-            guard item != nil else { return }
+            guard let item else { return }
             Task {
                 try? await Task.sleep(for: .seconds(1.4))
+                guard tour.item == item, !(front.app == .chrome && tour.hasText == false) else { return }
                 comeBack()
             }
         }
     }
-
-    private var isOverPage: Bool { tour.step == .editor || tour.step == .made }
 
     private func target(in frame: CGRect) -> CGRect? {
         guard tour.step == .open, let place = tour.place else { return nil }
         return place.offsetBy(dx: -frame.minX, dy: -frame.minY).insetBy(dx: -4, dy: -4)
     }
 
-    private func words(in frame: CGRect) -> CGRect? {
-        guard tour.step == .editor, !tour.isItemOpen, let words = tour.words else { return nil }
-        return words.offsetBy(dx: -frame.minX, dy: -frame.minY).insetBy(dx: -10, dy: -6)
-    }
-
-    private func edges(around words: CGRect?, in size: CGSize) -> [Edge] {
-        guard let words else { return [.trailing, .leading, .bottom, .top] }
-        return words.maxY + Self.roomBelow < size.height ? [.bottom] : [.top]
-    }
-
-    private func shade(around target: CGRect?) -> some View {
-        Shade(hole: target, radius: Self.cardRadius)
-            .fill(.black.opacity(isOverPage ? 0 : 0.28), style: FillStyle(eoFill: true))
-            .contentShape(.rect)
+    private func shade(around target: CGRect?, radius: CGFloat) -> some View {
+        let shape = Shade(hole: target, radius: radius)
+        return shape
+            .fill(.black.opacity(tour.writing != nil ? 0 : 0.28), style: FillStyle(eoFill: true))
+            .contentShape(shape, eoFill: true)
             .onTapGesture {}
             .accessibilityHidden(true)
     }
@@ -119,9 +112,6 @@ struct TourCover: View {
                         Button("Open an example", systemImage: "arrow.up.right") { chrome.open(ChromeExtension.example) }
                             .buttonStyle(.raised)
                     }
-                    if !tour.hasCaptured {
-                        ShortcutRecorder(shortcuts: shortcuts, target: .region, title: "Change shortcut")
-                    }
                 }
             } footer: {
                 back {
@@ -142,39 +132,6 @@ struct TourCover: View {
         .frame(width: CatchOnboarding.size.width, height: CatchOnboarding.size.height)
     }
 
-    @ViewBuilder private var tip: some View {
-        switch tour.step {
-        case .off, .capture:
-            EmptyView()
-        case .open:
-            TourTip("Open your screenshot", footer: {
-                back(action: tour.restart)
-            })
-        case .editor:
-            TourTip(
-                "Edit your note here",
-                footer: {
-                    back(action: tour.leaveEditor)
-                    Spacer()
-                    Button("Next", action: tour.sawEditor)
-                        .buttonStyle(.raised)
-                        .keyboardShortcut(.defaultAction)
-                }
-            )
-        case .made:
-            TourTip(
-                "Your new note",
-                footer: {
-                    back(action: tour.restart)
-                    Spacer()
-                    Button("Continue") { stage = CatchStage.tour.following }
-                        .buttonStyle(.raised)
-                        .keyboardShortcut(.defaultAction)
-                }
-            )
-        }
-    }
-
     private var note: String? {
         guard tour.item != nil else { return nil }
         return tour.hasText == false ? "No text found. Try again." : "Reading the text…"
@@ -182,8 +139,8 @@ struct TourCover: View {
 
     private var press: Text {
         let hotKey = shortcuts[.region]
-        guard let doubled = hotKey.doubled else { return Text("Press \(bold(hotKey.label))") }
-        return Text("Hold \(bold(hotKey.modifiers.subtracting(doubled).symbols)), tap \(bold(doubled.symbols + doubled.symbols))")
+        guard let (held, tapped) = hotKey.doubleTap else { return Text("Press \(bold(hotKey.label))") }
+        return Text("Hold \(bold(held)), tap \(bold(tapped))")
     }
 
     private func bold(_ text: String) -> Text {
@@ -204,14 +161,16 @@ private struct Shade: Shape {
 
     func path(in rect: CGRect) -> Path {
         var path = Path(rect)
-        if let hole {
+        if let hole, radius == 0 {
+            path.addRect(hole)
+        } else if let hole {
             path.addRoundedRect(in: hole, cornerSize: CGSize(width: radius, height: radius), style: .continuous)
         }
         return path
     }
 }
 
-struct CaptureTourTips: View {
+struct CaptureTourRing: View {
     let tour: CaptureTour
     let controls: [CaptureControl: Anchor<CGRect>]
     let hasNotes: Bool
@@ -227,10 +186,6 @@ struct CaptureTourTips: View {
         }
     }
 
-    private func top(of target: CGRect) -> CGRect {
-        CGRect(x: target.minX, y: target.minY, width: target.width, height: min(target.height, 80))
-    }
-
     private var margin: CGFloat { control == .notes ? 8 : 3 }
 
     var body: some View {
@@ -241,26 +196,13 @@ struct CaptureTourTips: View {
                     .frame(width: target.width, height: target.height)
                     .offset(x: target.minX, y: target.minY)
                     .allowsHitTesting(false)
-                TipPlacement(target: control == .notes ? top(of: target) : target, edges: control == .notes ? [.leading] : [.top, .leading], rest: .center) {
-                    tip
-                }
-                .id(control)
-                .transition(.opacity)
+                    .id(control)
+                    .transition(.opacity)
             }
         }
         .animation(.easeOut(duration: 0.2), value: control)
-    }
-
-    @ViewBuilder private var tip: some View {
-        switch control {
-        case .notes:
-            TourTip("Write a note")
-        case .editor:
-            TourTip("Open it full page")
-        case .text:
-            TourTip("See the text")
-        case .note:
-            TourTip("Make it a note")
+        .onChange(of: control, initial: true) { _, control in
+            tour.control = control
         }
     }
 }

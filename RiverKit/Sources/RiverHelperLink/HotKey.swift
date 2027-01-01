@@ -130,8 +130,11 @@ public struct HotKey: Codable, Equatable, Sendable {
     }
 
     private var modifierSymbols: String {
-        guard let doubled else { return modifiers.symbols }
-        return modifiers.subtracting(doubled).symbols + doubled.symbols + doubled.symbols
+        doubleTap.map { $0.held + $0.tapped } ?? modifiers.symbols
+    }
+
+    public var doubleTap: (held: String, tapped: String)? {
+        doubled.map { (modifiers.subtracting($0).symbols, $0.symbols + $0.symbols) }
     }
 
     public var keyLabel: String {

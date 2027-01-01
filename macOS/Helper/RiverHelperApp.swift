@@ -19,6 +19,7 @@ enum RiverHelperLaunch {
 final class HelperAppDelegate: NSObject, NSApplicationDelegate {
     private let frame = CatchFrame()
     private let popup = CatchPopup()
+    private lazy var tip = CatchTip { [weak self] in self?.send($0) }
     private let region = RegionOverlay()
     private var hotKeys = Dictionary(uniqueKeysWithValues: ShortcutAction.allCases.map { ($0, HotKey.load(for: $0)) })
     private var shortcut: WindowShortcut?
@@ -177,6 +178,8 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
             frame.finish()
         case .showPopup(let rect, let message):
             popup.show(over: rect.cgRect, message)
+        case .showTip(let tip):
+            self.tip.show(tip, hotKeys: hotKeys)
         case .selectRegion(let requestID):
             notch?.dismiss("region capture")
             send(.interruptCatch)

@@ -50,6 +50,8 @@ struct LibraryView: View {
     private static let margin: CGFloat = 16
     private static let barWidth: CGFloat = 252
     private static let barHeight: CGFloat = 48
+    private static let fadeOverhang: CGFloat = 10
+    private static let pinOverhang: CGFloat = 6
 
     let river: River
     let importer: PhotoImporter?
@@ -84,20 +86,7 @@ struct LibraryView: View {
                 Color.clear
                     .frame(maxWidth: .infinity)
                     .frame(height: 0)
-                    .background {
-                        Palette.window
-                            .opacity(0.96)
-                            .ignoresSafeArea(edges: .top)
-                    }
-                    .overlay(alignment: .top) {
-                        LinearGradient(
-                            colors: [Palette.window.opacity(0.96), Palette.window.opacity(0)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .frame(height: 12)
-                        .allowsHitTesting(false)
-                    }
+                    .background { TopFade(overhang: TopFade.height) }
                 PullIndicator(pull: pull)
                     .padding(.top, headerHeight + 16)
                 topBar
@@ -276,7 +265,7 @@ struct LibraryView: View {
             actions: cardActions,
             columns: layout.columns,
             contextKey: contextKey,
-            topInset: headerHeight + 10,
+            topInset: headerHeight + Self.fadeOverhang + Self.pinOverhang,
             bottomInset: 68,
             canHideHeader: canHideHeader,
             isHeaderHidden: isHeaderHidden,
@@ -376,21 +365,7 @@ struct LibraryView: View {
         }
         .padding(.top, 4)
         .padding(.bottom, 6)
-        .background {
-            Palette.window
-                .opacity(0.96)
-                .ignoresSafeArea(edges: .top)
-        }
-        .overlay(alignment: .bottom) {
-            LinearGradient(
-                colors: [Palette.window.opacity(0.96), Palette.window.opacity(0)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 14)
-            .offset(y: 14)
-            .allowsHitTesting(false)
-        }
+        .background { TopFade(overhang: Self.fadeOverhang) }
     }
 
     private var tagRow: some View {
@@ -872,5 +847,28 @@ private struct ItemTagSheet: View {
             toggle: toggle,
             startsTyping: startsTyping
         )
+    }
+}
+
+private struct TopFade: View {
+    static let height: CGFloat = 16
+
+    private static let stops = (0...8).map { step in
+        let place = Double(step) / 8
+        let eased = place * place * (3 - 2 * place)
+        return Gradient.Stop(color: Palette.window.opacity(1 - eased), location: place)
+    }
+
+    let overhang: CGFloat
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Palette.window
+            LinearGradient(stops: Self.stops, startPoint: .top, endPoint: .bottom)
+                .frame(height: Self.height)
+                .allowsHitTesting(false)
+        }
+        .padding(.bottom, -overhang)
+        .ignoresSafeArea(edges: .top)
     }
 }

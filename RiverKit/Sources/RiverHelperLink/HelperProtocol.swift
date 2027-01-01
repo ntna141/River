@@ -26,6 +26,19 @@ public enum HelperPopupMessage: String, Codable, Equatable, Sendable {
     case modelNotReady
 }
 
+public enum HelperTip: String, Codable, Equatable, Sendable {
+    case capture
+    case select
+    case selectAgain
+    case open
+    case write
+    case expand
+    case edit
+    case readText
+    case makeNote
+    case made
+}
+
 public enum HelperModelStatus: Codable, Equatable, Sendable {
     case ready
     case preparing
@@ -228,6 +241,7 @@ public enum HelperCommand: Codable, Equatable, Sendable {
     case showFrame(HelperRect)
     case finishFrame
     case showPopup(HelperRect, HelperPopupMessage)
+    case showTip(HelperTip?)
     case selectRegion(requestID: UUID)
     case cancelRegionSelection
     case setHotKey(ShortcutAction, HotKey)
@@ -266,6 +280,8 @@ public enum HelperEvent: Codable, Equatable, Sendable {
     case notchChange(requestID: UUID, HelperChange)
     case notchImport(requestID: UUID, paths: [String], tags: [String])
     case retryModel
+    case tipBack
+    case tipNext
 }
 
 public enum HelperFrame {

@@ -33,12 +33,18 @@ struct MainHost: View {
         .onChange(of: catchStage) { _, stage in
             appDelegate.setOnboarding(stage)
         }
+        .onChange(of: appDelegate.tip(at: catchStage), initial: true) { _, tip in
+            appDelegate.helper.showTip(tip)
+        }
+        .onDisappear {
+            appDelegate.helper.showTip(nil)
+        }
         .overlay {
             ZStack {
                 if catchStage == .tour {
                     TourCover(
                         stage: $catchStage, tour: appDelegate.tour, trial: appDelegate.trial, chrome: appDelegate.chrome,
-                        shortcuts: appDelegate.shortcuts, request: appDelegate.request, comeBack: appDelegate.showWindow
+                        front: appDelegate.front, shortcuts: appDelegate.shortcuts, request: appDelegate.request, comeBack: appDelegate.showWindow
                     )
                     .transition(.opacity)
                 } else if catchStage.isOpen {

@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let shortcuts = ShortcutStore()
     let helper: HelperBridge
     let chrome = ChromeExtension()
+    let front = FrontApp()
     let commandLine = CommandLineTool()
     let trial = CatchTrial()
     let practice = PracticeCaptures()
@@ -70,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.handle(event)
             }
         }
+        front.watch()
         Task {
             await chrome.start()
         }
@@ -144,6 +146,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             helper.start { [weak self] event in
                 self?.handle(event)
             }
+        }
+    }
+
+    func tip(at stage: CatchStage) -> HelperTip? {
+        switch (front.app, stage) {
+        case (.chrome, .page): trial.caught == nil ? .capture : nil
+        case (.chrome, .tour): tour.selectTip
+        case (.river, .tour): tour.tip
+        default: nil
         }
     }
 
@@ -346,6 +357,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         case .retryModel:
             notchService?.retryModel()
+        case .tipBack:
+            tour.back()
+        case .tipNext:
+            tour.next()
         }
     }
 }
