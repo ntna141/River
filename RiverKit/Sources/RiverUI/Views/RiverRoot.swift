@@ -1,8 +1,5 @@
 import RiverLibrary
 import SwiftUI
-#if os(iOS)
-import UIKit
-#endif
 
 public struct RiverRoot<Content: View>: View {
     private let river: Result<River, any Error>
@@ -22,7 +19,31 @@ public struct RiverRoot<Content: View>: View {
         switch river {
         case .success(let river):
             content(river)
+                #if os(iOS)
+                .onChange(of: scenePhase, initial: true) { previous, phase in
+                    if phase == .active {
+                        DatabaseAccess.shared.setForeground(true)
+                        Task {
+                            await river.library.announce()
+                            await river.syncNow()
+                        }
+                    } else if phase == .background {
+                        if previous != .background {
+                            DatabaseAccess.shared.run("River.enteredBackground") { await river.enteredBackground() }
+                        }
+                        DatabaseAccess.shared.setForeground(false)
+                    }
+                }
+                #else
                 .task { await river.syncNow() }
+                .onChange(of: scenePhase) {
+                    if scenePhase == .background {
+                        Task { await river.enteredBackground() }
+                    } else if scenePhase == .active {
+                        Task { await river.syncNow() }
+                    }
+                }
+                #endif
                 .task(id: preparesSearch) {
                     if preparesSearch {
                         await river.prepareModel()
@@ -39,26 +60,11 @@ public struct RiverRoot<Content: View>: View {
                     }
                 }
                 #endif
-                .onChange(of: scenePhase) {
-                    if scenePhase == .background {
-                        Self.runBackgroundFlush(river)
-                    } else if scenePhase == .active {
-                        Task { await river.syncNow() }
-                    }
-                }
         case .failure(let error):
             ContentUnavailableView(
                 "River could not open its library", systemImage: "exclamationmark.triangle",
                 description: Text(error.localizedDescription)
             )
         }
-    }
-
-    @MainActor private static func runBackgroundFlush(_ river: River) {
-        #if os(iOS)
-        UIApplication.shared.finishInBackground("River.enteredBackground") { await river.enteredBackground() }
-        #else
-        Task { await river.enteredBackground() }
-        #endif
     }
 }

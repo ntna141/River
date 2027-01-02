@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import GRDB
 
 actor FileReader {
     private weak var library: Library?
@@ -8,6 +9,7 @@ actor FileReader {
     private var updates: Task<Void, Never>?
     private var active: Task<Void, Never>?
     private var dirty = false
+    private var interrupted: UnreadFile?
 
     init(library: Library, recognize: @escaping @Sendable (CGImage) async throws -> String) {
         self.library = library
@@ -49,10 +51,14 @@ actor FileReader {
     }
 
     private func readNext() async -> Bool {
-        guard let library else { return false }
+        guard let library, !DatabaseAccess.shared.isSuspended else { return false }
         let skipped = skipped
         let unread: UnreadFile
         do {
+            if let interrupted {
+                try await library.cancelReading(interrupted)
+                self.interrupted = nil
+            }
             guard let next = try await library.read({ try UnreadFile.first($0, skipping: skipped) }) else { return false }
             unread = next
         } catch {
@@ -61,6 +67,8 @@ actor FileReader {
         }
         do {
             try await library.beginReading(unread)
+        } catch let error as DatabaseError where error.isInterruptionError {
+            return false
         } catch {
             self.skipped.insert(unread.file)
             log.error("could not record a file read attempt: \(error.localizedDescription, privacy: .public)")
@@ -79,6 +87,10 @@ actor FileReader {
             }
             try Task.checkCancellation()
             try await library.save(read, of: unread)
+        } catch let error as DatabaseError where error.isInterruptionError {
+            interrupted = unread
+            self.skipped.remove(unread.file)
+            return false
         } catch is CancellationError {
             try? await library.cancelReading(unread)
             return false

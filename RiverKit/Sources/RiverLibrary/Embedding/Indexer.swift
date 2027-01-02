@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import GRDB
 
 actor Indexer {
     static let batch = 64
@@ -75,20 +76,27 @@ actor Indexer {
     }
 
     func flush() async {
-        guard !stopped else { return }
-        while let active {
-            await active.value
+        while let active, !stopped, !Task.isCancelled {
+            await waitForEmbedding(active)
         }
-        guard !stopped else { return }
+        guard !stopped, !Task.isCancelled else { return }
         let task = Task<Void, Never>(priority: .utility) { [weak self] in
             await self?.drainNow()
         }
         active = task
-        await task.value
+        await waitForEmbedding(task)
+    }
+
+    private func waitForEmbedding(_ task: Task<Void, Never>) async {
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     func wakeUp() {
-        guard !stopped else { return }
+        guard !stopped, !DatabaseAccess.shared.isSuspended else { return }
         dirty = true
         if active == nil {
             active = Task(priority: .utility) { [weak self] in
@@ -98,7 +106,7 @@ actor Indexer {
     }
 
     private func loop() async {
-        defer { active = nil }
+        defer { finished() }
         while dirty, !stopped, !Task.isCancelled {
             dirty = false
             await drain(quiet: quiet)
@@ -106,18 +114,19 @@ actor Indexer {
     }
 
     private func drainNow() async {
-        defer {
-            active = nil
-            if dirty, !stopped {
-                wakeUp()
-            }
-        }
+        defer { finished() }
         await drain(quiet: 0, flushing: true)
+    }
+
+    private func finished() {
+        active = nil
+        if dirty { wakeUp() }
     }
 
     private func drain(quiet: TimeInterval, flushing: Bool = false) async {
         var isChanged = false
-        while !stopped, !Task.isCancelled, await embedPending(quiet: quiet, flushing: flushing) > 0 {
+        while !stopped, !Task.isCancelled, !DatabaseAccess.shared.isSuspended,
+              await embedPending(quiet: quiet, flushing: flushing) > 0 {
             isChanged = true
         }
         if isChanged {
@@ -143,7 +152,7 @@ actor Indexer {
         Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
     }
 
-    private func readPreviews(_ previews: [(LinkPreviewOCR, CGImage?)], in library: Library) async {
+    private func readPreviews(_ previews: [(LinkPreviewOCR, CGImage?)], in library: Library) async throws {
         var results: [(LinkPreviewOCR, String)] = []
         for (preview, image) in previews {
             guard !Task.isCancelled else { return }
@@ -151,13 +160,15 @@ actor Indexer {
                 results.append((preview, ""))
             } else if let image, let text = try? await recognize(image) {
                 results.append((preview, text))
-            } else {
+            } else if !Task.isCancelled {
                 failedPreviews.insert(preview.item)
             }
         }
         guard !results.isEmpty, !Task.isCancelled else { return }
         do {
             try await library.savePreviewText(results)
+        } catch let error as DatabaseError where error.isInterruptionError {
+            throw CancellationError()
         } catch {
             failedPreviews.formUnion(results.map { $0.0.item })
             log.error("could not store link preview text: \(error.localizedDescription, privacy: .public)")
@@ -213,6 +224,7 @@ actor Indexer {
             let backfill = items.isEmpty ? previews.count : 0
             var wanted: [Picture] = []
             for item in items {
+                try Task.checkCancellation()
                 let stored = try await library.chunks(of: item.id, model: model)
                 let known = Dictionary(stored.map { ($0.fingerprint, $0.vector) }, uniquingKeysWith: { first, _ in first })
                 var pieces: [Piece] = []
@@ -286,11 +298,11 @@ actor Indexer {
                     }
                 }
                 guard !images.isEmpty, let embedPictures = embedder.embedPictures else {
-                    await readPreviews(reading, in: library)
+                    try await readPreviews(reading, in: library)
                     continue
                 }
                 async let vectors = embedPictures(images)
-                await readPreviews(reading, in: library)
+                try await readPreviews(reading, in: library)
                 let made = try await vectors
                 guard made.count == places.count else {
                     log.error("embedder returned \(made.count) results for \(places.count) pictures")
@@ -313,6 +325,7 @@ actor Indexer {
 
             var finished = 0
             for plan in plans {
+                try Task.checkCancellation()
                 var chunks: [Chunk] = []
                 for piece in plan.pieces {
                     var vector = piece.vector
@@ -338,6 +351,8 @@ actor Indexer {
                 }
             }
             return finished + backfill
+        } catch is CancellationError {
+            return 0
         } catch {
             log.error("embedding pass failed: \(String(describing: error), privacy: .public)")
             return 0

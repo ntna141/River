@@ -198,7 +198,7 @@ struct LibraryView: View {
                 }
             }, with: importer)
             pickedPhotos = []
-            UIApplication.shared.finishInBackground("River.importPhotos") { await importer.wait() }
+            DatabaseAccess.shared.run("River.importPhotos") { await importer.wait() }
             Task { await ShareSync.scheduleImports() }
         }
         .onAppear {

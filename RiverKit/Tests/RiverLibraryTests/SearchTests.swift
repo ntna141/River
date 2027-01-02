@@ -442,6 +442,28 @@ import Testing
         }
     }
 
+    @Test func cancellingAFlushLeavesTheItemPendingForTheNextFlush() async throws {
+        try await withLibrary { library, _ in
+            let (started, start) = AsyncStream.makeStream(of: Void.self)
+            let (blocked, release) = AsyncStream.makeStream(of: Void.self)
+            let worker = indexer(library, fakeEmbedder(before: {
+                start.finish()
+                for await _ in blocked {}
+                try Task.checkCancellation()
+            }))
+            let id = try await library.add("receipt from the airport")
+            let flush = Task { await worker.flush() }
+            for await _ in started {}
+            flush.cancel()
+            release.finish()
+            await flush.value
+            #expect(try await library.waiting() == 1)
+            await worker.flush()
+            #expect(try await library.waiting() == 0)
+            #expect(try await library.chunks(of: id, model: "fake").count == 1)
+        }
+    }
+
     @Test func flushEmbedsItemsThatHaveNotSettledYet() async throws {
         try await withLibrary { library, _ in
             await library.startEmbedding(with: fakeEmbedder(), quiet: .seconds(3600))

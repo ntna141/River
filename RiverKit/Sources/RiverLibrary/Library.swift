@@ -926,16 +926,13 @@ public actor Library {
     }
 
     public func syncNow() async throws {
-        guard let sync else { return }
-        try await keepAwake("Syncing the library") { try await sync.syncNow() }
+        try await sync?.syncNow()
     }
 
     package func pushChanges() async throws -> Bool {
         guard let sync else { return false }
-        return try await keepAwake("Uploading changes") {
-            try await sync.sendNow()
-            return try await cloudPending() == CloudChanges()
-        }
+        try await sync.sendNow()
+        return try await cloudPending() == CloudChanges()
     }
 
     private static func version(_ database: DatabasePool) throws -> Int64 {
@@ -1510,7 +1507,7 @@ public actor Library {
         syncObserver?(changes)
     }
 
-    func announce() {
+    package func announce() {
         listeners.removeAll { listener in
             if case .terminated = listener.yield() { true } else { false }
         }

@@ -206,10 +206,7 @@ public final class River {
                 return
             }
         }
-        await library.flushEmbedding()
-        if let embedder = await library.embedder {
-            await embedder.unload()
-        }
+        await enteredBackground()
     }
 
     private static func hasCloudEntitlement(for container: String) -> Bool {
