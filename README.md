@@ -1,8 +1,8 @@
 # River
 
-Screenshot, note, and webclip organizer with on-device semantic search powered by [Gemmbeddings](https://github.com/ntna141/Gemmbeddings) (EmbeddingGemma 2 on the Apple Neural Engine). Syncs via iCloud between macOS and iOS.
+[abstractions.sh](https://abstractions.sh) · [River for Mac and iPhone](https://abstractions.sh/river)
 
-[abstractions.sh/river](https://abstractions.sh/river)
+Screenshot, note, and webclip organizer with on-device semantic search powered by [Gemmbeddings](https://github.com/ntna141/Gemmbeddings) (EmbeddingGemma 2 on the Apple Neural Engine). Syncs via iCloud between macOS and iOS.
 
 ## iOS
 
