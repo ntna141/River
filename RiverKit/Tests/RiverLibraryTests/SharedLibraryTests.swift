@@ -8,6 +8,38 @@ import Testing
     private var local: URL { root.appending(path: "private/River/library") }
     private var shared: SharedLibrary { SharedLibrary(container: root.appending(path: "group")) }
 
+    @Test func backgroundAccessEndsAfterTheLastTaskAndRollsBackInterruptedWrites() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        var configuration = Configuration()
+        configuration.observesSuspensionNotifications = true
+        let pool = try DatabasePool(path: root.appending(path: "test.sqlite").path, configuration: configuration)
+        let access = DatabaseAccess()
+        defer { access.setForeground(true) }
+        let first = access.begin()
+        let last = access.begin()
+        access.setForeground(false)
+        first()
+        first()
+        try pool.write { try $0.execute(sql: "CREATE TABLE notes (id INTEGER)") }
+        #expect(throws: DatabaseError.self) {
+            try pool.write { db in
+                try db.execute(sql: "INSERT INTO notes VALUES (1)")
+                last()
+                try db.execute(sql: "INSERT INTO notes VALUES (2)")
+            }
+        }
+        #expect(throws: DatabaseError.self) {
+            try pool.write { try $0.execute(sql: "INSERT INTO notes VALUES (3)") }
+        }
+        let next = access.begin()
+        try pool.write { try $0.execute(sql: "INSERT INTO notes VALUES (4)") }
+        access.setForeground(true)
+        next()
+        try pool.write { try $0.execute(sql: "INSERT INTO notes VALUES (5)") }
+        #expect(try pool.read { try Int.fetchAll($0, sql: "SELECT id FROM notes ORDER BY id") } == [4, 5])
+    }
+
     @Test func movesTheLibraryOnceAndLeavesTheModelPrivate() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let item: Item.ID

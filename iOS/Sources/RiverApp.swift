@@ -34,7 +34,7 @@ struct RiverApp: App {
     }
 
     private var mainRoot: some View {
-        RiverRoot(appDelegate.river, preparesSearch: hasSeenTips || hasStartedDownload) { river in
+        RiverRoot(appDelegate.river, preparesSearch: scenePhase == .active && (hasSeenTips || hasStartedDownload)) { river in
             LibraryView(river: river, importer: appDelegate.photos)
                 .environment(\.importQueue, appDelegate.imports)
                 .environment(\.iconLibrary, river.library)
@@ -161,6 +161,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(
         _ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        DatabaseAccess.shared.start(application)
         for identifier in [ShareSync.identifier, ShareSync.imports].compactMap({ $0 }) {
             BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
                 self.refresh(task)
@@ -172,11 +173,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 
     func importImage(_ image: Data) async throws {
+        let end = DatabaseAccess.shared.begin()
+        defer { end() }
         _ = try river.get()
         guard let imports, try await imports.enqueueImage(image) else { return }
         await ShareSync.scheduleImports()
         await ShareSync.schedule()
-        UIApplication.shared.finishInBackground("River.importImage") { try? await imports.saveThenRead() }
+        DatabaseAccess.shared.run("River.importImage") { try? await imports.saveThenRead() }
     }
 
     private func refresh(_ task: BGTask) {
@@ -184,6 +187,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             task.setTaskCompleted(success: false)
             return
         }
+        let end = DatabaseAccess.shared.begin()
         let work = Task {
             let processing = task is BGProcessingTask
             var success = false
@@ -199,20 +203,23 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                 await ShareSync.scheduleImports()
             }
             task.expirationHandler = nil
+            end()
             task.setTaskCompleted(success: success && !Task.isCancelled)
         }
-        task.expirationHandler = { @Sendable in work.cancel() }
+        task.expirationHandler = { @Sendable in
+            work.cancel()
+            end()
+        }
     }
 
     private static func saved(in river: River) async {
-        guard UIApplication.shared.applicationState == .background else {
-            if !(await push(river)) { await ShareSync.schedule() }
-            return
+        if UIApplication.shared.applicationState == .background {
+            await ShareSync.schedule()
+            await river.embedInBackground()
+            if !Task.isCancelled { _ = await push(river) }
+        } else if !(await push(river)) {
+            await ShareSync.schedule()
         }
-        await ShareSync.schedule()
-        _ = await push(river)
-        await river.embedInBackground()
-        _ = await push(river)
     }
 
     private static func push(_ river: River) async -> Bool {
@@ -235,13 +242,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
         completionHandler: @escaping () -> Void
     ) {
-        nonisolated(unsafe) let finish = completionHandler
-        if River.handleBackgroundEvents(forSession: identifier, completionHandler: { finish() }) { return }
+        let end = DatabaseAccess.shared.begin()
+        nonisolated(unsafe) let complete = completionHandler
+        let finish: @Sendable () -> Void = {
+            end()
+            DispatchQueue.main.async { complete() }
+        }
+        if River.handleBackgroundEvents(forSession: identifier, completionHandler: finish) { return }
         Task {
-            let handled = await imports?.handleBackgroundEvents(forSession: identifier) {
-                DispatchQueue.main.async { finish() }
-            }
-            if handled != true { finish() }
+            if await imports?.handleBackgroundEvents(forSession: identifier, completionHandler: finish) != true { finish() }
         }
     }
 }

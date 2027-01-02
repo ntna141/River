@@ -171,7 +171,13 @@ actor SyncDelegate: CKSyncEngineDelegate {
     }
 
     func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async {
-        await keepAwake("Saving synced changes") { await save(event) }
+        #if os(iOS)
+        if let task = await DatabaseAccess.shared.run("River.sync", { await self.save(event) }) {
+            await task.value
+            return
+        }
+        #endif
+        await save(event)
     }
 
     private func save(_ event: CKSyncEngine.Event) async {

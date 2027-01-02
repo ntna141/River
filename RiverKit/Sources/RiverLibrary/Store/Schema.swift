@@ -8,6 +8,9 @@ enum Schema {
             throw SharedLibrary.Failure.needsApp
         }
         var configuration = Configuration()
+        #if os(iOS)
+        configuration.observesSuspensionNotifications = true
+        #endif
         configuration.maximumReaderCount = 4
         configuration.busyMode = .timeout(5)
         configuration.prepareDatabase { db in
